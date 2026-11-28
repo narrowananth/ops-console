@@ -72,42 +72,62 @@ const minutesOf = (window: ScanWindow) => Math.round(WINDOW_HOURS[window] * 60);
 const since = (minutes: number) => `SINCE ${minutes} minutes ago`;
 const where = (...conditions: (string | null)[]) => `WHERE ${conditions.filter(Boolean).join(' AND ')}`;
 
-/** The attributes `keyset()` lists, from its rows. Without a type, an attribute may hold either. */
-function attributesOf(rows: Row[]): Map<string, Attribute> {
+/**
+ * The attributes `keyset()` lists, from its rows. New Relic answers with one row per attribute and type, such as
+ * `{ type: 'string', key: 'level' }`; an older shape is one row of lists (`allKeys`, `numericKeys`, `stringKeys`). Without
+ * a type, an attribute may hold either.
+ */
+export function attributesOf(rows: Row[]): Map<string, Attribute> {
   const names = (row: Row, key: string): string[] => {
     const value = row[key];
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
   };
-  const found = new Map<string, Attribute>();
+  const kinds = new Map<string, { numeric: boolean; text: boolean; typed: boolean }>();
+  const note = (attribute: string, type: 'numeric' | 'text' | 'other' | null) => {
+    const kind = kinds.get(attribute) ?? { numeric: false, text: false, typed: false };
+    if (type === 'numeric') kind.numeric = true;
+    if (type === 'text') kind.text = true;
+    if (type !== null) kind.typed = true;
+    kinds.set(attribute, kind);
+  };
   for (const row of rows) {
+    if (typeof row.key === 'string') {
+      const type = typeof row.type === 'string' ? row.type.toLowerCase() : null;
+      note(row.key, type === 'numeric' ? 'numeric' : type === 'string' ? 'text' : type === null ? null : 'other');
+      continue;
+    }
     const numeric = new Set(names(row, 'numericKeys'));
     const strings = new Set(names(row, 'stringKeys'));
     const every = [...names(row, 'allKeys'), ...numeric, ...strings, ...names(row, 'booleanKeys')];
     for (const attribute of every) {
-      const untyped = !numeric.has(attribute) && !strings.has(attribute);
-      found.set(attribute, {
-        name: attribute,
-        numeric: numeric.has(attribute) || untyped,
-        text: strings.has(attribute) || untyped,
-      });
+      note(attribute, numeric.has(attribute) ? 'numeric' : strings.has(attribute) ? 'text' : null);
+      if (numeric.has(attribute) && strings.has(attribute)) note(attribute, 'text');
     }
+  }
+  const found = new Map<string, Attribute>();
+  for (const [attribute, kind] of kinds) {
+    const untyped = !kind.numeric && !kind.text;
+    found.set(attribute, { name: attribute, numeric: kind.numeric || untyped, text: kind.text || untyped });
   }
   return found;
 }
 
-/** Every name present for a field when `all`, else the first. */
+/**
+ * Every name present for a field when `all`, else the first. A method and a route are one thing under several names
+ * (`route` or `path`, `method` or `httpMethod`), so they keep every name present, and an event holds one of them.
+ */
 function fieldsOf(attributes: Map<string, Attribute>, all: boolean): Fields {
   const present = (names: string[]) => {
     const found = names.flatMap((one) => attributes.get(one) ?? []);
     return all ? found : found.slice(0, 1);
   };
-  const plain = (names: string[]) => present(names).map((attribute) => attribute.name);
+  const every = (names: string[]) => names.flatMap((one) => attributes.get(one)?.name ?? []);
   return {
     status: present(STATUS_FIELDS),
     level: present(LEVEL_FIELDS),
-    method: plain(METHOD_FIELDS),
-    route: plain(ROUTE_FIELDS),
-    message: plain(MESSAGE_FIELDS),
+    method: every(METHOD_FIELDS),
+    route: every(ROUTE_FIELDS),
+    message: present(MESSAGE_FIELDS).map((attribute) => attribute.name),
   };
 }
 
@@ -197,7 +217,7 @@ export class NewRelicLogs implements LogReader {
         const failingNow = failing(fields);
         if (failingNow === null) return null;
         const conditions = where(scope, failingNow);
-        const facets = [fields.status[0]?.name, fields.method[0], fields.route[0]].filter(
+        const facets = [fields.status[0]?.name, ...fields.method, ...fields.route].filter(
           (one): one is string => one !== undefined,
         );
         const facetClause = facets.length > 0 ? `FACET ${facets.map(name).join(', ')} ` : '';
@@ -210,14 +230,16 @@ export class NewRelicLogs implements LogReader {
         const entries = read.flatMap((row) => this.entryOf(service, fields, row, keep));
         const counts = counted.flatMap((row) => {
           const values = facetValues(row, facets);
-          const at = (attribute: string | undefined) =>
-            attribute === undefined ? undefined : values[facets.indexOf(attribute)];
-          const statusCode = statusCodeOf(at(fields.status[0]?.name));
+          const at = (attributes: (string | undefined)[]) =>
+            attributes
+              .map((attribute) => (attribute === undefined ? undefined : values[facets.indexOf(attribute)]))
+              .find((value) => value !== undefined && value !== null && value !== '');
+          const statusCode = statusCodeOf(at([fields.status[0]?.name]));
           if (!keep(statusCode)) return [];
           return [
             {
               statusCode,
-              ...routeOf(at(fields.method[0]), at(fields.route[0])),
+              ...routeOf(at(fields.method), at(fields.route)),
               points: [[Number(row.beginTimeSeconds ?? 0), Number(row.count ?? 0)] as [number, number]],
             },
           ];
@@ -315,14 +337,14 @@ export class NewRelicLogs implements LogReader {
         conditions.push(`(${this.codesAmong([status], [filter.status])})`);
       }
       if (filter.method !== null) {
-        const [method] = fields.method;
-        if (method === undefined) return 0;
-        conditions.push(`${name(method)} RLIKE ${text(`(?i)${filter.method.replace(/[^A-Za-z]/g, '')}`)}`);
+        if (fields.method.length === 0) return 0;
+        const pattern = text(`(?i)${filter.method.replace(/[^A-Za-z]/g, '')}`);
+        conditions.push(`(${fields.method.map((method) => `${name(method)} RLIKE ${pattern}`).join(' OR ')})`);
       }
       if (filter.path !== null) {
-        const [route] = fields.route;
-        if (route === undefined) return 0;
-        conditions.push(`${name(route)} RLIKE ${text(pathPattern(filter.path))}`);
+        if (fields.route.length === 0) return 0;
+        const pattern = text(pathPattern(filter.path));
+        conditions.push(`(${fields.route.map((route) => `${name(route)} RLIKE ${pattern}`).join(' OR ')})`);
       }
       const [row] = await run(`SELECT count(*) FROM Log ${where(scope, failingNow, ...conditions)} ${since(minutes)}`);
       return Number(row?.count ?? 0);

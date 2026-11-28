@@ -7,16 +7,15 @@ import { useAlert, useConnectors, useServices } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { AlertDrawer } from './alert-drawer';
 import { AlertsTable } from './alerts-table';
-import { CONNECT_A_SOURCE, connectedSources, downSources, type SourceFilter, useSourceFilter } from './log-source';
+import { CONNECT_A_SOURCE, connectedSources, downSources, useSourceFilter } from './log-source';
 import { useMonitorData } from './monitor-data';
 import { MonitorHeader } from './monitor-header';
 import { useScanScope } from './scan-scope';
-import { ServicesMenu, useTicked } from './services-menu';
 import { SourceTabs } from './source-tabs';
 
 export function MonitorView() {
-  // The picked Service and Alert live in the address: Back steps through them and a reload keeps them.
-  const [{ service, alert }, setAddress] = useAddress('service', 'alert');
+  // The picked Alert lives in the address: Back steps through it and a reload keeps it.
+  const [{ alert }, setAddress] = useAddress('alert');
   // An Alert that is gone leaves nothing picked. The picked one is read alone: it may be a closed one, which the list
   // holds only once asked for. The Alert's own view reads the same query.
   const picked = useAlert(alert ?? '', alert !== null);
@@ -27,14 +26,8 @@ export function MonitorView() {
   const sources = connectedSources(connectors.data?.data ?? []);
   const down = downSources(connectors.data?.data ?? []);
   const [source, setSource] = useSourceFilter();
-  // The pick belongs to the list in view: another source has Services of its own, so a tab change leaves it behind.
-  const pickSource = (next: SourceFilter) => {
-    setSource(next);
-    if (next !== source && service !== null) setAddress({ service: null, alert: null });
-  };
   const scope = useScanScope();
-  const data = useMonitorData(sources, source, scope);
-  const [ticked, setTicked] = useTicked();
+  const data = useMonitorData(sources, source, scope.range);
   // The error counts of each Route's last Scans, for the list's trend column.
   const trends = useMemo(() => {
     const byRoute = new Map<string, number[]>();
@@ -59,26 +52,15 @@ export function MonitorView() {
   }
   return (
     <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <MonitorHeader data={data} source={source} scope={scope} selected={service} ticked={ticked} down={down} />
-      <SourceTabs sources={sources} down={down} source={source} onSource={pickSource} codes={scope.codes} />
+      <MonitorHeader data={data} source={source} scope={scope} down={down} />
+      <SourceTabs sources={sources} down={down} source={source} onSource={setSource} codes={scope.codes} />
       <AlertsTable
-        service={service}
         codes={scope.codes}
         range={scope.range}
         selected={alertId}
         onSelect={(id) => setAddress({ alert: id })}
         source={source}
         trends={trends}
-        servicesMenu={
-          <ServicesMenu
-            data={data}
-            range={scope.range}
-            selected={service}
-            onSelect={(name) => setAddress({ service: name, alert: null })}
-            ticked={ticked}
-            onTick={setTicked}
-          />
-        }
       />
       <AlertDrawer id={alertId} container={box} onClose={close} />
     </div>

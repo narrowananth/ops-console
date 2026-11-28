@@ -163,7 +163,7 @@ const MAX = 5000;
 const nameOf = (token: string): string => (token.startsWith('`') ? unquote(token) : token);
 
 /** The rows NRQL answers `query` with over `events`, or an `NrqlError`. `facetStyle` is how a FACET row names its values. */
-export function runNrql(events: Event[], query: string, facetStyle: 'array' | 'keys'): Row[] {
+export function runNrql(events: Event[], query: string, facetStyle: 'array' | 'keys', keysetAsLists = false): Row[] {
   const selected = /^\s*SELECT\s+(.+?)\s+FROM\s+(\w+)\s*(.*)$/is.exec(query);
   if (!selected) return syntax('expected SELECT ... FROM ...');
   const [, select = '', eventType, rest = ''] = selected;
@@ -210,6 +210,13 @@ export function runNrql(events: Event[], query: string, facetStyle: 'array' | 'k
       }
     }
     const sorted = (set: Set<string>) => [...set].sort();
+    // New Relic's own answer is one row per attribute and type: `{ type: 'string', key: 'level' }`. Lists are the
+    // older shape, one row of lists, which a reader may meet from the MCP server.
+    if (!keysetAsLists) {
+      return (['string', 'numeric', 'boolean'] as const).flatMap((type) =>
+        sorted(kinds[type]).map((key) => ({ type, key })),
+      );
+    }
     return [
       {
         allKeys: sorted(new Set([...kinds.string, ...kinds.numeric, ...kinds.boolean])),
@@ -281,6 +288,7 @@ export class FakeNewRelic extends FakeMcpHost {
   private reject: string | null = null;
   private readonly only: { counts?: 'hang'; samples?: 'hang' } = {};
   private facetStyle: 'array' | 'keys' = 'array';
+  private keysetLists = false;
   private asArray = false;
   private account: number | null = null;
   private cutAt: number | null = null;
@@ -348,6 +356,12 @@ export class FakeNewRelic extends FakeMcpHost {
     return this;
   }
 
+  /** `keyset()` answers one row of lists (`allKeys`, `numericKeys`, `stringKeys`), not a row per attribute. */
+  keysetAsLists(): this {
+    this.keysetLists = true;
+    return this;
+  }
+
   /** A query answers a bare array of rows, not an object with `results`. */
   answerAsArray(): this {
     this.asArray = true;
@@ -408,7 +422,7 @@ export class FakeNewRelic extends FakeMcpHost {
     if (this.reject !== null) return failure(this.reject);
     let rows: Row[];
     try {
-      rows = runNrql(this.stored, query, this.facetStyle);
+      rows = runNrql(this.stored, query, this.facetStyle, this.keysetLists);
     } catch (error) {
       if (error instanceof NrqlError) return failure(error.message);
       throw error;

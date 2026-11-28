@@ -14,21 +14,17 @@ import { StatusPicker } from './status-picker';
 
 /**
  * The Monitor's top row: the title with one sentence on how the Scans went, then the range and HTTP status codes to
- * read and the Scan button. Scanning reads the ticked Services, else the picked one, else every listed one.
+ * read and the Scan button. A Scan reads every failing log of the sources in view, whatever Service it names.
  */
 export function MonitorHeader({
   data,
   source,
   scope,
-  selected,
-  ticked,
   down,
 }: {
   data: MonitorData;
   source: SourceFilter;
   scope: ScanScope;
-  selected: string | null;
-  ticked: string[];
   /** The log sources that stopped answering, with the check's reason. */
   down: { source: LogSource; reason: string | null }[];
 }) {
@@ -36,7 +32,7 @@ export function MonitorHeader({
   const alerts = useAlerts();
   const scan = useStartScan();
   const cancel = useCancelScan();
-  const { inView, names, rows, scanCount, known, codesError } = data;
+  const { inView, names, known, codesError } = data;
   const states = LOG_SOURCES.filter(
     (one) => (source === 'all' || one === source) && (inView.includes(one) || down.some((gone) => gone.source === one)),
   ).map((one) => sourceState(one, scans.data ?? [], down));
@@ -58,15 +54,12 @@ export function MonitorHeader({
     (row) => row.status === ScanStatus.Running && states.some((state) => state.source === row.connector),
   );
   const running = runningScans.length > 0;
-  const toScan = ticked.filter((name) => rows.some((row) => row.name === name));
   const scanTip =
     inView.length === 0
       ? CONNECT_A_SOURCE
       : running
         ? 'A Scan is running. Wait for it to finish.'
-        : toScan.length === 0 && !selected && scanCount === 0
-          ? 'No Services to Scan in this range'
-          : `Read the failing requests in ${names} now, group them into Alerts and mark each Route healthy, failing or rapid. The schedule also scans on its own.`;
+        : `Read every failing log in ${names} now (HTTP status 400 or more, or an error level), group them into Alerts and mark each Route healthy, failing or rapid. The schedule also scans on its own.`;
 
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-7 pt-5 pb-3.5 max-[1180px]:px-5">
@@ -111,9 +104,7 @@ export function MonitorHeader({
         <Button
           variant="primary"
           className="py-2 text-[13px]"
-          disabled={
-            inView.length === 0 || scan.isPending || running || (toScan.length === 0 && !selected && scanCount === 0)
-          }
+          disabled={inView.length === 0 || scan.isPending || running}
           title={scanTip}
           onClick={() =>
             scan.mutate({
@@ -122,21 +113,11 @@ export function MonitorHeader({
               // Left out, the Scan reads every connected source.
               ...(source !== 'all' ? { connector: source } : {}),
               ...(scope.codes.length > 0 ? { status_codes: scope.codes } : {}),
-              // Ticked Services first; else the picked one; else every listed one.
-              ...(toScan.length > 0 ? { services: toScan } : selected ? { services: [selected] } : {}),
             })
           }
         >
           {running && <Spinner />}
-          {running
-            ? 'Scanning…'
-            : toScan.length === 1
-              ? `Scan ${toScan[0]} · ${scope.range}`
-              : toScan.length > 1
-                ? `Scan ${toScan.length} ticked · ${scope.range}`
-                : selected
-                  ? `Scan ${selected} · ${scope.range}`
-                  : `Scan ${scanCount} Services · ${scope.range}`}
+          {running ? 'Scanning…' : `Scan · ${scope.range}`}
         </Button>
         {running && (
           <Button

@@ -192,18 +192,15 @@ const TH =
 const PAGE_BUTTON =
   'cursor-pointer rounded-md border border-divider bg-card px-3 py-2 text-xs font-semibold text-text shadow-sm hover:bg-neutral-200 disabled:cursor-default disabled:opacity-60';
 
-/** The Monitor's list: the Alerts a Scan raised for the source and Service in view, one row each, highest tier first. */
+/** The Monitor's list: the Alerts a Scan raised for the source in view, one row each, highest tier first. */
 export function AlertsTable({
-  service,
   codes,
   range,
   selected,
   onSelect,
   source,
   trends,
-  servicesMenu,
 }: {
-  service: string | null;
   codes: number[];
   range: ScanWindow;
   selected: string | null;
@@ -211,8 +208,6 @@ export function AlertsTable({
   source: SourceFilter;
   /** The error counts of each Route's last Scans, by Route id. */
   trends: Map<string, number[]>;
-  /** The Services button, which sits in the toolbar. */
-  servicesMenu: React.ReactNode;
 }) {
   const alerts = useAlerts();
   const [tier, setTier] = useStored<Tier>('monitor.tier', z.enum(TIERS), 'attention');
@@ -227,7 +222,7 @@ export function AlertsTable({
   const [query, setQuery] = useStored('monitor.logs-search', z.string(), '');
   const needle = query.trim().toLowerCase();
   // How many rows are drawn, for the list as it is now picked; a new pick starts at one page again.
-  const view = `${service}|${tier}|${source}|${showClosed}|${codes.join(',')}|${needle}`;
+  const view = `${tier}|${source}|${showClosed}|${codes.join(',')}|${needle}`;
   const [paged, setPaged] = useStored(
     'monitor.logs-shown',
     z.object({ view: z.string(), limit: z.number().int().positive() }),
@@ -236,7 +231,6 @@ export function AlertsTable({
 
   const inScope = listed.filter(
     (alert) =>
-      (service === null || alert.service.name === service) &&
       (source === 'all' || alert.connector === source) &&
       inMonitor(alert, codes) &&
       (showClosed || !CLOSED.includes(alert.status)) &&
@@ -309,7 +303,6 @@ export function AlertsTable({
             className="w-full rounded-lg border border-line bg-card py-1.5 pr-2.5 pl-7.5 text-xs text-text outline-none focus:border-accent-400"
           />
         </div>
-        {servicesMenu}
         <label
           className="flex flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-neutral-700 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
           title="Also show resolved and dismissed Alerts"
@@ -347,9 +340,7 @@ export function AlertsTable({
                 ? `No logs match “${query.trim()}”.`
                 : inScope.length > 0
                   ? 'None here.'
-                  : service
-                    ? `No logs from ${service} yet. Scan it for the last ${range}.`
-                    : 'No logs yet. Pick a Service or Scan them all.'}
+                  : `No logs yet. Scan the last ${range}.`}
             </Empty>
           ) : (
             <table aria-label="Logs" className="w-full border-separate border-spacing-0 text-left">

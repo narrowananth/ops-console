@@ -171,8 +171,8 @@ _Avoid_: endpoint, API
 
 **Scan**:
 A read of the failing requests in a log source, Datadog, a Log folder, CloudWatch logs, Loki or New Relic (logs with an HTTP status code of
-400 or more, or the codes the operator picked) over a time window in every env, for every Service or the ones the operator ticked, on
-the schedule or when the operator asks. Each connected source is read on its own schedule. A Scan of one Service reads
+400 or more, or an error level, or the codes the operator picked) over a time window in every env, whatever Service the log names or
+whether it names one, on the schedule or when the operator asks. Each connected source is read on its own schedule. A Scan of one Service reads
 its own env. Logs with no `env` tag count as the env `no env`. It groups the logs into Alerts and marks Routes healthy,
 failing or rapid.
 _Avoid_: check, sweep

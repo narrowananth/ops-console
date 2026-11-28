@@ -54,7 +54,6 @@ import {
   type LogSource,
   localServersSchema,
   logGroupListSchema,
-  logServiceSchema,
   type Message,
   mcpServerListSchema,
   mcpServerSchema,
@@ -1591,25 +1590,6 @@ export function useCancelScan() {
   return useMutation({
     mutationFn: (id: string) => apiSend('POST', `/scans/${id}/cancel`, undefined, z.undefined()),
     onSettled: () => refreshMonitor(client),
-  });
-}
-
-/**
- * The Services a log source has failing requests for in the range, every env together, busiest first: HTTP status 400
- * or more, or only `codes`.
- */
-export function useLogServices(connector: LogSource, window: ScanWindow, codes: number[], enabled: boolean) {
-  const picked = [...codes].sort((a, b) => a - b);
-  return useQuery({
-    queryKey: [...queryKeys.logSource, connector, 'services', window, picked],
-    queryFn: () =>
-      apiGet(
-        `/monitor/log-services?connector=${connector}&window=${window}${picked.length > 0 ? `&codes=${picked.join(',')}` : ''}`,
-        listOf(logServiceSchema),
-      ).then((b) => b.data),
-    enabled,
-    staleTime: 2 * 60_000,
-    placeholderData: (previous) => previous,
   });
 }
 
