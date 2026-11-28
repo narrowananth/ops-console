@@ -1,5 +1,5 @@
 import { ConnectionType, ConnectorId, GitHost } from '@ops-console/shared';
-import { BRANDS, type BrandSlug } from './brands';
+import { BRANDS, type Brand, type BrandSlug } from './brands';
 
 export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {
   [ConnectionType.Postgres]: 'postgresql',
@@ -68,6 +68,11 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/docker/, 'docker'],
   [/kubernetes|\bk8s\b|kubectl/, 'kubernetes'],
   [/gcloud|google-cloud|\bgcp\b/, 'googlecloud'],
+  [/terraform/, 'terraform'],
+  [/opentofu|\btofu\b/, 'opentofu'],
+  [/\bhelm\b/, 'helm'],
+  [/azure/, 'azure'],
+  [/\baws\b|amazon/, 'aws'],
 ];
 
 /** Whose mark an MCP Server gets, from its name then its command or URL; the MCP mark when nothing matches. */
@@ -94,14 +99,14 @@ const SIZES = {
 
 /** A service's mark on a tile of its brand colour, in front of its name. */
 export function BrandIcon({ brand, size = 'md' }: { brand: BrandSlug; size?: keyof typeof SIZES }) {
-  const { title, hex, path } = BRANDS[brand];
+  const { title, hex, path, viewBox }: Brand = BRANDS[brand];
   return (
     <span
       title={title}
       className={`inline-flex flex-none items-center justify-center shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)] ${SIZES[size]}`}
       style={{ background: hex }}
     >
-      <svg viewBox="0 0 24 24" className="size-full" fill={inkOn(hex)} aria-hidden>
+      <svg viewBox={viewBox ?? '0 0 24 24'} className="size-full" fill={inkOn(hex)} aria-hidden>
         <path d={path} />
       </svg>
     </span>

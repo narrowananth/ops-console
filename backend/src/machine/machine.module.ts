@@ -1,5 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { DISK_ACCESS, type DiskAccessGate, MacDiskAccess } from './disk-access';
+import { LOCAL_DATABASES_ENV, LocalDatabasesScanner, LocalDatabasesService } from './local-databases';
+import { LocalDatabasesController } from './local-databases.controller';
 import { LOCAL_TOOLS_ENV, type LocalToolsHost, LocalToolsScanner, LocalToolsService, MacHost } from './local-tools';
 import { LocalToolsController } from './local-tools.controller';
 import { MachineController } from './machine.controller';
@@ -18,15 +20,18 @@ export class MachineModule {
       localTools?: LocalToolsHost;
     } = {},
   ): DynamicModule {
+    const localTools = options.localTools ?? new MacHost();
     return {
       module: MachineModule,
-      controllers: [MachineController, LocalToolsController],
+      controllers: [MachineController, LocalToolsController, LocalDatabasesController],
       providers: [
         { provide: DISK_ACCESS, useValue: options.diskAccess ?? new MacDiskAccess() },
         { provide: RUN_SANDBOX, useValue: options.runSandbox ?? new SeatbeltRunSandbox() },
         { provide: START_AT_LOGIN, useValue: options.startAtLogin ?? new MacStartAtLogin() },
-        { provide: LOCAL_TOOLS_ENV, useValue: new LocalToolsScanner(options.localTools ?? new MacHost()) },
+        { provide: LOCAL_TOOLS_ENV, useValue: new LocalToolsScanner(localTools) },
         LocalToolsService,
+        { provide: LOCAL_DATABASES_ENV, useValue: new LocalDatabasesScanner(localTools) },
+        LocalDatabasesService,
       ],
     };
   }

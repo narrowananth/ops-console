@@ -155,7 +155,7 @@ test('a visit to /setup or /permissions opens the Sessions page, and no screen n
   await expect(page.getByRole('navigation').getByRole('link', { name: /Setup|Permissions/ })).toHaveCount(0);
 });
 
-test('Integrations lists Connectors and MCP servers, each labelled, and opens one beside the list', async ({
+test('Integrations lists Connectors in their groups and MCP servers, and opens one beside the list', async ({
   page,
 }) => {
   const server = (name: string, usedBy: string | null) => ({
@@ -188,13 +188,21 @@ test('Integrations lists Connectors and MCP servers, each labelled, and opens on
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   const drawer = page.getByRole('main');
 
-  const list = drawer.getByRole('list', { name: 'Integrations' });
-  for (const name of ['Jira', 'Slack', 'GitHub', 'Shopify']) {
-    await expect(list.getByRole('listitem', { name })).toContainText('Connector');
-  }
-  await expect(list.getByRole('listitem', { name: 'sentry-tools' })).toContainText('MCP');
-  await expect(list.getByRole('listitem', { name: 'Shopify' })).toContainText('not connected');
-  // Jira's row stands for its server.
+  const list = drawer;
+  await expect(list.getByRole('list', { name: 'Chat' }).getByRole('listitem', { name: 'Slack' })).toBeVisible();
+  await expect(
+    list.getByRole('list', { name: 'Code & tickets' }).getByRole('listitem', { name: 'GitHub' }),
+  ).toBeVisible();
+  await expect(
+    list.getByRole('list', { name: 'Code & tickets' }).getByRole('listitem', { name: 'Jira' }),
+  ).toBeVisible();
+  await expect(list.getByRole('list', { name: 'Run & ship' }).getByRole('listitem', { name: 'Shopify' })).toContainText(
+    'not connected',
+  );
+  await expect(
+    list.getByRole('list', { name: 'Other MCP servers' }).getByRole('listitem', { name: 'sentry-tools' }),
+  ).toBeVisible();
+  // Jira's card stands for its server.
   await expect(list.getByRole('listitem', { name: 'atlassian' })).toHaveCount(0);
 
   await list.getByRole('listitem', { name: 'sentry-tools' }).getByRole('button').first().click();
@@ -326,7 +334,7 @@ test('picks stay through page switches, reloads and reopening the console', asyn
 
   await nav.getByRole('link', { name: 'Integrations' }).click();
   await page
-    .getByRole('list', { name: 'Integrations' })
+    .getByRole('list', { name: 'Run & ship' })
     .getByRole('listitem', { name: 'Shopify' })
     .getByRole('button', { name: 'Connect', exact: true })
     .click();

@@ -87,7 +87,6 @@ export function ServerRow({
       label={server.name}
       brand={serverBrand(server.name, server.target)}
       name={<span className={mono}>{server.name}</span>}
-      kind="MCP"
       line={failed ? (server.status_detail ?? '') : `${server.scope} · ${server.target}${tools}`}
       alert={Boolean(failed)}
       health={health}

@@ -17,6 +17,13 @@ export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Pro
 
 export const LOCAL_TOOLS_ENV = Symbol('LOCAL_TOOLS_ENV');
 
+/** One socket a program listens on: its command name, the port, and the address it is bound to (`127.0.0.1`, `*`, `[::1]`). */
+export interface Listener {
+  command: string;
+  port: number;
+  address: string;
+}
+
 /** What a scan needs from the Mac: the PATH of the operator's login shell, and a way to run a tool. Tests pass fakes. */
 export interface LocalToolsHost {
   /** The PATH a terminal of the operator has, which the daemon's own, from launchd, does not. */
@@ -24,6 +31,25 @@ export interface LocalToolsHost {
   exec: Exec;
   /** Runs `brew <args>`; rejects with Homebrew's own message. */
   brew(args: string[], env: NodeJS.ProcessEnv): Promise<void>;
+  /** The programs listening on TCP ports; empty when it cannot be read. */
+  listeners(): Promise<Listener[]>;
+}
+
+/** Reads `lsof -F pcn`: a `p` line starts a process, `c` names its command, each `n` is `address:port`. */
+export function parseListeners(text: string): Listener[] {
+  const found: Listener[] = [];
+  let command = '';
+  for (const line of text.split('\n')) {
+    const value = line.slice(1);
+    if (line.startsWith('p')) command = '';
+    else if (line.startsWith('c')) command = value;
+    else if (line.startsWith('n') && command) {
+      const split = value.lastIndexOf(':');
+      const port = Number(value.slice(split + 1));
+      if (split > 0 && Number.isInteger(port)) found.push({ command, port, address: value.slice(0, split) });
+    }
+  }
+  return found;
 }
 
 /** Reads the PATH from the operator's login shell, as their terminal builds it. */
@@ -52,9 +78,19 @@ export class MacHost implements LocalToolsHost {
       maxBuffer: 10 * 1024 * 1024,
     });
   }
+
+  async listeners(): Promise<Listener[]> {
+    const args = ['+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn'];
+    try {
+      const { stdout } = await run('/usr/sbin/lsof', args, { timeout: CHECK_MS, maxBuffer: 10 * 1024 * 1024 });
+      return parseListeners(stdout);
+    } catch {
+      return [];
+    }
+  }
 }
 
-async function onPath(command: string, searchPath: string): Promise<string | null> {
+export async function onPath(command: string, searchPath: string): Promise<string | null> {
   for (const dir of searchPath.split(path.delimiter).filter(Boolean)) {
     const candidate = path.join(dir, command);
     try {

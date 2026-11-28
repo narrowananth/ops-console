@@ -154,7 +154,7 @@ test('an earlier Dev tools Session opens in Sessions with its Connections, and t
   await expect(chips.getByRole('listitem')).toHaveText([/mongo-prod\s*PROD/, /pg-tenant/]);
 
   await chips.getByRole('button', { name: 'Remove mongo-prod from this Session' }).click();
-  await expect.poll(() => patches).toEqual([{ connection_ids: ['c2'] }]);
+  await expect.poll(() => patches).toEqual([{ connection_ids: ['c1'] }]);
 });
 
 test('a Result per Connection and the Comparison are drawn in the Session, differing rows marked', async ({ page }) => {

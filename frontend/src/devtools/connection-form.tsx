@@ -7,24 +7,36 @@ import {
   SECRET_REQUIRED,
   SERVER_TYPES,
 } from '@ops-console/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
 import { Segmented } from '../components/ui/segmented';
-import { useCreateConnection, useDeleteConnection, useTestConnection, useUpdateConnection } from '../lib/queries';
-import { ACCESS_TIPS, FIELDS, PROD_TIP, SECRET_LABELS, TYPE_LABELS, toConfig } from './fields';
+import {
+  queryKeys,
+  useCreateConnection,
+  useDeleteConnection,
+  useTestConnection,
+  useUpdateConnection,
+} from '../lib/queries';
+import { ACCESS_TIPS, FIELDS, type Found, foundDrafts, PROD_TIP, SECRET_LABELS, TYPE_LABELS, toConfig } from './fields';
 
 const input = 'w-full border border-divider bg-card px-2 py-1.5 font-mono text-[13px] text-text';
 
-/** Add (no `connection`) or edit one Connection. Blank fields on edit keep their value. */
+/**
+ * Add (no `connection`) or edit one Connection. Blank fields on edit keep their value. `found` adds one from a database
+ * the console found: its name is offered and its host and port are filled in, read only.
+ */
 export function ConnectionForm({
   type,
   connection,
+  found,
   onDone,
   onCancel,
 }: {
   type: ConnectionType;
   connection?: Connection;
+  found?: Found;
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -32,12 +44,14 @@ export function ConnectionForm({
   const update = useUpdateConnection();
   const remove = useDeleteConnection();
   const test = useTestConnection();
-  const [name, setName] = useState(connection?.name ?? '');
-  const [env, setEnv] = useState<ConnectionEnv>(connection?.env ?? ConnectionEnv.Dev);
+  const client = useQueryClient();
+  const [name, setName] = useState(connection?.name ?? found?.name ?? '');
+  const [env, setEnv] = useState<ConnectionEnv>(connection?.env ?? (found ? ConnectionEnv.Local : ConnectionEnv.Dev));
   const [access, setAccess] = useState<AccessLevel>(
     connection?.access ?? (READ_ONLY_TYPES.includes(type) ? AccessLevel.Read : AccessLevel.None),
   );
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const fixed = found ? foundDrafts(type, found) : {};
+  const [drafts, setDrafts] = useState<Record<string, string>>(fixed);
   const [secret, setSecret] = useState('');
   const [confirming, setConfirming] = useState(false);
   const secretInfo = SECRET_LABELS[type];
@@ -61,7 +75,15 @@ export function ConnectionForm({
         { onSuccess: onDone },
       );
     } else {
-      create.mutate({ name, type, env, access, config, ...(secret ? { secret } : {}) }, { onSuccess: onDone });
+      create.mutate(
+        { name, type, env, access, config, ...(secret ? { secret } : {}) },
+        {
+          onSuccess: () => {
+            void client.invalidateQueries({ queryKey: queryKeys.foundDatabases });
+            onDone();
+          },
+        },
+      );
     }
   };
 
@@ -85,6 +107,15 @@ export function ConnectionForm({
       <div className="flex flex-col gap-3 px-5 py-4">
         {connection && (
           <div className="text-[13px] text-neutral-700">Leave a field blank to keep its current value.</div>
+        )}
+        {found && (
+          <div className="text-[13px] text-neutral-700">
+            Found on this Mac: <span className="font-mono">{found.detail}</span> at{' '}
+            <span className="font-mono">
+              {found.host}:{found.port}
+            </span>
+            .{Object.keys(fixed).length === 0 && ' Put this address in the connection string.'}
+          </div>
         )}
         <div className="flex flex-col gap-1">
           <label htmlFor="connection-name" className="text-xs font-semibold">
@@ -119,12 +150,18 @@ export function ConnectionForm({
           const current = connection?.config[field.key];
           return (
             <div key={field.key} className="flex flex-col gap-1">
-              <label htmlFor={`conn-${field.key}`} className="text-xs font-semibold">
+              <label htmlFor={`conn-${field.key}`} className="flex items-center gap-1.5 text-xs font-semibold">
                 {field.label}
+                {field.key in fixed && (
+                  <span className="rounded-full bg-neutral-200 px-1.75 py-px text-xs font-normal text-neutral-700">
+                    found
+                  </span>
+                )}
               </label>
               <input
                 id={`conn-${field.key}`}
-                className={input}
+                className={`${input} ${field.key in fixed ? 'bg-neutral-200 text-neutral-800' : ''}`}
+                readOnly={field.key in fixed}
                 type={field.kind === 'number' ? 'number' : 'text'}
                 value={drafts[field.key] ?? ''}
                 placeholder={

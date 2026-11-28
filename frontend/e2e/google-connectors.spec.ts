@@ -40,9 +40,9 @@ test("a Google Connector opens Google's sign-in, waits, and Cancel stops the wai
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   const main = page.getByRole('main');
-  const list = main.getByRole('list', { name: 'Integrations' });
+  const list = main.getByRole('list', { name: 'Docs & design' });
   for (const name of ['Google Docs', 'Google Sheets', 'Google Drive']) {
-    await expect(list.getByRole('listitem', { name })).toContainText('Connector');
+    await expect(list.getByRole('listitem', { name })).toBeVisible();
   }
 
   await list

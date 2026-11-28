@@ -289,17 +289,13 @@ export function SessionComposer({
               aria-label="Elements carried from the message taken back"
               className="m-0 flex list-none flex-wrap gap-1.5 px-4 pt-3 pb-0"
             >
-              {carried.map((one, index) => (
-                <li
-                  key={`${one.selector}-${index}`}
-                  className={CHIP_CLASS.file}
-                  title={`${one.selector} on ${one.page}`}
-                >
+              {carried.map((one) => (
+                <li key={one.block} className={CHIP_CLASS.file} title={`${one.selector} on ${one.page}`}>
                   <span className="min-w-0 truncate">Element {one.selector || one.page}</span>
                   <button
                     type="button"
                     aria-label={`Leave out the element ${one.selector || one.page}`}
-                    onClick={() => setCarried((now) => now.filter((_, at) => at !== index))}
+                    onClick={() => setCarried((now) => now.filter((other) => other.block !== one.block))}
                     className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
                   >
                     ×
@@ -440,8 +436,8 @@ function QueuedText({ message }: { message: string }) {
         index % 2 === 1 ? chip(`f${index}`, piece, piece) : <span key={index}>{piece}</span>,
       )}
       {loose.map((file) => chip(`l${file.path}`, file.name, file.path))}
-      {picks.map((pick, index) => (
-        <span key={`${pick.selector}-${index}`} title={`${pick.selector} on ${pick.page}`} className={CHIP_CLASS.file}>
+      {picks.map((pick) => (
+        <span key={pick.block} title={`${pick.selector} on ${pick.page}`} className={CHIP_CLASS.file}>
           Element {pick.selector || pick.page}
         </span>
       ))}

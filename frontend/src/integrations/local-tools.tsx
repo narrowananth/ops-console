@@ -1,26 +1,25 @@
-import type { LocalTool, LocalToolId } from '@ops-console/shared';
+import { FoundSource, type LocalTool, type LocalToolId } from '@ops-console/shared';
+import { Link } from 'react-router-dom';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
-import { useInstallLocalTools, useLocalTools, useRefreshLocalTools } from '../lib/queries';
+import { useFoundDatabases, useInstallLocalTools, useLocalTools, useRefreshLocalTools } from '../lib/queries';
+import { GroupHeader } from './group-header';
 
-/** Tools with a brand mark; the rest get the neutral terminal tile. */
-const TOOL_BRAND: Partial<Record<LocalToolId, BrandSlug>> = {
+/** Each tool's own mark. */
+const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   docker: 'docker',
   kubectl: 'kubernetes',
+  helm: 'helm',
+  terraform: 'terraform',
+  tofu: 'opentofu',
+  aws: 'aws',
   gcloud: 'googlecloud',
+  az: 'azure',
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {
-  const brand = TOOL_BRAND[tool.id];
-  if (brand) return <BrandIcon brand={brand} size="sm" />;
-  return (
-    <span className="inline-flex size-6 flex-none items-center justify-center rounded-md bg-neutral-200 p-1 text-neutral-700">
-      <svg viewBox="0 0 24 24" className="size-full" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-        <path d="m5 8 5 4-5 4M13 17h6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </span>
-  );
+  return <BrandIcon brand={TOOL_BRAND[tool.id]} size="sm" />;
 }
 
 function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disabled: boolean; onInstall: () => void }) {
@@ -86,13 +85,37 @@ function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onI
   );
 }
 
-function ToolRow({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
+function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
   return (
-    <li aria-label={tool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg px-3 py-2.5">
-      <ToolIcon tool={tool} />
-      <span className="min-w-24 font-heading text-sm font-semibold text-text">{tool.name}</span>
-      <Status tool={tool} busy={busy} onInstall={onInstall} />
+    <li
+      aria-label={tool.name}
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-card px-3 py-2.5"
+    >
+      <div className="flex items-center gap-2.5">
+        <ToolIcon tool={tool} />
+        <span className="min-w-0 truncate font-heading text-sm font-semibold text-text">{tool.name}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <Status tool={tool} busy={busy} onInstall={onInstall} />
+      </div>
     </li>
+  );
+}
+
+/** Under the tiles: Docker runs and its containers hold databases the Connections page offers to add. */
+function DockerFound({ tools }: { tools: LocalTool[] }) {
+  const found = useFoundDatabases();
+  const docker = tools.find((tool) => tool.id === 'docker');
+  const count = (found.data?.data ?? []).filter((one) => one.source === FoundSource.Docker && !one.ignored).length;
+  if (!docker?.found || docker.detail || count === 0) return null;
+  return (
+    <p className="m-0 mt-2.5 rounded-lg bg-neutral-200/60 px-3 py-2 text-xs text-neutral-700">
+      Docker is running and <strong className="text-text">{count}</strong> database{count === 1 ? ' was' : 's were'}{' '}
+      found in its containers.{' '}
+      <Link to="/connections" className="font-semibold text-accent-700">
+        Review {count === 1 ? 'it' : 'them'} in Connections
+      </Link>
+    </p>
   );
 }
 
@@ -105,9 +128,8 @@ export function LocalTools() {
   const missing = list.filter((tool) => !tool.found);
   const busy = install.isPending || list.some((tool) => tool.installing);
   return (
-    <section aria-label="On this Mac" className="mt-4 overflow-hidden rounded-xl border border-line bg-card shadow-sm">
-      <div className="flex flex-wrap items-center gap-3 px-4 pt-3.5 pb-1">
-        <h2 className="m-0 font-heading text-sm font-semibold text-text">On this Mac</h2>
+    <section aria-label="On this Mac">
+      <GroupHeader title="On this Mac" sub="Programs already on your Mac. Nothing to sign in to.">
         <Button className="px-3 py-1 text-xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
           {refresh.isPending && <Spinner />}
           Sync
@@ -117,19 +139,25 @@ export function LocalTools() {
             Install {missing.length} missing
           </Button>
         )}
-      </div>
-      {refresh.isError && <p className="m-0 px-4 pt-1 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
-      {install.isError && <p className="m-0 px-4 pt-1 text-xs text-warn">Could not install: {install.error.message}</p>}
+      </GroupHeader>
+      {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
+      {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
       {tools.isPending ? (
-        <p className="m-0 px-4 py-3 text-[13px] text-neutral-700">Reading…</p>
+        <p className="m-0 text-[13px] text-neutral-700">Reading…</p>
       ) : tools.isError ? (
-        <p className="m-0 px-4 py-3 text-[13px] text-neutral-700">Could not read: {tools.error.message}</p>
+        <p className="m-0 text-[13px] text-neutral-700">Could not read: {tools.error.message}</p>
       ) : (
-        <ul aria-label="On this Mac" className="m-0 flex list-none flex-col gap-0.5 p-1.5">
-          {tools.data.map((tool) => (
-            <ToolRow key={tool.id} tool={tool} busy={busy} onInstall={() => install.mutate({ ids: [tool.id] })} />
-          ))}
-        </ul>
+        <>
+          <ul
+            aria-label="On this Mac"
+            className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
+          >
+            {tools.data.map((tool) => (
+              <ToolTile key={tool.id} tool={tool} busy={busy} onInstall={() => install.mutate({ ids: [tool.id] })} />
+            ))}
+          </ul>
+          <DockerFound tools={tools.data} />
+        </>
       )}
     </section>
   );

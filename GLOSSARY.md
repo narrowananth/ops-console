@@ -311,6 +311,11 @@ One tab's Chrome DevTools, docked in the Browser panel (under the page or beside
 own browser, opened by Inspect. It reads and edits the tab's page through the daemon, which passes DevTools' own requests
 and refuses the rest.
 
+**Found database**:
+A database the console found on this Mac, in a Docker container or installed on the Mac itself, that is not a Connection yet.
+The operator sets it up as a Connection, which asks for its login, or ignores it. It shows beside the local Connections on the
+Connections page.
+
 **Local tool**:
 A command line tool the Mac already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
 it, lists it under On this Mac in Integrations and names it in a Session's prompt, and sorts a command of it into read, write
@@ -433,7 +438,8 @@ as where to look or a related pull request to read first. The note narrows the r
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Environment and an Access Level.
+A database or stream the agent may use, with an Environment and an Access Level. It is On this Mac when its host is local
+(`localhost`, `127.0.0.1`, a Docker address) and External otherwise; the host decides, nothing is stored.
 _Avoid_: datasource, DB
 
 **Access Level**:

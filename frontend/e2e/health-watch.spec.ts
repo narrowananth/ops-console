@@ -220,31 +220,40 @@ test('a check that could not run says so and offers Try again', async ({ page })
   expect(calls).toHaveLength(2);
 });
 
-test('a daemon that does not answer /health-watch leaves the page without a strip or banner, and not broken', async ({
+test('a daemon that does not answer /health-watch leaves the page without a bar or chip, and not broken', async ({
   page,
 }) => {
   await mock(page, overview(FAILING), { fail: true });
   await open(page);
   await expect(page.getByRole('listitem', { name: 'pg-tenant' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Auto-check' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /need attention/ })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('two failing connections show a banner with why and since when, and each row its pill, history, Retry and Edit credentials', async ({
+test('two failing connections show one chip that opens why and since when, and each row its pill, history, Retry and Edit credentials', async ({
   page,
 }) => {
   const state = await mock(page, overview(FAILING));
   await open(page);
 
-  const banner = page.getByRole('region', { name: 'Needs attention' });
-  await expect(banner).toContainText('2 connections need attention');
-  await expect(banner).toContainText('password authentication failed');
-  await expect(banner).toContainText(`since ${clock(FAILING[0]?.failing_since as unknown as string)}`);
-  await expect(banner).toContainText('connection timed out');
-  // Three or fewer are listed one by one, with nothing to fold.
-  await expect(banner.getByRole('button', { name: 'Show all' })).toHaveCount(0);
-  await expect(banner.getByRole('list', { name: 'Failing items' }).getByRole('listitem')).toHaveCount(2);
+  // The list is behind the chip, closed until asked for.
+  await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
+  const chip = page.getByRole('button', { name: '2 connections need attention' });
+  await expect(chip).toHaveAttribute('aria-expanded', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-expanded', 'true');
+  const popover = page.getByRole('region', { name: 'Needs attention' });
+  const failing = popover.getByRole('list', { name: 'Failing items' }).getByRole('listitem');
+  await expect(failing).toHaveCount(2);
+  await expect(failing.filter({ hasText: 'pg-tenant' })).toContainText('password authentication failed');
+  await expect(failing.filter({ hasText: 'pg-tenant' })).toContainText(
+    `since ${clock(FAILING[0]?.failing_since as unknown as string)}`,
+  );
+  await expect(failing.filter({ hasText: 'mongo-prod' })).toContainText('connection timed out');
+  await page.mouse.click(5, 5);
+  await expect(popover).toHaveCount(0);
 
   const auth = page.getByRole('listitem', { name: 'pg-tenant' });
   await expect(auth).toContainText('FAILING 14 min');
@@ -284,63 +293,46 @@ const MANY = Array.from({ length: 15 }, (_, index) => {
   });
 });
 
-test('fifteen failing connections fold into reasons: two lines, name chips, and Show all opens the full list', async ({
-  page,
-}) => {
+test('fifteen failing connections read as one chip, and its list names every one and scrolls', async ({ page }) => {
   await mock(page, overview(MANY));
   await open(page);
 
-  const banner = page.getByRole('region', { name: 'Needs attention' });
-  await expect(banner).toContainText('15 connections need attention');
-  const reasons = banner.getByRole('list', { name: 'Reasons' }).getByRole('listitem');
-  await expect(reasons).toHaveCount(2);
-  await expect(reasons.nth(0)).toContainText('connection timed out');
-  await expect(reasons.nth(0)).toContainText('db-00');
-  await expect(reasons.nth(0)).toContainText('db-02');
-  await expect(reasons.nth(0)).not.toContainText('db-03');
-  await expect(reasons.nth(0)).toContainText('+7 more');
-  await expect(reasons.nth(0)).toContainText(`since ${clock(MANY[0]?.failing_since as unknown as string)}`);
-  await expect(reasons.nth(1)).toContainText('password authentication failed');
-  await expect(reasons.nth(1)).toContainText('+2 more');
-  await expect(banner.locator('[title]')).toHaveCount(0);
-  await expect(banner.getByRole('list', { name: 'Failing items' })).toHaveCount(0);
-  expect((await banner.boundingBox())?.height).toBeLessThan(130);
+  await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
+  await page.getByRole('button', { name: '15 connections need attention' }).click();
+  const popover = page.getByRole('region', { name: 'Needs attention' });
+  const list = popover.getByRole('list', { name: 'Failing items' });
+  const rows = list.getByRole('listitem');
+  // No folding into reasons: every item is listed with its own reason and since.
+  await expect(rows).toHaveCount(15);
+  await expect(rows.first()).toContainText('db-00');
+  await expect(rows.first()).toContainText('connection timed out');
+  await expect(rows.first()).toContainText(`since ${clock(MANY[0]?.failing_since as unknown as string)}`);
+  await expect(rows.last()).toContainText('db-14');
+  await expect(rows.last()).toContainText('password authentication failed');
+  await expect(popover.getByRole('button', { name: /Show/ })).toHaveCount(0);
+  await expect(popover).not.toContainText('more reasons');
 
-  await banner.getByRole('button', { name: 'Show all' }).click();
-  const full = banner.getByRole('list', { name: 'Failing items' });
-  await expect(full.getByRole('listitem')).toHaveCount(15);
-  await expect(banner.getByRole('list', { name: 'Reasons' })).toHaveCount(0);
-  await expect(banner.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
-  const box = await full.boundingBox();
-  expect(box?.height).toBeLessThanOrEqual(241);
-  await banner.getByRole('button', { name: 'Show less' }).click();
-  await expect(banner.getByRole('list', { name: 'Reasons' })).toBeVisible();
+  const box = await list.boundingBox();
+  expect(box?.height).toBeLessThanOrEqual(385);
+  expect(await list.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last()).toBeInViewport();
 });
 
-test('a third reason collapses into "and N more reasons"', async ({ page }) => {
-  const three = [
-    ...MANY.slice(0, 4),
-    ...MANY.slice(10, 12),
-    item('connections', 'connection', 'z1', 'db-zz', {
-      status: 'fail',
-      detail: 'host not found',
-      failing_since: ago(5),
-    }),
-  ];
-  await mock(page, overview(three));
-  await open(page);
-  const banner = page.getByRole('region', { name: 'Needs attention' });
-  await expect(banner.getByRole('list', { name: 'Reasons' }).getByRole('listitem')).toHaveCount(3);
-  await expect(banner).toContainText('and 1 more reasons');
-});
-
-test('one failing connection is named in the headline', async ({ page }) => {
+test('one failing connection is named on the chip', async ({ page }) => {
   await mock(page, overview([FAILING[1], FAILING[2]]));
   await open(page);
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('mongo-prod needs attention');
+  const chip = page.getByRole('button', { name: 'mongo-prod needs attention' });
+  await chip.click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Needs attention' })
+      .getByRole('list', { name: 'Failing items' })
+      .getByRole('listitem'),
+  ).toHaveCount(1);
 });
 
-test('a connection that answers again shows RECOVERED and when it was down; all answering shows the green banner', async ({
+test('a connection that answers again shows RECOVERED and when it was down; all answering shows the quiet line', async ({
   page,
 }) => {
   const downAt = ago(50);
@@ -361,9 +353,9 @@ test('a connection that answers again shows RECOVERED and when it was down; all 
   await expect(row).toContainText('RECOVERED');
   await expect(row).toContainText(`was down ${clock(downAt)}–${clock(recovered.recovered_at as unknown as string)}`);
   await expect(page.getByRole('listitem', { name: 'pg-tenant' })).not.toContainText('RECOVERED');
-  const banner = page.getByRole('status').filter({ hasText: 'Everything answers.' });
-  await expect(banner).toContainText('2 connections checked.');
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
+  const quiet = page.getByRole('status').filter({ hasText: 'Everything answers.' });
+  await expect(quiet).toContainText('2 connections checked.');
+  await expect(page.getByRole('button', { name: /need attention/ })).toHaveCount(0);
 });
 
 const server = (name: string, change: Record<string, unknown> = {}) => ({
@@ -420,7 +412,7 @@ async function integrations(page: Page, items: unknown[]) {
   return state;
 }
 
-test('Integrations shows the banner with each item’s own Sign in or Reconnect, and the pill and history on its rows', async ({
+test('Integrations lists the failing items behind the chip with each one’s own Sign in or Reconnect, and the pill and history on its rows', async ({
   page,
 }) => {
   const items = [
@@ -443,13 +435,13 @@ test('Integrations shows the banner with each item’s own Sign in or Reconnect,
   const state = await integrations(page, items);
   await open(page, '/integrations');
 
-  const banner = page.getByRole('region', { name: 'Needs attention' });
-  await expect(banner).toContainText('2 integrations need attention');
-  await expect(banner).toContainText('needs a sign-in');
-  await expect(banner).toContainText('token expired');
-  await banner.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: '2 integrations need attention' }).click();
+  const popover = page.getByRole('region', { name: 'Needs attention' });
+  await expect(popover).toContainText('needs a sign-in');
+  await expect(popover).toContainText('token expired');
+  await popover.getByRole('button', { name: 'Sign in' }).click();
   await expect.poll(() => state.calls).toEqual(['auth sentry-tools']);
-  await banner.getByRole('button', { name: 'Reconnect' }).click();
+  await popover.getByRole('button', { name: 'Reconnect' }).click();
   await expect(page).toHaveURL(/open=connector%3Agithub/);
 
   const sentry = page.getByRole('listitem', { name: 'sentry-tools' });
@@ -462,7 +454,7 @@ test('Integrations shows the banner with each item’s own Sign in or Reconnect,
   await expect(page.getByRole('listitem', { name: 'docs-search' })).not.toContainText('FAILING');
 });
 
-test('items that never answered are off: no banner, no pill, no history line, no sidebar count', async ({ page }) => {
+test('items that never answered are off: no chip, no pill, no history line, no sidebar count', async ({ page }) => {
   const off = {
     ...github,
     status: 'off',
@@ -492,7 +484,7 @@ test('items that never answered are off: no banner, no pill, no history line, no
   await expect(row).not.toContainText('FAILING');
   await expect(row.locator('i[data-status]')).toHaveCount(0);
   await expect(row).not.toContainText('checked');
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /need attention/ })).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: 'Everything answers.' })).toHaveCount(0);
   await expect(page.getByRole('navigation').getByTitle(/failing their automatic check/)).toHaveCount(0);
 });
@@ -603,23 +595,26 @@ test('a health.changed event refetches the overview', async ({ page }) => {
   });
   const state = await mock(page, overview(FAILING));
   await open(page);
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('2 connections need attention');
+  await expect(page.getByRole('button', { name: '2 connections need attention' })).toBeVisible();
   await expect.poll(() => socket !== undefined).toBe(true);
   state.overview = overview([FAILING[1], FAILING[2]]);
   socket?.send(changed({ status: 'ok', detail: null, since: null, recovered: true }));
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toContainText('mongo-prod needs attention');
+  await expect(page.getByRole('button', { name: 'mongo-prod needs attention' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /2 connections need attention/ })).toHaveCount(0);
 });
 
 test('screenshots: fifteen failing connections, and the interval menu open', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock(page, overview(MANY));
   await open(page);
-  await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
+  const chip = page.getByRole('button', { name: '15 connections need attention' });
+  await expect(chip).toBeVisible();
   await page.getByRole('button', { name: 'Check every' }).click();
   await expect(page.getByRole('listbox', { name: 'Check every' })).toBeVisible();
   await page.screenshot({ path: '/tmp/health-many-menu-1440.png' });
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Show all' }).click();
+  await chip.click();
+  await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
   await page.screenshot({ path: '/tmp/health-many-open-1440.png' });
 });
 
@@ -642,15 +637,22 @@ for (const width of [1440, 1024]) {
         history: points('ok', 'ok', 'fail'),
       }),
     ]);
-    await open(page);
-    await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
-    await page.screenshot({ path: `/tmp/health-connections-${width}.png` });
-    await open(page, '/integrations');
-    await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
-    await page.screenshot({ path: `/tmp/health-integrations-${width}.png` });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-    );
-    expect(overflow).toBe(false);
+    for (const [path, name, shot] of [
+      ['/connections', '2 connections need attention', 'connections'],
+      ['/integrations', '2 integrations need attention', 'integrations'],
+    ] as const) {
+      await open(page, path);
+      await page.getByRole('button', { name }).click();
+      const popover = page.getByRole('region', { name: 'Needs attention' });
+      await expect(popover).toBeVisible();
+      const box = await popover.boundingBox();
+      expect(box?.x).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: `/tmp/health-${shot}-${width}.png` });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(false);
+    }
   });
 }

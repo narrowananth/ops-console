@@ -1,50 +1,16 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, type LocalTool } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LocalToolsHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
-import { tempDir } from './helpers';
+import { mac } from './fakes/mac-host';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
-
-/** A Mac with some tools: each name is an executable in a folder that is the whole PATH, and `answers` is what it prints. */
-async function mac(
-  answers: Record<string, string | Error>,
-  installed: string[],
-  /** What Homebrew does for `brew <args>`: puts the tool on the PATH, or throws. Waits for `gate` when given. */
-  brew: (bin: string, args: string[]) => Promise<void> = async () => {},
-) {
-  const bin = await tempDir('local-tools-bin');
-  await mkdir(bin, { recursive: true });
-  for (const name of installed) {
-    const file = path.join(bin, name);
-    await writeFile(file, '#!/bin/sh\n');
-    await chmod(file, 0o755);
-  }
-  const calls: string[] = [];
-  const brewed: string[][] = [];
-  const host: LocalToolsHost = {
-    loginPath: async () => bin,
-    brew: async (args) => {
-      brewed.push(args);
-      await brew(bin, args);
-    },
-    exec: async (file, args) => {
-      const key = `${path.basename(file)} ${args.join(' ')}`;
-      calls.push(key);
-      const answer = answers[key];
-      if (answer === undefined) throw new Error(`no answer for ${key}`);
-      if (answer instanceof Error) throw answer;
-      return answer;
-    },
-  };
-  return { host, calls, brewed, bin };
-}
 
 async function start(host: LocalToolsHost) {
   const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });

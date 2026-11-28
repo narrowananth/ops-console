@@ -1,4 +1,4 @@
-import { AccessLevel, ConnectionType } from '@ops-console/shared';
+import { AccessLevel, ConnectionType, type FoundDatabase } from '@ops-console/shared';
 
 /** The PROD tag, wherever a Connection shows it. */
 export const PROD_TIP = 'Reaches production data. The agent only reads it: a PROD Connection never gets write access.';
@@ -105,3 +105,25 @@ export function hostOf(config: Record<string, unknown>): string {
   const host = config.host ?? config.project_id ?? config.bootstrap_servers ?? '';
   return String(host) + (config.port ? `:${String(config.port)}` : '');
 }
+
+/** What the console found of a database: the form fields it fills in, read only. MongoDB's address lives in its connection string, so it has none. */
+export type Found = Pick<FoundDatabase, 'name' | 'host' | 'port' | 'detail'>;
+
+export function foundDrafts(type: ConnectionType, found: Found): Record<string, string> {
+  const port = String(found.port);
+  switch (type) {
+    case ConnectionType.Postgres:
+    case ConnectionType.Redis:
+      return { host: found.host, port };
+    case ConnectionType.Clickhouse:
+      return { host: found.host, http_port: port };
+    case ConnectionType.Kafka:
+      return { bootstrap_servers: `${found.host}:${port}` };
+    default:
+      return {};
+  }
+}
+
+/** Whether a search (already lower case) appears in any of the words; an empty search matches all. */
+export const matches = (search: string, ...words: string[]): boolean =>
+  search === '' || words.some((word) => word.toLowerCase().includes(search));

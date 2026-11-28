@@ -1,5 +1,5 @@
 import { CheckTarget, HealthArea, HealthInterval, type HealthItem, HealthStatus, isFailing } from '@ops-console/shared';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { duration, useNow } from '../components/ui/elapsed';
@@ -134,6 +134,164 @@ export function HealthStrip({ area }: { area: HealthArea }) {
       )}
       {setting.error && (
         <div role="alert" className="mx-5 mb-3 text-xs text-accent-700">
+          Could not save the interval: {setting.error.message}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One slim row for the page's health: how often it checks, when it last did and will next, and Check now on the left;
+ * on the right a chip with how many items need attention, which opens a list with why, since when and each item's own
+ * action (`action`), or a quiet line when everything answers. It takes one line of the page, not a card.
+ */
+export function HealthBar({ area, action }: { area: HealthArea; action?: (item: HealthItem) => ReactNode }) {
+  const { state, items, failing } = useAreaHealth(area);
+  const setting = useHealthChecksSetting();
+  const check = useCheckArea(area);
+  const now = useNow(state !== undefined);
+  const [open, setOpen] = useState(false);
+  // Escape closes the list wherever the focus is: after a click it is still on the chip, outside the list.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+  if (!state) return null;
+  const noun = NOUNS[area];
+  const interval = state.interval;
+  const off = interval === HealthInterval.Off;
+  const checking = state.checking !== null || check.isPending;
+  const last = state.last_checked_at === null ? null : Date.parse(state.last_checked_at);
+  const next = state.next_check_at === null ? null : Date.parse(state.next_check_at);
+  const meta = state.checking
+    ? `Checking… ${state.checking.done} of ${state.checking.total} done`
+    : check.isPending
+      ? 'Checking…'
+      : [
+          off ? 'Auto-check off' : null,
+          last === null ? (off ? null : 'Not checked yet') : `Last checked ${ago(now - last)}`,
+          !off && next !== null ? (next > now ? `next in ${duration(next - now)}` : 'next check due') : null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+  const answering = items.filter((item) => item.status !== HealthStatus.Off).length;
+  const allAnswer =
+    failing.length === 0 && state.last_checked_at !== null && items.some((i) => i.status === HealthStatus.Ok);
+  return (
+    <div className="relative">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-5 py-2 text-xs">
+        <fieldset
+          aria-label="Auto-check"
+          className="m-0 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-0 p-0"
+        >
+          <span
+            aria-hidden
+            className={`size-2 flex-none rounded-full ${
+              checking ? 'animate-pulse bg-warn' : off ? 'bg-neutral-400' : 'bg-ok'
+            }`}
+          />
+          <strong className="text-[13px]">Auto-check</strong>
+          <span className="flex items-center gap-1.5 text-neutral-700">
+            every
+            <Dropdown
+              label="Check every"
+              compact
+              value={setting.current[area]}
+              options={INTERVALS}
+              onChange={(value) => setting.set(area, value)}
+              listClassName="w-40"
+              className="w-32"
+            />
+          </span>
+          <span role="status" className="text-neutral-700">
+            {meta}
+          </span>
+          <Button
+            className="px-2.5 py-1 text-xs"
+            title="Check everything on this page now"
+            disabled={checking}
+            onClick={() => check.mutate()}
+          >
+            Check now
+          </Button>
+        </fieldset>
+        <span className="flex-1" />
+        {failing.length > 0 ? (
+          <button
+            type="button"
+            aria-haspopup="true"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="flex cursor-pointer items-center gap-2 rounded-full border border-accent-300 bg-accent-100 px-3 py-1 text-xs font-semibold text-accent-700 hover:bg-accent-200"
+          >
+            <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
+            {failing.length === 1 && failing[0]
+              ? `${failing[0].name} needs attention`
+              : `${failing.length} ${noun.many} need attention`}
+            <span aria-hidden className="font-normal">
+              {open ? '▴' : '▾'}
+            </span>
+          </button>
+        ) : (
+          allAnswer && (
+            <span role="status" className="text-ok">
+              <strong>Everything answers.</strong>{' '}
+              <span className="text-neutral-800">
+                {answering} {answering === 1 ? noun.one : noun.many} checked.
+              </span>
+            </span>
+          )
+        )}
+      </div>
+      {open && failing.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-hidden
+            tabIndex={-1}
+            className="fixed inset-0 z-40 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <section
+            aria-label="Needs attention"
+            className="absolute top-full right-5 z-50 mt-1.5 w-[min(680px,calc(100vw-48px))] rounded-xl border border-accent-300 bg-card p-3 text-xs text-accent-900 shadow-lg"
+          >
+            <ul aria-label="Failing items" className="m-0 flex max-h-96 list-none flex-col gap-2 overflow-auto p-0">
+              {failing.map((item) => (
+                <li
+                  key={`${item.target}:${item.id}`}
+                  className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-accent-100/60 px-2.5 py-2"
+                >
+                  <span className="font-mono font-semibold">{item.name}</span>
+                  <span className="min-w-0 flex-[1_1_50%] break-words text-accent-800">
+                    {item.detail ?? 'Not answering'}
+                  </span>
+                  {item.failing_since && <span className="text-neutral-700">since {clock(item.failing_since)}</span>}
+                  {action?.(item)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+      {check.isError && (
+        <div
+          role="alert"
+          className={`${card} mx-5 my-2 flex items-center gap-3 border-accent-300 bg-accent-100 text-accent-700`}
+        >
+          <span className="flex-1">
+            <strong>The check could not run:</strong> {check.error.message}
+          </span>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => check.mutate()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {setting.error && (
+        <div role="alert" className="mx-5 my-2 text-xs text-accent-700">
           Could not save the interval: {setting.error.message}
         </div>
       )}
