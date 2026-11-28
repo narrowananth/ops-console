@@ -34,6 +34,8 @@ export type SessionKindHandler = {
   instructions?: string;
   /** Appended on the operator's chat runs: the Connections the Session may reach. */
   connectionsNote?: (session: SessionRow) => string | null;
+  /** The scope an operator message extends with the Connections it tags by `#name`; null when it adds none. */
+  mentioned?: (session: SessionRow, text: string) => string[] | null;
 };
 
 /** Each kind's spec registers its handler; a kind with none cannot run. */

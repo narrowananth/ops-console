@@ -6,7 +6,7 @@ import { attachedName, CHIP_CLASS, CUBE_PATH, chipsIn, describeMention, type Tok
 export type MessageEditorHandle = {
   /** Focuses the message with the cursor after its last character. */
   focusEnd: () => void;
-  /** Takes the `$`, `@` or `/` word before the cursor out and puts the mention in its place, as a chip. */
+  /** Takes the word before the cursor out and puts the mention in its place: a chip, or plain text for a `#name`. */
   replaceToken: (raw: string | null) => void;
   /** Types `text` at the cursor, as the keyboard would. */
   insertText: (text: string) => void;
@@ -19,7 +19,7 @@ type Props = {
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
-  /** The word before the cursor when it starts with `$`, `@` or `/`; null when it does not. */
+  /** The word before the cursor when it starts with `$`, `@`, `/` or `#`; null when it does not. */
   onToken?: (token: Token | null) => void;
   /** The option the open menu has picked, for assistive technology. */
   activeId?: string;
@@ -130,6 +130,11 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         placeCaret(range);
         if (raw === null) {
           document.execCommand('delete');
+          return;
+        }
+        // A Connection's `#name` stays plain text: the agent and the server read it as typed.
+        if (raw.startsWith('#')) {
+          document.execCommand('insertText', false, `${raw} `);
           return;
         }
         // Two commands, so undo steps back over the chip and then the space.
@@ -324,7 +329,7 @@ function chip(raw: string): HTMLElement {
   return element;
 }
 
-/** The `$`, `@` or `/` word that ends at the cursor, with where it sits in its text node. */
+/** The `$`, `@`, `/` or `#` word that ends at the cursor, with where it sits in its text node. */
 function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: number; end: number } | null {
   const selection = document.getSelection();
   const at = selection?.anchorNode;
@@ -332,7 +337,9 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const end = selection.anchorOffset;
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
-  if (trigger !== '$' && trigger !== '@' && trigger !== '/') return null;
+  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '#') return null;
+  // A Connection's name has no other characters: `##` or `#(` is not one being typed.
+  if (trigger === '#' && !/^#[A-Za-z0-9_.-]*$/.test(word)) return null;
   const start = end - word.length;
   // Where the word starts in the message, so the same word in another place is another menu.
   const before = document.createRange();

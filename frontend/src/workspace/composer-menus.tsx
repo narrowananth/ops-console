@@ -1,14 +1,17 @@
-import type { FileMenuItem, SkillMenuItem } from '@ops-console/shared';
+import { AccessLevel, type FileMenuItem, type SkillMenuItem } from '@ops-console/shared';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useFileMenu, useSkillMenu } from '../lib/queries';
+import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
+import { ProdTag } from '../devtools/connection-row';
+import { useConnections, useFileMenu, useSkillMenu } from '../lib/queries';
+import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
 import { filePath, type Token } from './mentions';
 
 /** A Session action the `/` menu runs; the message is cleared when it runs. */
 export type ComposerCommand = { name: string; description: string; run: () => void };
 
-type Mode = 'skills' | 'commands' | 'files';
+type Mode = 'skills' | 'commands' | 'files' | 'connections';
 
 /** `value` after it has held still for `ms`: a menu asks the daemon once the typing pauses, not at each key. */
 function useSettled(value: string, ms: number): string {
@@ -26,35 +29,45 @@ type Entry = { key: string; row: ReactNode; pick: () => void };
 /** A row's key: two skills of one name differ by kind (a Project `pr` and an Ops Console `pr`). */
 const keyOf = (item: SkillMenuItem) => `${item.kind}:${item.name}`;
 
-const MODE: Record<Token['trigger'], Mode> = { $: 'skills', '/': 'commands', '@': 'files' };
+const MODE: Record<Token['trigger'], Mode> = { $: 'skills', '/': 'commands', '@': 'files', '#': 'connections' };
 
 const HINT: Record<Mode, string> = {
   skills: 'Enter picks, Esc closes. What you type after the name is the task.',
   commands: 'Enter runs it, Esc closes.',
   files: 'Enter inserts the path, Esc closes.',
+  connections: 'Enter inserts the name; sending ticks it for this Session. Esc closes.',
 };
 
-const TITLE: Record<Mode, string> = { skills: 'Skills', commands: 'Commands', files: 'Files' };
+const TITLE: Record<Mode, string> = {
+  skills: 'Skills',
+  commands: 'Commands',
+  files: 'Files',
+  connections: 'Connections',
+};
 
 /**
  * The menus above a Session's composer: `$` skills (Ops Console, Custom and, in a Repo, Project), `/` commands for the
- * Session, and `@` files of the Session's Repo, or of every imported Repo when it has none. Each reads when it opens.
+ * Session, `@` files of the Session's Repo, or of every imported Repo when it has none, and `#` the Connections the
+ * Session may tag (none in a PR Session). Each reads when it opens.
  * The word before the cursor opens a menu wherever it sits in the message. Arrows move, Enter or Tab picks, Escape closes until the word changes.
  */
 export function useComposerMenus({
   sessionId,
   token,
   enabled,
+  connectionsEnabled,
   commands,
   replaceToken,
   onSkill,
 }: {
   sessionId: string;
-  /** The `$`, `@` or `/` word before the cursor, wherever it is in the message. */
+  /** The `$`, `@`, `/` or `#` word before the cursor, wherever it is in the message. */
   token: Token | null;
   enabled: boolean;
+  /** The Session has a Connection scope, so `#` can tag one. */
+  connectionsEnabled: boolean;
   commands: ComposerCommand[];
-  /** Puts the mention (`$name`, `@path`) in the place of the word, or takes the word out for null. */
+  /** Puts the mention (`$name`, `@path`, `#name`) in the place of the word, or takes the word out for null. */
   replaceToken: (raw: string | null) => void;
   /** A skill was picked: the message may run it. */
   onSkill: (item: SkillMenuItem) => void;
@@ -62,11 +75,13 @@ export function useComposerMenus({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const listId = useId();
-  const mode = enabled && token && dismissed !== token.key ? MODE[token.trigger] : null;
+  const wanted = enabled && token && dismissed !== token.key ? MODE[token.trigger] : null;
+  const mode = wanted === 'connections' && !connectionsEnabled ? null : wanted;
   const q = token?.query ?? '';
   const asked = useSettled(q, 120);
   const skills = useSkillMenu(sessionId, asked, mode === 'skills');
   const files = useFileMenu(sessionId, asked, mode === 'files');
+  const connections = useConnections();
 
   const entries: Entry[] =
     mode === 'skills'
@@ -114,7 +129,25 @@ export function useComposerMenus({
                 </>
               ),
             }))
-          : [];
+          : mode === 'connections'
+            ? ascending(
+                (connections.data?.data ?? []).filter(
+                  (connection) =>
+                    connection.access !== AccessLevel.None && connection.name.toLowerCase().startsWith(q.toLowerCase()),
+                ),
+                (connection) => connection.name,
+              ).map((connection) => ({
+                key: connection.id,
+                pick: () => replaceToken(`#${connection.name}`),
+                row: (
+                  <>
+                    <BrandIcon brand={CONNECTION_BRAND[connection.type]} size="sm" />
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold">{connection.name}</span>
+                    {connection.is_prod && <ProdTag />}
+                  </>
+                ),
+              }))
+            : [];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pick goes back to the first row whenever the word changes
   useEffect(() => setActive(0), [token?.text]);
@@ -136,7 +169,7 @@ export function useComposerMenus({
 
   if (mode === null) return { onKey, menu: null, activeId: undefined };
   const optionId = (index: number) => `${listId}-${index}`;
-  const query = mode === 'skills' ? skills : mode === 'files' ? files : null;
+  const query = mode === 'skills' ? skills : mode === 'files' ? files : mode === 'connections' ? connections : null;
   return {
     onKey,
     activeId: entries.length > 0 ? optionId(Math.min(active, entries.length - 1)) : undefined,
@@ -160,6 +193,10 @@ export function useComposerMenus({
             {mode === 'skills' && q === '' ? (
               <>
                 No skills yet. Install some from <Link to="/skills?tab=discover">Discover</Link>.
+              </>
+            ) : mode === 'connections' && q === '' ? (
+              <>
+                No Connections with access yet. Add one in <Link to="/connections">Connections</Link>.
               </>
             ) : (
               `No ${TITLE[mode].toLowerCase()} match`

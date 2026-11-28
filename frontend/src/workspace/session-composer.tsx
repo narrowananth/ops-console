@@ -71,7 +71,7 @@ export function SessionComposer({
   const [text, setText] = useStored(sessionDraftKey(id), z.string(), '', 'typing');
   // The skills picked from the menu: one runs when the message opens with its name.
   const [picked, setPicked] = useState<SkillRef[]>([]);
-  // The `$`, `@` or `/` word before the cursor, which a menu is open for.
+  // The `$`, `@`, `/` or `#` word before the cursor, which a menu is open for.
   const [token, setToken] = useState<Token | null>(null);
   const attachments = useAttachments(id);
   const elements = useElementPicks(id, attachments);
@@ -131,6 +131,8 @@ export function SessionComposer({
     sessionId: id,
     token,
     enabled: session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous,
+    // Where the Connections icon is: not in a PR Session, which has no scope to tick.
+    connectionsEnabled: session.connection_ids !== null && session.pr_action === null,
     commands,
     replaceToken: (raw) => editor.current?.replaceToken(raw),
     onSkill: (chosen) =>
