@@ -1,4 +1,5 @@
 import {
+  AccessLevel,
   type EditedMessage,
   fileToken,
   type Message,
@@ -21,7 +22,7 @@ import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, type Viewed } from '../components/ui/attachment-viewer';
-import { useRunQueue, useSendMessage, warmSession } from '../lib/queries';
+import { useConnections, useRunQueue, useSendMessage, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, useAttachments } from './attachments';
@@ -127,6 +128,14 @@ export function SessionComposer({
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];
+  // A typed `#name` is a chip when it names a Connection this Session may use, as the `#` menu lists them.
+  const connectionList = useConnections();
+  const connectionNames =
+    session.connection_ids !== null && session.pr_action === null
+      ? new Set(
+          (connectionList.data?.data ?? []).filter((one) => one.access !== AccessLevel.None).map((one) => one.name),
+        )
+      : undefined;
   const composerMenus = useComposerMenus({
     sessionId: id,
     token,
@@ -267,6 +276,7 @@ export function SessionComposer({
             label="Message"
             value={text}
             onToken={setToken}
+            connectionNames={connectionNames}
             activeId={composerMenus.activeId}
             placeholder={
               running

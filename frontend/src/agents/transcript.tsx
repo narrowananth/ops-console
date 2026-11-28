@@ -352,7 +352,7 @@ function SentText({ text }: { text: string }) {
   const placed = new Set(namesInText(sent.text).filter((name) => byName.has(name)));
   const open = (file: { name: string; path: string }) => setViewed({ name: file.name, path: file.path });
   const rest = sent.attachments.filter((file) => !placed.has(file.name));
-  const mentioned = mentionsIn(sent.text).length > 0;
+  const mentioned = mentionsIn(sent.text).length > 0 || /(^|[\s(["'])#[A-Za-z0-9_-]/.test(sent.text);
   return (
     <>
       {sent.text &&
@@ -443,9 +443,11 @@ export function outputsByMessage(messages: Message[], files: OutputFile[]): Map<
 
 /** Text with a chip for each `$skill` and `@file` mention in it. */
 function MentionedText({ text }: { text: string }) {
+  const connections = useConnections();
+  const names = new Set((connections.data?.data ?? []).map((one) => one.name));
   const nodes: ReactNode[] = [];
   let at = 0;
-  for (const { raw, start, end } of mentionsIn(text)) {
+  for (const { raw, start, end } of mentionsIn(text, names)) {
     if (start > at) nodes.push(<InlineText key={`t${at}`} text={text.slice(at, start)} />);
     nodes.push(<MentionChip key={`m${start}`} raw={raw} />);
     at = end;

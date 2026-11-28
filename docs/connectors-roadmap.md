@@ -213,7 +213,7 @@ chose reads only.
 **Status:** proposal, needs a spec. It is not a Connector: there is nothing to sign in to.
 
 The tools a developer's Mac already has set up are found and offered to Sessions with no setup in the console. A read-only
-check at start, and on Refresh, lists what is there and shows it in Integrations under "On this Mac". The agent's prompt names
+check at start, and on Refresh, lists what is there and shows it on the Connections page under "On this Mac". The agent's prompt names
 it, so a Session knows `kubectl` has contexts and Docker is running without being told.
 
 - Looks for: the Docker CLI, its daemon and its current context (including Colima and Rancher Desktop sockets); `kubectl`

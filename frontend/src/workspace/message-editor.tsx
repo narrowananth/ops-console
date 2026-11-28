@@ -1,12 +1,21 @@
 import { fileToken, PASTE_AS_FILE_LIMIT } from '@ops-console/shared';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { filesIn } from './attachments';
-import { attachedName, CHIP_CLASS, CUBE_PATH, chipsIn, describeMention, type Token } from './mentions';
+import {
+  attachedName,
+  CHIP_CLASS,
+  type ConnectionNames,
+  CUBE_PATH,
+  chipsIn,
+  DATABASE_PATH,
+  describeMention,
+  type Token,
+} from './mentions';
 
 export type MessageEditorHandle = {
   /** Focuses the message with the cursor after its last character. */
   focusEnd: () => void;
-  /** Takes the word before the cursor out and puts the mention in its place: a chip, or plain text for a `#name`. */
+  /** Takes the word before the cursor out and puts the mention in its place, as a chip. */
   replaceToken: (raw: string | null) => void;
   /** Types `text` at the cursor, as the keyboard would. */
   insertText: (text: string) => void;
@@ -27,6 +36,8 @@ type Props = {
   onSubmit: () => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
+  /** The Connections a typed `#name` is drawn as a chip for. */
+  connectionNames?: ConnectionNames;
   /** Sees each key first; true means it was handled (the menus' arrows and Enter) and the editor leaves it. */
   onKey?: (event: KeyboardEvent) => boolean;
 };
@@ -41,7 +52,19 @@ const CLIPBOARD_TYPE = 'application/x-ops-console-composer';
  * comes in plain, and a paste that came from this box brings its chips back.
  */
 export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function MessageEditor(
-  { label, value, placeholder, onChange, onToken, activeId, onPasteFiles, onSubmit, onOpenFile, onKey },
+  {
+    label,
+    value,
+    placeholder,
+    onChange,
+    onToken,
+    activeId,
+    onPasteFiles,
+    onSubmit,
+    onOpenFile,
+    onKey,
+    connectionNames,
+  },
   handle,
 ) {
   const root = useRef<HTMLDivElement>(null);
@@ -49,6 +72,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   const reported = useRef<string | null>(null);
   const tokenRef = useRef(onToken);
   tokenRef.current = onToken;
+  const namesRef = useRef(connectionNames);
+  namesRef.current = connectionNames;
   // Where the cursor last was in the box: a file picker takes the focus, and the file still goes there.
   const lastCaret = useRef<Range | null>(null);
 
@@ -79,7 +104,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   useLayoutEffect(() => {
     const node = root.current;
     if (!node || value === emitted.current || value === serialize(node)) return;
-    draw(node, value, true);
+    draw(node, value, true, namesRef.current);
     emitted.current = value;
     if (document.activeElement === node) placeCaret(endOf(node));
   }, [value]);
@@ -121,25 +146,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       },
       replaceToken: (raw) => {
         const node = root.current;
-        const found = node && tokenAtCaret(node);
-        if (!node || !found) return;
-        node.focus();
-        const range = document.createRange();
-        range.setStart(found.text, found.start);
-        range.setEnd(found.text, found.end);
-        placeCaret(range);
-        if (raw === null) {
-          document.execCommand('delete');
-          return;
-        }
-        // A Connection's `#name` stays plain text: the agent and the server read it as typed.
-        if (raw.startsWith('#')) {
-          document.execCommand('insertText', false, `${raw} `);
-          return;
-        }
-        // Two commands, so undo steps back over the chip and then the space.
-        insertHtml(chip(raw).outerHTML);
-        document.execCommand('insertText', false, ' ');
+        if (node) replaceTokenIn(node, raw);
       },
       insertText: (text) => {
         root.current?.focus();
@@ -204,7 +211,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           const own = event.clipboardData.getData(CLIPBOARD_TYPE);
           if (own) {
             const holder = document.createElement('div');
-            draw(holder, own);
+            draw(holder, own, false, connectionNames);
             insertHtml(holder.innerHTML);
             revealCaret(event.currentTarget);
             return;
@@ -223,6 +230,15 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             event.preventDefault();
             return;
           }
+          // A finished `#name` of a Connection becomes its chip as the space is typed, as a pick from the menu does.
+          if (event.key === ' ' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey) {
+            const found = connectionNames && tokenAtCaret(event.currentTarget);
+            if (found?.token.trigger === '#' && connectionNames?.has(found.token.query)) {
+              event.preventDefault();
+              replaceTokenIn(event.currentTarget, found.token.text);
+              return;
+            }
+          }
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           event.preventDefault();
           if (event.shiftKey) document.execCommand('insertLineBreak');
@@ -233,6 +249,24 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     </div>
   );
 });
+
+/** Takes the word before the cursor out of the box and puts `raw` there as a chip and a space; null only takes it out. */
+function replaceTokenIn(node: HTMLElement, raw: string | null) {
+  const found = tokenAtCaret(node);
+  if (!found) return;
+  node.focus();
+  const range = document.createRange();
+  range.setStart(found.text, found.start);
+  range.setEnd(found.text, found.end);
+  placeCaret(range);
+  if (raw === null) {
+    document.execCommand('delete');
+    return;
+  }
+  // Two commands, so undo steps back over the chip and then the space.
+  insertHtml(chip(raw).outerHTML);
+  document.execCommand('insertText', false, ' ');
+}
 
 /** Writes the selection as plain text and as the box's own form; a cut takes it out too. */
 function copy(event: React.ClipboardEvent<HTMLElement>, cut: boolean) {
@@ -266,7 +300,7 @@ function serialize(node: Node): string {
 }
 
 /** Draws `value` into the box: text, a `<br>` per line break, a chip per mention. */
-function draw(node: HTMLElement, value: string, anchorCursor = false) {
+function draw(node: HTMLElement, value: string, anchorCursor = false, names?: ConnectionNames) {
   node.replaceChildren();
   let at = 0;
   const text = (piece: string) => {
@@ -275,7 +309,7 @@ function draw(node: HTMLElement, value: string, anchorCursor = false) {
       if (line) node.append(document.createTextNode(line));
     });
   };
-  for (const { raw, start, end } of chipsIn(value)) {
+  for (const { raw, start, end } of chipsIn(value, names)) {
     text(value.slice(at, start));
     node.append(chip(raw));
     at = end;
@@ -299,13 +333,13 @@ function chip(raw: string): HTMLElement {
   element.setAttribute('role', 'img');
   element.setAttribute(
     'aria-label',
-    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : 'File'} ${label}`,
+    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'connection' ? 'Connection' : 'File'} ${label}`,
   );
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
   if (kind === 'attachment') element.setAttribute('role', 'button');
-  if (kind === 'skill') {
+  if (kind === 'skill' || kind === 'connection') {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', '14');
@@ -317,7 +351,7 @@ function chip(raw: string): HTMLElement {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('class', 'flex-none');
     const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', CUBE_PATH);
+    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : DATABASE_PATH);
     svg.append(path);
     element.append(svg, name);
   } else {

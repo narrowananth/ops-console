@@ -38,14 +38,11 @@ const FIRST = list({
 });
 const MISSING = ['terraform', 'tofu'];
 
-async function openIntegrations(page: Page, answer: () => Tool[]) {
-  await page.route('**/api/connectors', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/mcp-servers', (route) =>
-    route.fulfill({ json: { data: [], meta: { next_cursor: null, connection_server_count: 0 } } }),
-  );
+async function openConnections(page: Page, answer: () => Tool[]) {
+  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
   await page.route('**/api/machine/local-tools', (route) => route.fulfill({ json: { data: answer() } }));
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
+  await page.getByRole('navigation').getByRole('link', { name: 'Connections' }).click();
   return {
     section: page.getByRole('region', { name: 'On this Mac' }),
     row: (id: string) =>
@@ -59,7 +56,7 @@ const posted = (page: Page, path: string) =>
   );
 
 test('On this Mac lists all eight tools: what an installed one reports, Install on the rest', async ({ page }) => {
-  const { section, row } = await openIntegrations(page, () => FIRST);
+  const { section, row } = await openConnections(page, () => FIRST);
 
   await expect(
     section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
@@ -82,7 +79,7 @@ test('Install sends the one tool, shows Installing…, and the polled list shows
     answer = list({ docker: {}, terraform: { installing: true } });
     return route.fulfill({ status: 202, json: { data: answer } });
   });
-  const { row } = await openIntegrations(page, () => answer);
+  const { row } = await openConnections(page, () => answer);
 
   const request = posted(page, '/install');
   await row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
@@ -103,7 +100,7 @@ test('Install N missing sends every missing id', async ({ page }) => {
     answer = FIRST.map((tool) => (MISSING.includes(tool.id as string) ? { ...tool, installing: true } : tool));
     return route.fulfill({ status: 202, json: { data: answer } });
   });
-  const { section, row } = await openIntegrations(page, () => answer);
+  const { section, row } = await openConnections(page, () => answer);
 
   const request = posted(page, '/install');
   await section.getByRole('button', { name: 'Install 2 missing' }).click();
@@ -117,7 +114,7 @@ test('A failed install shows its reason on the row and the Install button again'
     docker: {},
     terraform: { found: false, version: null, detail: 'install failed: tap hashicorp/tap is not reachable' },
   });
-  const { row } = await openIntegrations(page, () => failed);
+  const { row } = await openConnections(page, () => failed);
 
   await expect(row('terraform')).toContainText('install failed: tap hashicorp/tap is not reachable');
   const retry = row('terraform').getByRole('button', { name: 'Install Terraform' });
@@ -135,7 +132,7 @@ test('An install the daemon refuses shows why under the title', async ({ page })
       json: { error: { code: 'invalid_state', message: 'Homebrew is missing: install it from brew.sh' } },
     }),
   );
-  const { section, row } = await openIntegrations(page, () => FIRST);
+  const { section, row } = await openConnections(page, () => FIRST);
 
   await row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
   await expect(section.getByText('Could not install: Homebrew is missing: install it from brew.sh')).toBeVisible();
@@ -147,7 +144,7 @@ test('Sync posts the refresh and shows the new answer', async ({ page }) => {
     answer = list({ docker: { detail: 'context desktop-linux' }, terraform: { version: '1.9.0' } });
     return route.fulfill({ json: { data: answer } });
   });
-  const { section, row } = await openIntegrations(page, () => answer);
+  const { section, row } = await openConnections(page, () => answer);
 
   const request = posted(page, '/refresh');
   await section.getByRole('button', { name: 'Sync' }).click();
@@ -158,14 +155,11 @@ test('Sync posts the refresh and shows the new answer', async ({ page }) => {
 });
 
 test('On this Mac says why it could not read', async ({ page }) => {
-  await page.route('**/api/connectors', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/mcp-servers', (route) =>
-    route.fulfill({ json: { data: [], meta: { next_cursor: null, connection_server_count: 0 } } }),
-  );
+  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
   await page.route('**/api/machine/local-tools', (route) =>
     route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the shell would not start' } } }),
   );
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
+  await page.getByRole('navigation').getByRole('link', { name: 'Connections' }).click();
   await expect(page.getByText('Could not read: the shell would not start')).toBeVisible();
 });

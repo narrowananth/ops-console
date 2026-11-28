@@ -79,7 +79,7 @@ async function mockSession(page: Page, sent: unknown[], overrides: Record<string
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-test('typing # lists the Connections with access A to Z, filters by the typed name, and Enter inserts #name', async ({
+test('typing # lists the Connections with access A to Z, filters by the typed name, and Enter inserts its chip', async ({
   page,
 }) => {
   const sent: unknown[] = [];
@@ -97,7 +97,9 @@ test('typing # lists the Connections with access A to Z, filters by the typed na
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
-  await expect(box).toHaveText('how many shops in #pg-tenant ');
+  // The pick is a chip like a skill's, in the middle of the sentence; the message still reads `#pg-tenant`.
+  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
+  await expect(box).toHaveText('how many shops in pg-tenant ');
 
   await page.keyboard.type('and #zzz');
   await expect(menu).toContainText('No connections match');
@@ -115,10 +117,38 @@ test('Tab picks the first Connection and a click picks another', async ({ page }
   await box.click();
   await page.keyboard.type('#m');
   await page.keyboard.press('Tab');
-  await expect(box).toHaveText('#mongo-prod ');
+  await expect(box.getByRole('img', { name: 'Connection mongo-prod' })).toBeVisible();
   await page.keyboard.type('#');
   await menu.getByRole('option', { name: /pg-staging/ }).click();
-  await expect(box).toHaveText('#mongo-prod #pg-staging ');
+  await expect(box.getByRole('img', { name: 'Connection pg-staging' })).toBeVisible();
+  await expect(box).toHaveText('mongo-prod pg-staging ');
+});
+
+test('a #name typed out in full becomes a chip at the space, and a word that is no Connection stays text', async ({
+  page,
+}) => {
+  const sent: unknown[] = [];
+  await mockSession(page, sent);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.click();
+  await page.keyboard.type('count rows in #pg-tenant ');
+  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
+  // Access Level none is not offered, so it is not drawn as a Connection either.
+  await page.keyboard.type('and #redis-local ');
+  await expect(box.getByRole('img', { name: 'Connection redis-local' })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent).toEqual([{ text: 'count rows in #pg-tenant and #redis-local' }]);
+});
+
+test('a chip in the middle of the message is taken whole by Backspace', async ({ page }) => {
+  await mockSession(page, []);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.click();
+  await page.keyboard.type('a #pg-tenant ');
+  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toHaveCount(0);
 });
 
 test('a heading marker or ## opens no menu', async ({ page }) => {

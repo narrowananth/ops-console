@@ -23,6 +23,7 @@ const AgentRunsActions = load(() => import('../agent-runs/agent-runs-view'), 'Ag
 const AgentRunsView = load(() => import('../agent-runs/agent-runs-view'), 'AgentRunsView');
 const AgentsTab = load(() => import('../agents/agents-tab'), 'AgentsTab');
 const DevToolsTab = load(() => import('../devtools/devtools-tab'), 'DevToolsTab');
+const LocalTools = load(() => import('../devtools/local-tools'), 'LocalTools');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
 const NewPlaybookButton = load(() => import('../playbooks/playbooks-view'), 'NewPlaybookButton');
@@ -138,12 +139,15 @@ export function Shell() {
             <Route
               path="/connections"
               element={
-                <Page title="Connections" sub="Databases Dev tools and Claude can reach" width="wide">
+                <Page title="Connections" sub="Databases and the tools on this Mac that Claude can reach" width="wide">
                   <Card wide>
                     <Loading>
                       <DevToolsTab />
                     </Loading>
                   </Card>
+                  <Loading>
+                    <LocalTools />
+                  </Loading>
                 </Page>
               }
             />

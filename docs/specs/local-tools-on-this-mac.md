@@ -2,7 +2,7 @@
 
 **Status:** shipped
 **Open:** whether a Kubernetes context can be marked PROD (see Not required). Unverified: `hashicorp/tap/terraform` installs from a Mac with the tap not yet added; the other formulas and the `gcloud-cli` cask were found in Homebrew's local data.
-**Design:** a section "On this Mac" at the foot of Integrations (`design/ops-console.html`), under the Connectors, as plain rows. No new page.
+**Design:** a section "On this Mac" on the Connections page (`design/ops-console.html`), under the databases, as plain rows. No new page.
 
 ## Problem
 
@@ -30,7 +30,7 @@ wants a Session to use them with no setup in the console, as their own terminal 
 
 ### Showing them
 
-5. Integrations shows "On this Mac" under the Connectors: always the same eight rows, in a fixed order. An installed tool
+5. Connections shows "On this Mac" under the databases: always the same eight rows, in a fixed order. An installed tool
    shows its name, version and facts (Docker's context and state, the kube contexts with the current one marked). A tool that
    is not installed shows "Not installed" and an Install button. "Sync" beside the title looks again; "Install N missing"
    beside it, when any are missing, installs them all.

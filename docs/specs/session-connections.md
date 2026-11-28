@@ -50,8 +50,12 @@ pastes the findings into a new prompt.
 16. Only the operator's own message ticks. A job the console starts, a message the agent sends to a Session it spawned,
     a PR Session and a Dev tools Session do not. A queued message ticks when it is sent.
 17. Typing `#` in the composer opens a menu of the Connections with access, A to Z, each with its brand icon and name and
-    PROD tagged. Typing narrows it by the start of the name; arrows move, Enter or Tab picks, Escape closes. A pick puts
-    `#name` in the message. A PR Session has no `#` menu.
+    PROD tagged. Typing narrows it by the start of the name; arrows move, Enter or Tab picks, Escape closes. A PR Session
+    has no `#` menu.
+18. A `#name` of a Connection the Session may use is drawn as a chip, as a `$skill` or an `@file` is: a database icon and
+    the name, in the box and in the sent message. A pick puts the chip in, and a name typed in full becomes one at the
+    next space. It can sit anywhere in the message. The message still reads `#name`. A `#word` that names no such
+    Connection, or one with Access Level `none`, stays plain text.
 
 ## Settled
 
