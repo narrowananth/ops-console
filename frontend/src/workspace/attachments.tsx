@@ -152,6 +152,13 @@ export function useAttachments(sessionId: string) {
     upload(name, new File([text], name, { type: 'text/plain' }), null);
   };
 
+  /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */
+  const restore = (files: Attachment[]) => {
+    const names = files.map((file) => file.name);
+    setLive((now) => now.filter((item) => !names.includes(item.name)));
+    setKept((now) => [...now.filter((item) => !names.includes(item.name)), ...files]);
+  };
+
   const remove = (names: string[]) => {
     setLive((now) => now.filter((item) => !names.includes(item.name)));
     setSnippets((now) => Object.fromEntries(Object.entries(now).filter(([name]) => !names.includes(name))));
@@ -171,6 +178,7 @@ export function useAttachments(sessionId: string) {
       items.some((item) => names.includes(item.name) && item.saved === null && item.error === null),
     add,
     rewrite,
+    restore,
     remove,
   };
 }

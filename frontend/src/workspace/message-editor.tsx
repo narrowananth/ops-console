@@ -4,11 +4,12 @@ import { filesIn } from './attachments';
 import {
   attachedName,
   CHIP_CLASS,
-  type ConnectionNames,
   CUBE_PATH,
   chipsIn,
   DATABASE_PATH,
   describeMention,
+  FOLDER_PATH,
+  type KnownNames,
   type Token,
 } from './mentions';
 
@@ -36,8 +37,8 @@ type Props = {
   onSubmit: () => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
-  /** The Connections a typed `#name` is drawn as a chip for. */
-  connectionNames?: ConnectionNames;
+  /** The Connections and Repos a typed `#name` or `&name` is drawn as a chip for. */
+  known?: KnownNames;
   /** Sees each key first; true means it was handled (the menus' arrows and Enter) and the editor leaves it. */
   onKey?: (event: KeyboardEvent) => boolean;
 };
@@ -52,19 +53,7 @@ const CLIPBOARD_TYPE = 'application/x-ops-console-composer';
  * comes in plain, and a paste that came from this box brings its chips back.
  */
 export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function MessageEditor(
-  {
-    label,
-    value,
-    placeholder,
-    onChange,
-    onToken,
-    activeId,
-    onPasteFiles,
-    onSubmit,
-    onOpenFile,
-    onKey,
-    connectionNames,
-  },
+  { label, value, placeholder, onChange, onToken, activeId, onPasteFiles, onSubmit, onOpenFile, onKey, known },
   handle,
 ) {
   const root = useRef<HTMLDivElement>(null);
@@ -72,8 +61,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   const reported = useRef<string | null>(null);
   const tokenRef = useRef(onToken);
   tokenRef.current = onToken;
-  const namesRef = useRef(connectionNames);
-  namesRef.current = connectionNames;
+  const namesRef = useRef(known);
+  namesRef.current = known;
   // Where the cursor last was in the box: a file picker takes the focus, and the file still goes there.
   const lastCaret = useRef<Range | null>(null);
 
@@ -211,7 +200,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           const own = event.clipboardData.getData(CLIPBOARD_TYPE);
           if (own) {
             const holder = document.createElement('div');
-            draw(holder, own, false, connectionNames);
+            draw(holder, own, false, namesRef.current);
             insertHtml(holder.innerHTML);
             revealCaret(event.currentTarget);
             return;
@@ -230,10 +219,15 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             event.preventDefault();
             return;
           }
-          // A finished `#name` of a Connection becomes its chip as the space is typed, as a pick from the menu does.
+          // A finished `#name` of a Connection or `&name` of a Repo becomes its chip as the space is typed, as a pick does.
           if (event.key === ' ' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey) {
-            const found = connectionNames && tokenAtCaret(event.currentTarget);
-            if (found?.token.trigger === '#' && connectionNames?.has(found.token.query)) {
+            const found = known && tokenAtCaret(event.currentTarget);
+            const trigger = found?.token.trigger;
+            if (
+              found &&
+              ((trigger === '#' && known?.connections?.has(found.token.query)) ||
+                (trigger === '&' && known?.repos?.has(found.token.query)))
+            ) {
               event.preventDefault();
               replaceTokenIn(event.currentTarget, found.token.text);
               return;
@@ -300,7 +294,7 @@ function serialize(node: Node): string {
 }
 
 /** Draws `value` into the box: text, a `<br>` per line break, a chip per mention. */
-function draw(node: HTMLElement, value: string, anchorCursor = false, names?: ConnectionNames) {
+function draw(node: HTMLElement, value: string, anchorCursor = false, names?: KnownNames) {
   node.replaceChildren();
   let at = 0;
   const text = (piece: string) => {
@@ -333,13 +327,13 @@ function chip(raw: string): HTMLElement {
   element.setAttribute('role', 'img');
   element.setAttribute(
     'aria-label',
-    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'connection' ? 'Connection' : 'File'} ${label}`,
+    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'connection' ? 'Connection' : kind === 'repo' ? 'Repo' : 'File'} ${label}`,
   );
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
   if (kind === 'attachment') element.setAttribute('role', 'button');
-  if (kind === 'skill' || kind === 'connection') {
+  if (kind === 'skill' || kind === 'connection' || kind === 'repo') {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', '14');
@@ -351,7 +345,7 @@ function chip(raw: string): HTMLElement {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('class', 'flex-none');
     const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : DATABASE_PATH);
+    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : kind === 'repo' ? FOLDER_PATH : DATABASE_PATH);
     svg.append(path);
     element.append(svg, name);
   } else {
@@ -363,7 +357,7 @@ function chip(raw: string): HTMLElement {
   return element;
 }
 
-/** The `$`, `@`, `/` or `#` word that ends at the cursor, with where it sits in its text node. */
+/** The `$`, `@`, `/`, `#` or `&` word that ends at the cursor, with where it sits in its text node. */
 function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: number; end: number } | null {
   const selection = document.getSelection();
   const at = selection?.anchorNode;
@@ -371,9 +365,9 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const end = selection.anchorOffset;
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
-  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '#') return null;
-  // A Connection's name has no other characters: `##` or `#(` is not one being typed.
-  if (trigger === '#' && !/^#[A-Za-z0-9_.-]*$/.test(word)) return null;
+  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '#' && trigger !== '&') return null;
+  // A Connection's or Repo's name has no other characters: `##`, `#(` or `&&` is not one being typed.
+  if ((trigger === '#' || trigger === '&') && !/^[#&][A-Za-z0-9_.-]*$/.test(word)) return null;
   const start = end - word.length;
   // Where the word starts in the message, so the same word in another place is another menu.
   const before = document.createRange();

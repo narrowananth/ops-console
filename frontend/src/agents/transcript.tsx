@@ -19,12 +19,12 @@ import { Markdown } from '../components/ui/markdown';
 import type { PathwayState } from '../components/ui/pathway';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
-import { useConnections } from '../lib/queries';
+import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
 import { messageLink } from '../workspace/links';
 import { MentionChip } from '../workspace/mention-chip';
-import { mentionsIn } from '../workspace/mentions';
+import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { FileChange } from './file-change';
 import { InlineText } from './inline-text';
 import { asReport, ReportDocument } from './report-document';
@@ -352,7 +352,7 @@ function SentText({ text }: { text: string }) {
   const placed = new Set(namesInText(sent.text).filter((name) => byName.has(name)));
   const open = (file: { name: string; path: string }) => setViewed({ name: file.name, path: file.path });
   const rest = sent.attachments.filter((file) => !placed.has(file.name));
-  const mentioned = mentionsIn(sent.text).length > 0 || /(^|[\s(["'])#[A-Za-z0-9_-]/.test(sent.text);
+  const mentioned = mentionsIn(sent.text).length > 0 || /(^|[\s(["'])[#&][A-Za-z0-9_-]/.test(sent.text);
   return (
     <>
       {sent.text &&
@@ -444,7 +444,11 @@ export function outputsByMessage(messages: Message[], files: OutputFile[]): Map<
 /** Text with a chip for each `$skill` and `@file` mention in it. */
 function MentionedText({ text }: { text: string }) {
   const connections = useConnections();
-  const names = new Set((connections.data?.data ?? []).map((one) => one.name));
+  const repos = useRepos();
+  const names: KnownNames = {
+    connections: new Set((connections.data?.data ?? []).map((one) => one.name)),
+    repos: new Set((repos.data?.data ?? []).map((one) => one.name)),
+  };
   const nodes: ReactNode[] = [];
   let at = 0;
   for (const { raw, start, end } of mentionsIn(text, names)) {

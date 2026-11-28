@@ -2,6 +2,7 @@ import type { AgentRun, RunDetail } from '@ops-console/shared';
 import { useState } from 'react';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
+import { previewOf } from '../workspace/queued-message';
 import { Split, SubagentTable } from './run-breakdown';
 import { Pill, PillLink } from './run-controls';
 import { SlowBox } from './run-diagnostics';
@@ -21,8 +22,8 @@ function QueueBox({ run }: { run: AgentRun }) {
       <span className="flex-none rounded-full bg-info/14 px-2 py-px font-mono text-[11px] text-info">
         {run.running ? '1 queued' : 'on hold'}
       </span>
-      <span className="min-w-0 flex-1 truncate" title={text}>
-        “{text}”
+      <span className="min-w-0 flex-1 truncate" title={previewOf(text)}>
+        “{previewOf(text)}”
       </span>
       <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={() => queue.sendNow.mutate()}>
         Send now

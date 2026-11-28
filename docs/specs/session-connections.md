@@ -1,7 +1,7 @@
 # Connections in any Session
 
 **Status:** shipped
-**Design:** the composer's Repos icon in the Session screen (`design/ops-console.html`) for the picker; the Dev tools scope picker (`09-dev-tools-agent`) for the rows. Departure: a Connections icon beside the Repos icon.
+**Design:** the composer's `$`, `@` and `/` menus in the Session screen (`design/ops-console.html`) for the `#` menu; the Dev tools scope picker (`09-dev-tools-agent`) for the rows. Departure: no Connections icon in the composer; a typed `#name` ticks.
 
 ## Problem
 
@@ -14,10 +14,9 @@ pastes the findings into a new prompt.
 
 1. A `repo` or `anonymous` Session has a Connection scope. A new Session's scope is empty, and an empty scope reaches no
    Connection: no database server starts, so a Session that never asks for one pays no start-up cost.
-2. The composer has a Connections icon beside the Repos icon. It opens a menu of the Connections A to Z, each with a
-   check box, its brand icon and name. A PROD Connection carries the PROD tag. A Connection with Access Level `none` is
-   disabled, with a hint to set its Access Level in Connections. With none ticked the icon is plain; with some ticked it
-   shows their count.
+2. The composer has no Connections icon: a Connection is ticked by typing `#name` (17 and 18). The Session panel lists
+   the ticked Connections A to Z with their brand icon and name, PROD tagged, each with a button that takes it off the
+   Session.
 3. Ticking or unticking applies to the Session's next run and survives a reload, a second tab and the daemon's restart.
    Every open page shows the change (`session.updated`).
 4. A run the operator starts in that Session gets the MCP servers of the ticked Connections, launched as each one's
@@ -106,10 +105,9 @@ Applies to the next run and sends `session.updated`.
 ## UI
 
 - **`#` menu** in the composer, as in Behavior 17. It follows the `@` files menu's look.
-- **Connections menu** in the composer, as in Behavior 2. Empty state: "No Connections yet." with an "Add one in
-  Connections" link. The menu follows the Repos menu's look.
-- **Session header or panel**: the ticked Connections show as chips with PROD tagged, so the operator sees what the
-  agent can reach before asking.
+- **`#` menu empty state**: "No Connections with access yet." with a link to Connections.
+- **Session panel**: the ticked Connections show as chips with PROD tagged and a remove button, so the operator sees what
+  the agent can reach before asking and can take one off.
 - **Approval** for a PROD write shows as in Dev tools, above the transcript.
 
 ## Rejected

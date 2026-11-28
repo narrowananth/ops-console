@@ -35,6 +35,7 @@ import {
   type Part,
   RunOutcome,
   RunPurpose,
+  SessionKind,
   SessionState,
   type SkillCopy,
   type SkillRef,
@@ -615,6 +616,14 @@ export class AgentRuntime implements OnModuleDestroy {
     // A Connection the operator tags with #name is ticked like a click in the Connections menu.
     const scope = extra.spawned ? null : kind.mentioned?.(session, text);
     if (scope) this.sessions.update(sessionId, { connection_ids: scope });
+    // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
+    const repoIds =
+      extra.spawned ||
+      session.prAction !== null ||
+      (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)
+        ? null
+        : this.sessions.withRepoMentions(session, text);
+    if (repoIds) this.sessions.update(sessionId, { extra_repo_ids: repoIds });
     return { message_id: this.beginMessage(session, text, picked, extra).messageId };
   }
 

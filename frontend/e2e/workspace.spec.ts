@@ -800,19 +800,47 @@ test('a file chip opens the file over the page, in the message box and in the co
   await expect(page.getByRole('dialog', { name: 'note.txt' })).toContainText('hello there');
 });
 
-test('the Repos icon beside Attach opens other Repos to the Session, A to Z, without its own Repo', async ({
+test('the composer has no Repos icon; & lists the other Repos A to Z without its own and puts a chip in the message', async ({
   page,
 }) => {
-  await page.route('**/api/repos', (route) =>
-    route.fulfill({
-      json: {
-        data: [repo('r1', 'apis', 1), repo('r2', 'admin-panel'), repo('r3', 'artemis')],
-        meta: { next_cursor: null },
-      },
-    }),
+  await repoRoutes(
+    page,
+    [repo('r1', 'apis', 1), repo('r2', 'admin-panel'), repo('r3', 'artemis')],
+    [session('s1', 'r1', 'engage platform')],
   );
-  await page.route(/\/api\/sessions\?kind=repo/, (route) =>
-    route.fulfill({ json: { data: [session('s1', 'r1', 'engage platform')] } }),
+  const sent: unknown[] = [];
+  await page.route('**/api/sessions/s1/messages', (route) => {
+    if (route.request().method() === 'POST') {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  await expect(page.getByRole('button', { name: /^Repos:/ })).toHaveCount(0);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.click();
+  await page.keyboard.type('compare with &');
+  const menu = page.getByRole('listbox', { name: 'Repos' });
+  await expect(menu.getByRole('option')).toHaveText([/admin-panel/, /artemis/]);
+  await page.keyboard.type('art');
+  await page.keyboard.press('Enter');
+  await expect(box.getByRole('img', { name: 'Repo artemis' })).toBeVisible();
+  await page.keyboard.type('and &admin-panel ');
+  await expect(box.getByRole('img', { name: 'Repo admin-panel' })).toBeVisible();
+  // A word that is no other Repo, and a shell chain, stay text.
+  await page.keyboard.type('&nope && x');
+  await expect(box.getByRole('img', { name: /Repo nope/ })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent).toEqual([{ text: 'compare with &artemis and &admin-panel &nope && x' }]);
+});
+
+test('a Repo opened with &name shows in the Session panel and closes from its chip there', async ({ page }) => {
+  await repoRoutes(
+    page,
+    [repo('r1', 'apis', 1), repo('r2', 'admin-panel')],
+    [{ ...session('s1', 'r1', 'engage platform'), extra_repo_ids: ['r2'] } as ReturnType<typeof session>],
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   const patches: unknown[] = [];
@@ -823,27 +851,12 @@ test('the Repos icon beside Attach opens other Repos to the Session, A to Z, wit
     return route.fulfill({ json: { data: { ...session('s1', 'r1', 'engage platform'), ...body } } });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const chip = page.getByRole('button', { name: /^Repos:/ });
-  await expect(chip).toHaveAccessibleName('Repos: this one');
-  // The icon sits in the toolbar beside Attach; no row under the message box carries a Repos label.
-  const toolbar = page.getByRole('button', { name: 'Attach files' }).locator('xpath=..');
-  await expect(toolbar.getByRole('button', { name: /^Repos:/ })).toBeVisible();
-  const box = page
-    .getByRole('textbox', { name: 'Message' })
-    .locator('xpath=ancestor::div[contains(@class,"rounded-3xl")][1]');
-  await expect(box.locator('xpath=following-sibling::*')).toHaveCount(0);
-  await chip.click();
-  const picker = page.locator('[data-extra-repos]');
-  const names = picker.getByRole('button', { pressed: false }).filter({ hasText: /^(admin-panel|artemis|apis)/ });
-  await expect(names).toHaveText([/^admin-panel/, /^artemis/]);
-  await picker.getByRole('button', { name: /^admin-panel/ }).click();
-  await expect.poll(() => patches).toEqual([{ extra_repo_ids: ['r2'] }]);
-  await expect(chip).toHaveAccessibleName('Repos: this one, admin-panel');
-  await expect(chip).toContainText('1');
-  await picker.getByRole('button', { name: /^admin-panel/ }).click();
-  await expect.poll(() => patches.at(-1)).toEqual({ extra_repo_ids: [] });
-  await expect(chip).toHaveAccessibleName('Repos: this one');
+  const list = page
+    .getByRole('complementary', { name: 'Session' })
+    .getByRole('list', { name: 'Repos open to this Session' });
+  await expect(list.getByRole('listitem')).toHaveText([/admin-panel/]);
+  await list.getByRole('button', { name: 'Close admin-panel to this Session' }).click();
+  await expect.poll(() => patches).toEqual([{ extra_repo_ids: [] }]);
 });
 
 /** A Session whose PATCHes the test reads; the reply is the Session with the change applied. */
@@ -871,7 +884,6 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   // The toolbar's controls are 36 to 40 px, and the pill's text 14 px.
   const side = async (name: string | RegExp) => (await page.getByRole('button', { name }).boundingBox())?.width ?? 0;
   expect(await side('Attach files')).toBeGreaterThanOrEqual(36);
-  expect(await side(/^Repos:/)).toBeGreaterThanOrEqual(36);
   expect(await pill.boundingBox().then((box) => box?.height ?? 0)).toBeGreaterThanOrEqual(36);
   expect(await pill.evaluate((node) => getComputedStyle(node).fontSize)).toBe('14px');
   await page.getByRole('textbox', { name: 'Message' }).fill('hi');
@@ -1059,6 +1071,35 @@ test('Send now sends the queued message of a run that is going, and Take back pu
   await page.getByRole('button', { name: 'Take back' }).click();
   await expect(box).toHaveText('never mind this');
   await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toHaveCount(0);
+});
+
+test('a queued message shows the operator’s words and file chips, and Take back brings it back without the file list', async ({
+  page,
+}) => {
+  const NAME = 'Screenshot 2026-11-28 at 9.44.33 PM.png';
+  const PATH = '/Users/example/Library/Application Support/ops-console/attachments/s1/0f0b64c6.png';
+  const stored = `[📎 ${NAME}] also need to add this\n\nAttached files (open each with the Read tool):\n- ${NAME}: ${PATH} (image/png, 20 KB)`;
+  const daemonState = await routeQueue(page);
+  daemonState.queued = stored;
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const note = page.getByRole('status').filter({ hasText: 'Queued' });
+  await expect(note).toContainText('also need to add this');
+  await expect(note.getByTitle(NAME)).toBeVisible();
+  // The list of paths the console appended is not shown.
+  await expect(note).not.toContainText('Attached files');
+  await expect(note).not.toContainText('/Users/example');
+
+  await page.getByRole('button', { name: 'Take back' }).click();
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(box.getByRole('button', { name: `Attached file ${NAME}` })).toBeVisible();
+  await expect(box).toContainText('also need to add this');
+  await expect(box).not.toContainText('Attached files');
+  await expect(box).not.toContainText('/Users/example');
+
+  // Sent again, the file goes with it exactly as it did.
+  await page.getByRole('button', { name: 'Queue' }).click();
+  await expect.poll(() => daemonState.queued).toBe(stored);
 });
 
 test('Scroll to end shows when scrolled up and jumps to the newest message', async ({ page }) => {

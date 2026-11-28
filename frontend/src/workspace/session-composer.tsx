@@ -21,20 +21,19 @@ import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { useIncomingPicks } from '../browser/element-picks';
-import { AttachmentViewer, type Viewed } from '../components/ui/attachment-viewer';
+import { AttachmentViewer, PaperClip, type Viewed } from '../components/ui/attachment-viewer';
 import { useConnections, useRunQueue, useSendMessage, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, useAttachments } from './attachments';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
-import { ExtraRepos } from './extra-repos';
 import { sessionDraftKey } from './links';
-import type { Token } from './mentions';
+import { CHIP_CLASS, type KnownNames, type Token, taggable } from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
 import { type PastedText, PastedTextEditor } from './pasted-text-editor';
 import { PickedChips, useElementPicks } from './picked-elements';
-import { SessionConnections } from './session-connections';
+import { bytesOf, type UnpackedMessage, unpackMessage } from './queued-message';
 
 /** Whether the focus is in a place the operator types into. */
 const inField = (element: Element | null) =>
@@ -74,6 +73,8 @@ export function SessionComposer({
   const [picked, setPicked] = useState<SkillRef[]>([]);
   // The `$`, `@`, `/` or `#` word before the cursor, which a menu is open for.
   const [token, setToken] = useState<Token | null>(null);
+  // Picked-element blocks a message taken back carried: they go out again with the next message.
+  const [carried, setCarried] = useState<UnpackedMessage['picks']>([]);
   const attachments = useAttachments(id);
   const elements = useElementPicks(id, attachments);
   const editor = useRef<MessageEditorHandle>(null);
@@ -98,7 +99,7 @@ export function SessionComposer({
   const files = attachments.saved(attached);
   const uploading = attachments.uploading(attached);
   const inText = new Set(namesInText(text));
-  const empty = text.trim() === '' && files.length === 0 && elements.picks.length === 0;
+  const empty = text.trim() === '' && files.length === 0 && elements.picks.length === 0 && carried.length === 0;
   // Pasted text stays a card above the box; any other file goes into the text as a chip where the cursor is.
   const addFiles = (dropped: File[]) => {
     for (const name of attachments.add(dropped)) {
@@ -128,20 +129,31 @@ export function SessionComposer({
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];
-  // A typed `#name` is a chip when it names a Connection this Session may use, as the `#` menu lists them.
+  // A typed `#name` or `&name` is a chip when it names a Connection or a Repo this Session may use, as the menus list them.
   const connectionList = useConnections();
-  const connectionNames =
-    session.connection_ids !== null && session.pr_action === null
+  const connectionsEnabled = session.connection_ids !== null && session.pr_action === null;
+  // Another Repo opens to a Repo or an Anonymous Session's own run, not to a pull request's.
+  const reposEnabled =
+    (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
+  const known: KnownNames = {
+    connections: connectionsEnabled
       ? new Set(
           (connectionList.data?.data ?? []).filter((one) => one.access !== AccessLevel.None).map((one) => one.name),
         )
-      : undefined;
+      : undefined,
+    repos: reposEnabled
+      ? new Set(repos.filter((repo) => repo.id !== session.repo_id && taggable(repo.name)).map((repo) => repo.name))
+      : undefined,
+  };
   const composerMenus = useComposerMenus({
     sessionId: id,
     token,
     enabled: session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous,
     // Where the Connections icon is: not in a PR Session, which has no scope to tick.
-    connectionsEnabled: session.connection_ids !== null && session.pr_action === null,
+    connectionsEnabled,
+    repos,
+    reposEnabled,
+    ownRepoId: session.repo_id,
     commands,
     replaceToken: (raw) => editor.current?.replaceToken(raw),
     onSkill: (chosen) =>
@@ -154,16 +166,26 @@ export function SessionComposer({
     onSent();
     const draft = text;
     const sentPicks = elements.picks;
-    const message = withAttachments(withElementPicks(text.trim(), elements.forMessage()), files);
+    const sentCarried = carried;
+    const message = withAttachments(
+      [withElementPicks(text.trim(), elements.forMessage()), ...carried.map((one) => one.block)]
+        .filter(Boolean)
+        .join('\n\n'),
+      files,
+    );
     const sent = () => {
       attachments.remove(attached);
       elements.drop(sentPicks.map((pick) => pick.id));
     };
     setText('');
+    setCarried([]);
     if (running) {
       queue.queue.mutate(message, {
         onSuccess: sent,
-        onError: () => putBack(draft),
+        onError: () => {
+          putBack(draft);
+          setCarried(sentCarried);
+        },
       });
       return;
     }
@@ -179,6 +201,7 @@ export function SessionComposer({
         onError: () => {
           putBack(draft);
           setPicked(kept);
+          setCarried(sentCarried);
         },
       },
     );
@@ -213,7 +236,19 @@ export function SessionComposer({
             sending={queue.sendNow.isPending}
             onSendNow={() => queue.sendNow.mutate()}
             onCancel={() => {
-              setText((current) => (current.trim() === '' ? queued : `${queued}\n\n${current}`));
+              // The message comes back as the operator wrote it: the files it listed are attached again, and the
+              // elements it carried wait beside the box, instead of the list of paths showing in the text.
+              const back = unpackMessage(queued);
+              attachments.restore(
+                back.files.map((file) => ({
+                  name: file.name,
+                  path: file.path,
+                  type: file.type ?? 'application/octet-stream',
+                  size: bytesOf(file.sizeLabel),
+                })),
+              );
+              setCarried((now) => [...now, ...back.picks]);
+              setText((current) => (current.trim() === '' ? back.text : `${back.text}\n\n${current}`));
               queue.takeBack.mutate();
             }}
           />
@@ -249,6 +284,30 @@ export function SessionComposer({
             }}
             onRemove={elements.remove}
           />
+          {carried.length > 0 && (
+            <ul
+              aria-label="Elements carried from the message taken back"
+              className="m-0 flex list-none flex-wrap gap-1.5 px-4 pt-3 pb-0"
+            >
+              {carried.map((one, index) => (
+                <li
+                  key={`${one.selector}-${index}`}
+                  className={CHIP_CLASS.file}
+                  title={`${one.selector} on ${one.page}`}
+                >
+                  <span className="min-w-0 truncate">Element {one.selector || one.page}</span>
+                  <button
+                    type="button"
+                    aria-label={`Leave out the element ${one.selector || one.page}`}
+                    onClick={() => setCarried((now) => now.filter((_, at) => at !== index))}
+                    className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <AttachmentChips
             items={attachments.items.filter(
               (item) => !crops.includes(item.name) && !(inText.has(item.name) && item.error === null),
@@ -276,12 +335,12 @@ export function SessionComposer({
             label="Message"
             value={text}
             onToken={setToken}
-            connectionNames={connectionNames}
+            known={known}
             activeId={composerMenus.activeId}
             placeholder={
               running
                 ? 'The agent is working. Type the next message: it sends when the run ends.'
-                : 'Ask anything. @ files, $ skills, / commands'
+                : 'Ask anything. @ files, $ skills, / commands, # connections, & repos'
             }
             onChange={(next) => {
               // The first key is the operator's turn to speak: the agent can start up meanwhile.
@@ -296,8 +355,6 @@ export function SessionComposer({
           />
           <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-3">
             <AttachButton onFiles={addFiles} />
-            <ExtraRepos session={session} repos={repos} />
-            <SessionConnections session={session} />
             {send.isError && (
               <span role="alert" className="text-xs text-accent-700">
                 {send.error.message}
@@ -362,6 +419,36 @@ export function SessionComposer({
   );
 }
 
+/**
+ * A queued message as the operator wrote it: their words with a chip where each file sat, the files they did not place
+ * as chips after it, and a chip for each element it carries. The list of paths the console appended stays out of sight.
+ */
+function QueuedText({ message }: { message: string }) {
+  const { text, files, picks } = unpackMessage(message);
+  const placed = new Set([...text.matchAll(/\[📎 ([^\]\n]+)\]/g)].map((match) => match[1]));
+  const loose = files.filter((file) => !placed.has(file.name));
+  const chip = (key: string, label: string, title: string) => (
+    <span key={key} title={title} className={`${CHIP_CLASS.file} align-middle`}>
+      <PaperClip />
+      <span className="min-w-0 truncate">{label}</span>
+    </span>
+  );
+  return (
+    <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap text-text">
+      {text.split(/\[📎 ([^\]\n]+)\]/).map((piece, index) =>
+        // biome-ignore lint/suspicious/noArrayIndexKey: pieces sit by position and never reorder
+        index % 2 === 1 ? chip(`f${index}`, piece, piece) : <span key={index}>{piece}</span>,
+      )}
+      {loose.map((file) => chip(`l${file.path}`, file.name, file.path))}
+      {picks.map((pick, index) => (
+        <span key={`${pick.selector}-${index}`} title={`${pick.selector} on ${pick.page}`} className={CHIP_CLASS.file}>
+          Element {pick.selector || pick.page}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** The message waiting for the run to end, with a way to take it back. */
 function QueuedNote({
   text,
@@ -380,7 +467,7 @@ function QueuedNote({
   return (
     <div role="status" className="flex items-start gap-2 rounded-lg border border-line bg-card px-3 py-2 text-xs">
       <span className="flex-none font-semibold text-neutral-700">{held ? 'On hold' : 'Queued'}</span>
-      <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap text-text">{text}</span>
+      <QueuedText message={text} />
       <button
         type="button"
         disabled={sending}
