@@ -5045,6 +5045,41 @@ describe('New Relic logs', () => {
       }
     });
 
+    it('reads the attributes from keyset() as New Relic answers it, a row per attribute and type, and from one row of lists', async () => {
+      for (const arrange of [
+        (newrelic: FakeNewRelic) => newrelic.events(failure(5)),
+        (newrelic: FakeNewRelic) => newrelic.keysetAsLists().events(failure(5)),
+      ]) {
+        const { ctx } = await withNewRelic(arrange);
+        expect(await scanNewRelic(ctx, { envs: ['prod'] })).toMatchObject({ status: 'ok' });
+        expect(await logLines(ctx)).toEqual(['NullPointerException in OrderService']);
+      }
+    });
+
+    it('takes the route from path when route is empty, and Alerts group per route and status', async () => {
+      const unrouted = { ...NO_STATUS, 'http.route': undefined };
+      const { ctx } = await scanned([
+        failure(5, { ...unrouted, 'service.name': undefined, status: 500, method: 'GET', path: '/orders' }),
+        failure(6, { ...unrouted, 'service.name': undefined, status: 500, method: 'GET', path: '/orders' }),
+        failure(7, { ...unrouted, 'service.name': undefined, status: 500, method: 'POST', path: '/carts' }),
+        failure(8, { ...unrouted, 'service.name': undefined, status: 404, method: 'GET', path: '/orders' }),
+      ]);
+      const alerts = await alertList(ctx);
+      expect(
+        alerts
+          .map((alert: { route: { method: string; path: string }; http_status: number }) => [
+            alert.route.method,
+            alert.route.path,
+            alert.http_status,
+          ])
+          .sort(),
+      ).toEqual([
+        ['GET', '/orders', 404],
+        ['GET', '/orders', 500],
+        ['POST', '/carts', 500],
+      ]);
+    });
+
     it('reads the answers of a server that names a result differently: a bare array of rows', async () => {
       const { ctx } = await withNewRelic((newrelic) => newrelic.answerAsArray().events(failure(5)));
       expect(await scanNewRelic(ctx, { envs: ['prod'] })).toMatchObject({ status: 'ok' });

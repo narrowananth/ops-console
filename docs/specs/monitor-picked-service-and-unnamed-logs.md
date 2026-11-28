@@ -1,6 +1,6 @@
 # Monitor: a picked Service stays in its source, and logs with no Service or no status code show
 
-**Status:** shipped
+**Status:** superseded by [monitor-read-everything](monitor-read-everything.md): Behaviors 1 to 3 (the pick and the ticks) are gone with the Services menu; Behaviors 4 to 6 still hold.
 **Design:** the Monitor page (`design/ops-console.html`): the Services menu and the source tabs.
 
 ## Problem

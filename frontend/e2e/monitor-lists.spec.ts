@@ -7,10 +7,6 @@ const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 const list = (data: unknown[]) => ({ json: { data, meta: { next_cursor: null } } });
 
-/** Opens the Services menu in the toolbar. */
-const openServices = (page: Page) =>
-  page.getByRole('button', { name: /^\d+ Services/, description: /^The Services in / }).click();
-
 const NAMES = ['api-analytics', 'api-nxt', 'apis', 'cron-nxt', 'forwarder', 'js-sdk', 'push-nxt', 'webhook', 'zeta'];
 
 const alertOf = (id: string, severity: string, path: string, extra: Record<string, unknown> = {}) => ({
@@ -87,9 +83,6 @@ async function routeMonitor(page: Page) {
       ]),
     ),
   );
-  await page.route(/\/api\/monitor\/log-services/, (route) =>
-    route.fulfill(list(NAMES.map((name, index) => ({ name, envs: ['prod'], errors: (index + 1) * 100 })))),
-  );
   await page.route(/\/api\/monitor\/status-codes/, (route) =>
     route.fulfill(
       list([
@@ -100,42 +93,19 @@ async function routeMonitor(page: Page) {
   );
 }
 
-test('Services show tick boxes on hover, count ticks above the list, and Scan reads only the ticked', async ({
-  page,
-}) => {
+test('there is no Services menu, and Scan reads every failing log with no Service in the request', async ({ page }) => {
   await routeMonitor(page);
   const started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/scans'));
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
-  await expect(page.getByRole('button', { name: /^Scan 9 Services · 1h|^Scan 9 Services · 24h/ })).toBeVisible();
-  await openServices(page);
-  const services = page.getByRole('list', { name: 'Services' });
-  await expect(services.getByRole('listitem')).toHaveCount(NAMES.length);
-  await expect(page.getByText('Tick Services to Scan')).toBeVisible();
-
-  // Hidden until hover, and no "Untick" line under the button.
-  const box = page.getByRole('checkbox', { name: 'Scan apis' });
-  await expect(box).toHaveCSS('opacity', '0');
-  await services.getByRole('listitem').filter({ hasText: /^apis/ }).hover();
-  await expect(box).toHaveCSS('opacity', '1');
-
-  await box.check();
-  await page.getByRole('checkbox', { name: 'Scan webhook' }).check();
-  await expect(page.locator('strong', { hasText: '2 ticked' })).toBeVisible();
-  await expect(page.getByText(/Untick/)).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: /^Scan 2 ticked/ })).toBeVisible();
-
-  await page.getByRole('button', { name: /^Scan 2 ticked/ }).click();
-  expect((await started).postDataJSON().services).toEqual(['apis', 'webhook']);
-
-  await openServices(page);
-  await page.getByRole('button', { name: 'Clear', exact: true }).click();
-  await expect(page.getByText('Tick Services to Scan')).toBeVisible();
-  await page.getByRole('button', { name: 'Tick all' }).click();
-  await expect(page.locator('strong', { hasText: `${NAMES.length} ticked` })).toBeVisible();
+  const scan = page.getByRole('button', { name: /^Scan · / });
+  await expect(scan).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Services?\b/, description: /^The Services in / })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /^Scan / })).toHaveCount(0);
+  await scan.click();
+  expect((await started).postDataJSON().services).toBeUndefined();
 });
 
-/** Datadog and New Relic both connected; each lists its own Services, and an Alert with no status code is New Relic's. */
+/** Datadog and New Relic both connected; an Alert with no status code is New Relic's. */
 async function routeTwoSources(page: Page) {
   const connector = (id: string, name: string) => ({
     id,
@@ -175,16 +145,6 @@ async function routeTwoSources(page: Page) {
       ]),
     ),
   );
-  await page.route(/\/api\/monitor\/log-services/, (route) => {
-    const nr = new URL(route.request().url()).searchParams.get('connector') === 'new_relic_logs';
-    return route.fulfill(
-      list(
-        nr
-          ? [{ name: '(no service)', envs: ['prod'], errors: 1 }]
-          : [{ name: 'shopify-auth-proxy', envs: ['prod'], errors: 40 }],
-      ),
-    );
-  });
   await page.route(/\/api\/monitor\/status-codes/, (route) =>
     route.fulfill(
       list([
@@ -195,36 +155,18 @@ async function routeTwoSources(page: Page) {
   );
 }
 
-test('a picked Service is cleared by the Show every Service button and by a click on another source tab', async ({
-  page,
-}) => {
+test('an old ?service= link lists every Alert of every source, as the Monitor reads them all', async ({ page }) => {
   await routeTwoSources(page);
   await page.goto(`${daemon.url}/monitor?service=shopify-auth-proxy#token=${daemon.token}`);
   const logs = page.getByRole('table', { name: 'Logs' });
-  await expect(page.getByRole('button', { name: /^Scan shopify-auth-proxy/ })).toBeVisible();
   await expect(logs.getByRole('button', { name: /\/v1\/orders/ })).toBeVisible();
-
-  // The pick has a button of its own; clearing it reads every listed Service again.
-  await page.getByRole('button', { name: 'Show every Service' }).click();
-  await expect(page).not.toHaveURL(/service=/);
-  await expect(page.getByRole('button', { name: /^Scan \d+ Services/ })).toBeVisible();
-
-  // Picked again, a click on the New Relic tab leaves it behind: New Relic lists its own Services.
-  await page.goto(`${daemon.url}/monitor?service=shopify-auth-proxy#token=${daemon.token}`);
-  await expect(page.getByRole('button', { name: /^Scan shopify-auth-proxy/ })).toBeVisible();
+  await expect(logs.getByRole('button', { name: /test\.error_log/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show every Service' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Scan · / })).toBeVisible();
+  // A source tab shows that source's Alerts, whatever Service they name.
   await page.getByRole('tab', { name: 'New Relic' }).click();
-  await expect(page).not.toHaveURL(/service=/);
-  await expect(page.getByText(/No logs from shopify-auth-proxy/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Scan 1 Services?/ })).toBeVisible();
-  // The tab already open keeps a pick made there.
-  await openServices(page);
-  await page
-    .getByRole('list', { name: 'Services' })
-    .getByRole('button', { name: /\(no service\)/ })
-    .click();
-  await expect(page).toHaveURL(/service=%28no\+service%29|service=\(no(\+|%20)service\)/);
-  await page.getByRole('tab', { name: 'New Relic' }).click();
-  await expect(page).toHaveURL(/service=/);
+  await expect(logs.getByRole('button', { name: /test\.error_log/ })).toBeVisible();
+  await expect(logs.getByRole('button', { name: /\/v1\/orders/ })).toHaveCount(0);
 });
 
 test('an Alert with no status code is listed while no codes are picked, and not once codes are', async ({ page }) => {
@@ -521,15 +463,10 @@ async function routeSources(
     await page.route(`**/api/alerts/${alert.id}/reports`, (route) => route.fulfill(list([])));
   }
   await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
-  await page.route(/\/api\/monitor\/log-services/, (route) => {
-    const connector = new URL(route.request().url()).searchParams.get('connector');
-    if (connector === 'datadog') read.datadog++;
-    const name =
-      { otel_logs: 'api', cloudwatch_logs: 'shop-api', loki_logs: 'cart', new_relic_logs: 'basket' }[connector ?? ''] ??
-      'apis';
-    return route.fulfill(list([{ name, envs: ['prod'], errors: 120 }]));
+  await page.route(/\/api\/monitor\/status-codes/, (route) => {
+    if (new URL(route.request().url()).searchParams.get('connector') === 'datadog') read.datadog++;
+    return route.fulfill(list([{ code: 500, count: 20 }]));
   });
-  await page.route(/\/api\/monitor\/status-codes/, (route) => route.fulfill(list([{ code: 500, count: 20 }])));
   return read;
 }
 
@@ -537,48 +474,22 @@ async function routeSources(
 const statusLine = (page: Page) => page.getByRole('status').filter({ hasText: /Scan|down/ });
 const scanDetails = (page: Page) => page.getByRole('region', { name: 'Scan details' });
 
-test('each Alert and Service names its source, and the source filter keeps one source and survives a reload', async ({
-  page,
-}) => {
+test('each Alert names its source, and the source filter keeps one source and survives a reload', async ({ page }) => {
   await routeSources(page);
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
   const logs = page.getByRole('table', { name: 'Logs' });
-  const services = page.getByRole('list', { name: 'Services' });
   await expect(logs.getByRole('row').filter({ hasText: /\/v1\/orders/ })).toContainText('Datadog');
   await expect(logs.getByRole('row').filter({ hasText: /POST\/orders/ })).toContainText('OpenTelemetry');
-  await openServices(page);
-  await expect(services.getByRole('button', { name: 'Datadog, 1 Service' })).toBeVisible();
-  await expect(services.getByRole('button', { name: 'OpenTelemetry, 1 Service' })).toBeVisible();
-  await page.keyboard.press('Escape');
 
   await page.getByRole('tab', { name: 'OpenTelemetry' }).click();
   await expect(logs.getByRole('button')).toHaveCount(1);
   await expect(logs.getByRole('button')).toContainText('/orders');
-  await openServices(page);
-  await expect(services.getByRole('listitem')).toHaveCount(1);
-  await expect(services.getByRole('button', { name: 'OpenTelemetry, 1 Service' })).toBeVisible();
-  await page.keyboard.press('Escape');
 
   await page.reload();
   await expect(page.getByRole('tab', { name: 'OpenTelemetry' })).toHaveAttribute('aria-selected', 'true');
   await expect(logs.getByRole('button')).toHaveCount(1);
   await page.getByRole('tab', { name: 'All sources' }).click();
   await expect(logs.getByRole('button')).toHaveCount(2);
-});
-
-test('Services list under their source, and a source folds and opens from its arrow', async ({ page }) => {
-  await routeSources(page);
-  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
-  await openServices(page);
-  const services = page.getByRole('list', { name: 'Services' });
-  await expect(services.getByRole('listitem')).toHaveCount(2);
-  const datadog = services.getByRole('button', { name: 'Datadog, 1 Service' });
-  await expect(datadog).toHaveAttribute('aria-expanded', 'true');
-  await datadog.click();
-  await expect(datadog).toHaveAttribute('aria-expanded', 'false');
-  await expect(services.getByRole('listitem')).toHaveCount(1);
-  await datadog.click();
-  await expect(services.getByRole('listitem')).toHaveCount(2);
 });
 
 test('the HTTP status codes group by class, and a class folds and opens from its arrow', async ({ page }) => {
@@ -638,7 +549,7 @@ async function headerBoxes(page: Page) {
     .boundingBox();
   const table = await page.getByRole('table', { name: 'Logs' }).boundingBox();
   const status = await page.getByRole('status').filter({ hasText: /Scan/ }).boundingBox();
-  const scan = await page.getByRole('button', { name: /^Scan \d+ Services/ }).boundingBox();
+  const scan = await page.getByRole('button', { name: /^Scan · / }).boundingBox();
   const title = await page.getByRole('heading', { name: 'Monitor', level: 2 }).boundingBox();
   if (!header || !table || !status || !scan || !title) throw new Error('The Monitor header did not render');
   return { header, table, status, scan, title };
@@ -675,7 +586,7 @@ test('a source with notes keeps the status to one line and opens its notes with 
       scanOf('otel_logs'),
       scanOf('cloudwatch_logs'),
       scanOf('loki_logs', ['Loki logs: no Services found under the label service_name']),
-      scanOf('new_relic_logs', ['New Relic logs: no Services found under the attribute service.name']),
+      scanOf('new_relic_logs', ['New Relic logs: no logs in this window']),
     ],
   });
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
@@ -695,7 +606,7 @@ test('a source with notes keeps the status to one line and opens its notes with 
     'Loki logs: no Services found under the label service_name',
   ]);
   await expect(scanDetails(page).getByRole('list', { name: 'New Relic notes' }).getByRole('listitem')).toHaveText([
-    'New Relic logs: no Services found under the attribute service.name',
+    'New Relic logs: no logs in this window',
   ]);
   const open = await headerBoxes(page);
   expect(open.table.y).toBe(before.table.y);
@@ -725,7 +636,7 @@ test('Scan works with only OpenTelemetry connected and asks no Datadog read', as
   const read = await routeSources(page, { datadog: ['off', null] });
   const started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/scans'));
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
-  const scan = page.getByRole('button', { name: /^Scan 1 Services/ });
+  const scan = page.getByRole('button', { name: /^Scan · / });
   await expect(scan).toBeEnabled();
   await expect(scan).toHaveAttribute('title', /OpenTelemetry logs/);
   await scan.click();
@@ -736,14 +647,14 @@ test('Scan works with only OpenTelemetry connected and asks no Datadog read', as
 test('Scan reads every connected source, or only the one the source filter picks', async ({ page }) => {
   await routeSources(page);
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
-  const scan = page.getByRole('button', { name: /^Scan 2 Services/ });
+  const scan = page.getByRole('button', { name: /^Scan · / });
   let started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/scans'));
   await scan.click();
   expect((await started).postDataJSON().connector).toBeUndefined();
 
   await page.getByRole('tab', { name: 'OpenTelemetry' }).click();
   started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/scans'));
-  await page.getByRole('button', { name: /^Scan 1 Services/ }).click();
+  await scan.click();
   expect((await started).postDataJSON().connector).toBe('otel_logs');
 });
 
@@ -769,16 +680,10 @@ test('five sources share one list, and the source filter offers all five and kee
   await routeSources(page, { cloudwatch: ['ok', null], loki: ['ok', null], newRelic: ['ok', null] });
   await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
   const logs = page.getByRole('table', { name: 'Logs' });
-  const services = page.getByRole('list', { name: 'Services' });
   await expect(logs.getByRole('button')).toHaveCount(5);
   await expect(logs.getByRole('row').filter({ hasText: /POST\/checkout/ })).toContainText('CloudWatch');
   await expect(logs.getByRole('row').filter({ hasText: /POST\/cart/ })).toContainText('Loki');
   await expect(logs.getByRole('row').filter({ hasText: /POST\/basket/ })).toContainText('New Relic');
-  await openServices(page);
-  await expect(services.getByRole('button', { name: 'CloudWatch, 1 Service' })).toBeVisible();
-  await expect(services.getByRole('button', { name: 'Loki, 1 Service' })).toBeVisible();
-  await expect(services.getByRole('button', { name: 'New Relic, 1 Service' })).toBeVisible();
-  await page.keyboard.press('Escape');
   const tabs = page.getByRole('tablist', { name: 'Source' }).getByRole('tab');
   await expect(tabs).toHaveCount(6);
   for (const name of ['All sources', 'Datadog', 'OpenTelemetry', 'CloudWatch', 'Loki', 'New Relic']) {
@@ -793,13 +698,7 @@ test('five sources share one list, and the source filter offers all five and kee
     await page.getByRole('tab', { name: tab, exact: true }).click();
     await expect(logs.getByRole('button')).toHaveCount(1);
     await expect(logs.getByRole('button')).toContainText(path);
-    await openServices(page);
-    await expect(services.getByRole('listitem')).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: /^Scan 1 Services/ })).toHaveAttribute(
-      'title',
-      new RegExp(`${tab} logs`),
-    );
+    await expect(page.getByRole('button', { name: /^Scan · / })).toHaveAttribute('title', new RegExp(`${tab} logs`));
   }
 });
 
