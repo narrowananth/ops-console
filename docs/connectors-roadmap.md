@@ -3,7 +3,8 @@
 **Status:** draft, followed up one Connector at a time. Official documentation was read on 2026-11-26; nothing below has been run against the services.
 
 The order in which new Connectors are built, shipped one at a time, each with a spec, tests and a release. Figma comes first,
-then Notion, Shortcut and Render, then the rest by the stack in use. Figma is read only. Every other Connector supports
+then Notion, Shortcut and Render. After them come three tracks in order: backend, front end and DevOps; the mobile developer;
+then product manager and product designer. Figma is read only. Every other Connector supports
 everything its vendor offers, reads and writes, with the writes asking first.
 
 A Connector is for a service the console itself uses or that needs a one-click sign-in and a status. Any other MCP server can
@@ -47,23 +48,30 @@ Read from the console's own screens, not confirmed by the operator. Correct it a
 
 ## Order
 
-| Step | Connector | Why now | Route | Tools the agent gets |
-| ---- | --------- | ------- | ----- | -------------------- |
-| 0 | Tool classes | Every item sorts its tools into read, write and destructive | Console | The class decides run, ask or always ask |
-| 1 | Figma | First request: design to code from Sessions | Hosted MCP | 29 read tools only |
-| 2 | Notion | Requested: specs and docs in a Session | Hosted MCP | All tools: 21 read, 19 write found so far |
-| 3 | Shortcut | Requested: stories and iterations | Hosted MCP | All tools, classed by the words of the name |
-| 4 | Render | Requested: services, deploys, logs | Hosted MCP with an API key, through `mcp-remote` | All tools: 32 read, 15 write, 3 destructive |
-| 5 | Firebase tools | Crashlytics issues and events for the mobile apps | Local MCP (`firebase mcp`) | All tools, Remote Config publish destructive |
-| 6 | Google Play | Crash and ANR rate, reviews, releases for Android | Console bridge, service account | Reads, review replies, release edits destructive |
-| 7 | App Store Connect | Builds, TestFlight, reviews for iOS | Console bridge, API key | Reads, review replies, submission destructive |
-| 8 | CI for the mobile apps | Failed builds: Bitrise or Codemagic, whichever is used | Bitrise MCP, or a bridge | All tools, build triggers and aborts write |
-| 9 | PagerDuty | Incidents beside the Alerts, if PagerDuty is used | Hosted MCP | All tools, incident changes write |
-| 10 | AWS | SSM, ECS and cost reads beyond CloudWatch | Local MCP, read-only IAM role | Read only until a classifier exists (rule 8) |
-| 11 | Terraform | State and registry, if used | Hosted MCP with a token | All tools the remote server offers |
-| 12 | Product and front end | PostHog, Linear, Vercel, Chromatic, Zeplin, Stripe, each on demand | Hosted or local MCP | All tools, money and deploys destructive |
+Three tracks, in this order: backend, front end and DevOps first; then the mobile developer (Android, iOS, Flutter); then
+product manager and product designer. Steps 0 to 4 are shipped. The Mac's own tools (Docker, Kubernetes) and Terraform come first
+because they serve all three engineering tracks.
 
-Items 5 to 12 are proposals. Each needs a yes from the operator that the service is in use before its spec is written.
+| Step | Track | Connector | Why now | Route | Tools the agent gets |
+| ---- | ----- | --------- | ------- | ----- | -------------------- |
+| 0 | All | Tool classes | Every item sorts its tools into read, write and destructive | Console | The class decides run, ask or always ask |
+| 1 | Design | Figma | First request: design to code from Sessions | Hosted MCP | 29 read tools only |
+| 2 | All | Notion | Requested: specs and docs in a Session | Hosted MCP | All tools: 21 read, 19 write found so far |
+| 3 | Product | Shortcut | Requested: stories and iterations | Hosted MCP | All tools, classed by the words of the name |
+| 4 | DevOps | Render | Requested: services, deploys, logs | Hosted MCP with an API key, through `mcp-remote` | All tools: 32 read, 15 write, 3 destructive |
+| 5 | DevOps | Terraform | Requested next: infrastructure state and registry | Open: hosted MCP with a token, a local MCP server, or the CLI | All tools the route offers |
+| 6 | DevOps | Local tools on this Mac | Docker, Kubernetes and the other tools the Mac already has, with no setup | Console, read-only detection | Commands classed by a classifier (rule 8) |
+| 7 | DevOps | AWS | SSM, ECS and cost reads beyond CloudWatch | Local MCP, read-only IAM role | Read only until a classifier exists (rule 8) |
+| 8 | DevOps | PagerDuty | Incidents beside the Alerts, if PagerDuty is used | Hosted MCP | All tools, incident changes write |
+| 9 | Front end | Vercel, Chromatic | Deploys and visual tests, each on demand | Hosted MCP | All tools, deploys destructive |
+| 10 | Mobile | Firebase tools | Crashlytics issues and events for the mobile apps | Local MCP (`firebase mcp`) | All tools, Remote Config publish destructive |
+| 11 | Mobile | Google Play | Crash and ANR rate, reviews, releases for Android | Console bridge, service account | Reads, review replies, release edits destructive |
+| 12 | Mobile | App Store Connect | Builds, TestFlight, reviews for iOS | Console bridge, API key | Reads, review replies, submission destructive |
+| 13 | Mobile | CI for the mobile apps | Failed builds: Bitrise or Codemagic, whichever is used | Bitrise MCP, or a bridge | All tools, build triggers and aborts write |
+| 14 | Product and design | PostHog, Linear, Zeplin, Stripe | Product data, tickets, design handoff, payments, each on demand | Hosted or local MCP | All tools, money destructive |
+
+Items 5 to 14 are proposals. Each needs a yes from the operator that the service is in use before its spec is written. Flutter
+and Dart have no Connector: their local server is added as an MCP server in Integrations (see Not planned).
 
 ## 0. Tool classes
 
@@ -188,7 +196,70 @@ chose reads only.
   - [Server repository and tool list](https://github.com/render-oss/render-mcp-server)
   - [mcp-remote](https://github.com/geelen/mcp-remote)
 
-## 5. Firebase tools (Crashlytics)
+## 5. Terraform
+
+- Route is open: HashiCorp's remote MCP server below, a local MCP server, or the `terraform` CLI that item 6 finds on the
+  Mac. The spec reads HashiCorp's current documentation and picks one. The remote server's beta status, token and lack of
+  Terraform Enterprise support are what the roadmap read so far, and are unverified against the running service.
+- Tools: all the remote server offers. It already leaves out its destructive tools (`delete_workspace_safely`,
+  `force_unlock_workspace`, `delete_project`, `delete_team`, `action_run`), and the rest follows the token's permissions.
+- Remote server route: HashiCorp's server at `https://mcp.terraform.io/mcp`, in beta, with an HCP Terraform API token.
+  It has no read-only mode and no OAuth. It does not support Terraform Enterprise. Claude Code is not among its documented
+  clients.
+- Documentation: [Terraform MCP server](https://developer.hashicorp.com/terraform/mcp-server)
+
+## 6. Local tools on this Mac
+
+**Status:** proposal, needs a spec. It is not a Connector: there is nothing to sign in to.
+
+The tools a developer's Mac already has set up are found and offered to Sessions with no setup in the console. A read-only
+check at start, and on Refresh, lists what is there and shows it in Integrations under "On this Mac". The agent's prompt names
+it, so a Session knows `kubectl` has contexts and Docker is running without being told.
+
+- Looks for: the Docker CLI, its daemon and its current context (including Colima and Rancher Desktop sockets); `kubectl`
+  and the contexts in `~/.kube/config`, as names and clusters only, never a token or certificate; `helm`; `terraform` or
+  `tofu` and the Terraform folders of the Repo; `aws` profiles (CloudWatch already reads them); `gcloud` and `az`.
+- Copies no credential and signs nothing in. A Session runs these CLIs inside the Run sandbox as the operator's terminal
+  does ([ADR 0006](adr/0006-agent-runs-sandboxed-by-the-os.md)): the console only finds them and says what they reach.
+- Classes need a classifier of commands, as the console has one for SQL (rule 8): `docker ps`, `logs`, `inspect` and
+  `kubectl get`, `describe`, `logs` read; `docker run`, `exec`, `rm` and `kubectl apply`, `delete`, `exec`, `scale` ask or always
+  ask. A context the operator marks PROD is read only unless they set write access, as for a database Connection. An
+  unmarked context is treated as PROD (proposed).
+- Questions the spec settles: how a kube context is marked PROD, what a detected tool does when the Repo's own config names
+  another one, and whether the check runs on a schedule or only at start.
+- Documentation: none read yet.
+
+## 7. AWS read
+
+- Route: AWS Labs' API server (`awslabs.aws-api-mcp-server`) run with `READ_OPERATIONS_ONLY=true` and a read-only IAM
+  role. Its one tool, `call_aws`, runs any AWS CLI command, so its name cannot say read from write (rule 8). Writes wait for a
+  classifier of AWS operations. Its page says an official AWS-managed server supersedes it, so the spec picks between them after reading the
+  managed server's endpoint and read-only setting, which its page does not state.
+- Documentation:
+  - [AWS MCP servers index](https://awslabs.github.io/mcp/)
+  - [API server](https://awslabs.github.io/mcp/servers/aws-api-mcp-server)
+  - [AWS-managed server](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/mcp-server.html)
+
+## 8. PagerDuty
+
+- Route: hosted MCP at `https://mcp.pagerduty.com/mcp` (US) or `https://mcp.eu.pagerduty.com/mcp` (EU).
+- Sign-in: OAuth 2.1 without dynamic client registration. A client identified by a metadata document, which Claude Code
+  is after a PagerDuty admin installs its app, or the operator's own OAuth app.
+- Tools: all groups. `browse_*` tools read, `manage_incidents` and the other `manage_*` tools write. The URL option
+  `?tool_groups=read-only-tools` stays available for an operator who wants a read-only PagerDuty. The `ai-agents` group needs
+  PagerDuty Advance.
+- Documentation: [PagerDuty MCP server](https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server)
+
+## 9. Front end
+
+On demand, each after a yes. Each offers all its tools under the classes of rule 3.
+
+- Vercel: hosted MCP at `https://mcp.vercel.com`, OAuth, only for clients Vercel has approved.
+  [Docs](https://vercel.com/docs/mcp)
+- Chromatic: hosted MCP at `https://mcp.chromatic.com/mcp`, mostly read tools, one write tool, `chromatic_mutate`.
+  [Docs](https://www.chromatic.com/docs/mcp)
+
+## 10. Firebase tools (Crashlytics)
 
 - Route: Firebase's local MCP server, `npx -y firebase-tools@latest mcp`, using the same login as the Firebase CLI.
 - Read-only mode: none. The classes decide what asks: `crashlytics_update_issue` and `crashlytics_create_note` write,
@@ -200,7 +271,7 @@ chose reads only.
   Connections, so the spec decides whether they belong here or stay with those Connections.
 - Documentation: [Firebase MCP server](https://firebase.google.com/docs/ai-assistance/mcp-server)
 
-## 6. Google Play reporting
+## 11. Google Play reporting
 
 - Route: a console bridge on the Play Developer Reporting API (crash rate, ANR rate) and the Publishing API (reviews,
   tracks), with a service account invited to the Play Console with read permissions.
@@ -214,7 +285,7 @@ chose reads only.
   - [Reporting API overview](https://developers.google.com/play/developer/reporting/overview)
   - [Metric sets](https://developers.google.com/play/developer/reporting/metricset-intro)
 
-## 7. App Store Connect
+## 12. App Store Connect
 
 - Route: a console bridge on the App Store Connect API, with an API key and a signed token.
 - Tools: reads, a review response as a write, and a submission for review or a release as destructive.
@@ -223,7 +294,7 @@ chose reads only.
   App Store Connect MCP server was found, which a site search could still change. Read these pages by hand before the spec.
 - Documentation: [App Store Connect API](https://developer.apple.com/documentation/appstoreconnectapi)
 
-## 8. CI for the mobile apps
+## 13. CI for the mobile apps
 
 Pick the one the team uses, or neither.
 
@@ -234,49 +305,15 @@ Pick the one the team uses, or neither.
 - Codemagic: a REST API with a personal token in the `x-auth-token` header. No MCP server found, so a bridge on the
   build reads. [REST API](https://docs.codemagic.io/rest-api/codemagic-rest-api/)
 
-## 9. PagerDuty
+## 14. Product and design
 
-- Route: hosted MCP at `https://mcp.pagerduty.com/mcp` (US) or `https://mcp.eu.pagerduty.com/mcp` (EU).
-- Sign-in: OAuth 2.1 without dynamic client registration. A client identified by a metadata document, which Claude Code
-  is after a PagerDuty admin installs its app, or the operator's own OAuth app.
-- Tools: all groups. `browse_*` tools read, `manage_incidents` and the other `manage_*` tools write. The URL option
-  `?tool_groups=read-only-tools` stays available for an operator who wants a read-only PagerDuty. The `ai-agents` group needs
-  PagerDuty Advance.
-- Documentation: [PagerDuty MCP server](https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server)
-
-## 10. AWS read
-
-- Route: AWS Labs' API server (`awslabs.aws-api-mcp-server`) run with `READ_OPERATIONS_ONLY=true` and a read-only IAM
-  role. Its one tool, `call_aws`, runs any AWS CLI command, so its name cannot say read from write (rule 8). Writes wait for a
-  classifier of AWS operations. Its page says an official AWS-managed server supersedes it, so the spec picks between them after reading the
-  managed server's endpoint and read-only setting, which its page does not state.
-- Documentation:
-  - [AWS MCP servers index](https://awslabs.github.io/mcp/)
-  - [API server](https://awslabs.github.io/mcp/servers/aws-api-mcp-server)
-  - [AWS-managed server](https://docs.aws.amazon.com/agent-toolkit/latest/userguide/mcp-server.html)
-
-## 11. Terraform
-
-- Tools: all the remote server offers. It already leaves out its destructive tools (`delete_workspace_safely`,
-  `force_unlock_workspace`, `delete_project`, `delete_team`, `action_run`), and the rest follows the token's permissions.
-- Route: HashiCorp's remote MCP server at `https://mcp.terraform.io/mcp`, in beta, with an HCP Terraform API token.
-  It has no read-only mode and no OAuth. It does not support Terraform Enterprise. Claude Code is not among its documented
-  clients.
-- Documentation: [Terraform MCP server](https://developer.hashicorp.com/terraform/mcp-server)
-
-## 12. Product and front end
-
-On demand, each after a yes. Each offers all its tools under the classes of rule 3.
+On demand, each after a yes. Each offers all its tools under the classes of rule 3. Figma, the design source, is built (item 1).
 
 - PostHog: hosted MCP, OAuth or a personal key, `?readonly=true` removes write tools, 480 requests a minute.
   [Docs](https://posthog.com/docs/model-context-protocol)
 - Linear: hosted MCP with dynamic client registration and a read-only address,
   `https://mcp.linear.app/mcp/readonly`. Low priority while Jira is the ticket system.
   [Docs](https://linear.app/docs/mcp)
-- Vercel: hosted MCP at `https://mcp.vercel.com`, OAuth, only for clients Vercel has approved.
-  [Docs](https://vercel.com/docs/mcp)
-- Chromatic: hosted MCP at `https://mcp.chromatic.com/mcp`, mostly read tools, one write tool, `chromatic_mutate`.
-  [Docs](https://www.chromatic.com/docs/mcp)
 - Zeplin: a local server with a personal token, read data only. [Docs](https://support.zeplin.io/en/articles/11559086-zeplin-mcp-server)
 - Stripe: hosted MCP, OAuth or an agent key. Its `send_money`, `transfer_money` and `convert_currency` tools are
   destructive. Stripe stops accepting restricted API keys for MCP on 2027-01-11, and has no
