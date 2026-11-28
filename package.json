@@ -1,6 +1,6 @@
 {
   "name": "ops-console",
-  "version": "0.1.82",
+  "version": "0.1.83",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.22.0",

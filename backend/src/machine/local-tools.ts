@@ -9,11 +9,14 @@ import { ApiError } from '../common/errors';
 
 const run = promisify(execFile);
 
-/** How long one tool may take to answer; `az` and a stopped Docker are the slow ones. */
+/** How long one tool may take to answer. */
 const CHECK_MS = 8_000;
+/** The Python CLIs (`az`, `gcloud`) start slowly: `az --version` took 12 s cold on an M-series Mac. */
+const SLOW_CHECK_MS = 45_000;
 const INSTALL_MS = 10 * 60_000;
 
-export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
+/** Runs a tool and answers what it printed; `timeoutMs` is how long it may take, 8 seconds when left out. */
+export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<string>;
 
 export const LOCAL_TOOLS_ENV = Symbol('LOCAL_TOOLS_ENV');
 
@@ -66,9 +69,17 @@ export class MacHost implements LocalToolsHost {
     }
   }
 
-  async exec(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-    const { stdout, stderr } = await run(file, args, { env, timeout: CHECK_MS, maxBuffer: 1024 * 1024 });
-    return `${stdout}${stderr}`;
+  async exec(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = CHECK_MS): Promise<string> {
+    try {
+      const { stdout, stderr } = await run(file, args, { env, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
+      return `${stdout}${stderr}`;
+    } catch (error) {
+      // A tool that ran out of time reads as that, not as "Command failed" with the tool's path.
+      if ((error as { killed?: boolean }).killed) {
+        throw new Error(`took longer than ${timeoutMs < 1000 ? `${timeoutMs} ms` : `${timeoutMs / 1000} s`}`);
+      }
+      throw error;
+    }
   }
 
   async brew(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
@@ -115,7 +126,7 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-type Probe = { versionArgs: string[]; name: string; command?: string };
+type Probe = { versionArgs: string[]; name: string; command?: string; limitMs?: number };
 
 /** What `brew` installs for each tool: fixed, so no text from a request reaches a command. Homebrew's own list has no Terraform. */
 const BREW: Record<LocalToolId, string[]> = {
@@ -136,8 +147,8 @@ const PROBES: Record<LocalToolId, Probe> = {
   terraform: { name: 'Terraform', versionArgs: ['version'] },
   tofu: { name: 'OpenTofu', versionArgs: ['version'] },
   aws: { name: 'AWS CLI', versionArgs: ['--version'] },
-  gcloud: { name: 'Google Cloud CLI', versionArgs: ['--version'] },
-  az: { name: 'Azure CLI', versionArgs: ['--version'] },
+  gcloud: { name: 'Google Cloud CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
+  az: { name: 'Azure CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
 };
 
 /** The message of a failed check, one line, so a row says why without a stack. */
@@ -169,6 +180,7 @@ export class LocalToolsScanner {
 
   private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv): Promise<LocalTool> {
     const probe = PROBES[id];
+    const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);
     if (!bin) return { id, name: probe.name, found: false, version: null, detail: null, installing: false, items: [] };
     const tool: LocalTool = {
@@ -181,31 +193,31 @@ export class LocalToolsScanner {
       items: [],
     };
     try {
-      tool.version = version(await this.host.exec(bin, probe.versionArgs, env));
+      tool.version = version(await this.host.exec(bin, probe.versionArgs, env, limit));
     } catch (error) {
       tool.detail = reason(error);
       return tool;
     }
     try {
-      await this.facts(tool, bin, env);
+      await this.facts(tool, bin, env, limit);
     } catch (error) {
       tool.detail = tool.detail ?? reason(error);
     }
     return tool;
   }
 
-  private async facts(tool: LocalTool, bin: string, env: NodeJS.ProcessEnv): Promise<void> {
+  private async facts(tool: LocalTool, bin: string, env: NodeJS.ProcessEnv, limitMs: number): Promise<void> {
     if (tool.id === 'docker') {
       const [context, daemon] = await Promise.allSettled([
-        this.host.exec(bin, ['context', 'show'], env),
-        this.host.exec(bin, ['info', '--format', '{{.ServerVersion}}'], env),
+        this.host.exec(bin, ['context', 'show'], env, limitMs),
+        this.host.exec(bin, ['info', '--format', '{{.ServerVersion}}'], env, limitMs),
       ]);
       if (context.status === 'fulfilled') tool.items.push({ name: firstLine(context.value), note: 'context' });
       if (daemon.status === 'rejected') tool.detail = 'installed, not running';
     } else if (tool.id === 'kubectl') {
       const [names, current] = await Promise.allSettled([
-        this.host.exec(bin, ['config', 'get-contexts', '-o', 'name'], env),
-        this.host.exec(bin, ['config', 'current-context'], env),
+        this.host.exec(bin, ['config', 'get-contexts', '-o', 'name'], env, limitMs),
+        this.host.exec(bin, ['config', 'current-context'], env, limitMs),
       ]);
       const now = current.status === 'fulfilled' ? firstLine(current.value) : null;
       const items: LocalToolItem[] =
@@ -214,7 +226,7 @@ export class LocalToolsScanner {
           : [];
       tool.items = items.sort((a, b) => Number(b.note === 'current') - Number(a.note === 'current'));
     } else if (tool.id === 'aws') {
-      const profiles = await this.host.exec(bin, ['configure', 'list-profiles'], env).catch(() => '');
+      const profiles = await this.host.exec(bin, ['configure', 'list-profiles'], env, limitMs).catch(() => '');
       tool.items = lines(profiles).map((name) => ({ name, note: null }));
     }
   }
