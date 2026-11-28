@@ -1,0 +1,20 @@
+import { Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
+import type { LocalTool } from '@ops-console/shared';
+import { LocalToolsService } from './local-tools';
+
+/** The command line tools the Mac already has, shown on Integrations under On this Mac. */
+@Controller('machine/local-tools')
+export class LocalToolsController {
+  constructor(@Inject(LocalToolsService) private readonly tools: LocalToolsService) {}
+
+  @Get()
+  async list(): Promise<{ data: LocalTool[] }> {
+    return { data: await this.tools.list() };
+  }
+
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(): Promise<{ data: LocalTool[] }> {
+    return { data: await this.tools.refresh() };
+  }
+}

@@ -5,6 +5,7 @@ export * from './connections';
 export * from './connectors';
 export * from './errors';
 export * from './health-watch';
+export * from './local-tools';
 export * from './mcp';
 export * from './monitor';
 export * from './playbooks';

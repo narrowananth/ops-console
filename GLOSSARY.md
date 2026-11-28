@@ -311,6 +311,13 @@ One tab's Chrome DevTools, docked in the Browser panel (under the page or beside
 own browser, opened by Inspect. It reads and edits the tab's page through the daemon, which passes DevTools' own requests
 and refuses the rest.
 
+**Local tool**:
+A command line tool the Mac already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
+it, lists it under On this Mac in Integrations and names it in a Session's prompt, and sorts a command of it into read, write
+or destructive: a read runs, a write asks except in full access, a delete and any command it cannot place always ask. It is
+not a Connector: there is nothing to sign in to.
+_Avoid_: integration, plugin
+
 **Local server**:
 A Session's process listening on a loopback port, with its port, name and folder: one a Session process started, or one
 running in the Session's folders. Other listeners on the Mac are not shown.

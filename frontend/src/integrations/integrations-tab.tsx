@@ -6,6 +6,7 @@ import { useConnectors, useMcpServers } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
+import { LocalTools } from './local-tools';
 import { McpDetail, RowAction, ServerRow } from './mcp-server';
 
 type Open = { kind: 'connector'; id: ConnectorId } | { kind: 'mcp'; name: string } | null;
@@ -86,6 +87,7 @@ export function IntegrationsTab() {
               ))}
             </ul>
           </div>
+          <LocalTools />
         </PageColumn>
       </div>
       {(connector || server) && (

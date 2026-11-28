@@ -222,11 +222,11 @@ it, so a Session knows `kubectl` has contexts and Docker is running without bein
 - Copies no credential and signs nothing in. A Session runs these CLIs inside the Run sandbox as the operator's terminal
   does ([ADR 0006](adr/0006-agent-runs-sandboxed-by-the-os.md)): the console only finds them and says what they reach.
 - Classes need a classifier of commands, as the console has one for SQL (rule 8): `docker ps`, `logs`, `inspect` and
-  `kubectl get`, `describe`, `logs` read; `docker run`, `exec`, `rm` and `kubectl apply`, `delete`, `exec`, `scale` ask or always
-  ask. A context the operator marks PROD is read only unless they set write access, as for a database Connection. An
-  unmarked context is treated as PROD (proposed).
-- Questions the spec settles: how a kube context is marked PROD, what a detected tool does when the Repo's own config names
-  another one, and whether the check runs on a schedule or only at start.
+  `kubectl get`, `describe`, `logs` read; `docker run`, `exec` and `kubectl apply`, `exec`, `scale` ask except in `full`;
+  `docker rm`, `kubectl delete`, `helm uninstall` and `terraform apply` always ask. A command no list names always asks.
+- Questions the spec leaves open: how a kube context is marked PROD (nothing in the console marks anything but a database
+  Connection today), what a detected tool does when the Repo's own config names another one, and whether the check runs on a
+  schedule or only at start.
 - Documentation: none read yet.
 
 ## 7. AWS read

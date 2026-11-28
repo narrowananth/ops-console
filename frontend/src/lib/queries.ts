@@ -53,6 +53,7 @@ import {
   keychainWaitSchema,
   type LogSource,
   localServersSchema,
+  localToolListSchema,
   logGroupListSchema,
   type Message,
   mcpServerListSchema,
@@ -166,6 +167,7 @@ export const queryKeys = {
   diskAccess: ['disk-access'] as const,
   startAtLogin: ['start-at-login'] as const,
   runSandbox: ['run-sandbox'] as const,
+  localTools: ['local-tools'] as const,
   keychainWait: ['keychain-wait'] as const,
   keychainHandover: ['keychain-handover'] as const,
   secretRequests: (id: string) => ['secret-requests', id] as const,
@@ -763,6 +765,23 @@ export function useRunSandbox() {
     queryKey: queryKeys.runSandbox,
     queryFn: () => apiGet('/terminals/run-sandbox', z.object({ data: runSandboxSchema })).then((r) => r.data),
     refetchOnMount: 'always',
+  });
+}
+
+/** The command line tools this Mac has set up, found on the login PATH. */
+export function useLocalTools() {
+  return useQuery({
+    queryKey: queryKeys.localTools,
+    queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
+  });
+}
+
+/** Refresh: runs the check again and keeps its answer as the list. */
+export function useRefreshLocalTools() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/machine/local-tools/refresh', undefined, localToolListSchema),
+    onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
   });
 }
 

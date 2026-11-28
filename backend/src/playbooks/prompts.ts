@@ -77,6 +77,7 @@ export function systemAppend(
   rules: string | null,
   outputFolder: string | null = null,
   repoFolders: string[] = [],
+  localTools = '',
 ): string {
   const parts = [
     instructions ?? '',
@@ -86,6 +87,7 @@ export function systemAppend(
     INTEGRATIONS_RULE,
     COMMIT_HOOKS_RULE,
     SUBAGENTS_RULE,
+    localTools,
   ];
   if (outputFolder !== null) parts.push(OUTPUT_FILES_RULE);
   if (repoFolders.length > 0) parts.push(REPO_FOLDERS_RULE);
