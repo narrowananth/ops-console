@@ -3,13 +3,15 @@ import { access, constants } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
-import { LOCAL_TOOL_IDS, type LocalTool, type LocalToolId, type LocalToolItem } from '@ops-console/shared';
+import { ErrorCode, LOCAL_TOOL_IDS, type LocalTool, type LocalToolId, type LocalToolItem } from '@ops-console/shared';
 import { LocalToolsNote } from '../agent/local-tools-note';
+import { ApiError } from '../common/errors';
 
 const run = promisify(execFile);
 
 /** How long one tool may take to answer; `az` and a stopped Docker are the slow ones. */
 const CHECK_MS = 8_000;
+const INSTALL_MS = 10 * 60_000;
 
 export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
 
@@ -20,6 +22,8 @@ export interface LocalToolsHost {
   /** The PATH a terminal of the operator has, which the daemon's own, from launchd, does not. */
   loginPath(): Promise<string>;
   exec: Exec;
+  /** Runs `brew <args>`; rejects with Homebrew's own message. */
+  brew(args: string[], env: NodeJS.ProcessEnv): Promise<void>;
 }
 
 /** Reads the PATH from the operator's login shell, as their terminal builds it. */
@@ -39,6 +43,14 @@ export class MacHost implements LocalToolsHost {
   async exec(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
     const { stdout, stderr } = await run(file, args, { env, timeout: CHECK_MS, maxBuffer: 1024 * 1024 });
     return `${stdout}${stderr}`;
+  }
+
+  async brew(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+    await run('brew', args, {
+      env: { ...env, HOMEBREW_NO_AUTO_UPDATE: '1', NONINTERACTIVE: '1' },
+      timeout: INSTALL_MS,
+      maxBuffer: 10 * 1024 * 1024,
+    });
   }
 }
 
@@ -69,6 +81,18 @@ const lines = (text: string) =>
 
 type Probe = { versionArgs: string[]; name: string; command?: string };
 
+/** What `brew` installs for each tool: fixed, so no text from a request reaches a command. Homebrew's own list has no Terraform. */
+const BREW: Record<LocalToolId, string[]> = {
+  docker: ['install', 'docker', 'colima'],
+  kubectl: ['install', 'kubernetes-cli'],
+  helm: ['install', 'helm'],
+  terraform: ['install', 'hashicorp/tap/terraform'],
+  tofu: ['install', 'opentofu'],
+  aws: ['install', 'awscli'],
+  gcloud: ['install', '--cask', 'gcloud-cli'],
+  az: ['install', 'azure-cli'],
+};
+
 const PROBES: Record<LocalToolId, Probe> = {
   docker: { name: 'Docker', versionArgs: ['--version'] },
   kubectl: { name: 'kubectl', versionArgs: ['version', '--client'] },
@@ -91,6 +115,16 @@ const reason = (error: unknown) =>
 export class LocalToolsScanner {
   constructor(private readonly host: LocalToolsHost) {}
 
+  /** Installs one tool with Homebrew, found on the login PATH; rejects with Homebrew's reason. */
+  async install(id: LocalToolId): Promise<void> {
+    const searchPath = await this.host.loginPath();
+    await this.host.brew(BREW[id], { ...process.env, PATH: searchPath });
+  }
+
+  async hasHomebrew(): Promise<boolean> {
+    return (await onPath('brew', await this.host.loginPath())) !== null;
+  }
+
   async scan(): Promise<LocalTool[]> {
     const searchPath = await this.host.loginPath();
     const env = { ...process.env, PATH: searchPath };
@@ -100,8 +134,16 @@ export class LocalToolsScanner {
   private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv): Promise<LocalTool> {
     const probe = PROBES[id];
     const bin = await onPath(id, searchPath);
-    if (!bin) return { id, name: probe.name, found: false, version: null, detail: null, items: [] };
-    const tool: LocalTool = { id, name: probe.name, found: true, version: null, detail: null, items: [] };
+    if (!bin) return { id, name: probe.name, found: false, version: null, detail: null, installing: false, items: [] };
+    const tool: LocalTool = {
+      id,
+      name: probe.name,
+      found: true,
+      version: null,
+      detail: null,
+      installing: false,
+      items: [],
+    };
     try {
       tool.version = version(await this.host.exec(bin, probe.versionArgs, env));
     } catch (error) {
@@ -142,11 +184,14 @@ export class LocalToolsScanner {
   }
 }
 
-/** The tools the Mac has, kept in memory: looked at when the daemon starts and when the operator presses Refresh. */
+/** The tools the Mac has, kept in memory: looked at when the daemon starts and when the operator presses Sync. */
 @Injectable()
 export class LocalToolsService implements OnApplicationBootstrap {
   private tools: LocalTool[] | null = null;
   private reading: Promise<LocalTool[]> | null = null;
+  private readonly installing = new Set<LocalToolId>();
+  private readonly failed = new Map<LocalToolId, string>();
+  private installRunning = false;
 
   constructor(
     @Inject(LOCAL_TOOLS_ENV) private readonly scanner: LocalToolsScanner,
@@ -160,11 +205,11 @@ export class LocalToolsService implements OnApplicationBootstrap {
   }
 
   async list(): Promise<LocalTool[]> {
-    return this.tools ?? this.refresh();
+    return this.view(this.tools ?? (await this.refresh()));
   }
 
-  /** One scan at a time: a press of Refresh during a scan waits for it. */
-  refresh(): Promise<LocalTool[]> {
+  /** One scan at a time: a press of Sync during a scan waits for it. */
+  async refresh(): Promise<LocalTool[]> {
     this.reading ??= this.scanner
       .scan()
       .then((tools) => {
@@ -174,7 +219,60 @@ export class LocalToolsService implements OnApplicationBootstrap {
       .finally(() => {
         this.reading = null;
       });
-    return this.reading;
+    this.failed.clear();
+    return this.view(await this.reading);
+  }
+
+  /**
+   * Installs the tools asked for that are not on the Mac, one at a time in the background, and answers at once. The
+   * operator's click is the approval; the commands are fixed per tool.
+   */
+  async install(ids: LocalToolId[]): Promise<LocalTool[]> {
+    if (this.installRunning) throw new ApiError(409, ErrorCode.InvalidState, 'an install is already running');
+    const current = await this.list();
+    const todo = [...new Set(ids)].filter((id) => !current.find((tool) => tool.id === id)?.found);
+    if (todo.length === 0) return current;
+    if (!(await this.scanner.hasHomebrew())) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'Homebrew is missing: install it from brew.sh, then try again');
+    }
+    this.installRunning = true;
+    for (const id of todo) {
+      this.installing.add(id);
+      this.failed.delete(id);
+    }
+    void this.installAll(todo);
+    return this.view(current);
+  }
+
+  private async installAll(ids: LocalToolId[]): Promise<void> {
+    try {
+      for (const id of ids) {
+        try {
+          await this.scanner.install(id);
+        } catch (error) {
+          this.failed.set(
+            id,
+            `install failed: ${firstLine(error instanceof Error ? error.message : String(error)).slice(0, 160)}`,
+          );
+        }
+        this.installing.delete(id);
+      }
+    } finally {
+      this.installRunning = false;
+      this.installing.clear();
+      // A look at the Mac again, which keeps the failures shown on their rows.
+      const failures = new Map(this.failed);
+      await this.refresh().catch(() => undefined);
+      for (const [id, text] of failures) this.failed.set(id, text);
+    }
+  }
+
+  private view(tools: LocalTool[]): LocalTool[] {
+    return tools.map((tool) => ({
+      ...tool,
+      installing: this.installing.has(tool.id),
+      detail: this.failed.get(tool.id) ?? tool.detail,
+    }));
   }
 }
 

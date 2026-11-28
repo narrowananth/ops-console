@@ -1,10 +1,10 @@
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode } from '@ops-console/shared';
+import { AccessMode, type LocalTool } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LocalToolsHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
-import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -13,7 +13,12 @@ afterEach(async () => {
 });
 
 /** A Mac with some tools: each name is an executable in a folder that is the whole PATH, and `answers` is what it prints. */
-async function mac(answers: Record<string, string | Error>, installed: string[]) {
+async function mac(
+  answers: Record<string, string | Error>,
+  installed: string[],
+  /** What Homebrew does for `brew <args>`: puts the tool on the PATH, or throws. Waits for `gate` when given. */
+  brew: (bin: string, args: string[]) => Promise<void> = async () => {},
+) {
   const bin = await tempDir('local-tools-bin');
   await mkdir(bin, { recursive: true });
   for (const name of installed) {
@@ -22,8 +27,13 @@ async function mac(answers: Record<string, string | Error>, installed: string[])
     await chmod(file, 0o755);
   }
   const calls: string[] = [];
+  const brewed: string[][] = [];
   const host: LocalToolsHost = {
     loginPath: async () => bin,
+    brew: async (args) => {
+      brewed.push(args);
+      await brew(bin, args);
+    },
     exec: async (file, args) => {
       const key = `${path.basename(file)} ${args.join(' ')}`;
       calls.push(key);
@@ -33,7 +43,7 @@ async function mac(answers: Record<string, string | Error>, installed: string[])
       return answer;
     },
   };
-  return { host, calls };
+  return { host, calls, brewed, bin };
 }
 
 async function start(host: LocalToolsHost) {
@@ -147,5 +157,126 @@ describe('Local tools on this Mac', () => {
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     await converse(daemon, id, 'hello');
     expect(promptOf(daemon)).not.toContain('Tools on this Mac');
+  });
+  describe('installing', () => {
+    /** A Homebrew that puts the named tools on the PATH, as an install does. */
+    const putOnPath = (names: string[], answers: Record<string, string>) => async (bin: string) => {
+      for (const name of names) {
+        const file = path.join(bin, name);
+        await writeFile(file, '#!/bin/sh\n');
+        await chmod(file, 0o755);
+      }
+      Object.assign(ANSWERS_LIVE, answers);
+    };
+    const ANSWERS_LIVE: Record<string, string | Error> = {};
+    const listOf = async (daemon: AgentDaemon): Promise<LocalTool[]> =>
+      (await api(daemon).get('/machine/local-tools')).body.data;
+    const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
+
+    it('lists a tool that is not installed, installs it with its fixed Homebrew command, and reads it again', async () => {
+      const { host, brewed } = await mac(
+        ANSWERS_LIVE,
+        ['brew'],
+        putOnPath(['kubectl'], {
+          'kubectl version --client': 'Client Version: v1.31.0',
+          'kubectl config get-contexts -o name': 'dev\n',
+          'kubectl config current-context': 'dev\n',
+        }),
+      );
+      const daemon = await start(host);
+      expect(row(await listOf(daemon), 'kubectl')).toMatchObject({ found: false, installing: false });
+      const started = await api(daemon).post('/machine/local-tools/install', { ids: ['kubectl'] });
+      expect(started.status).toBe(202);
+      await until(
+        async () => row(await listOf(daemon), 'kubectl'),
+        (tool) => tool?.found === true && tool.installing === false,
+        'kubectl to be installed',
+      );
+      expect(brewed).toEqual([['install', 'kubernetes-cli']]);
+      expect(row(await listOf(daemon), 'kubectl')).toMatchObject({ version: 'v1.31.0', detail: null });
+    });
+
+    it('installs several one at a time, and each tool has its own command', async () => {
+      const { host, brewed } = await mac({}, ['brew']);
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', {
+        ids: ['docker', 'terraform', 'gcloud', 'az', 'aws', 'tofu', 'helm', 'kubectl'],
+      });
+      await until(
+        async () => brewed.length,
+        (count) => count === 8,
+        'every install to run',
+      );
+      expect(brewed).toEqual([
+        ['install', 'docker', 'colima'],
+        ['install', 'hashicorp/tap/terraform'],
+        ['install', '--cask', 'gcloud-cli'],
+        ['install', 'azure-cli'],
+        ['install', 'awscli'],
+        ['install', 'opentofu'],
+        ['install', 'helm'],
+        ['install', 'kubernetes-cli'],
+      ]);
+    });
+
+    it('shows the row as installing while Homebrew runs, and refuses a second request meanwhile', async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { host } = await mac({}, ['brew'], () => gate);
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
+      expect(row(await listOf(daemon), 'helm')).toMatchObject({ found: false, installing: true });
+      const second = await api(daemon).post('/machine/local-tools/install', { ids: ['az'] });
+      expect(second.status).toBe(409);
+      expect(second.body.error.code).toBe('invalid_state');
+      release();
+      await until(
+        async () => row(await listOf(daemon), 'helm'),
+        (tool) => tool?.installing === false,
+        'the install to end',
+      );
+    });
+
+    it('shows why an install failed on its row, until the next try', async () => {
+      const { host } = await mac({}, ['brew'], async () => {
+        throw new Error('Error: No available formula\nsecond line');
+      });
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
+      const failed = await until(
+        async () => row(await listOf(daemon), 'helm'),
+        (tool) => tool?.installing === false && tool.detail !== null,
+        'the failure',
+      );
+      expect(failed).toMatchObject({ found: false, detail: 'install failed: Error: No available formula' });
+    });
+
+    it('skips a tool that is already installed, and refuses when Homebrew is missing', async () => {
+      const present = await mac(ANSWERS, ['brew', 'docker', 'kubectl', 'terraform', 'aws']);
+      const one = await start(present.host);
+      const skipped = await api(one).post('/machine/local-tools/install', { ids: ['kubectl'] });
+      expect(skipped.status).toBe(202);
+      expect(present.brewed).toEqual([]);
+
+      const none = await mac({}, []);
+      const two = await start(none.host);
+      const refused = await api(two).post('/machine/local-tools/install', { ids: ['helm'] });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.message).toContain('Homebrew is missing');
+      expect(none.brewed).toEqual([]);
+    });
+
+    it('takes only known tool ids, one to eight of them', async () => {
+      const { host, brewed } = await mac({}, ['brew']);
+      const daemon = await start(host);
+      for (const body of [{ ids: [] }, { ids: ['rm -rf /'] }, { ids: ['helm', 'nope'] }, {}, { ids: 'helm' }]) {
+        const res = await api(daemon).post('/machine/local-tools/install', body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.error.code).toBe('validation_failed');
+      }
+      expect(brewed).toEqual([]);
+    });
   });
 });

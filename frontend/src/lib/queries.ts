@@ -51,6 +51,7 @@ import {
   healthSchema,
   keychainHandoverSchema,
   keychainWaitSchema,
+  type LocalToolInstall,
   type LogSource,
   localServersSchema,
   localToolListSchema,
@@ -768,19 +769,32 @@ export function useRunSandbox() {
   });
 }
 
-/** The command line tools this Mac has set up, found on the login PATH. */
+const LOCAL_TOOLS_INSTALL_POLL_MS = 3000;
+
+/** The command line tools this Mac has set up, found on the login PATH; read again every 3 seconds while one installs. */
 export function useLocalTools() {
   return useQuery({
     queryKey: queryKeys.localTools,
     queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
+    refetchInterval: (query) =>
+      query.state.data?.some((tool) => tool.installing) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
   });
 }
 
-/** Refresh: runs the check again and keeps its answer as the list. */
+/** Sync: runs the check again and keeps its answer as the list. */
 export function useRefreshLocalTools() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => apiSend('POST', '/machine/local-tools/refresh', undefined, localToolListSchema),
+    onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
+  });
+}
+
+/** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */
+export function useInstallLocalTools() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: LocalToolInstall) => apiSend('POST', '/machine/local-tools/install', body, localToolListSchema),
     onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
   });
 }

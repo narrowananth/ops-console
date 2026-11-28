@@ -22,10 +22,17 @@ export const localToolSchema = z.object({
   found: z.boolean(),
   version: z.string().nullable(),
   detail: z.string().nullable(),
+  /** True while Homebrew installs it. */
+  installing: z.boolean(),
   items: z.array(localToolItemSchema),
 });
 
 export type LocalTool = z.infer<typeof localToolSchema>;
+
+/** The tools the operator asks to install; each has a fixed Homebrew command in the daemon. */
+export const localToolInstallSchema = z.object({ ids: z.array(localToolIdSchema).min(1).max(LOCAL_TOOL_IDS.length) });
+
+export type LocalToolInstall = z.infer<typeof localToolInstallSchema>;
 
 export const localToolListSchema = z.object({ data: z.array(localToolSchema) });
 

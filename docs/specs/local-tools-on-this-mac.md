@@ -1,7 +1,7 @@
 # Local tools on this Mac
 
 **Status:** shipped
-**Open:** whether a Kubernetes context can be marked PROD, and what a marked one allows (see Not required).
+**Open:** whether a Kubernetes context can be marked PROD (see Not required). Unverified: `hashicorp/tap/terraform` installs from a Mac with the tap not yet added; the other formulas and the `gcloud-cli` cask were found in Homebrew's local data.
 **Design:** a section "On this Mac" at the foot of Integrations (`design/ops-console.html`), under the Connectors, as plain rows. No new page.
 
 ## Problem
@@ -30,9 +30,24 @@ wants a Session to use them with no setup in the console, as their own terminal 
 
 ### Showing them
 
-5. Integrations shows "On this Mac" under the Connectors: one row per tool, with its name, its version or "not found", and
-   its facts (Docker's context and state, the kube contexts with the current one marked). Refresh sits beside the title. A tool
-   not found shows greyed with no button.
+5. Integrations shows "On this Mac" under the Connectors: always the same eight rows, in a fixed order. An installed tool
+   shows its name, version and facts (Docker's context and state, the kube contexts with the current one marked). A tool that
+   is not installed shows "Not installed" and an Install button. "Sync" beside the title looks again; "Install N missing"
+   beside it, when any are missing, installs them all.
+
+### Installing
+
+5a. Install runs Homebrew for the tool: Docker `docker` and `colima` (the CLI and a VM runtime that needs no admin prompt),
+    kubectl `kubernetes-cli`, Helm `helm`, Terraform `hashicorp/tap/terraform` (Homebrew's own list has no Terraform), OpenTofu
+    `opentofu`, AWS `awscli`, `gcloud` the `gcloud-cli` cask, `az` `azure-cli`. The command is fixed per tool; the operator's click is
+    the approval, as for the Connectors that install their CLI on Connect, and the agent has no tool to start it.
+5b. `POST /machine/local-tools/install` takes `{ ids }`, 1 to 8 of the tool ids, answers 202 with the list at once and
+    installs one tool at a time in the background. A row being installed shows a spinner and "Installing…" and the list
+    reads again every 3 seconds until none is. A finished install looks at that tool again and shows what it found. A
+    failed one shows "install failed: <reason>" on its row until the next try or Sync. A second request while one runs is
+    refused with `invalid_state`, and an id that is already installed is skipped.
+5c. Homebrew missing is refused with "Homebrew is missing: install it from brew.sh", and nothing runs. A tool installed
+    this way that is stopped (Docker without `colima start`) reads "installed, not running", as in 2.
 
 ### Telling the agent
 
@@ -98,7 +113,10 @@ wants a Session to use them with no setup in the console, as their own terminal 
 - **Treating an unmarked context as PROD.** Not built. It would make every write on a Mac with no mark refuse, which no
   spec has asked for.
 - **A schedule.** The check runs at start and on Refresh.
-- **Running a tool for the operator.** The console only finds them. Sessions run them.
+- **Running a tool for the operator** after it is installed (`colima start`, a sign-in). The console installs and finds; Sessions
+  and the operator's terminal run them.
+- **Docker Desktop.** Its installer needs an admin prompt a background install cannot answer. A Mac that has it is found as it is.
+- **Install by any other route** than Homebrew.
 - **Hiding `~/.kube` from a run.** The sandbox lets a run read the home folder, as ADR 0006 sets out; a run's own `cat` of
   the file is outside this spec.
 - **A Repo's own tool choice** (a `.terraform-version`, an `mise` file) overriding the PATH.
@@ -122,11 +140,17 @@ None.
 
 ```json
 { "data": [ { "id": "kubectl", "name": "kubectl", "found": true, "version": "v1.31.0",
-  "detail": null, "items": [ { "name": "dev-cluster", "note": "current" }, { "name": "prod-cluster", "note": null } ] } ] }
+  "detail": null, "installing": false, "items": [ { "name": "dev-cluster", "note": "current" }, { "name": "prod-cluster", "note": null } ] } ] }
 ```
 
-`id` is one of `docker`, `kubectl`, `helm`, `terraform`, `tofu`, `aws`, `gcloud`, `az`. `items` are names only. No field holds a
+`id` is one of `docker`, `kubectl`, `helm`, `terraform`, `tofu`, `aws`, `gcloud`, `az`. `installing` is true while Homebrew
+runs for it. `items` are names only. No field holds a
 token, a path to a credential or a certificate.
+
+### `POST /machine/local-tools/install`
+
+Body `{ "ids": ["kubectl", "helm"] }`. Answers 202 with the list. `validation_failed` for an empty list or an unknown id;
+`invalid_state` while an install runs; `upstream_failed` is shown on the row, not returned.
 
 ### Approval for a classed command
 
@@ -134,10 +158,11 @@ A `command` Approval of the existing list and decision endpoints. No new field.
 
 ## UI
 
-- **On this Mac**: a titled list under the Connectors with Refresh. Each row: the tool's name, the version, and its facts as
-  small chips. Kube contexts show the current one first. A stopped Docker shows "installed, not running". A tool not found is
-  grey with "not found".
-- **States**: reading (first start), listed, and a tool whose check failed, which shows "could not read" with the reason.
+- **On this Mac**: a titled list under the Connectors with Sync and, when tools are missing, "Install N missing". Eight rows,
+  each with the tool's brand icon and name. Installed: the version and its facts as small chips, kube contexts with the current
+  one first; a stopped Docker shows "installed, not running". Not installed: "Not installed" and an Install button.
+- **States**: reading (first start), listed, installing (spinner, "Installing…"), install failed (reason on the row), and a tool
+  whose check failed, which shows "could not read" with the reason.
 
 ## Rejected
 
@@ -160,9 +185,10 @@ A `command` Approval of the existing list and decision endpoints. No new field.
 
 - **Command classes** (unit): 7, 8.
 - **Detection** (backend, fake binaries on PATH): 1 to 4, 11.
+- **Install** (backend, fake Homebrew): 5a to 5c.
 - **Run guard and Approval** (backend + SQLite, fake agent runtime): 7, 9, 10.
 - **Prompt note** (backend, fake agent runtime): 6.
-- **Section** (frontend e2e, API mocked): 5, UI states.
+- **Section** (frontend e2e, API mocked): 5, 5b, UI states.
 - **A real Docker, kubectl and Terraform** (by hand): 2, 7, 8.
 
 ## Out of scope

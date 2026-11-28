@@ -1,78 +1,171 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, type Route, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-const tool = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  name: id,
-  found: true,
-  version: '1.0.0',
-  detail: null,
-  items: [],
-  ...extra,
-});
+const IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az'];
 
-const FIRST = [
-  tool('docker', { version: '27.0.1', detail: 'installed, not running' }),
-  tool('kubectl', {
+type Tool = Record<string, unknown>;
+
+/** The eight rows the daemon always returns; each id not in `have` is not installed. */
+function list(have: Record<string, Tool>): Tool[] {
+  return IDS.map((id) => ({
+    id,
+    name: id,
+    found: id in have,
+    version: id in have ? '1.0.0' : null,
+    detail: null,
+    installing: false,
+    items: [],
+    ...have[id],
+  }));
+}
+
+const FIRST = list({
+  docker: { version: '27.0.1', detail: 'installed, not running' },
+  kubectl: {
     version: 'v1.31.0',
     items: [
       { name: 'prod-cluster', note: null },
       { name: 'dev-cluster', note: 'current' },
     ],
-  }),
-  tool('terraform', { found: false, version: null }),
-];
+  },
+  helm: {},
+  aws: {},
+  gcloud: {},
+  az: {},
+});
+const MISSING = ['terraform', 'tofu'];
 
-const SECOND = [
-  tool('docker', { version: '27.0.1', detail: 'context desktop-linux' }),
-  tool('terraform', { version: '1.9.0' }),
-];
-
-async function openIntegrations(page: Page) {
+async function openIntegrations(page: Page, answer: () => Tool[]) {
   await page.route('**/api/connectors', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
   await page.route('**/api/mcp-servers', (route) =>
     route.fulfill({ json: { data: [], meta: { next_cursor: null, connection_server_count: 0 } } }),
   );
+  await page.route('**/api/machine/local-tools', (route) => route.fulfill({ json: { data: answer() } }));
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
-  return page.getByRole('list', { name: 'On this Mac' });
+  return {
+    section: page.getByRole('region', { name: 'On this Mac' }),
+    row: (id: string) =>
+      page.getByRole('list', { name: 'On this Mac' }).getByRole('listitem', { name: id, exact: true }),
+  };
 }
 
-test('On this Mac lists each tool, and Refresh posts and shows the new answer', async ({ page }) => {
-  let answer = FIRST;
-  await page.route('**/api/machine/local-tools', (route) => route.fulfill({ json: { data: answer } }));
-  await page.route('**/api/machine/local-tools/refresh', (route) => {
-    answer = SECOND;
-    return route.fulfill({ json: { data: SECOND } });
-  });
-  const tools = await openIntegrations(page);
-
-  await expect(tools.getByRole('listitem', { name: 'docker', exact: true })).toContainText('installed, not running');
-  const kubectl = tools.getByRole('listitem', { name: 'kubectl', exact: true });
-  const chips = kubectl.getByRole('list', { name: 'kubectl items' }).getByRole('listitem');
-  await expect(chips).toHaveText(['dev-cluster (current)', 'prod-cluster']);
-  const terraform = tools.getByRole('listitem', { name: 'terraform', exact: true });
-  await expect(terraform).toContainText('not found');
-  await expect(terraform.getByRole('button')).toHaveCount(0);
-
-  const posted = page.waitForRequest(
-    (request) => request.method() === 'POST' && request.url().endsWith('/api/machine/local-tools/refresh'),
+const posted = (page: Page, path: string) =>
+  page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith(`/api/machine/local-tools${path}`),
   );
-  await page.getByRole('region', { name: 'On this Mac' }).getByRole('button', { name: 'Refresh' }).click();
-  await posted;
-  await expect(terraform).toContainText('1.9.0');
-  await expect(terraform).not.toContainText('not found');
-  await expect(tools.getByRole('listitem', { name: 'docker', exact: true })).toContainText('context desktop-linux');
-  await expect(tools.getByRole('listitem', { name: 'kubectl', exact: true })).toHaveCount(0);
+
+test('On this Mac lists all eight tools: what an installed one reports, Install on the rest', async ({ page }) => {
+  const { section, row } = await openIntegrations(page, () => FIRST);
+
+  await expect(
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
+  ).toHaveCount(8);
+  await expect(row('docker')).toContainText('27.0.1');
+  await expect(row('docker')).toContainText('installed, not running');
+  await expect(row('docker').getByRole('button')).toHaveCount(0);
+  await expect(row('kubectl').getByRole('list', { name: 'kubectl items' }).getByRole('listitem')).toHaveText([
+    'dev-cluster (current)',
+    'prod-cluster',
+  ]);
+  await expect(row('terraform')).toContainText('Not installed');
+  await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeEnabled();
+  await expect(section.getByRole('button', { name: 'Install 2 missing' })).toBeVisible();
+});
+
+test('Install sends the one tool, shows Installing…, and the polled list shows it installed', async ({ page }) => {
+  let answer = FIRST;
+  await page.route('**/api/machine/local-tools/install', (route) => {
+    answer = list({ docker: {}, terraform: { installing: true } });
+    return route.fulfill({ status: 202, json: { data: answer } });
+  });
+  const { row } = await openIntegrations(page, () => answer);
+
+  const request = posted(page, '/install');
+  await row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
+  expect((await request).postDataJSON()).toEqual({ ids: ['terraform'] });
+  await expect(row('terraform')).toContainText('Installing…');
+  await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeDisabled();
+  await expect(row('tofu').getByRole('button', { name: 'Install tofu' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /missing$/ })).toHaveCount(0);
+
+  answer = list({ docker: {}, terraform: { version: '1.9.0' } });
+  await expect(row('terraform')).toContainText('1.9.0', { timeout: 10_000 });
+  await expect(row('terraform')).not.toContainText('Installing…');
+});
+
+test('Install N missing sends every missing id', async ({ page }) => {
+  let answer = FIRST;
+  await page.route('**/api/machine/local-tools/install', (route) => {
+    answer = FIRST.map((tool) => (MISSING.includes(tool.id as string) ? { ...tool, installing: true } : tool));
+    return route.fulfill({ status: 202, json: { data: answer } });
+  });
+  const { section, row } = await openIntegrations(page, () => answer);
+
+  const request = posted(page, '/install');
+  await section.getByRole('button', { name: 'Install 2 missing' }).click();
+  expect((await request).postDataJSON()).toEqual({ ids: MISSING });
+  await expect(row('terraform')).toContainText('Installing…');
+  await expect(row('tofu')).toContainText('Installing…');
+});
+
+test('A failed install shows its reason on the row and the Install button again', async ({ page }) => {
+  const failed = list({
+    docker: {},
+    terraform: { found: false, version: null, detail: 'install failed: tap hashicorp/tap is not reachable' },
+  });
+  const { row } = await openIntegrations(page, () => failed);
+
+  await expect(row('terraform')).toContainText('install failed: tap hashicorp/tap is not reachable');
+  const retry = row('terraform').getByRole('button', { name: 'Install Terraform' });
+  await expect(retry).toBeEnabled();
+
+  const request = posted(page, '/install');
+  await retry.click();
+  expect((await request).postDataJSON()).toEqual({ ids: ['terraform'] });
+});
+
+test('An install the daemon refuses shows why under the title', async ({ page }) => {
+  await page.route('**/api/machine/local-tools/install', (route: Route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: 'invalid_state', message: 'Homebrew is missing: install it from brew.sh' } },
+    }),
+  );
+  const { section, row } = await openIntegrations(page, () => FIRST);
+
+  await row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
+  await expect(section.getByText('Could not install: Homebrew is missing: install it from brew.sh')).toBeVisible();
+});
+
+test('Sync posts the refresh and shows the new answer', async ({ page }) => {
+  let answer = FIRST;
+  await page.route('**/api/machine/local-tools/refresh', (route) => {
+    answer = list({ docker: { detail: 'context desktop-linux' }, terraform: { version: '1.9.0' } });
+    return route.fulfill({ json: { data: answer } });
+  });
+  const { section, row } = await openIntegrations(page, () => answer);
+
+  const request = posted(page, '/refresh');
+  await section.getByRole('button', { name: 'Sync' }).click();
+  await request;
+  await expect(row('terraform')).toContainText('1.9.0');
+  await expect(row('docker')).toContainText('context desktop-linux');
+  await expect(row('kubectl').getByRole('button', { name: 'Install kubectl' })).toBeVisible();
 });
 
 test('On this Mac says why it could not read', async ({ page }) => {
+  await page.route('**/api/connectors', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
+  await page.route('**/api/mcp-servers', (route) =>
+    route.fulfill({ json: { data: [], meta: { next_cursor: null, connection_server_count: 0 } } }),
+  );
   await page.route('**/api/machine/local-tools', (route) =>
     route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the shell would not start' } } }),
   );
-  await openIntegrations(page);
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   await expect(page.getByText('Could not read: the shell would not start')).toBeVisible();
 });
