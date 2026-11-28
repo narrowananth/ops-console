@@ -22,6 +22,7 @@ function load<M, K extends keyof M>(importer: () => Promise<M>, named: K) {
 const AgentRunsActions = load(() => import('../agent-runs/agent-runs-view'), 'AgentRunsActions');
 const AgentRunsView = load(() => import('../agent-runs/agent-runs-view'), 'AgentRunsView');
 const AgentsTab = load(() => import('../agents/agents-tab'), 'AgentsTab');
+const AddConnectionButton = load(() => import('../devtools/devtools-tab'), 'AddConnectionButton');
 const DevToolsTab = load(() => import('../devtools/devtools-tab'), 'DevToolsTab');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
@@ -138,12 +139,18 @@ export function Shell() {
             <Route
               path="/connections"
               element={
-                <Page title="Connections" sub="Databases Dev tools and Claude can reach" width="wide">
-                  <Card wide>
-                    <Loading>
-                      <DevToolsTab />
-                    </Loading>
-                  </Card>
+                <Page
+                  title="Connections"
+                  sub="Databases and streams Claude can query in a Session"
+                  actions={
+                    <Suspense fallback={null}>
+                      <AddConnectionButton />
+                    </Suspense>
+                  }
+                >
+                  <Loading>
+                    <DevToolsTab />
+                  </Loading>
                 </Page>
               }
             />

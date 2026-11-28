@@ -318,7 +318,10 @@ test('typing @ searches files; picking puts the path in the message', async ({ p
   await expect(chip).toHaveText('retry.ts');
   await expect(chip).toHaveAttribute('title', 'src/orders/retry.ts');
   await expect(box).toHaveText('look at retry.ts');
-  await expect(box).toHaveAttribute('aria-placeholder', 'Ask anything. @ files, $ skills, / commands');
+  await expect(box).toHaveAttribute(
+    'aria-placeholder',
+    'Ask anything. @ files, $ skills, / commands, # connections, & repos',
+  );
   await page.keyboard.press('Enter');
   await expect.poll(() => sent).toEqual([{ text: 'look at @src/orders/retry.ts' }]);
 });

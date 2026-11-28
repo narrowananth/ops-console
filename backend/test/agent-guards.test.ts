@@ -1239,3 +1239,81 @@ describe('New Relic through the console’s own query tool', () => {
     }
   });
 });
+
+describe('Local tools, command classes', () => {
+  const cmd = (command: string): Step => ({ tool: 'Bash', input: { command } });
+  const append = (daemon: AgentDaemon) =>
+    (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
+
+  it('runs a read with no question of its own in full access, and a write at once', async () => {
+    const daemon = await start();
+    for (const command of ['kubectl get pods -n shop', 'docker ps', 'kubectl apply -f deploy.yaml', 'terraform plan']) {
+      expect((await runTool(daemon, AccessMode.Full, cmd(command))).approvals, command).toEqual([]);
+    }
+    expect(daemon.sdk.ran).toHaveLength(4);
+  });
+
+  it('asks about a write in every mode but full, names the tool and the command, and runs it only after a yes', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(
+      daemon,
+      AccessMode.Auto,
+      cmd('kubectl -n shop scale deploy/api --replicas=3'),
+      'approved',
+    );
+    expect(approvals).toEqual([
+      expect.objectContaining({
+        kind: 'command',
+        status: 'approved',
+        is_prod: false,
+        summary: 'kubectl: kubectl -n shop scale deploy/api --replicas=3',
+      }),
+    ]);
+    expect(daemon.sdk.ran).toHaveLength(1);
+    const denied = await runTool(daemon, AccessMode.Auto, cmd('docker run --rm alpine true'), 'denied');
+    expect(denied.approvals).toHaveLength(2);
+    expect(daemon.sdk.ran).toHaveLength(1);
+  });
+
+  it('asks about a delete, an apply and a command no list names even in full access', async () => {
+    const daemon = await start();
+    for (const [done, command] of ['kubectl delete pod api', 'terraform apply', 'helm brand-new-verb x'].entries()) {
+      const { approvals } = await runTool(daemon, AccessMode.Full, cmd(command), 'approved');
+      expect(approvals, command).toHaveLength(done + 1);
+      expect(daemon.sdk.ran, command).toHaveLength(done + 1);
+    }
+    const { approvals } = await runTool(daemon, AccessMode.Full, cmd('docker system prune -af'), 'denied');
+    expect(approvals).toHaveLength(4);
+    expect(daemon.sdk.ran).toHaveLength(3);
+  });
+
+  it('refuses a job and a pull request’s Session a change to a cluster or to infrastructure, with no Approval', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    for (const command of ['kubectl delete pod api', 'helm upgrade api ./chart', 'terraform apply', 'tofu destroy']) {
+      daemon.sdk.script(cmd(command));
+      await runtime.runFor(daemon.createSession({ access_mode: AccessMode.Full }), 'job', null, {
+        purpose: RunPurpose.Verify,
+      }).finished;
+    }
+    expect(daemon.sdk.ran).toEqual([]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    // A read, and a docker command a test run needs, still run there.
+    for (const command of ['kubectl get pods', 'docker compose up -d']) {
+      daemon.sdk.script(cmd(command));
+      await runtime.runFor(daemon.createSession({ access_mode: AccessMode.Full }), 'job', null, {
+        purpose: RunPurpose.Verify,
+      }).finished;
+    }
+    expect(daemon.sdk.ran.map((call) => (call.input as { command: string }).command)).toEqual([
+      'kubectl get pods',
+      'docker compose up -d',
+    ]);
+  });
+
+  it('adds no note to the prompt on a Mac with none of the tools', async () => {
+    const daemon = await start();
+    await runTool(daemon, AccessMode.Full, cmd('pnpm build'));
+    expect(append(daemon)).not.toContain('Tools on this Mac');
+  });
+});

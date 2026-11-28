@@ -60,8 +60,8 @@ const session = (ids: string[]) => ({
  * The daemon as one Session sees it: a PATCH of `connection_ids` is kept and read back. `saveMs[n]` is how long the
  * n-th PATCH takes to answer, and an answer holds the list that PATCH sent.
  */
-async function route(page: Page, connections: unknown[], saveMs: number[] = []) {
-  let ids: string[] = [];
+async function route(page: Page, connections: unknown[], saveMs: number[] = [], start: string[] = []) {
+  let ids: string[] = start;
   const patches: unknown[] = [];
   await page.route('**/api/connections', (route) =>
     route.fulfill({ json: { data: connections, meta: { next_cursor: null } } }),
@@ -84,59 +84,26 @@ async function route(page: Page, connections: unknown[], saveMs: number[] = []) 
   return patches;
 }
 
-test('the composer ticks Connections A to Z, shows PROD and a count, and the Session panel lists the ticked ones', async ({
+test('the composer has no Connections icon, and the Session panel lists the ticked ones A to Z with PROD', async ({
   page,
 }) => {
-  const patches = await route(page, CONNECTIONS);
+  await route(page, CONNECTIONS, [], ['c2', 'c1']);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const icon = page.getByRole('button', { name: 'Connections: none' });
-  await expect(icon).toBeVisible();
-  await icon.click();
-  const menu = page.locator('[data-session-connections]');
-  await expect(menu.getByRole('button')).toHaveText([/mongo-prod\s*PROD/, /pg-tenant/, /redis-local/]);
-  await expect(menu.getByRole('button', { name: /redis-local/ })).toBeDisabled();
-  await expect(page.getByText('Greyed Connections have Access Level none')).toBeVisible();
-
-  await menu.getByRole('button', { name: /mongo-prod/ }).click();
-  await expect(page.getByRole('button', { name: 'Connections: mongo-prod' })).toContainText('1');
-  await expect.poll(() => patches).toEqual([{ connection_ids: ['c1'] }]);
-  await expect(menu.getByRole('button', { name: /mongo-prod/ })).toHaveAttribute('aria-pressed', 'true');
-
-  await menu.getByRole('button', { name: 'pg-tenant' }).click();
-  await expect.poll(() => patches).toEqual([{ connection_ids: ['c1'] }, { connection_ids: ['c1', 'c2'] }]);
-  await page.keyboard.press('Escape');
-
-  // The ticked ones survive a reload and show as chips in the Session panel.
-  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Connections: / })).toHaveCount(0);
   const chips = page
     .getByRole('complementary', { name: 'Session' })
     .getByRole('list', { name: 'Connections the agent may reach' });
   await expect(chips.getByRole('listitem')).toHaveText([/mongo-prod\s*PROD/, /pg-tenant/]);
 });
 
-test('with no Connections the menu says so and links to Connections', async ({ page }) => {
-  await route(page, []);
+test('a ticked Connection comes off the Session from its chip in the Session panel', async ({ page }) => {
+  const patches = await route(page, CONNECTIONS, [], ['c1', 'c2']);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-  await page.getByRole('button', { name: 'Connections: none' }).click();
-  await expect(page.getByText('No Connections yet.')).toBeVisible();
-  await page.getByRole('button', { name: 'Add one in Connections' }).click();
-  await expect(page).toHaveURL(/\/connections/);
-});
-
-test('ticks made while an earlier one is still being saved all stick', async ({ page }) => {
-  const patches = await route(page, CONNECTIONS, [300, 900]);
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-  await page.getByRole('button', { name: 'Connections: none' }).click();
-  const menu = page.locator('[data-session-connections]');
-  await menu.getByRole('button', { name: /mongo-prod/ }).click();
-  await menu.getByRole('button', { name: 'pg-tenant' }).click();
-  // The first save answers while the second is still going, then the operator unticks the first Connection.
-  await page.waitForResponse((response) => response.request().method() === 'PATCH');
-  await page.waitForTimeout(100);
-  await menu.getByRole('button', { name: /mongo-prod/ }).click();
-  await expect
-    .poll(() => patches)
-    .toEqual([{ connection_ids: ['c1'] }, { connection_ids: ['c1', 'c2'] }, { connection_ids: ['c2'] }]);
-  await expect(page.getByRole('button', { name: 'Connections: pg-tenant' })).toContainText('1');
+  const chips = page
+    .getByRole('complementary', { name: 'Session' })
+    .getByRole('list', { name: 'Connections the agent may reach' });
+  await chips.getByRole('button', { name: 'Remove mongo-prod from this Session' }).click();
+  await expect.poll(() => patches).toEqual([{ connection_ids: ['c2'] }]);
+  await expect(chips.getByRole('listitem')).toHaveText([/pg-tenant/]);
 });

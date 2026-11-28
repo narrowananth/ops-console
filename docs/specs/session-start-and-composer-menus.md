@@ -42,7 +42,7 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
 13. Arrows move, Enter or Tab picks, Escape closes until the word changes, in all three menus. With no row, Enter sends.
     The menu is a listbox and the message box names the row that is picked with `aria-activedescendant`.
 14. The menus show only in a Repo Session and an Anonymous Session. A `pr_review` or dev-tools Session shows none.
-15. The composer's toolbar holds Attach and the Repos icon on the left, and on the right one settings pill, then Play
+15. The composer's toolbar holds Attach on the left, and on the right one settings pill, then Play
     (only while a paused or stopped run can carry on), Stop and Send (Queue while the agent works). A second row under the message box does not exist.
 16. The pill reads the model's short name and the effort, such as `Sonnet 5.5 High`, with the Claude mark. It opens one
     popover over the message box, no wider than the box except in a very narrow Session column, which it still fits.
@@ -53,8 +53,8 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
 18. A pick saves at once and applies from the Session's next run. The popover stays open for the next pick.
 19. Typing narrows the models; Enter picks the first match. Down arrow leaves the search box for the list, arrows walk a
     list, Escape or a click outside closes the popover and returns the focus to the pill.
-20. The Repos icon shows a count when other Repos are open to the Session. Its tooltip names the choice: `Repos: this one`
-    or `Repos: this one, admin-panel`. It opens the same list as before.
+20. Other Repos open to the Session by a typed `&name` ([open-other-repos-to-session](open-other-repos-to-session.md)); the
+    composer has no Repos icon.
 21. The pill shows no context-used chip: the console holds no per-Session context usage.
 22. Skill and file picks are chips in the message, drawn in line with the text: a skill as its name in words (`code-review`
     as `Code Review`, `caveman:cavecrew` as `Caveman Cavecrew`) with a cube, a file as its own name with a badge for its

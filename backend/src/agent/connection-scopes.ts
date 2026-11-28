@@ -8,11 +8,12 @@ import {
   RunPurpose,
   type SessionPatch,
 } from '@ops-console/shared';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { ApiError, validationFailed } from '../common/errors';
 import { connections, repos, sessionConnections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { connectionsNamedIn } from '../processes/prod-env';
+import { mentionedNames } from './connection-mentions';
 import type { SessionKindHandler } from './session-kinds';
 import type { SessionRow } from './sessions.service';
 
@@ -150,6 +151,26 @@ export class ConnectionScopes {
       .map((row) => row.name);
   }
 
+  /**
+   * The Session's scope once the Connections its operator's message tags with `#name` are added, after the ticks it
+   * has; null when that adds none. A PR Session has no scope, and a Connection with Access Level none stays out.
+   */
+  withMentions(session: SessionRow, text: string): string[] | null {
+    if (session.prAction !== null) return null;
+    const names = mentionedNames(text);
+    if (names.length === 0) return null;
+    const have = this.ids(session.id);
+    const added = this.store.db
+      .select({ id: connections.id, name: connections.name })
+      .from(connections)
+      .where(and(inArray(connections.name, names), ne(connections.access, AccessLevel.None)))
+      .all()
+      .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name))
+      .map((row) => row.id)
+      .filter((id) => !have.includes(id));
+    return added.length === 0 ? null : [...have, ...added];
+  }
+
   label(server: string): string | null {
     const row = this.store.db.select().from(connections).where(eq(connections.name, server)).get();
     return row ? labelOf(row) : null;
@@ -195,7 +216,7 @@ You may also save fetched data as a file, such as a .csv or .json, in the output
 export function scopedConnections(
   scopes: ConnectionScopes,
   emptyMeans: 'all' | 'none',
-): Pick<SessionKindHandler, 'view' | 'patch' | 'deniedServers' | 'serverLabel' | 'connectionsNote'> {
+): Pick<SessionKindHandler, 'view' | 'patch' | 'deniedServers' | 'serverLabel' | 'connectionsNote' | 'mentioned'> {
   return {
     view: (session) => ({ connection_ids: scopes.reach(session, true) }),
     patch: (session: SessionRow, patch: SessionPatch) => {
@@ -209,6 +230,12 @@ export function scopedConnections(
     deniedServers: (session, purpose) => (purpose === RunPurpose.Chat ? scopes.denied(session, emptyMeans) : []),
     serverLabel: (server) => scopes.label(server),
     // Dev tools has its own instructions for every Connection it has.
-    ...(emptyMeans === 'none' ? { connectionsNote: (session: SessionRow) => scopes.note(session) } : {}),
+    ...(emptyMeans === 'none'
+      ? {
+          connectionsNote: (session: SessionRow) => scopes.note(session),
+          // In Dev tools an empty scope means every Connection, so a tag there would narrow it.
+          mentioned: (session: SessionRow, text: string) => scopes.withMentions(session, text),
+        }
+      : {}),
   };
 }

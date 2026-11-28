@@ -280,7 +280,6 @@ export function ConnectorRow({
       label={CONNECTOR_NAMES[connector.id]}
       brand={CONNECTOR_BRAND[connector.id]}
       name={connector.name}
-      kind="Connector"
       line={`${connector.via}${lineSuffix(connector)}`}
       status={status}
       health={health}

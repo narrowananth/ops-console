@@ -1,7 +1,7 @@
 # Connections in any Session
 
 **Status:** shipped
-**Design:** the composer's Repos icon in the Session screen (`design/ops-console.html`) for the picker; the Dev tools scope picker (`09-dev-tools-agent`) for the rows. Departure: a Connections icon beside the Repos icon.
+**Design:** the composer's `$`, `@` and `/` menus in the Session screen (`design/ops-console.html`) for the `#` menu; the Dev tools scope picker (`09-dev-tools-agent`) for the rows. Departure: no Connections icon in the composer; a typed `#name` ticks.
 
 ## Problem
 
@@ -14,10 +14,9 @@ pastes the findings into a new prompt.
 
 1. A `repo` or `anonymous` Session has a Connection scope. A new Session's scope is empty, and an empty scope reaches no
    Connection: no database server starts, so a Session that never asks for one pays no start-up cost.
-2. The composer has a Connections icon beside the Repos icon. It opens a menu of the Connections A to Z, each with a
-   check box, its brand icon and name. A PROD Connection carries the PROD tag. A Connection with Access Level `none` is
-   disabled, with a hint to set its Access Level in Connections. With none ticked the icon is plain; with some ticked it
-   shows their count.
+2. The composer has no Connections icon: a Connection is ticked by typing `#name` (17 and 18). The Session panel lists
+   the ticked Connections A to Z with their brand icon and name, PROD tagged, each with a button that takes it off the
+   Session.
 3. Ticking or unticking applies to the Session's next run and survives a reload, a second tab and the daemon's restart.
    Every open page shows the change (`session.updated`).
 4. A run the operator starts in that Session gets the MCP servers of the ticked Connections, launched as each one's
@@ -38,6 +37,24 @@ pastes the findings into a new prompt.
     scope: its runs reach the non-PROD read Connections its Repo's `.env` names ([devtools-into-sessions](devtools-into-sessions.md)).
 11. A Dev tools Session behaves as before, including that an empty scope there means every Connection with access.
 12. Two Sessions with different scopes run side by side, each reaching only its own.
+13. A `#name` the operator types in a message to a `repo` or `anonymous` Session ticks that Connection, as a click in the
+    Connections menu does, before the run starts: the run reaches it, the count shows it, and it stays ticked until the
+    operator unticks it. The Session's other ticks stay, and a Connection already ticked is not added twice.
+14. A `#name` is `#` at the start of the message or after a space, a line break, an opening bracket or a quote, then the
+    Connection's exact name, capital letters included. A full stop after the name ends the sentence and is not part of it.
+    `#123`, a heading (`# Title`), a name in the middle of a word or path, and a name no Connection has do nothing and
+    raise no error.
+15. A Connection with Access Level `none` is not ticked by `#name`, and the message still goes out. A PROD Connection is
+    ticked like any other and keeps its PROD rules at run time.
+16. Only the operator's own message ticks. A job the console starts, a message the agent sends to a Session it spawned,
+    a PR Session and a Dev tools Session do not. A queued message ticks when it is sent.
+17. Typing `#` in the composer opens a menu of the Connections with access, A to Z, each with its brand icon and name and
+    PROD tagged. Typing narrows it by the start of the name; arrows move, Enter or Tab picks, Escape closes. A PR Session
+    has no `#` menu.
+18. A `#name` of a Connection the Session may use is drawn as a chip, as a `$skill` or an `@file` is: a database icon and
+    the name, in the box and in the sent message. A pick puts the chip in, and a name typed in full becomes one at the
+    next space. It can sit anywhere in the message. The message still reads `#name`. A `#word` that names no such
+    Connection, or one with Access Level `none`, stays plain text.
 
 ## Settled
 
@@ -59,8 +76,9 @@ pastes the findings into a new prompt.
 
 The operator's runs in a `repo` or `anonymous` Session may now reach ticked Connections. They reach none unless ticked, and
 a ticked one follows its Access Level: `read` launches the server read-only, and a PROD write asks in every Access mode,
-`full` included. Log text, PR text and a file the agent reads cannot tick a Connection: only the operator's click or
-`PATCH` does, and the agent has no tool that changes the scope. Jobs keep their own scope, so log text that steers a
+`full` included. Log text, PR text and a file the agent reads cannot tick a Connection: only the operator's click,
+`PATCH` or a `#name` the operator typed does, and the agent has no tool that changes the scope. A message the agent
+sends to a Session it spawned is not the operator's, so a `#name` in it ticks nothing. Jobs keep their own scope, so log text that steers a
 Verification still reaches no Connection beyond today's read-only ones (ADR 0002). No new host, command or credential.
 
 ## Database
@@ -86,10 +104,10 @@ Applies to the next run and sends `session.updated`.
 
 ## UI
 
-- **Connections menu** in the composer, as in Behavior 2. Empty state: "No Connections yet." with an "Add one in
-  Connections" link. The menu follows the Repos menu's look.
-- **Session header or panel**: the ticked Connections show as chips with PROD tagged, so the operator sees what the
-  agent can reach before asking.
+- **`#` menu** in the composer, as in Behavior 17. It follows the `@` files menu's look.
+- **`#` menu empty state**: "No Connections with access yet." with a link to Connections.
+- **Session panel**: the ticked Connections show as chips with PROD tagged and a remove button, so the operator sees what
+  the agent can reach before asking and can take one off.
 - **Approval** for a PROD write shows as in Dev tools, above the transcript.
 
 ## Rejected
@@ -109,7 +127,8 @@ Applies to the next run and sends `session.updated`.
 - **Scope API** (backend + SQLite, over HTTP): 1, 3, 7, 8, 9, 11.
 - **Run options** (backend, fake agent runtime): 4, 5, 10, 12.
 - **Query rules in a repo Session** (backend + SQLite, over WebSocket): 6.
-- **Composer menu** (browser): 2, 3.
+- **Message tags** (backend + SQLite, over HTTP with the fake agent runtime): 13 to 16.
+- **Composer menu** (browser): 2, 3, 17.
 
 ## Out of scope
 

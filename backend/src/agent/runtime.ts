@@ -35,6 +35,7 @@ import {
   type Part,
   RunOutcome,
   RunPurpose,
+  SessionKind,
   SessionState,
   type SkillCopy,
   type SkillRef,
@@ -84,6 +85,8 @@ import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
 import { classifyCli, type IntegrationInput, integrationInputSchema, outsideFile, runCli } from './integration-cli';
+import { classifyToolCommand } from './local-tool-commands';
+import { LocalToolsNote } from './local-tools-note';
 import { mcpScope, offersNewRelicQuery } from './mcp-scope';
 import { MessageInterceptors } from './message-interceptors';
 import { NEW_RELIC_QUERY_TOOL, type NewRelicQuery } from './new-relic-tool';
@@ -393,6 +396,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
+    @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -609,6 +613,17 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: current.messageId };
     }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
+    // A Connection the operator tags with #name is ticked like a click in the Connections menu.
+    const scope = extra.spawned ? null : kind.mentioned?.(session, text);
+    if (scope) this.sessions.update(sessionId, { connection_ids: scope });
+    // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
+    const repoIds =
+      extra.spawned ||
+      session.prAction !== null ||
+      (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)
+        ? null
+        : this.sessions.withRepoMentions(session, text);
+    if (repoIds) this.sessions.update(sessionId, { extra_repo_ids: repoIds });
     return { message_id: this.beginMessage(session, text, picked, extra).messageId };
   }
 
@@ -1421,6 +1436,7 @@ export class AgentRuntime implements OnModuleDestroy {
           run.rules,
           outputFolder,
           repoFolders,
+          this.localTools.text(isOperatorChat(run)),
         ),
       },
       settings: { deniedMcpServers: deniedServers.map((name) => ({ serverName: name })) },
@@ -1789,6 +1805,41 @@ export class AgentRuntime implements OnModuleDestroy {
             permissionDecisionReason: HOOK_BYPASS_REASON,
           },
         };
+      }
+      const localCommand =
+        input.tool_name === 'Bash' && typeof toolInput.command === 'string'
+          ? classifyToolCommand(toolInput.command)
+          : null;
+      if (localCommand && localCommand.commandClass !== 'read') {
+        // A job or a pull request reads text the operator did not write: it changes no cluster, release or infrastructure.
+        if (!isOperatorChat(run) && localCommand.tool !== 'docker') {
+          const reason = `${localCommand.tool} changes are not available in this run: a job or a pull request reads text the operator did not write.`;
+          this.steps.finish(input.tool_use_id, { ok: false, error: reason });
+          return {
+            hookSpecificOutput: {
+              hookEventName: 'PreToolUse',
+              permissionDecision: 'deny',
+              permissionDecisionReason: reason,
+            },
+          };
+        }
+        if (isOperatorChat(run)) {
+          const what = localCommand.command.slice(0, 300);
+          return this.askLogged(
+            run,
+            input.tool_use_id,
+            `${localCommand.tool}: ${what}`,
+            ActionKind.Shell,
+            localCommand.tool,
+            what,
+            false,
+            {
+              yes: `The operator allowed this ${localCommand.tool} command.`,
+              no: 'The operator denied this. Do not retry it another way.',
+            },
+            localCommand.commandClass === 'destructive',
+          );
+        }
       }
       const prodWrite = this.prodWrites.match({
         toolName: input.tool_name,

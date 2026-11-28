@@ -1,11 +1,23 @@
-import { CheckTarget, type ConnectorId, HealthArea, type HealthItem } from '@ops-console/shared';
-import { PageColumn } from '../app/page';
+import {
+  CheckTarget,
+  type Connector,
+  type ConnectorId,
+  HealthArea,
+  type HealthItem,
+  HealthStatus,
+  isFailing,
+  type McpServer,
+} from '@ops-console/shared';
+import type { ReactNode } from 'react';
 import { Empty } from '../components/ui/empty';
-import { HealthBanner, HealthStrip, useAreaHealth } from '../health/health-parts';
-import { useConnectors, useMcpServers } from '../lib/queries';
+import { HealthBar, useAreaHealth } from '../health/health-parts';
+import { useConnectors, useLocalTools, useMcpServers } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
+import { GroupHeader } from './group-header';
+import { groupOf, SERVICE_GROUPS } from './groups';
+import { LocalTools } from './local-tools';
 import { McpDetail, RowAction, ServerRow } from './mcp-server';
 
 type Open = { kind: 'connector'; id: ConnectorId } | { kind: 'mcp'; name: string } | null;
@@ -17,12 +29,58 @@ function parseOpen(value: string | null): Open {
   return null;
 }
 
-/** Integrations: the Connectors, then every MCP Server no Connector stands for; the picked one opens beside the list. */
+const ATTENTION = 'attention';
+const MAC = 'mac';
+const MCP = 'mcp';
+
+const needsAuthOrFailed = (status: HealthStatus) => status === HealthStatus.Auth || status === HealthStatus.Fail;
+
+function Cards({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ul aria-label={label} className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-2.5 p-0">
+      {children}
+    </ul>
+  );
+}
+
+function Category({
+  label,
+  count,
+  alert,
+  active,
+  onPick,
+}: {
+  label: string;
+  count: number | null;
+  alert?: boolean;
+  active: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={active ? 'true' : undefined}
+      onClick={onPick}
+      className={`flex w-full cursor-pointer items-center gap-2 border-0 px-2.5 py-1.5 text-left text-[13px] ${
+        active ? 'bg-neutral-200 font-semibold text-text' : 'bg-transparent text-neutral-700 hover:bg-neutral-200/70'
+      }`}
+    >
+      <span className="flex-1 truncate">{label}</span>
+      {alert && <span aria-hidden className="size-1.5 flex-none rounded-full bg-accent" />}
+      {count !== null && <span className="font-mono text-xs text-neutral-700">{count}</span>}
+    </button>
+  );
+}
+
+const categoryLabel = 'mt-3 mb-1 px-2.5 text-xs font-semibold tracking-[0.06em] text-neutral-700 uppercase';
+
+/** Integrations: Connectors grouped by purpose, the Mac's own tools, then every MCP Server no Connector stands for; the picked one opens beside the list. */
 export function IntegrationsTab() {
   const connectors = useConnectors();
   const servers = useMcpServers();
-  // The open Connector or MCP Server lives in the address: `connector:<id>` or `mcp:<name>`.
-  const [address, setAddress] = useAddress('open');
+  const tools = useLocalTools();
+  // The open Connector or MCP Server lives in the address: `connector:<id>` or `mcp:<name>`; the picked category in `group`.
+  const [address, setAddress] = useAddress('open', 'group');
   const open = parseOpen(address.open);
   const setOpen = (next: Open) =>
     setAddress({
@@ -41,52 +99,137 @@ export function IntegrationsTab() {
   const { data: serverList } = servers.data;
   const connector = open?.kind === 'connector' ? connectorList.find((item) => item.id === open.id) : undefined;
   const server = open?.kind === 'mcp' ? serverList.find((item) => item.name === open.name) : undefined;
-  // A Connector's row stands for its server, connected or not.
+  // A Connector's card stands for its server, connected or not.
   const shown = serverList.filter((item) => item.used_by === null);
+
+  const connectorHealth = (item: Connector) => healthOf(CheckTarget.Connector, item.id);
+  const serverHealth = (item: McpServer) => healthOf(CheckTarget.McpServer, item.name);
+  const failing = (health: HealthItem | undefined) => health !== undefined && isFailing(health.status);
+  const connectorNeeds = (item: Connector) => needsAuthOrFailed(item.status) || failing(connectorHealth(item));
+  const serverNeeds = (item: McpServer) =>
+    (item.registered && needsAuthOrFailed(item.status)) || failing(serverHealth(item));
+
+  const services = SERVICE_GROUPS.map((group) => ({
+    ...group,
+    connectors: ascending(
+      connectorList.filter((item) => groupOf(item.id) === group.id),
+      (item) => item.name,
+    ),
+  })).filter((group) => group.connectors.length > 0);
+  const attention = connectorList.filter(connectorNeeds).length + shown.filter(serverNeeds).length;
+  const visible = [ATTENTION, ...services.map((group) => group.id), MAC, ...(shown.length > 0 ? [MCP] : [])];
+  const picked = address.group !== null && visible.includes(address.group) ? address.group : null;
+  const pick = (next: string | null) => setAddress({ group: next });
+  const showing = (id: string) => picked === null || picked === id;
+
+  const connectorCard = (item: Connector) => (
+    <ConnectorRow
+      key={item.id}
+      connector={item}
+      health={connectorHealth(item)}
+      selected={connector?.id === item.id}
+      onOpen={() => setOpen({ kind: 'connector', id: item.id })}
+    />
+  );
+  const serverCard = (item: McpServer) => (
+    <ServerRow
+      key={item.name}
+      server={item}
+      health={serverHealth(item)}
+      selected={server?.name === item.name}
+      onOpen={() => setOpen({ kind: 'mcp', name: item.name })}
+    />
+  );
+  const sortedServers = ascending(shown, (item) => item.name);
 
   return (
     <>
       <div className="min-w-0 flex-1 overflow-auto">
-        <PageColumn wide>
-          <div className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">
-            <HealthStrip area={HealthArea.Integrations} />
-            <HealthBanner
-              area={HealthArea.Integrations}
-              action={(item: HealthItem) => {
-                const own =
-                  item.target === CheckTarget.Connector
-                    ? connectorList.find((one) => one.id === item.id)
-                    : serverList.find((one) => one.name === item.name);
-                if (!own) return null;
-                return 'via' in own ? (
-                  <ConnectorAction connector={own} onOpen={() => setOpen({ kind: 'connector', id: own.id })} />
-                ) : (
-                  <RowAction server={own} onManage={() => setOpen({ kind: 'mcp', name: own.name })} />
-                );
-              }}
+        <HealthBar
+          area={HealthArea.Integrations}
+          action={(item: HealthItem) => {
+            const own =
+              item.target === CheckTarget.Connector
+                ? connectorList.find((one) => one.id === item.id)
+                : serverList.find((one) => one.name === item.name);
+            if (!own) return null;
+            return 'via' in own ? (
+              <ConnectorAction connector={own} onOpen={() => setOpen({ kind: 'connector', id: own.id })} />
+            ) : (
+              <RowAction server={own} onManage={() => setOpen({ kind: 'mcp', name: own.name })} />
+            );
+          }}
+        />
+        <div className="flex items-start gap-6 px-5 py-5">
+          <nav aria-label="Categories" className="sticky top-5 w-44 flex-none">
+            <Category label="All" count={null} active={picked === null} onPick={() => pick(null)} />
+            <Category
+              label="Needs attention"
+              count={attention}
+              alert={attention > 0}
+              active={picked === ATTENTION}
+              onPick={() => pick(ATTENTION)}
             />
-            <ul aria-label="Integrations" className="m-0 flex list-none flex-col gap-0.5 p-1.5">
-              {ascending(connectorList, (item) => item.name).map((item) => (
-                <ConnectorRow
-                  key={item.id}
-                  connector={item}
-                  health={healthOf(CheckTarget.Connector, item.id)}
-                  selected={connector?.id === item.id}
-                  onOpen={() => setOpen({ kind: 'connector', id: item.id })}
-                />
-              ))}
-              {ascending(shown, (item) => item.name).map((item) => (
-                <ServerRow
-                  key={item.name}
-                  server={item}
-                  health={healthOf(CheckTarget.McpServer, item.name)}
-                  selected={server?.name === item.name}
-                  onOpen={() => setOpen({ kind: 'mcp', name: item.name })}
-                />
-              ))}
-            </ul>
+            <div className={categoryLabel}>Services</div>
+            {services.map((group) => (
+              <Category
+                key={group.id}
+                label={group.title}
+                count={group.connectors.length}
+                active={picked === group.id}
+                onPick={() => pick(group.id)}
+              />
+            ))}
+            <div className={categoryLabel}>Programs</div>
+            <Category
+              label="On this Mac"
+              count={tools.data?.length ?? null}
+              active={picked === MAC}
+              onPick={() => pick(MAC)}
+            />
+            {shown.length > 0 && (
+              <Category
+                label="Other MCP servers"
+                count={shown.length}
+                active={picked === MCP}
+                onPick={() => pick(MCP)}
+              />
+            )}
+          </nav>
+          <div className="flex min-w-0 flex-1 flex-col gap-7">
+            {picked === ATTENTION ? (
+              <section>
+                <GroupHeader title="Needs attention" sub="Signed out, failing or unreachable" />
+                {attention === 0 ? (
+                  <p className="m-0 text-[13px] text-neutral-700">Nothing needs attention.</p>
+                ) : (
+                  <Cards label="Needs attention">
+                    {ascending(connectorList.filter(connectorNeeds), (item) => item.name).map(connectorCard)}
+                    {sortedServers.filter(serverNeeds).map(serverCard)}
+                  </Cards>
+                )}
+              </section>
+            ) : (
+              <>
+                {services
+                  .filter((group) => showing(group.id))
+                  .map((group) => (
+                    <section key={group.id} aria-label={group.title}>
+                      <GroupHeader title={group.title} sub={group.sub} />
+                      <Cards label={group.title}>{group.connectors.map(connectorCard)}</Cards>
+                    </section>
+                  ))}
+                {showing(MAC) && <LocalTools />}
+                {shown.length > 0 && showing(MCP) && (
+                  <section aria-label="Other MCP servers">
+                    <GroupHeader title="Other MCP servers" sub="Servers you added yourself" />
+                    <Cards label="Other MCP servers">{sortedServers.map(serverCard)}</Cards>
+                  </section>
+                )}
+              </>
+            )}
           </div>
-        </PageColumn>
+        </div>
       </div>
       {(connector || server) && (
         <aside aria-label="Integration" className="w-105 flex-none overflow-auto border-l border-line bg-card">

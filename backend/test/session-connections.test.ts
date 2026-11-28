@@ -15,7 +15,7 @@ import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { WorkspaceSessionsService } from '../src/workspace/workspace-sessions.service';
-import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';
@@ -517,6 +517,148 @@ describe('run options', () => {
     const forA = denied(daemon);
     await ask(daemon, b.id, { text: 'b' });
     expect([forA, denied(daemon)]).toEqual([['pg-staging'], ['mongo-prod']]);
+  });
+});
+
+describe('#name in a message', () => {
+  /** Sends `text` and waits for the run to end. */
+  async function tell(daemon: AgentDaemon, sessionId: string, text: string): Promise<void> {
+    daemon.sdk.script({ text: 'ok' });
+    const sent = await api(daemon).post(`/sessions/${sessionId}/messages`, { text });
+    expect(sent.status).toBe(202);
+    await until(
+      async () => (await api(daemon).get(`/sessions/${sessionId}`)).body.data.state,
+      (state) => state === 'idle' || state === 'failed',
+      'the run to end',
+    );
+  }
+  const scope = async (daemon: AgentDaemon, sessionId: string): Promise<string[]> =>
+    (await api(daemon).get(`/sessions/${sessionId}`)).body.data.connection_ids;
+
+  it('ticks the Connection a typed #name spells, for the run and the Session after it, and tells every page', async () => {
+    const daemon = await start();
+    const mongo = await connect(daemon, MONGO_PROD);
+    await connect(daemon, PG_STAGING);
+    const session = await newSession(daemon);
+    const listener = await listen(daemon);
+    await tell(daemon, session.id, 'how many shops are in #mongo-prod?');
+    expect(await scope(daemon, session.id)).toEqual([mongo.id]);
+    expect(denied(daemon)).toEqual(['pg-staging']);
+    expect(append(daemon)).toContain('mongo-prod (read-only) PROD');
+    expect(append(daemon)).toContain('ops-result');
+    expect(
+      listener.events.some((event) => event.event === 'session.updated' && event.data.session_id === session.id),
+    ).toBe(true);
+    listener.close();
+    // A message with no #name leaves the scope as it is.
+    await tell(daemon, session.id, 'and the last one');
+    expect(await scope(daemon, session.id)).toEqual([mongo.id]);
+  });
+
+  it('keeps the ticks the Session has, adds the new ones in the order typed, and ticks none twice', async () => {
+    const daemon = await start();
+    const mongo = await connect(daemon, MONGO_PROD);
+    const pg = await connect(daemon, PG_STAGING);
+    const redis = await connect(daemon, { ...REDIS_LOCAL, access: 'write' });
+    const session = await newSession(daemon, { connection_ids: [pg.id] });
+    await tell(daemon, session.id, '#redis-local then #pg-staging then #mongo-prod then #redis-local');
+    expect(await scope(daemon, session.id)).toEqual([pg.id, redis.id, mongo.id]);
+  });
+
+  it('takes a name after a bracket, a quote or a line break, and a trailing full stop is not part of it', async () => {
+    const daemon = await start();
+    const mongo = await connect(daemon, MONGO_PROD);
+    const pg = await connect(daemon, PG_STAGING);
+    const dotted = await connect(daemon, { ...REDIS_LOCAL, name: 'redis.local', access: 'write' });
+    const session = await newSession(daemon);
+    await tell(daemon, session.id, 'check (#mongo-prod) and "#pg-staging".\n#redis.local.');
+    expect(await scope(daemon, session.id)).toEqual([mongo.id, pg.id, dotted.id]);
+  });
+
+  it('matches the exact name only, and ignores a number, a heading, a part of a word and an unknown name', async () => {
+    const daemon = await start();
+    await connect(daemon, MONGO_PROD);
+    await connect(daemon, PG_STAGING);
+    const session = await newSession(daemon);
+    await tell(
+      daemon,
+      session.id,
+      '#Mongo-Prod #mongo #pg-staging-2 #123 #nope\n# mongo-prod\n## pg-staging\nissue#mongo-prod a/#pg-staging',
+    );
+    expect(await scope(daemon, session.id)).toEqual([]);
+    expect(denied(daemon)).toEqual(['mongo-prod', 'pg-staging']);
+  });
+
+  it('skips a Connection with Access Level none without an error', async () => {
+    const daemon = await start();
+    await connect(daemon, { ...REDIS_LOCAL, access: 'none' });
+    const pg = await connect(daemon, PG_STAGING);
+    const session = await newSession(daemon);
+    await tell(daemon, session.id, '#redis-local and #pg-staging');
+    expect(await scope(daemon, session.id)).toEqual([pg.id]);
+  });
+
+  it('ticks nothing in a PR Session, which has no scope', async () => {
+    const daemon = await start();
+    await connect(daemon, PG_STAGING);
+    const repo = await importRepo(daemon);
+    const made = await api(daemon).post('/sessions', { repo_id: repo, branch: 'main', access_mode: 'full' });
+    const id = made.body.data.id as string;
+    daemon.app
+      .get<Store>(STORE)
+      .write((tx) => tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run());
+    await tell(daemon, id, 'look at #pg-staging');
+    expect(daemon.app.get<Store>(STORE).db.select().from(sessionConnections).all()).toEqual([]);
+  });
+
+  it('ticks nothing for a job the console starts or a message the agent sent to a Session it spawned', async () => {
+    const daemon = await start();
+    await connect(daemon, PG_STAGING);
+    const runtime = daemon.app.get(AgentRuntime);
+    const session = await newSession(daemon);
+    await runtime.runFor(session.id, 'read #pg-staging', null, { purpose: RunPurpose.Verify }).finished;
+    expect(await scope(daemon, session.id)).toEqual([]);
+    daemon.sdk.script({ text: 'ok' });
+    runtime.send(session.id, 'read #pg-staging', undefined, { spawned: true });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${session.id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(await scope(daemon, session.id)).toEqual([]);
+  });
+
+  it('ticks nothing in a Dev tools Session, where an empty scope means every Connection', async () => {
+    const daemon = await start();
+    await connect(daemon, PG_STAGING);
+    await connect(daemon, MONGO_PROD);
+    const made = daemon.createSession({ kind: SessionKind.Devtools });
+    await tell(daemon, made, 'look at #pg-staging');
+    expect(await scope(daemon, made)).toEqual([]);
+  });
+
+  it('ticks from a queued message when its turn comes', async () => {
+    const daemon = await start();
+    const pg = await connect(daemon, PG_STAGING);
+    const session = await newSession(daemon);
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise }, { text: 'ok' });
+    await api(daemon).post(`/sessions/${session.id}/messages`, { text: 'first' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${session.id}`)).body.data.state,
+      (state) => state === 'working',
+      'the run to start',
+    );
+    await api(daemon).put(`/sessions/${session.id}/queue`, { text: 'then #pg-staging' });
+    expect(await scope(daemon, session.id)).toEqual([]);
+    hold.open();
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 2,
+      'the queued run',
+    );
+    expect(await scope(daemon, session.id)).toEqual([pg.id]);
+    expect(append(daemon)).toContain('pg-staging (read-only)');
   });
 });
 

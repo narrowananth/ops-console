@@ -33,9 +33,9 @@ import {
   VsCodeIcon,
 } from '../components/ui/icons';
 import { ProdTag } from '../devtools/connection-row';
-import { useOutputFiles } from '../lib/queries';
+import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
-import { useScopedConnections } from './session-connections';
+import { useScopedConnections } from './scoped-connections';
 
 const STATUS_DOT: Record<SubagentStatus, string> = {
   [SubagentStatus.Working]: 'bg-info',
@@ -480,6 +480,12 @@ export function SessionPanel({
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
   const scoped = useScopedConnections(session);
+  const update = useUpdateSession(session.id);
+  const allRepos = useRepos().data?.data ?? [];
+  // The other Repos tagged with `&name`, A to Z; a Repo that is gone or removed is not listed.
+  const openedRepos = allRepos
+    .filter((repo) => session.extra_repo_ids.includes(repo.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
   const changed = diff && diff.files.length > 0 ? diff : null;
   const ordered = [...session.subagents].sort(
     (a, b) => Number(b.status === SubagentStatus.Working) - Number(a.status === SubagentStatus.Working),
@@ -627,6 +633,47 @@ export function SessionPanel({
                   <BrandIcon brand={CONNECTION_BRAND[connection.type]} size="sm" />
                   <span className="font-mono">{connection.name}</span>
                   {connection.is_prod && <ProdTag />}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${connection.name} from this Session`}
+                    title="Take this Connection off the Session. Applies from its next run."
+                    disabled={update.isPending}
+                    onClick={() =>
+                      update.mutate({
+                        connection_ids: (session.connection_ids ?? []).filter((id) => id !== connection.id),
+                      })
+                    }
+                    className="flex size-4 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-default disabled:opacity-50"
+                  >
+                    <CloseIcon />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+        {openedRepos.length > 0 && (
+          <Section label="Repos">
+            <ul aria-label="Repos open to this Session" className="m-0 flex list-none flex-wrap gap-1.5 p-0 px-3 pb-1">
+              {openedRepos.map((repo) => (
+                <li
+                  key={repo.id}
+                  className="flex items-center gap-1.5 rounded-full border border-line bg-card px-2 py-0.5 text-xs"
+                >
+                  <FolderIcon size={14} />
+                  <span className="font-mono">{repo.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Close ${repo.name} to this Session`}
+                    title="Stop opening this Repo to the Session. Applies from its next run."
+                    disabled={update.isPending}
+                    onClick={() =>
+                      update.mutate({ extra_repo_ids: session.extra_repo_ids.filter((id) => id !== repo.id) })
+                    }
+                    className="flex size-4 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-default disabled:opacity-50"
+                  >
+                    <CloseIcon />
+                  </button>
                 </li>
               ))}
             </ul>

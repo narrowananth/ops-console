@@ -26,6 +26,7 @@ import { type Emit, STORE, type Store } from '../db/store';
 import { PlaybooksService } from '../playbooks/playbooks.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { SessionKinds } from './session-kinds';
 
@@ -365,6 +366,25 @@ export class SessionsService {
     // A change only the kind stores, such as a devtools scope, still tells every open page.
     if (own) this.store.write((_tx, emit) => emitSessionUpdated(emit, row));
     return row;
+  }
+
+  /**
+   * The Session's other Repos once the imported Repos its operator's message tags with `&name` are added, after the ones
+   * it has; null when that adds none. The Session's own Repo and a removed one are not added.
+   */
+  withRepoMentions(row: SessionRow, text: string): string[] | null {
+    const names = mentionedRepoNames(text);
+    if (names.length === 0) return null;
+    const have = extraRepoIds(row);
+    const added = this.store.db
+      .select({ id: repos.id, name: repos.name })
+      .from(repos)
+      .where(and(inArray(repos.name, names), isNull(repos.removedAt)))
+      .all()
+      .filter((repo) => repo.id !== row.repoId && !have.includes(repo.id))
+      .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name))
+      .map((repo) => repo.id);
+    return added.length === 0 ? null : [...have, ...added];
   }
 
   /** The ids as the column stores them: each an imported Repo other than the Session's own, once, in the order given. */

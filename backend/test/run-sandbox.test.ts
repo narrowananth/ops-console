@@ -2,16 +2,24 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AccessMode, CONNECTOR_SERVERS, ConnectorId, GitHost, RunPurpose, StepBlock } from '@ops-console/shared';
-import { sql } from 'drizzle-orm';
+import {
+  AccessMode,
+  CONNECTOR_SERVERS,
+  ConnectorId,
+  GitHost,
+  PrAction,
+  RunPurpose,
+  StepBlock,
+} from '@ops-console/shared';
+import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSandbox, worktreeGitDirs } from '../src/agent/run-sandbox';
 import { AgentRuntime, HOST_WRITE_DENIALS } from '../src/agent/runtime';
-import { repos } from '../src/db/schema';
+import { repos, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { JobSteps } from '../src/playbooks/job-steps';
-import { type AgentDaemon, api, converse, startAgentDaemon, WORKING_DIR } from './agent-fixtures';
+import { type AgentDaemon, api, converse, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -327,5 +335,96 @@ describe('Run sandbox: what a run cannot change or read (ADR 0006)', () => {
       expect.arrayContaining(['Edit', 'MultiEdit', 'NotebookEdit', 'Write']),
     );
     expect(call?.options.sandbox?.filesystem?.denyWrite).toContain(WORKING_DIR);
+  });
+});
+
+describe('&name in a message', () => {
+  /** Sends `text` and waits for the run to end. */
+  async function tell(daemon: AgentDaemon, sessionId: string, text: string): Promise<void> {
+    daemon.sdk.script({ text: 'ok' });
+    expect((await api(daemon).post(`/sessions/${sessionId}/messages`, { text })).status).toBe(202);
+    await until(
+      async () => (await api(daemon).get(`/sessions/${sessionId}`)).body.data.state,
+      (state) => state === 'idle' || state === 'failed',
+      'the run to end',
+    );
+  }
+  const opened = async (daemon: AgentDaemon, sessionId: string): Promise<string[]> =>
+    (await api(daemon).get(`/sessions/${sessionId}`)).body.data.extra_repo_ids;
+
+  it('opens the Repo a typed &name spells, for the run and the Session after it', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const billing = await addRepo(daemon, 'billing', null);
+    await addRepo(daemon, 'orders', null);
+    await tell(daemon, id, 'compare this with &billing please');
+    expect(await opened(daemon, id)).toEqual([billing.id]);
+    expect(daemon.sdk.calls.at(-1)?.options.additionalDirectories).toContain(billing.dir);
+    // A message with no &name leaves the Repos as they are.
+    await tell(daemon, id, 'and again');
+    expect(await opened(daemon, id)).toEqual([billing.id]);
+  });
+
+  it('keeps the Repos the Session has, adds the new ones in the order typed, and opens none twice', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const billing = await addRepo(daemon, 'billing', null);
+    const orders = await addRepo(daemon, 'orders', null);
+    const search = await addRepo(daemon, 'search.api', null);
+    await api(daemon).patch(`/sessions/${id}`, { extra_repo_ids: [orders.id] });
+    await tell(daemon, id, '&search.api then &orders then &billing then &search.api.');
+    expect(await opened(daemon, id)).toEqual([orders.id, search.id, billing.id]);
+  });
+
+  it('takes a name after a bracket, a quote or a line break, and reads a shell chain or R&D as no name', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const billing = await addRepo(daemon, 'billing', null);
+    const orders = await addRepo(daemon, 'orders', null);
+    await addRepo(daemon, 'D', null);
+    await tell(daemon, id, 'check (&billing) and "&orders".\nrun a && b, R&D, a&billing, &&, & orders');
+    expect(await opened(daemon, id)).toEqual([billing.id, orders.id]);
+  });
+
+  it('matches the exact name only, and ignores an unknown name, another case and a removed Repo', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await addRepo(daemon, 'billing', null);
+    await addRepo(daemon, 'gone', null, '2026-01-01T00:00:00.000Z');
+    await tell(daemon, id, '&Billing &bill &billing-2 &nope &gone');
+    expect(await opened(daemon, id)).toEqual([]);
+  });
+
+  it('does not list the Session’s own Repo as another', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const own = (await api(daemon).get(`/sessions/${id}`)).body.data.repo_id as string;
+    const name = daemon.app.get<Store>(STORE).db.select().from(repos).where(eq(repos.id, own)).get()?.name ?? '';
+    await tell(daemon, id, `look at &${name}`);
+    expect(await opened(daemon, id)).toEqual([]);
+  });
+
+  it('opens nothing in a PR Session, for a job the console starts, or from a message the agent sent to a Session it spawned', async () => {
+    const daemon = await start();
+    await addRepo(daemon, 'billing', null);
+    const pr = daemon.createSession();
+    daemon.app
+      .get<Store>(STORE)
+      .write((tx) => tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run());
+    await tell(daemon, pr, 'look at &billing');
+    expect(await opened(daemon, pr)).toEqual([]);
+
+    const id = daemon.createSession();
+    const runtime = daemon.app.get(AgentRuntime);
+    await runtime.runFor(id, 'read &billing', null, { purpose: RunPurpose.Verify }).finished;
+    expect(await opened(daemon, id)).toEqual([]);
+    daemon.sdk.script({ text: 'ok' });
+    runtime.send(id, 'read &billing', undefined, { spawned: true });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(await opened(daemon, id)).toEqual([]);
   });
 });

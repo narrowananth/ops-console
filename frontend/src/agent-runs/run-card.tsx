@@ -1,6 +1,7 @@
 import { type AgentRun, SubagentStatus } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { Elapsed } from '../components/ui/elapsed';
+import { previewOf } from '../workspace/queued-message';
 import { HealthIcon, RunButtons } from './run-controls';
 import { RunDetailPanel } from './run-detail';
 import { ACCESS_NAME, clock, HEALTH, MODEL_NAME, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
@@ -86,7 +87,9 @@ export function RunCard({
           <span className="block truncate text-[11.5px] text-neutral-700">{facts.join(' · ')}</span>
           <span className={`mt-1 block text-[12.5px] ${look.reason}`}>{run.health_reason}</span>
           {session.queued_message !== null && (
-            <span className="mt-0.5 block truncate text-[11px] text-info">queued: “{session.queued_message}”</span>
+            <span className="mt-0.5 block truncate text-[11px] text-info">
+              queued: “{previewOf(session.queued_message)}”
+            </span>
           )}
           {!open && <PhaseStrip run={run} />}
         </div>

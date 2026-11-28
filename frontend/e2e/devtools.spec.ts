@@ -141,7 +141,7 @@ test('a saved /devtools address does not bring the removed page back', async ({ 
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Dev tools' })).toHaveCount(0);
 });
 
-test('an earlier Dev tools Session opens in Sessions with its Connections, and the composer changes them', async ({
+test('an earlier Dev tools Session opens in Sessions with its Connections, and the Session panel changes them', async ({
   page,
 }) => {
   const patches = await mock(page);
@@ -153,11 +153,7 @@ test('an earlier Dev tools Session opens in Sessions with its Connections, and t
     .getByRole('list', { name: 'Connections the agent may reach' });
   await expect(chips.getByRole('listitem')).toHaveText([/mongo-prod\s*PROD/, /pg-tenant/]);
 
-  await page.getByRole('button', { name: /^Connections: / }).click();
-  await page
-    .locator('[data-session-connections]')
-    .getByRole('button', { name: /mongo-prod/ })
-    .click();
+  await chips.getByRole('button', { name: 'Remove mongo-prod from this Session' }).click();
   await expect.poll(() => patches).toEqual([{ connection_ids: ['c1'] }]);
 });
 

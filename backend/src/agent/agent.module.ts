@@ -17,6 +17,7 @@ import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { ConnectionScopes } from './connection-scopes';
+import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
 import { ProdWriteRule } from './prod-write-rule';
@@ -65,6 +66,7 @@ export class AgentModule {
         ConnectionLookup,
         ConnectionScopes,
         ProdWriteRule,
+        LocalToolsNote,
         Transcripts,
         SessionForks,
         Attachments,
@@ -92,6 +94,7 @@ export class AgentModule {
         ConnectionLookup,
         ConnectionScopes,
         ProdWriteRule,
+        LocalToolsNote,
         OutputFiles,
         SessionsService,
         ActionLogService,

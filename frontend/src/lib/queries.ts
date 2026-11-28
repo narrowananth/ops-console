@@ -42,6 +42,7 @@ import {
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
+  foundDatabaseListSchema,
   HEALTH_CHECKS_DEFAULT,
   type HealthArea,
   type HealthChecksSetting,
@@ -51,8 +52,10 @@ import {
   healthSchema,
   keychainHandoverSchema,
   keychainWaitSchema,
+  type LocalToolInstall,
   type LogSource,
   localServersSchema,
+  localToolListSchema,
   logGroupListSchema,
   type Message,
   mcpServerListSchema,
@@ -166,6 +169,8 @@ export const queryKeys = {
   diskAccess: ['disk-access'] as const,
   startAtLogin: ['start-at-login'] as const,
   runSandbox: ['run-sandbox'] as const,
+  localTools: ['local-tools'] as const,
+  foundDatabases: ['found-databases'] as const,
   keychainWait: ['keychain-wait'] as const,
   keychainHandover: ['keychain-handover'] as const,
   secretRequests: (id: string) => ['secret-requests', id] as const,
@@ -764,6 +769,71 @@ export function useRunSandbox() {
     queryFn: () => apiGet('/terminals/run-sandbox', z.object({ data: runSandboxSchema })).then((r) => r.data),
     refetchOnMount: 'always',
   });
+}
+
+const LOCAL_TOOLS_INSTALL_POLL_MS = 3000;
+
+/** The command line tools this Mac has set up, found on the login PATH; read again every 3 seconds while one installs. */
+export function useLocalTools() {
+  return useQuery({
+    queryKey: queryKeys.localTools,
+    queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
+    refetchInterval: (query) =>
+      query.state.data?.some((tool) => tool.installing) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
+  });
+}
+
+/** Sync: runs the check again and keeps its answer as the list. */
+export function useRefreshLocalTools() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/machine/local-tools/refresh', undefined, localToolListSchema),
+    onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
+  });
+}
+
+/** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */
+export function useInstallLocalTools() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: LocalToolInstall) => apiSend('POST', '/machine/local-tools/install', body, localToolListSchema),
+    onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
+  });
+}
+
+/** The databases found on this Mac that are not Connections yet, ignored ones included (each says so). Read once, then on Rescan. */
+export function useFoundDatabases() {
+  return useQuery({
+    queryKey: queryKeys.foundDatabases,
+    queryFn: () => apiGet('/machine/local-databases', foundDatabaseListSchema),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** Rescan: looks at Docker and the Mac again and keeps the answer as the list. */
+export function useScanFoundDatabases() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/machine/local-databases/scan', undefined, foundDatabaseListSchema),
+    onSuccess: (list) => client.setQueryData(queryKeys.foundDatabases, list),
+  });
+}
+
+/** Ignore hides one found database for good; Stop ignoring shows it again. The list is read again after either. */
+export function useIgnoreFound() {
+  const client = useQueryClient();
+  const refresh = () => void client.invalidateQueries({ queryKey: queryKeys.foundDatabases });
+  return {
+    ignore: useMutation({
+      mutationFn: (key: string) => apiSend('POST', '/machine/local-databases/ignore', { key }, z.undefined()),
+      onSuccess: refresh,
+    }),
+    unignore: useMutation({
+      mutationFn: (key: string) =>
+        apiSend('DELETE', `/machine/local-databases/ignore/${encodeURIComponent(key)}`, undefined, z.undefined()),
+      onSuccess: refresh,
+    }),
+  };
 }
 
 /** Pending Keychain calls past 10 seconds; `/ws` sends `keychain.wait_changed` on each change. */
