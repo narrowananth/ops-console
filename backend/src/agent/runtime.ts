@@ -609,6 +609,9 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: current.messageId };
     }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
+    // A Connection the operator tags with #name is ticked like a click in the Connections menu.
+    const scope = extra.spawned ? null : kind.mentioned?.(session, text);
+    if (scope) this.sessions.update(sessionId, { connection_ids: scope });
     return { message_id: this.beginMessage(session, text, picked, extra).messageId };
   }
 

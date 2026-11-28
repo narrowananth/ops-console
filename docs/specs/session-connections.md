@@ -38,6 +38,20 @@ pastes the findings into a new prompt.
     scope: its runs reach the non-PROD read Connections its Repo's `.env` names ([devtools-into-sessions](devtools-into-sessions.md)).
 11. A Dev tools Session behaves as before, including that an empty scope there means every Connection with access.
 12. Two Sessions with different scopes run side by side, each reaching only its own.
+13. A `#name` the operator types in a message to a `repo` or `anonymous` Session ticks that Connection, as a click in the
+    Connections menu does, before the run starts: the run reaches it, the count shows it, and it stays ticked until the
+    operator unticks it. The Session's other ticks stay, and a Connection already ticked is not added twice.
+14. A `#name` is `#` at the start of the message or after a space, a line break, an opening bracket or a quote, then the
+    Connection's exact name, capital letters included. A full stop after the name ends the sentence and is not part of it.
+    `#123`, a heading (`# Title`), a name in the middle of a word or path, and a name no Connection has do nothing and
+    raise no error.
+15. A Connection with Access Level `none` is not ticked by `#name`, and the message still goes out. A PROD Connection is
+    ticked like any other and keeps its PROD rules at run time.
+16. Only the operator's own message ticks. A job the console starts, a message the agent sends to a Session it spawned,
+    a PR Session and a Dev tools Session do not. A queued message ticks when it is sent.
+17. Typing `#` in the composer opens a menu of the Connections with access, A to Z, each with its brand icon and name and
+    PROD tagged. Typing narrows it by the start of the name; arrows move, Enter or Tab picks, Escape closes. A pick puts
+    `#name` in the message. A PR Session has no `#` menu.
 
 ## Settled
 
@@ -59,8 +73,9 @@ pastes the findings into a new prompt.
 
 The operator's runs in a `repo` or `anonymous` Session may now reach ticked Connections. They reach none unless ticked, and
 a ticked one follows its Access Level: `read` launches the server read-only, and a PROD write asks in every Access mode,
-`full` included. Log text, PR text and a file the agent reads cannot tick a Connection: only the operator's click or
-`PATCH` does, and the agent has no tool that changes the scope. Jobs keep their own scope, so log text that steers a
+`full` included. Log text, PR text and a file the agent reads cannot tick a Connection: only the operator's click,
+`PATCH` or a `#name` the operator typed does, and the agent has no tool that changes the scope. A message the agent
+sends to a Session it spawned is not the operator's, so a `#name` in it ticks nothing. Jobs keep their own scope, so log text that steers a
 Verification still reaches no Connection beyond today's read-only ones (ADR 0002). No new host, command or credential.
 
 ## Database
@@ -86,6 +101,7 @@ Applies to the next run and sends `session.updated`.
 
 ## UI
 
+- **`#` menu** in the composer, as in Behavior 17. It follows the `@` files menu's look.
 - **Connections menu** in the composer, as in Behavior 2. Empty state: "No Connections yet." with an "Add one in
   Connections" link. The menu follows the Repos menu's look.
 - **Session header or panel**: the ticked Connections show as chips with PROD tagged, so the operator sees what the
@@ -109,7 +125,8 @@ Applies to the next run and sends `session.updated`.
 - **Scope API** (backend + SQLite, over HTTP): 1, 3, 7, 8, 9, 11.
 - **Run options** (backend, fake agent runtime): 4, 5, 10, 12.
 - **Query rules in a repo Session** (backend + SQLite, over WebSocket): 6.
-- **Composer menu** (browser): 2, 3.
+- **Message tags** (backend + SQLite, over HTTP with the fake agent runtime): 13 to 16.
+- **Composer menu** (browser): 2, 3, 17.
 
 ## Out of scope
 

@@ -459,7 +459,7 @@ The stdio MCP Server the console registers for a Google Connector. It keeps noth
 
 **Connection scope**:
 The Connections a Session's runs may reach. Empty reaches none in a `repo` or `anonymous` Session and every Connection with
-access in an earlier Dev tools one. The operator ticks them in the composer, and the console ticks the read ones the Repo's own
+access in an earlier Dev tools one. The operator ticks them in the composer or tags one by typing `#name` in a message, and the console ticks the read ones the Repo's own
 `.env` names when a `repo` Session is made. A PR Session has no scope: each run reaches the non-PROD read Connections its Repo's untracked `.env`
 names. The agent cannot change it.
 
