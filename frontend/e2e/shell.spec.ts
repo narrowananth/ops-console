@@ -44,7 +44,8 @@ test('the sidebar holds every page, and Setup is no page of it', async ({ page }
   ]);
 
   await nav.getByRole('link', { name: 'Repos' }).click();
-  await expect(page.getByRole('heading', { name: 'Repos' })).toBeVisible();
+  // Exact: the page also has an "Imported repos" heading, and a name matches as a substring.
+  await expect(page.getByRole('heading', { name: 'Repos', exact: true })).toBeVisible();
   expect(page.url()).toContain('/repos');
 
   await nav.getByRole('link', { name: 'Integrations' }).click();
