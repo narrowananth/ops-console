@@ -14,6 +14,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { PageColumn } from '../app/page';
+import { useUi } from '../app/ui-store';
 import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
@@ -27,6 +28,7 @@ import {
   rowDomId,
   useAreaHealth,
 } from '../health/health-parts';
+import { cardColumns } from '../lib/card-columns';
 import { queryKeys, useCheckConnection, useConnections, useFoundDatabases } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
@@ -217,7 +219,7 @@ function Group({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="mb-8 last:mb-0">
+    <section aria-label={title} className="@container mb-8 last:mb-0">
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
         <span aria-hidden className="flex size-7 flex-none items-center justify-center rounded-lg bg-neutral-200">
           {icon}
@@ -231,9 +233,9 @@ function Group({
   );
 }
 
-const GRID = 'm-0 grid list-none grid-cols-[repeat(auto-fill,minmax(380px,1fr))] gap-3 p-0';
-
 export function DevToolsTab() {
+  const { collapsed } = useUi();
+  const grid = `m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`;
   const connections = useConnections();
   const foundList = useFoundDatabases();
   const [search, setSearch] = useState('');
@@ -388,7 +390,7 @@ export function DevToolsTab() {
                 </Button>
               </p>
             ) : (
-              <ul aria-label="External connections" className={GRID}>
+              <ul aria-label="External connections" className={grid}>
                 {external.map((connection) => (
                   <ConnectionCard
                     key={connection.id}
@@ -421,7 +423,7 @@ export function DevToolsTab() {
               <p className="m-0 text-[13px] text-neutral-700">Nothing new found on this Mac</p>
             )}
             {counts.local > 0 && (
-              <ul aria-label="Databases on this Mac" className={GRID}>
+              <ul aria-label="Databases on this Mac" className={grid}>
                 {onMac.map((connection) => (
                   <ConnectionCard
                     key={connection.id}

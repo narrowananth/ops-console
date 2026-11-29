@@ -39,15 +39,6 @@ function Loading({ children }: { children: ReactNode }) {
   return <Suspense fallback={<Empty>Loading the page…</Empty>}>{children}</Suspense>;
 }
 
-/** A list page's body: one rounded card in a readable column. */
-function Card({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  return (
-    <PageColumn wide={wide}>
-      <div className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">{children}</div>
-    </PageColumn>
-  );
-}
-
 /** An old `/workspace` link opens the page its `tab` named, with the Session or pull request it carried. */
 function OldWorkspaceAddress() {
   const [params] = useSearchParams();
@@ -157,12 +148,10 @@ export function Shell() {
             <Route
               path="/repos"
               element={
-                <Page title="Repos" sub="Local git folders Sessions work in" width="wide">
-                  <Card wide>
-                    <Loading>
-                      <ReposTab />
-                    </Loading>
-                  </Card>
+                <Page title="Repos" sub="Local git folders Sessions work in">
+                  <Loading>
+                    <ReposTab />
+                  </Loading>
                 </Page>
               }
             />

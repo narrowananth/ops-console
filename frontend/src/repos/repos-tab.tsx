@@ -1,7 +1,9 @@
 import type { Repo } from '@ops-console/shared';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
+import { useUi } from '../app/ui-store';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
+import { cardColumns } from '../lib/card-columns';
 import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { AddRepo } from './add-repo';
@@ -19,6 +21,7 @@ function matches(repo: Repo, needle: string): boolean {
 }
 
 export function ReposTab() {
+  const { collapsed } = useUi();
   const repos = useRepos();
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
@@ -30,64 +33,75 @@ export function ReposTab() {
   );
 
   return (
-    <div>
+    // No card around the page: each section sits on the page as Integrations and Connections do, and only the items are cards.
+    <div className="flex w-full flex-col gap-8 self-start px-8 py-6">
       <AddRepo />
-      {repos.isPending ? (
-        <Empty>Reading repos…</Empty>
-      ) : repos.isError ? (
-        <Empty>Could not read repos: {repos.error.message}</Empty>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line px-6 py-4">
+      <section aria-label="Imported repos" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="m-0 flex items-center gap-2.5 text-[15px] font-extrabold tracking-tight">
               Imported repos
               <span className="rounded-full bg-neutral-200 px-2 py-px font-mono text-[11px] font-semibold text-neutral-700">
                 {all.length}
               </span>
             </h2>
-            <span className="flex-1" />
-            {all.length > 0 && (
-              <>
-                <input
-                  type="search"
-                  aria-label="Filter repos"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Filter by name, path or branch"
-                  className="w-64 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-text outline-none focus:border-accent-400"
-                />
-                <Segmented<Show>
-                  label="Show"
-                  hideLabel
-                  value={show}
-                  onChange={setShow}
-                  options={[
-                    { value: 'all', label: `All ${all.length}` },
-                    {
-                      value: 'attention',
-                      label: `Needs attention ${attention}`,
-                      title: 'Changes not committed, or a folder that is gone',
-                    },
-                  ]}
-                />
-              </>
-            )}
+            <p className="m-0 text-xs text-neutral-700">Sessions run in these folders, on their branches</p>
           </div>
-          {all.length === 0 ? (
-            <Empty>No repos yet. Add one above.</Empty>
-          ) : listed.length === 0 ? (
-            <Empty>{needle !== '' ? `No repos match “${query.trim()}”.` : 'No repo needs attention.'}</Empty>
-          ) : (
-            <div className="@container">
-              <ul className="m-0 grid list-none grid-cols-1 gap-3 p-6 @2xl:grid-cols-2 @4xl:grid-cols-3">
-                {listed.map((repo) => (
-                  <RepoCard key={repo.id} repo={repo} />
-                ))}
-              </ul>
-            </div>
+          <span className="flex-1" />
+          {all.length > 0 && (
+            <>
+              <input
+                type="search"
+                aria-label="Filter repos"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Filter by name, path or branch"
+                className="w-64 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-text outline-none focus:border-accent-400"
+              />
+              <Segmented<Show>
+                label="Show"
+                hideLabel
+                value={show}
+                onChange={setShow}
+                options={[
+                  { value: 'all', label: `All ${all.length}` },
+                  {
+                    value: 'attention',
+                    label: `Needs attention ${attention}`,
+                    title: 'Changes not committed, or a folder that is gone',
+                  },
+                ]}
+              />
+            </>
           )}
-        </>
-      )}
+        </div>
+        {repos.isPending ? (
+          <Note>Reading repos…</Note>
+        ) : repos.isError ? (
+          <Note>Could not read repos: {repos.error.message}</Note>
+        ) : all.length === 0 ? (
+          <Note>No repos yet. Add one above.</Note>
+        ) : listed.length === 0 ? (
+          <Note>{needle !== '' ? `No repos match “${query.trim()}”.` : 'No repo needs attention.'}</Note>
+        ) : (
+          <div className="@container">
+            <ul className={`m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`}>
+              {listed.map((repo) => (
+                <RepoCard key={repo.id} repo={repo} />
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** A line of status where the list would be, in a card so it does not float on the page. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-line bg-card">
+      <Empty>{children}</Empty>
     </div>
   );
 }
