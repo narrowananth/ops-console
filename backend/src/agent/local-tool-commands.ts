@@ -338,6 +338,15 @@ function segmentsOf(command: string): Segment[] {
   return segments;
 }
 
+/** A part's words past the environment words and prefixes before the tool, and the tool's name without its path. */
+function unwrapped(segment: Segment): { words: string[]; first: string } {
+  let words = segment.words;
+  while (words.length > 0 && (PREFIXES.has(words[0] ?? '') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? ''))) {
+    words = words.slice(1);
+  }
+  return { words, first: words[0]?.split('/').pop() ?? '' };
+}
+
 /** The first two words after the tool, past its flags and their values. */
 function subcommand(tool: LocalCommandTool, rest: string[]): string[] {
   const valueFlags = VALUE_FLAGS[tool];
@@ -385,11 +394,7 @@ export function classifyToolCommand(command: string): ClassedCommand | null {
   };
   const substituted = /\$\(|`/.test(command) && TOOL_WORD.test(command);
   for (const segment of segmentsOf(command)) {
-    let words = segment.words;
-    while (words.length > 0 && (PREFIXES.has(words[0] ?? '') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? ''))) {
-      words = words.slice(1);
-    }
-    const first = words[0]?.split('/').pop() ?? '';
+    const { words, first } = unwrapped(segment);
     const tool = TOOL_OF[first];
     if (tool) {
       note(tool, classOfWords(tool, words.slice(1), first === 'docker-compose'), segment.raw);
@@ -403,4 +408,34 @@ export function classifyToolCommand(command: string): ClassedCommand | null {
     note(TOOL_OF[named] ?? 'docker', 'destructive', command);
   }
   return found;
+}
+
+/** The flag that names the Kubernetes context a command runs against, by tool. */
+const CONTEXT_FLAG = { kubectl: '--context', helm: '--kube-context' } as const;
+
+export type ChangeTarget = { tool: 'kubectl' | 'helm'; context: string | null; command: string };
+
+/**
+ * The `kubectl` and `helm` parts of a shell command that write or delete, each with the context its flag names, or null
+ * when it names none and the current context applies. A part that wraps another command is not read here: it already
+ * asks as a destructive command.
+ */
+export function changeTargets(command: string): ChangeTarget[] {
+  const targets: ChangeTarget[] = [];
+  for (const segment of segmentsOf(command)) {
+    const { words, first } = unwrapped(segment);
+    const tool = TOOL_OF[first];
+    if (tool !== 'kubectl' && tool !== 'helm') continue;
+    const rest = words.slice(1);
+    if (classOfWords(tool, rest, false) === 'read') continue;
+    const flag = CONTEXT_FLAG[tool];
+    let context: string | null = null;
+    for (let index = 0; index < rest.length && rest[index] !== '--'; index++) {
+      const word = rest[index] ?? '';
+      if (word === flag) context = rest[++index] ?? null;
+      else if (word.startsWith(`${flag}=`)) context = word.slice(flag.length + 1);
+    }
+    targets.push({ tool, context, command: segment.raw });
+  }
+  return targets;
 }

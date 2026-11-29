@@ -233,9 +233,8 @@ it, so a Session knows `kubectl` has contexts and Docker is running without bein
 - Classes need a classifier of commands, as the console has one for SQL (rule 8): `docker ps`, `logs`, `inspect` and
   `kubectl get`, `describe`, `logs` read; `docker run`, `exec` and `kubectl apply`, `exec`, `scale` ask except in `full`;
   `docker rm`, `kubectl delete`, `helm uninstall` and `terraform apply` always ask. A command no list names always asks.
-- Questions the spec leaves open: how a kube context is marked PROD (nothing in the console marks anything but a database
-  Connection today), what a detected tool does when the Repo's own config names another one, and whether the check runs on a
-  schedule or only at start.
+- Questions the spec leaves open: what a detected tool does when the Repo's own config names another one, and whether the
+  check runs on a schedule or only at start.
 - Documentation: none read yet.
 
 ## 7. AWS read

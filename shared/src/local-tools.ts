@@ -7,8 +7,11 @@ export const localToolIdSchema = z.enum(LOCAL_TOOL_IDS);
 
 export type LocalToolId = z.infer<typeof localToolIdSchema>;
 
-/** One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile. */
-export const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable() });
+/**
+ * One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile.
+ * `prod` is true for a kube context the operator marked PROD, and false for every other item.
+ */
+export const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable(), prod: z.boolean() });
 
 export type LocalToolItem = z.infer<typeof localToolItemSchema>;
 
@@ -33,6 +36,11 @@ export type LocalTool = z.infer<typeof localToolSchema>;
 export const localToolInstallSchema = z.object({ ids: z.array(localToolIdSchema).min(1).max(LOCAL_TOOL_IDS.length) });
 
 export type LocalToolInstall = z.infer<typeof localToolInstallSchema>;
+
+/** Marks a kube context PROD, or unmarks it: a change to it asks in every Access mode. */
+export const kubeContextProdSchema = z.object({ context: z.string().min(1).max(200), prod: z.boolean() });
+
+export type KubeContextProd = z.infer<typeof kubeContextProdSchema>;
 
 export const localToolListSchema = z.object({ data: z.array(localToolSchema) });
 

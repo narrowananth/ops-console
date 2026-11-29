@@ -158,7 +158,8 @@ origin, where the agent may write files and run local commands. A Playbook step 
 
 **Service**:
 A deployed app the console watches in a log source, one per source, service name and env. Its
-code is a local Repo, or a Git URL on its Git host when there is no local copy.
+code is a local Repo, or a Git URL on its Git host when there is no local copy. Failing logs that name no service are
+the Service `(no service)` of their env.
 _Avoid_: app, microservice
 
 **Check interval**:
@@ -448,7 +449,8 @@ launches, not only shown.
 
 **PROD**:
 The Environment tag on a Connection that reaches production data. Always visible, and the agent only
-reads it: a PROD Connection is never given write access.
+reads it: a PROD Connection is never given write access. The operator can also mark a Kubernetes context
+PROD: a `kubectl` or `helm` command that changes it asks in every Access mode, `full` included.
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The

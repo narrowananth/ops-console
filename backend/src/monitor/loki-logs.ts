@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { NO_ENV, type Sample, type ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
+import { NO_ENV, NO_SERVICE, type Sample, type ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
 import { z } from 'zod';
 import { mapLimit } from '../common/map-limit';
 import {
@@ -200,8 +200,21 @@ export class LokiLogs implements LogReader {
   }
 
   async services(envs: string[], window: ScanWindow, codes: number[]): Promise<ServiceCount[]> {
-    const query = `sum by (${SERVICE_LABEL}, ${ENV_LABEL}, f_code) (count_over_time(${this.pipeline(this.selector(), [FAILING])} [${rangeOf(window)}]))`;
-    const rows = await this.within((tools, uid) => this.rows(tools, uid, { logql: query, queryType: 'instant' }));
+    const rows = await this.within(async (tools, uid) => {
+      const byService = `sum by (${SERVICE_LABEL}, ${ENV_LABEL}, f_code)`;
+      const byEnv = `sum by (${ENV_LABEL}, f_code)`;
+      const counted = (by: string, selector: string) =>
+        this.rows(tools, uid, {
+          logql: `${by} (count_over_time(${this.pipeline(selector, [FAILING])} [${rangeOf(window)}]))`,
+          queryType: 'instant',
+        });
+      const [named, unnamed] = await Promise.all([counted(byService, this.selector()), counted(byEnv, this.unnamed())]);
+      // A row of the second query has no service label: its lines are the Service `(no service)`.
+      return [
+        ...named,
+        ...unnamed.map((row): Row => ({ ...row, metric: { ...row.metric, [SERVICE_LABEL]: NO_SERVICE } })),
+      ];
+    });
     const totals = new Map<string, ServiceCount>();
     for (const row of rows) {
       const name = row.metric[SERVICE_LABEL];
@@ -218,14 +231,22 @@ export class LokiLogs implements LogReader {
   }
 
   async statusCodes(window: ScanWindow): Promise<{ code: number; count: number }[]> {
-    const query = `sum by (f_code) (count_over_time(${this.pipeline(this.selector(), [FAILING_CODE])} [${rangeOf(window)}]))`;
-    const rows = await this.within((tools, uid) => this.rows(tools, uid, { logql: query, queryType: 'instant' }));
-    const codes: { code: number; count: number }[] = [];
+    const rows = await this.within(async (tools, uid) => {
+      const counted = (selector: string) =>
+        this.rows(tools, uid, {
+          logql: `sum by (f_code) (count_over_time(${this.pipeline(selector, [FAILING_CODE])} [${rangeOf(window)}]))`,
+          queryType: 'instant',
+        });
+      const both = await Promise.all([counted(this.selector()), counted(this.unnamed())]);
+      return both.flat();
+    });
+    const totals = new Map<number, number>();
     for (const row of rows) {
       const code = statusCodeOf(row.metric.f_code);
-      if (code !== null) codes.push({ code, count: row.points.reduce((sum, [, count]) => sum + count, 0) });
+      if (code !== null)
+        totals.set(code, (totals.get(code) ?? 0) + row.points.reduce((sum, [, count]) => sum + count, 0));
     }
-    return codes.sort((a, b) => b.count - a.count || a.code - b.code);
+    return [...totals].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count || a.code - b.code);
   }
 
   async countLogs(query: string, window: ScanWindow): Promise<number> {
@@ -265,8 +286,9 @@ export class LokiLogs implements LogReader {
     return { from: new Date(window.from + STEP_MS).toISOString(), to: new Date(end).toISOString() };
   }
 
-  /** `{service_name=..., deployment_environment_name=...}`; every Service when none is named. */
+  /** `{service_name=..., deployment_environment_name=...}`; every named Service when none is given. */
   private selector(service?: { name: string; env: string }): string {
+    if (service?.name === NO_SERVICE) return this.unnamed(service.env);
     const parts = service
       ? [
           `${SERVICE_LABEL}=${quote(service.name)}`,
@@ -274,6 +296,15 @@ export class LokiLogs implements LogReader {
         ]
       : [`${SERVICE_LABEL}=~".+"`];
     return `{${parts.join(', ')}}`;
+  }
+
+  /**
+   * The streams with no service label, in `env` or in every env: the Service `(no service)`. Loki wants one matcher that
+   * does not match an empty value, so they are picked by the env label, and a filter keeps those with no service label.
+   * A stream with neither label cannot be picked.
+   */
+  private unnamed(env?: string): string {
+    return `{${ENV_LABEL}${env === undefined ? '=~".+"' : `=${quote(env)}`}} | ${SERVICE_LABEL}=""`;
   }
 
   /** Parse, drop lines that do not parse, name the fields, then keep what `after` says. */
@@ -299,14 +330,27 @@ export class LokiLogs implements LogReader {
     span: number,
     request: Pick<ReadRequest, 'signal'>,
   ): Promise<{ name: string; env: string }[]> {
-    const query = `sum by (${SERVICE_LABEL}, ${ENV_LABEL}) (count_over_time(${this.selector()} [${minutesOf(span)}]))`;
-    const rows = await this.rows(tools, uid, { logql: query, queryType: 'instant' }, request.signal);
+    const counted = (by: string, selector: string) =>
+      this.rows(
+        tools,
+        uid,
+        { logql: `sum by (${by}) (count_over_time(${selector} [${minutesOf(span)}]))`, queryType: 'instant' },
+        request.signal,
+      );
+    const [named, unnamed] = await Promise.all([
+      counted(`${SERVICE_LABEL}, ${ENV_LABEL}`, this.selector()),
+      counted(ENV_LABEL, this.unnamed()),
+    ]);
     const seen = new Map<string, { name: string; env: string }>();
-    for (const row of rows) {
+    for (const row of named) {
       const name = row.metric[SERVICE_LABEL];
       if (name === undefined || name === '') continue;
       const env = row.metric[ENV_LABEL] || NO_ENV;
       seen.set(JSON.stringify([name, env]), { name, env });
+    }
+    for (const row of unnamed) {
+      const env = row.metric[ENV_LABEL];
+      if (env) seen.set(JSON.stringify([NO_SERVICE, env]), { name: NO_SERVICE, env });
     }
     return [...seen.values()];
   }

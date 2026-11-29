@@ -27,8 +27,8 @@ const FIRST = list({
   kubectl: {
     version: 'v1.31.0',
     items: [
-      { name: 'prod-cluster', note: null },
-      { name: 'dev-cluster', note: 'current' },
+      { name: 'prod-cluster', note: null, prod: true },
+      { name: 'dev-cluster', note: 'current', prod: false },
     ],
   },
   helm: {},
@@ -76,8 +76,8 @@ test('On this Mac lists all eight tools: what an installed one reports, Install 
   await expect(row('docker')).toContainText('installed, not running');
   await expect(row('docker').getByRole('button')).toHaveCount(0);
   await expect(row('kubectl').getByRole('list', { name: 'kubectl items' }).getByRole('listitem')).toHaveText([
-    'dev-cluster (current)',
-    'prod-cluster',
+    /^dev-cluster \(current\)/,
+    /^prod-cluster/,
   ]);
   await expect(row('terraform')).toContainText('Not installed');
   await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeEnabled();
@@ -173,4 +173,56 @@ test('On this Mac says why it could not read', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   await expect(page.getByText('Could not read: the shell would not start')).toBeVisible();
+});
+
+test('A kube context shows a PROD tag when marked, and its toggle marks and unmarks it', async ({ page }) => {
+  const kubectl = (prod: string[]) =>
+    list({
+      kubectl: {
+        items: ['dev-cluster', 'prod-cluster'].map((name) => ({
+          name,
+          note: name === 'dev-cluster' ? 'current' : null,
+          prod: prod.includes(name),
+        })),
+      },
+    });
+  let answer = kubectl(['prod-cluster']);
+  await page.route('**/api/machine/local-tools/kubectl/prod', (route) => {
+    const { context, prod } = route.request().postDataJSON() as { context: string; prod: boolean };
+    answer = kubectl(prod ? ['prod-cluster', context] : []);
+    return route.fulfill({ status: 204 });
+  });
+  const { row } = await openIntegrations(page, () => answer);
+  const chips = row('kubectl').getByRole('list', { name: 'kubectl items' });
+  const put = (request: { method(): string; url(): string }) =>
+    request.method() === 'PUT' && request.url().endsWith('/api/machine/local-tools/kubectl/prod');
+
+  // The exact text, since a plain `PROD` also matches the name `prod-cluster`.
+  await expect(
+    chips.getByRole('listitem').filter({ hasText: 'prod-cluster' }).getByText('PROD', { exact: true }),
+  ).toBeVisible();
+  await expect(chips.getByRole('button', { name: 'Unmark prod-cluster as PROD' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(chips.getByRole('button', { name: 'Mark dev-cluster as PROD' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+
+  const marked = page.waitForRequest(put);
+  await chips.getByRole('button', { name: 'Mark dev-cluster as PROD' }).click();
+  expect((await marked).postDataJSON()).toEqual({ context: 'dev-cluster', prod: true });
+  await expect(chips.getByRole('button', { name: 'Unmark dev-cluster as PROD' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  const unmarked = page.waitForRequest(put);
+  await chips.getByRole('button', { name: 'Unmark prod-cluster as PROD' }).click();
+  expect((await unmarked).postDataJSON()).toEqual({ context: 'prod-cluster', prod: false });
+  await expect(chips.getByRole('button', { name: 'Mark prod-cluster as PROD' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });

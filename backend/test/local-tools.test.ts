@@ -2,7 +2,7 @@ import { chmod, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, type LocalTool } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { LocalToolsHost } from '../src/machine/local-tools';
+import { type LocalToolsHost, MacHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
@@ -12,8 +12,11 @@ afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
-async function start(host: LocalToolsHost) {
-  const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+async function start(host: LocalToolsHost, dataDir?: string) {
+  const daemon = await startAgentDaemon({
+    ...(dataDir ? { dataDir } : {}),
+    modules: [MachineModule.forRoot({ localTools: host })],
+  });
   running.push(daemon);
   return daemon;
 }
@@ -45,21 +48,21 @@ describe('Local tools on this Mac', () => {
       found: true,
       version: '27.1.1',
       detail: null,
-      items: [{ name: 'colima', note: 'context' }],
+      items: [{ name: 'colima', note: 'context', prod: false }],
     });
     // The current context comes first, and only names are listed.
     expect(byId.kubectl).toMatchObject({
       found: true,
       version: 'v1.31.0',
       items: [
-        { name: 'prod-cluster', note: 'current' },
-        { name: 'dev-cluster', note: null },
+        { name: 'prod-cluster', note: 'current', prod: false },
+        { name: 'dev-cluster', note: null, prod: false },
       ],
     });
     expect(byId.terraform).toMatchObject({ found: true, version: 'v1.9.5' });
     expect(byId.aws.items).toEqual([
-      { name: 'default', note: null },
-      { name: 'shop-ro', note: null },
+      { name: 'default', note: null, prod: false },
+      { name: 'shop-ro', note: null, prod: false },
     ]);
     for (const id of ['helm', 'tofu', 'gcloud', 'az']) {
       expect(byId[id], id).toMatchObject({ found: false, version: null, detail: null, items: [] });
@@ -87,6 +90,38 @@ describe('Local tools on this Mac', () => {
     const daemon = await start(host);
     await api(daemon).get('/machine/local-tools');
     expect(calls.sort()).toEqual(Object.keys(ANSWERS).sort());
+  });
+
+  it('gives the slow Python CLIs (az, gcloud) more time than the quick tools, since az takes 12 seconds on a cold start', async () => {
+    const { host, limits } = await mac(
+      {
+        'docker --version': 'Docker version 27.1.1',
+        'docker context show': 'colima',
+        'docker info --format {{.ServerVersion}}': '27.1.1',
+        'helm version --short': 'v3.15.0',
+        'az --version': 'azure-cli                         2.93.0',
+        'gcloud --version': 'Google Cloud SDK 594.0.1',
+      },
+      ['docker', 'helm', 'az', 'gcloud'],
+    );
+    const daemon = await start(host);
+    const { body } = await api(daemon).get('/machine/local-tools');
+    const byId = Object.fromEntries(body.data.map((tool: { id: string }) => [tool.id, tool]));
+    expect(byId.az).toMatchObject({ found: true, version: '2.93.0', detail: null });
+    expect(limits['az --version']).toBeGreaterThanOrEqual(30_000);
+    expect(limits['gcloud --version']).toBeGreaterThanOrEqual(30_000);
+    for (const key of ['docker --version', 'docker context show', 'helm version --short']) {
+      expect(limits[key], key).toBeLessThanOrEqual(10_000);
+    }
+  });
+
+  it('says a tool took too long in plain words, not as a failed command with its path', async () => {
+    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 150)).rejects.toThrow('took longer than 150 ms');
+    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 1500)).rejects.toThrow('took longer than 1.5 s');
+    // Any other failure keeps its own message.
+    await expect(new MacHost().exec('/bin/sh', ['-c', 'echo nope >&2; exit 3'], process.env, 5000)).rejects.toThrow(
+      /nope|Command failed/,
+    );
   });
 
   it('reads again on Refresh, and keeps nothing in the database', async () => {
@@ -124,6 +159,64 @@ describe('Local tools on this Mac', () => {
     await converse(daemon, id, 'hello');
     expect(promptOf(daemon)).not.toContain('Tools on this Mac');
   });
+
+  describe('marking a Kubernetes context PROD', () => {
+    const kubeItems = async (daemon: AgentDaemon) =>
+      ((await api(daemon).get('/machine/local-tools')).body.data as LocalTool[]).find((tool) => tool.id === 'kubectl')
+        ?.items;
+    const mark = (daemon: AgentDaemon, context: string, prod: boolean) =>
+      api(daemon).put('/machine/local-tools/kubectl/prod', { context, prod });
+
+    it('marks and unmarks a context, and the mark survives a restart of the daemon', async () => {
+      const { host } = await mac(ANSWERS, ['kubectl']);
+      const first = await start(host);
+      expect((await mark(first, 'dev-cluster', true)).status).toBe(204);
+      expect(await kubeItems(first)).toEqual([
+        { name: 'prod-cluster', note: 'current', prod: false },
+        { name: 'dev-cluster', note: null, prod: true },
+      ]);
+      const { dataDir } = first;
+      await first.stop();
+      running.splice(running.indexOf(first), 1);
+
+      const second = await start(host, dataDir);
+      expect((await kubeItems(second))?.map((item) => item.prod)).toEqual([false, true]);
+      expect((await mark(second, 'dev-cluster', false)).status).toBe(204);
+      // Unmarking what is not marked changes nothing.
+      expect((await mark(second, 'prod-cluster', false)).status).toBe(204);
+      expect((await kubeItems(second))?.map((item) => item.prod)).toEqual([false, false]);
+    });
+
+    it('takes a context of one to 200 characters and a true or false', async () => {
+      const { host } = await mac(ANSWERS, ['kubectl']);
+      const daemon = await start(host);
+      for (const body of [
+        {},
+        { context: '', prod: true },
+        { context: 'x'.repeat(201), prod: true },
+        { context: 'dev-cluster' },
+        { context: 'dev-cluster', prod: 'yes' },
+        { context: 4, prod: true },
+      ]) {
+        const res = await api(daemon).put('/machine/local-tools/kubectl/prod', body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.error.code).toBe('validation_failed');
+      }
+      expect((await kubeItems(daemon))?.every((item) => !item.prod)).toBe(true);
+    });
+
+    it('tells the agent which contexts always ask', async () => {
+      const { host } = await mac(ANSWERS, ['docker', 'kubectl']);
+      const daemon = await start(host);
+      await mark(daemon, 'prod-cluster', true);
+      const id = daemon.createSession({ access_mode: AccessMode.Full });
+      await converse(daemon, id, 'what is running?');
+      expect(promptOf(daemon)).toContain(
+        '2 contexts, current prod-cluster: prod-cluster (PROD: changes always ask), dev-cluster',
+      );
+    });
+  });
+
   describe('installing', () => {
     /** A Homebrew that puts the named tools on the PATH, as an install does. */
     const putOnPath = (names: string[], answers: Record<string, string>) => async (bin: string) => {

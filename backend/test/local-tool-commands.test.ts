@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyToolCommand } from '../src/agent/local-tool-commands';
+import { changeTargets, classifyToolCommand } from '../src/agent/local-tool-commands';
 
 const classOf = (command: string) => classifyToolCommand(command)?.commandClass ?? null;
 
@@ -114,5 +114,52 @@ describe('classifyToolCommand', () => {
       command: 'terraform apply',
     });
     expect(classifyToolCommand('tofu plan')?.tool).toBe('terraform');
+  });
+});
+
+describe('changeTargets', () => {
+  const targets = (command: string) => changeTargets(command).map(({ tool, context }) => `${tool}:${context}`);
+
+  it('reads the context flag of kubectl and the kube-context flag of Helm, in either spelling', () => {
+    expect(targets('kubectl --context prod apply -f x.yaml')).toEqual(['kubectl:prod']);
+    expect(targets('kubectl --context=prod delete pod api')).toEqual(['kubectl:prod']);
+    expect(targets('kubectl delete pod api -n shop --context prod')).toEqual(['kubectl:prod']);
+    expect(targets('helm upgrade api ./chart --kube-context prod')).toEqual(['helm:prod']);
+    expect(targets('helm --kube-context=prod uninstall api')).toEqual(['helm:prod']);
+  });
+
+  it('reads a quoted value, and the last of a repeated flag', () => {
+    expect(targets('kubectl --context "prod cluster" apply -f x.yaml')).toEqual(['kubectl:prod cluster']);
+    expect(targets("kubectl --context='arn:aws:eks:eu-west-1:1:cluster/prod' scale deploy/api")).toEqual([
+      'kubectl:arn:aws:eks:eu-west-1:1:cluster/prod',
+    ]);
+    expect(targets('kubectl --context dev --context prod apply -f x.yaml')).toEqual(['kubectl:prod']);
+  });
+
+  it('has no context when the command names none, so the caller uses the current one', () => {
+    expect(targets('kubectl apply -f x.yaml')).toEqual(['kubectl:null']);
+    expect(targets('helm install api ./chart')).toEqual(['helm:null']);
+    // The other tool's flag is not this tool's context.
+    expect(targets('helm --context prod install api ./chart')).toEqual(['helm:null']);
+    expect(targets('kubectl --kube-context prod apply -f x.yaml')).toEqual(['kubectl:null']);
+  });
+
+  it('does not read a flag after `--`, which belongs to the command run in the container', () => {
+    expect(targets('kubectl exec api -- tool --context prod')).toEqual(['kubectl:null']);
+  });
+
+  it('lists each write or delete of a chain with its own context, and skips reads and other tools', () => {
+    expect(
+      changeTargets('kubectl --context prod get pods && kubectl --context dev apply -f a.yaml; kubectl delete pod x'),
+    ).toEqual([
+      { tool: 'kubectl', context: 'dev', command: 'kubectl --context dev apply -f a.yaml' },
+      { tool: 'kubectl', context: null, command: 'kubectl delete pod x' },
+    ]);
+    expect(changeTargets('docker run alpine true && terraform apply && kubectl get pods')).toEqual([]);
+    expect(changeTargets('ls')).toEqual([]);
+  });
+
+  it('reads past a path and environment words', () => {
+    expect(targets('KUBECONFIG=/tmp/k /usr/local/bin/kubectl --context prod delete pod api')).toEqual(['kubectl:prod']);
   });
 });

@@ -20,6 +20,8 @@ export async function mac(
     await chmod(file, 0o755);
   }
   const calls: string[] = [];
+  /** The time each command was given, by `tool args`. */
+  const limits: Record<string, number | undefined> = {};
   const brewed: string[][] = [];
   const host: LocalToolsHost = {
     loginPath: async () => bin,
@@ -31,14 +33,15 @@ export async function mac(
       if (listening instanceof Error) throw listening;
       return listening;
     },
-    exec: async (file, args) => {
+    exec: async (file, args, _env, timeoutMs) => {
       const key = `${path.basename(file)} ${args.join(' ')}`;
       calls.push(key);
+      limits[key] = timeoutMs;
       const answer = answers[key];
       if (answer === undefined) throw new Error(`no answer for ${key}`);
       if (answer instanceof Error) throw answer;
       return answer;
     },
   };
-  return { host, calls, brewed, bin };
+  return { host, calls, limits, brewed, bin };
 }
