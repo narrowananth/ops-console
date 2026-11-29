@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ErrorCode, NO_ENV, type Sample, type ScanWindow } from '@ops-console/shared';
+import { ErrorCode, NO_ENV, NO_SERVICE, type Sample, type ScanWindow } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
@@ -23,6 +23,9 @@ export const failingQuery = (codes: number[]) =>
 
 /** The query that picks one env's logs; `NO_ENV` picks the logs with no `env` tag. */
 export const envQuery = (env: string) => (env === NO_ENV ? '-env:*' : `env:${env}`);
+
+/** The query that picks one Service's logs; `NO_SERVICE` picks the logs with no `service` tag. */
+export const serviceQuery = (name: string) => (name === NO_SERVICE ? '-service:*' : `service:${name}`);
 
 const bucketSchema = z.object({
   by: z.record(z.string(), z.unknown()),
@@ -131,7 +134,7 @@ export class PupDatadog implements LogReader {
     }
     const read = await mapLimit(wanted, PUP_WORKERS, async ({ env, name, scope }): Promise<ServiceReading> => {
       request.signal?.throwIfAborted();
-      const query = `${scope} service:${name}`;
+      const query = `${scope} ${serviceQuery(name)}`;
       const logs = await this.search(query, request.window, request.signal);
       return { name, env, groups: groupLogs(logs, query), repoUrl: repoUrlOf(logs) };
     });
@@ -167,17 +170,26 @@ export class PupDatadog implements LogReader {
     return buckets.reduce((sum, bucket) => sum + Number(bucket.computes.c0 ?? 0), 0);
   }
 
-  /** Every Service the query matches, busiest first: one dimension, so the group cap is no problem. */
+  /**
+   * Every Service the query matches, busiest first: one dimension, so the group cap is no problem. Logs with no `service`
+   * tag are counted apart, as the Service `(no service)`.
+   */
   private async counts(
     query: string,
     window: ScanWindow,
     signal?: AbortSignal,
   ): Promise<{ name: string; errors: number }[]> {
-    const buckets = await this.aggregate(query, window, 'service', SERVICE_LIMIT, signal);
-    return buckets.flatMap((bucket) => {
-      const count = Number(bucket.computes.c0 ?? 0);
-      return typeof bucket.by.service === 'string' ? [{ name: bucket.by.service, errors: count }] : [];
-    });
+    const [named, unnamed] = await Promise.all([
+      this.aggregate(`${query} service:*`, window, 'service', SERVICE_LIMIT, signal),
+      this.aggregate(`${query} -service:*`, window, 'service', SERVICE_LIMIT, signal),
+    ]);
+    const counts = named.flatMap((bucket) =>
+      typeof bucket.by.service === 'string'
+        ? [{ name: bucket.by.service, errors: Number(bucket.computes.c0 ?? 0) }]
+        : [],
+    );
+    const errors = unnamed.reduce((sum, bucket) => sum + Number(bucket.computes.c0 ?? 0), 0);
+    return (errors > 0 ? [...counts, { name: NO_SERVICE, errors }] : counts).sort((a, b) => b.errors - a.errors);
   }
 
   private async aggregate(query: string, from: string, groupBy: string, limit: number, signal?: AbortSignal) {

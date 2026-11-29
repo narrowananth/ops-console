@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { ErrorCode, NO_ENV, type Sample, ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
+import { ErrorCode, NO_ENV, NO_SERVICE, type Sample, ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { normalizePath } from './fingerprint';
@@ -128,7 +128,7 @@ function readRecord(resource: Record<string, string | number | boolean>, record:
   if (time === null) return null;
   const own = attributesOf(record.attributes);
   const attribute = (...keys: string[]) => keys.map((key) => own[key] ?? resource[key]).find((v) => v !== undefined);
-  const service = text(resource['service.name']) ?? 'unknown_service';
+  const service = text(resource['service.name']) ?? NO_SERVICE;
   const env = text(attribute('deployment.environment.name', 'deployment.environment')) ?? NO_ENV;
   const code = Number(attribute('http.response.status_code', 'http.status_code'));
   const statusCode = Number.isInteger(code) && code > 0 ? code : null;

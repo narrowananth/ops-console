@@ -197,7 +197,10 @@ test('A kube context shows a PROD tag when marked, and its toggle marks and unma
   const put = (request: { method(): string; url(): string }) =>
     request.method() === 'PUT' && request.url().endsWith('/api/machine/local-tools/kubectl/prod');
 
-  await expect(chips.getByRole('listitem').filter({ hasText: 'prod-cluster' }).getByText('PROD')).toBeVisible();
+  // The exact text, since a plain `PROD` also matches the name `prod-cluster`.
+  await expect(
+    chips.getByRole('listitem').filter({ hasText: 'prod-cluster' }).getByText('PROD', { exact: true }),
+  ).toBeVisible();
   await expect(chips.getByRole('button', { name: 'Unmark prod-cluster as PROD' })).toHaveAttribute(
     'aria-pressed',
     'true',

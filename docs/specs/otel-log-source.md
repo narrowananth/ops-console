@@ -42,7 +42,7 @@ Datadog is the only place Monitor can read failing requests from. A team that sh
 - **Retention**: unchanged. An open Alert no Scan has seen for 14 days resolves, per source.
 - **Folder guard**: none. The console reads the files the operator pointed it at and does not follow or refuse symlinks.
 - **Notes**: a Scan's cap and skipped-line notes ride in the Scan's `notes`, stored with its message.
-- **No `service.name`**: a record with none is the Service `unknown_service`.
+- **No `service.name`**: a record with none is the Service `(no service)` ([monitor-read-everything](monitor-read-everything.md) 9).
 - **No `TimeUnixNano`**: a record with none uses `observedTimeUnixNano`.
 - **Fatal**: OTLP severity 21 and above is `fatal` for OpenTelemetry only. Datadog's error levels do not change.
 - **Names in the API**: the routes and types generic in shape are `monitor/log-services` and `LogService`, with a `connector` parameter.

@@ -1,6 +1,6 @@
 # Monitor: a picked Service stays in its source, and logs with no Service or no status code show
 
-**Status:** superseded by [monitor-read-everything](monitor-read-everything.md): Behaviors 1 to 3 (the pick and the ticks) are gone with the Services menu; Behaviors 4 to 6 still hold.
+**Status:** superseded by [monitor-read-everything](monitor-read-everything.md): Behaviors 1 to 3 (the pick and the ticks) are gone with the Services menu; Behaviors 4 to 6 still hold, and the no-service rule of 5 reaches Datadog, OpenTelemetry and Loki.
 **Design:** the Monitor page (`design/ops-console.html`): the Services menu and the source tabs.
 
 ## Problem
@@ -45,13 +45,11 @@ Seen in daily use with Datadog and New Relic connected:
 - **No status code is shown by default.** The label "HTTP 400+" covers an error log with no code: a Service that fails
   with no code is as much a failure as one with a 500. Picking codes narrows to Alerts that have them.
 - **`(no service)`** is the one name for every event with no service attribute, per env, since nothing tells two apart.
-- **The other four sources keep their Service rule** (Datadog's `service` tag, the OpenTelemetry resource, CloudWatch's log
-  group, Loki's label): their logs are grouped by something that is always present or is a setting.
+- **The other sources' Service rule** is replaced by [monitor-read-everything](monitor-read-everything.md) 7 to 11: Datadog,
+  OpenTelemetry and Loki read a log with no Service name as `(no service)` too; CloudWatch's Service is a setting.
 
 ## Not required
 
-- **A no-service Service in Datadog, Loki or OpenTelemetry logs.** Each would need its own query; New Relic is the one that
-  reported it.
 - **Telling a legacy Alert (stored before Scans read codes) from a level-only one.** Both have no status code and both show.
 
 ## Safety
@@ -66,4 +64,4 @@ No change.
 
 ## Out of scope
 
-- A no-service rule for the other four sources, and a legacy-Alert marker.
+- A legacy-Alert marker.
