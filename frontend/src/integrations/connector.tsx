@@ -23,6 +23,7 @@ import { CloudWatchStep, savedCloudWatch } from './log-groups';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
+import { logSetupLine } from './setup-tabs';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
@@ -280,7 +281,7 @@ export function ConnectorRow({
       label={CONNECTOR_NAMES[connector.id]}
       brand={CONNECTOR_BRAND[connector.id]}
       name={connector.name}
-      line={`${connector.via}${lineSuffix(connector)}`}
+      line={logSetupLine(connector) ?? `${connector.via}${lineSuffix(connector)}`}
       status={status}
       health={health}
       selected={selected}

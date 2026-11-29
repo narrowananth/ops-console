@@ -3,6 +3,8 @@
 **Status:** shipped; the connection and reach (items 1 to 6, 15, 19 to 21) follow [one-click-log-sources](one-click-log-sources.md)
 **Design:** Monitor and Integrations in `design/ops-console.html`. Departure: Integrations lists a fifteenth Connector whose pane has no typed field, only a Connect button and, after the sign-in, a data source picker, and Alerts and Services carry a source label.
 
+A Local and a Prod setup, and a Loki read at its own address, follow [log-setups-local-and-prod](log-setups-local-and-prod.md).
+
 ## Problem
 
 A team whose logs are in Grafana Loki cannot use Monitor through Datadog, the OpenTelemetry Log folder or CloudWatch logs. Grafana Cloud hosts an MCP server with a browser sign-in, so the operator types no URL, token or label name ([ADR 0005](../adr/0005-claude-code-is-the-integration-layer.md)). The daemon reads logs by calling that server's query tools with the console's own sign-in and no model turn, and the agent reads more logs through the same server during a Verification.

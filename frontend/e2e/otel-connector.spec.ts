@@ -70,7 +70,7 @@ test('Choose folder shows the chosen path, and Connect sends it and starts readi
 
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/connectors/otel_logs/connect'));
   await connectButton(pane).click();
-  expect((await sent).postDataJSON()).toEqual({ folder: FOLDER });
+  expect((await sent).postDataJSON()).toEqual({ folder: FOLDER, setup: 'prod' });
 
   await expect(pane.getByText('● connected')).toBeVisible();
   await expect(chosen).toContainText(FOLDER);
@@ -96,7 +96,7 @@ test('choosing another folder on a connected Connector replaces the shown path, 
   await expect(pane.getByRole('region', { name: 'Log folder' })).toContainText('/var/log/other');
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/connectors/otel_logs/connect'));
   await connectButton(pane).click();
-  expect((await sent).postDataJSON()).toEqual({ folder: '/var/log/other' });
+  expect((await sent).postDataJSON()).toEqual({ folder: '/var/log/other', setup: 'prod' });
 });
 
 test('a folder dialog that fails shows the reason', async ({ page }) => {

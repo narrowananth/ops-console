@@ -58,7 +58,7 @@ const SOURCES = [
   { id: 'uid-audit', name: 'Audit Loki' },
 ];
 
-test('Loki logs is not connected at first: no field to fill, Connect is ready, and the pane says Grafana Cloud only', async ({
+test('Loki logs is not connected at first: no field to fill, Connect is ready, and the route is Grafana Cloud', async ({
   page,
 }) => {
   const { main, pane } = await openPane(page, loki(), 'Connect');
@@ -69,13 +69,13 @@ test('Loki logs is not connected at first: no field to fill, Connect is ready, a
 
   await expect(pane.getByRole('textbox')).toHaveCount(0);
   await expect(pane.getByLabel('Secret')).toHaveCount(0);
-  await expect(pane.getByRole('radio')).toHaveCount(0);
+  await expect(pane.getByRole('radio', { name: 'Grafana Cloud' })).toBeChecked();
   await expect(pane.getByRole('region', { name: 'Sign in' })).toBeVisible();
-  await expect(pane.getByText(/Grafana Cloud only/)).toBeVisible();
+  await expect(pane.getByText(/Opens Grafana Cloud's sign-in page/)).toBeVisible();
   await expect(connectButton(pane)).toBeEnabled();
 });
 
-test('Connect sends no choices, then the pane waits with the link and Cancel, and a second Connect is not offered', async ({
+test('Connect sends the route and setup only, then the pane waits with the link and Cancel, and a second Connect is not offered', async ({
   page,
 }) => {
   const connector = loki();
@@ -90,7 +90,7 @@ test('Connect sends no choices, then the pane waits with the link and Cancel, an
   const { main, pane } = await openPane(page, connector, 'Connect');
   const sent = sentConnect(page);
   await connectButton(pane).click();
-  expect((await sent).postDataJSON()).toEqual({});
+  expect((await sent).postDataJSON()).toEqual({ route: 'grafana_cloud', setup: 'prod' });
 
   await expect(pane.getByText('◌ signing in')).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Waiting…' })).toBeDisabled();
@@ -105,7 +105,7 @@ test('a stack with several Loki data sources shows a picker A to Z, and picking 
   page,
 }) => {
   const connector = loki({ status: 'auth', status_detail: PICK_DETAIL, pick: 'data_source' });
-  await page.route('**/api/connectors/loki_logs/datasources', (route) =>
+  await page.route('**/api/connectors/loki_logs/datasources*', (route) =>
     route.fulfill({ json: { data: SOURCES, meta: { next_cursor: null } } }),
   );
   await page.route('**/api/connectors/loki_logs/connect', (route) => {
@@ -133,7 +133,7 @@ test('a stack with several Loki data sources shows a picker A to Z, and picking 
 
   const sent = sentConnect(page);
   await page.getByRole('option', { name: 'Prod Loki' }).click();
-  expect((await sent).postDataJSON()).toEqual({ datasource_uid: 'uid-prod' });
+  expect((await sent).postDataJSON()).toEqual({ route: 'grafana_cloud', setup: 'prod', datasource_uid: 'uid-prod' });
 
   await expect(pane.getByText('● connected')).toBeVisible();
   await expect(pane.getByRole('region', { name: 'Choose a Loki data source' })).toHaveCount(0);
@@ -141,7 +141,7 @@ test('a stack with several Loki data sources shows a picker A to Z, and picking 
 });
 
 test('a picker that cannot be read shows the daemon reason', async ({ page }) => {
-  await page.route('**/api/connectors/loki_logs/datasources', (route) =>
+  await page.route('**/api/connectors/loki_logs/datasources*', (route) =>
     route.fulfill(error(409, 'invalid_state', 'Loki logs is not signed in')),
   );
   const { pane } = await openPane(
@@ -164,9 +164,7 @@ test('a Connector that needs auth for another reason shows it with Reconnect and
   await expect(connectButton(pane)).toBeEnabled();
 });
 
-test('a Loki that held a self-hosted URL reads needs auth with the Grafana Cloud only note and Reconnect', async ({
-  page,
-}) => {
+test('a Loki that held a self-hosted URL reads needs auth with its reason and Reconnect', async ({ page }) => {
   const { main, pane } = await openPane(
     page,
     loki({ status: 'auth', status_detail: SELF_HOSTED_DETAIL }, { datasource_uid: 'loki-main' }),
@@ -188,7 +186,7 @@ test('a connected Loki shows its data source and Reconnect sends no choice', asy
   await expect(pane.getByText('Prod Loki').first()).toBeVisible();
   const sent = sentConnect(page);
   await connectButton(pane).click();
-  expect((await sent).postDataJSON()).toEqual({});
+  expect((await sent).postDataJSON()).toEqual({ route: 'grafana_cloud', setup: 'prod' });
 });
 
 test('a Connect the daemon refuses shows its message and leaves the Connector unconnected', async ({ page }) => {

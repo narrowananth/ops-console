@@ -5,7 +5,9 @@ import {
   type ConnectorCheck,
   ConnectorId,
   connectBodySchema,
+  LOG_SETUPS,
   type Pickable,
+  switchSetupSchema,
   updateConnectorSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
@@ -13,6 +15,7 @@ import { parseInput } from '../common/errors';
 import { ConnectorsService } from './connectors.service';
 
 const idParams = z.object({ id: z.enum(ConnectorId) });
+const datasourcesQuery = z.object({ setup: z.enum(LOG_SETUPS).optional() });
 const logGroupsQuery = z.object({ profile: z.string().optional(), region: z.string().optional() });
 
 @Controller('connectors')
@@ -31,10 +34,11 @@ export class ConnectorsController {
     return { data: names.map((name) => ({ name })), meta: { next_cursor: null } };
   }
 
-  /** The Loki data sources of the signed-in stack, for the picker. */
+  /** The Loki data sources of the setup's Grafana (the active setup's when `setup` is left out), for the picker. */
   @Get('loki_logs/datasources')
-  async lokiDatasources(): Promise<{ data: Pickable[]; meta: { next_cursor: null } }> {
-    return { data: await this.connectors.lokiDatasources(), meta: { next_cursor: null } };
+  async lokiDatasources(@Query() query: unknown): Promise<{ data: Pickable[]; meta: { next_cursor: null } }> {
+    const { setup } = parseInput(datasourcesQuery, query, 'query');
+    return { data: await this.connectors.lokiDatasources(setup), meta: { next_cursor: null } };
   }
 
   /** The New Relic accounts the sign-in can read, for the picker. */
@@ -69,6 +73,14 @@ export class ConnectorsController {
       parseInput(idParams, params, 'params').id,
       parseInput(connectBodySchema, body ?? {}, 'body'),
     );
+  }
+
+  /** Loki logs and OpenTelemetry logs: makes Local or Prod the active setup. */
+  @Post(':id/setup')
+  @HttpCode(200)
+  async switchSetup(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Connector }> {
+    const { id } = parseInput(idParams, params, 'params');
+    return { data: await this.connectors.switchSetup(id, parseInput(switchSetupSchema, body, 'body').setup) };
   }
 
   @Post(':id/checks')

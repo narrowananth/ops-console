@@ -327,7 +327,8 @@ export class FakeGrafana extends FakeMcpHost {
     });
   }
 
-  private async queryLogs(args: Record<string, unknown>): Promise<ToolResult> {
+  /** The `query_loki_logs` tool; `FakeLoki` answers its HTTP API from the same streams. */
+  async queryLogs(args: Record<string, unknown>): Promise<ToolResult> {
     const uid = String(args.datasourceUid ?? '');
     const query = String(args.logql ?? '');
     if (this.behavior === 'hang') return hang();
