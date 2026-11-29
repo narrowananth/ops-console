@@ -66,6 +66,7 @@ import { CodeSource } from './repo-link';
 import { ago } from './scan-scope';
 import { SeverityBadge } from './severity';
 import { StatusBadge } from './status-picker';
+import { SuspiciousBadge } from './suspicious-badge';
 
 const REPORT_STATUS_TIP: Record<RunStatus, string> = {
   [RunStatus.Running]: 'The agent is verifying the Alert. Each Playbook step runs as its own turn.',
@@ -760,6 +761,7 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
       <header className="flex flex-none flex-col gap-1.5 px-5.5 pt-4">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <SeverityBadge severity={data.severity} />
+          <SuspiciousBadge reason={data.suspicious} />
           <SourceLabel source={data.connector} />
           <span className="text-neutral-700" title={STATUS_TIP[data.status]}>
             {data.status.replace('_', ' ')}

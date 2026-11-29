@@ -236,6 +236,12 @@ One kind of failure in a Service's logs, raised by a Scan. It moves from open th
 PR open to resolved, or is dismissed. An open Alert no Scan has seen for 14 days is resolved by the console.
 _Avoid_: incident, issue
 
+**Suspicious**:
+A badge on an Alert whose route path or log line matches a known attack-probe pattern: path traversal, a probe path such
+as `/wp-login.php` or `/.env`, or an injection fragment. It labels the Alert and changes nothing else: the Alert is read,
+ranked and fingerprinted as any other.
+_Avoid_: malicious, attack
+
 **Verification**:
 The agent's attempt to explain an Alert from the code, in a scratch copy of it: follow the log through the code end to
 end, replay the request and test with mock data locally when it can, cross-check Connections, and write a Report on the
