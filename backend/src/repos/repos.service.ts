@@ -1,14 +1,27 @@
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
-import { ErrorCode, RemovedRepoSessions, type Repo, SessionState } from '@ops-console/shared';
+import {
+  ErrorCode,
+  isCloneFolderName,
+  parseCloneAddress,
+  REPOS_SETTING,
+  REPOS_SETTING_DEFAULT,
+  RemovedRepoSessions,
+  type Repo,
+  reposSettingSchema,
+  SessionState,
+} from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
-import { ApiError } from '../common/errors';
+import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
 import { repos, services, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { GIT, Git, parseRemote } from './git';
+import { SettingsRegistry } from '../settings/settings.registry';
+import { SettingsService } from '../settings/settings.service';
+import { GIT, Git, GitFailed, parseRemote } from './git';
 
 type Row = typeof repos.$inferSelect;
 
@@ -39,7 +52,11 @@ export class ReposService implements OnApplicationBootstrap {
   constructor(
     @Inject(STORE) private readonly store: Store,
     @Inject(GIT) private readonly git: Git,
-  ) {}
+    @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(SettingsRegistry) registry: SettingsRegistry,
+  ) {
+    registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
+  }
 
   /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
   async onApplicationBootstrap(): Promise<void> {
@@ -122,6 +139,31 @@ export class ReposService implements OnApplicationBootstrap {
       }
     });
     return this.get(id);
+  }
+
+  /**
+   * Clones the repository at `input.url` into a new folder of the operator's clone folder, then imports it. The address
+   * is checked first (https and ssh only, no password in it). The clone runs with the operator's own git login; an
+   * aborted `signal` stops it.
+   */
+  async clone(input: { url: string; name?: string }, signal?: AbortSignal): Promise<Repo> {
+    const address = parseCloneAddress(input.url);
+    if (!address.ok) throw validationFailed(address.reason);
+    const { clone_folder: folder } = this.settings.get(REPOS_SETTING, reposSettingSchema);
+    if (folder === null) throw validationFailed('Choose a clone folder first');
+    const name = input.name ?? address.name;
+    if (!isCloneFolderName(name)) {
+      throw validationFailed('A folder name takes letters, digits, dots, dashes and underscores');
+    }
+    const dir = path.join(path.resolve(folder), name);
+    if (await isTaken(dir)) throw new ApiError(409, ErrorCode.Duplicate, `${dir} already exists`);
+    try {
+      await this.git.clone(address.url, dir, signal);
+    } catch (error) {
+      const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not clone${why}`);
+    }
+    return this.import(dir);
   }
 
   /** Changes the display name only. */
@@ -257,4 +299,13 @@ export function expandHome(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === '~') return homedir();
   return trimmed.startsWith('~/') ? path.join(homedir(), trimmed.slice(2)) : trimmed;
+}
+
+/** Whether `dir` holds something: a file, or a folder with anything in it. A missing or empty folder is free. */
+async function isTaken(dir: string): Promise<boolean> {
+  try {
+    return (await readdir(dir)).length > 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
 }

@@ -1,5 +1,27 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Optional, Param, Patch, Post, Query } from '@nestjs/common';
-import { type Branch, importRepoSchema, type Repo, removeRepoQuerySchema, renameRepoSchema } from '@ops-console/shared';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Optional,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
+import {
+  type Branch,
+  cloneRepoSchema,
+  importRepoSchema,
+  pickFolderSchema,
+  type Repo,
+  removeRepoQuerySchema,
+  renameRepoSchema,
+} from '@ops-console/shared';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
 import { FOLDER_PICKER, type FolderPicker } from './folder-picker';
@@ -21,11 +43,26 @@ export class ReposController {
     return this.repos.list();
   }
 
-  /** Opens the folder dialog on this machine; it picks one folder or several. Nothing is imported: the paths go back to the UI. */
+  /**
+   * Opens the folder dialog on this machine; with no body it picks one or more git repositories. A body can ask for one
+   * folder and say what the dialog asks. Nothing is imported: the paths go back to the UI.
+   */
   @Post('pick-folder')
   @HttpCode(200)
-  async pickFolder(): Promise<{ data: { paths: string[] } }> {
-    return { data: { paths: await this.picker.pick() } };
+  async pickFolder(@Body() body: unknown): Promise<{ data: { paths: string[] } }> {
+    const options = parseInput(pickFolderSchema, body ?? {}, 'body');
+    return { data: { paths: await this.picker.pick(options) } };
+  }
+
+  /** Clones a repository into the clone folder and imports it. A browser that stops waiting ends the clone. */
+  @Post('clone')
+  async clone(@Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<{ data: Repo }> {
+    const input = parseInput(cloneRepoSchema, body, 'body');
+    const stop = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) stop.abort();
+    });
+    return { data: await this.repos.clone(input, stop.signal) };
   }
 
   @Post()

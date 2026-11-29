@@ -1,23 +1,27 @@
+import type { ReactNode } from 'react';
 import { Hint } from './tip';
 
 /** A row of radio options drawn as a pill group; the legend names the choice. */
 export function Segmented<T extends string>({
   label,
+  hideLabel = false,
   hint,
   options,
   value,
   onChange,
 }: {
   label: string;
+  /** Keeps the legend for screen readers only, for a group whose purpose the page already says. */
+  hideLabel?: boolean;
   hint?: string;
-  /** `title` shows on hover: what the option does, or why it is off. */
-  options: { value: T; label: string; disabled?: boolean; title?: string }[];
+  /** `title` shows on hover: what the option does, or why it is off. `detail` sits after the label, such as a status. */
+  options: { value: T; label: string; detail?: ReactNode; disabled?: boolean; title?: string }[];
   value: T;
   onChange: (value: T) => void;
 }) {
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-      <legend className="flex items-center gap-1.5 p-0 text-xs font-semibold">
+      <legend className={hideLabel ? 'sr-only' : 'flex items-center gap-1.5 p-0 text-xs font-semibold'}>
         {label} {hint && <Hint text={hint} />}
       </legend>
       <div className="flex w-max gap-0.5 rounded-lg bg-neutral-200 p-1">
@@ -41,6 +45,7 @@ export function Segmented<T extends string>({
               className="sr-only"
             />
             {option.label}
+            {option.detail}
           </label>
         ))}
       </div>

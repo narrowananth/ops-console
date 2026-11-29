@@ -1,6 +1,7 @@
 import { type Connector, ConnectorId, HealthStatus, LOG_SETUPS, type LogSetup } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
-import { Button } from '../components/ui/button';
+import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
 import { useSwitchLogSetup } from '../lib/queries';
 
 const LABEL: Record<LogSetup, string> = { local: 'Local', prod: 'Prod' };
@@ -61,17 +62,17 @@ export function logSetupLine(connector: Connector): string | null {
 }
 
 /**
- * A Local / Prod tab strip. Each tab shows its setup's status and the active one is tagged. Picking a tab only picks the
- * fields under it; Use this setup is what makes it the one the Monitor reads.
+ * A Local / Prod pill group and a switch. The pills pick which setup's fields show and carry its status; the active one is
+ * tagged. The switch is what makes the setup shown the one the Monitor reads, so turning it on never deletes the other.
  */
-export function LogSetupTabs({
+export function LogSetupSwitch({
   connector,
   notes,
   children,
 }: {
   connector: Connector;
   notes: Record<LogSetup, string>;
-  /** The fields of one setup, given the Connector as that setup's tab sees it. */
+  /** The fields of one setup, given the Connector as that setup's pill sees it. */
   children: (view: Connector, setup: LogSetup) => ReactNode;
 }) {
   const active = activeSetup(connector.config);
@@ -79,66 +80,64 @@ export function LogSetupTabs({
   const change = useSwitchLogSetup();
   const id = connector.id === ConnectorId.LokiLogs ? ConnectorId.LokiLogs : ConnectorId.OtelLogs;
   const view = setupView(connector, tab);
+  const reading = tab === active;
   return (
     <div className="flex flex-col gap-3">
-      <div role="tablist" aria-label="Setup" className="flex gap-1 border-b border-line">
-        {LOG_SETUPS.map((setup) => {
+      <Segmented<LogSetup>
+        label="Setup"
+        value={tab}
+        onChange={setTab}
+        options={LOG_SETUPS.map((setup) => {
           const look = STATUS[setupView(connector, setup).status];
-          const selected = tab === setup;
-          return (
-            <button
-              key={setup}
-              type="button"
-              role="tab"
-              id={`log-setup-${setup}`}
-              aria-selected={selected}
-              aria-controls="log-setup-panel"
-              onClick={() => setTab(setup)}
-              className={`-mb-px flex cursor-pointer flex-col items-start gap-0.5 border-0 border-b-2 bg-transparent px-3.5 py-1.5 text-left text-xs transition-colors ${selected ? 'border-accent font-semibold text-text' : 'border-transparent text-neutral-700 hover:text-text'}`}
-            >
-              <span className="flex items-center gap-1.5">
-                {LABEL[setup]}
+          return {
+            value: setup,
+            label: LABEL[setup],
+            detail: (
+              <span className="ml-2 inline-flex items-center gap-1.5 font-normal text-neutral-700">
+                <span aria-hidden className={`size-1.5 rounded-full ${look.dot}`} />
+                {look.word}
                 {active === setup && (
                   <span className="rounded-full bg-accent-100 px-1.5 py-px text-[10px] font-semibold text-accent-700">
                     Active
                   </span>
                 )}
               </span>
-              <span className="flex items-center gap-1.5 font-normal text-neutral-700">
-                <span aria-hidden className={`size-1.5 rounded-full ${look.dot}`} />
-                {look.word}
-              </span>
-            </button>
-          );
+            ),
+          };
         })}
-      </div>
-      <div role="tabpanel" id="log-setup-panel" aria-labelledby={`log-setup-${tab}`} className="flex flex-col gap-3">
-        <p className="m-0 text-xs text-neutral-700">
-          {notes[tab]} {ENV_NOTE}
-        </p>
-        {tab === active ? (
-          <p className="m-0 text-xs font-semibold">Active: the Monitor reads this setup</p>
-        ) : (
-          <div className="flex items-center gap-3">
-            <Button
-              disabled={change.isPending || connector.sign_in !== null}
-              title={`Make ${LABEL[tab]} the setup the Monitor reads. Nothing is deleted.`}
-              onClick={() => change.mutate({ id, setup: tab })}
-            >
-              Use this setup
-            </Button>
-            <span className="text-xs text-neutral-700">The Monitor reads {LABEL[active]} now.</span>
-          </div>
-        )}
-        {change.error && (
-          <div role="alert" className="text-xs text-accent-700">
-            {change.error.message}
-          </div>
-        )}
-        {/* Each setup's fields start from its own saved values. */}
-        <div key={tab} className="contents">
-          {children(view, tab)}
+      />
+      <p className="m-0 text-xs text-neutral-700">
+        {notes[tab]} {ENV_NOTE}
+      </p>
+      <div className="flex items-start gap-3 rounded-lg border border-line bg-card px-3 py-2.5">
+        <Toggle
+          checked={reading}
+          label="The Monitor reads this setup"
+          disabled={reading || change.isPending || connector.sign_in !== null}
+          title={
+            reading
+              ? 'One setup is always read: turn the other one on to switch.'
+              : `Make ${LABEL[tab]} the setup the Monitor reads. Nothing is deleted.`
+          }
+          onChange={() => change.mutate({ id, setup: tab })}
+        />
+        <div className="flex min-w-0 flex-col gap-0.5 text-xs">
+          <span className="font-semibold">The Monitor reads this setup</span>
+          <span className="text-neutral-700">
+            {reading
+              ? `${LABEL[tab]} is on: Scans, the schedule, Verify and Fix read it.`
+              : `The Monitor reads ${LABEL[active]} now. Turn this on to read ${LABEL[tab]} instead; nothing is deleted.`}
+          </span>
         </div>
+      </div>
+      {change.error && (
+        <div role="alert" className="text-xs text-accent-700">
+          {change.error.message}
+        </div>
+      )}
+      {/* Each setup's fields start from its own saved values. */}
+      <div key={tab} className="contents">
+        {children(view, tab)}
       </div>
     </div>
   );

@@ -90,14 +90,15 @@ async function openPane(page: Page, connector: Fake, action = 'Manage') {
   const card = main.getByRole('listitem', { name: connector.name });
   await card.getByRole('button', { name: action, exact: true }).click();
   const pane = main.getByRole('complementary', { name: 'Integration' });
-  const tabs = pane.getByRole('tablist', { name: 'Setup' });
+  const setups = pane.getByRole('group', { name: 'Setup' });
   return {
     card,
     pane,
     switches,
-    local: tabs.getByRole('tab', { name: /^Local/ }),
-    prod: tabs.getByRole('tab', { name: /^Prod/ }),
-    use: pane.getByRole('button', { name: 'Use this setup' }),
+    // The label holds the status and the Active tag; Playwright follows it to its radio to check it.
+    local: setups.locator('label').filter({ hasText: /^Local/ }),
+    prod: setups.locator('label').filter({ hasText: /^Prod/ }),
+    use: pane.getByRole('switch', { name: 'The Monitor reads this setup' }),
   };
 }
 
@@ -109,14 +110,14 @@ test('a Connector saved before setups shows Prod active and connected, and Local
   const { card, pane, local, prod, use } = await openPane(page, connector);
   await expect(prod).toContainText('Active');
   await expect(prod).toContainText('connected');
-  await expect(prod).toHaveAttribute('aria-selected', 'true');
+  await expect(prod).toBeChecked();
   await expect(local).toContainText('not set up');
   await expect(local).not.toContainText('Active');
   await expect(card).toContainText('Prod · /Volumes/prod-otel');
   await expect(pane.getByRole('region', { name: 'Log folder' })).toContainText('/Volumes/prod-otel');
-  await expect(pane.getByText('Active: the Monitor reads this setup')).toBeVisible();
+  await expect(use).toBeChecked();
+  await expect(use).toBeDisabled();
   await expect(pane).toContainText("Prod reads the folder your production Collector's files reach");
-  await expect(use).toHaveCount(0);
 });
 
 test('picking the other tab shows its folder and status and does not switch the active setup', async ({ page }) => {
@@ -130,11 +131,12 @@ test('picking the other tab shows its folder and status and does not switch the 
   await expect(prod).toContainText('failing');
   await expect(card).toContainText('Local · /Users/me/otel');
 
-  await prod.click();
-  await expect(prod).toHaveAttribute('aria-selected', 'true');
+  await prod.check();
+  await expect(prod).toBeChecked();
   await expect(pane.getByRole('region', { name: 'Log folder' })).toContainText('/Volumes/prod-otel');
   await expect(pane.getByRole('alert')).toHaveText('Folder not found');
-  await expect(use).toBeVisible();
+  await expect(use).not.toBeChecked();
+  await expect(use).toBeEnabled();
   await expect(local).toContainText('Active');
   await expect(prod).not.toContainText('Active');
   await expect(card).toContainText('Local · /Users/me/otel');
@@ -153,7 +155,7 @@ test('choosing the folder of the tab that is not active sends its setup and leav
     return route.fulfill({ status: 202 });
   });
   const { card, pane, local, prod, switches } = await openPane(page, connector);
-  await local.click();
+  await local.check();
   await expect(pane.getByText('No folder chosen')).toBeVisible();
   await expect(pane).toContainText('Local reads a folder on this Mac your Collector writes to.');
   await pane.getByRole('button', { name: 'Choose folder…' }).click();
@@ -175,7 +177,7 @@ test('Use this setup sends the switch and the tab becomes the active one with it
     parked: { folder: '/Users/me/otel', ...OK },
   });
   const { card, pane, local, prod, use, switches } = await openPane(page, connector);
-  await local.click();
+  await local.check();
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/connectors/otel_logs/setup'));
   await use.click();
   expect((await sent).postDataJSON()).toEqual({ setup: 'local' });
@@ -183,8 +185,8 @@ test('Use this setup sends the switch and the tab becomes the active one with it
 
   await expect(local).toContainText('Active');
   await expect(prod).not.toContainText('Active');
-  await expect(pane.getByText('Active: the Monitor reads this setup')).toBeVisible();
-  await expect(use).toHaveCount(0);
+  await expect(use).toBeChecked();
+  await expect(use).toBeDisabled();
   await expect(card).toContainText('Local · /Users/me/otel');
   await expect(pane.getByRole('region', { name: 'Log folder' })).toContainText('/Users/me/otel');
 });
@@ -198,7 +200,7 @@ test('a switch the daemon refuses shows its reason and keeps the active setup', 
       json: { error: { code: 'invalid_state', message: 'A Scan of OpenTelemetry logs is running' } },
     }),
   );
-  await local.click();
+  await local.check();
   await use.click();
   await expect(pane.getByRole('alert')).toHaveText('A Scan of OpenTelemetry logs is running');
   await expect(prod).toContainText('Active');
@@ -209,7 +211,7 @@ test('Use this setup waits while a Grafana Cloud sign-in is open', async ({ page
   const connector = loki({ datasource_uid: 'uid-prod', parked: LOKI_LOCAL_DEFAULT });
   connector.sign_in = { code: null, url: 'https://grafana.example.com/oauth/authorize' };
   const { local, use } = await openPane(page, connector);
-  await local.click();
+  await local.check();
   await expect(use).toBeDisabled();
 });
 
@@ -227,7 +229,7 @@ test('Loki saved before setups shows Prod on Grafana Cloud, and Local is not set
   await expect(pane.getByRole('radio', { name: 'Direct Loki' })).not.toBeChecked();
   await expect(pane).toContainText('Prod reads production');
 
-  await local.click();
+  await local.check();
   await expect(pane.getByRole('radio', { name: 'Direct Loki' })).toBeChecked();
   await expect(pane.getByLabel('Loki URL')).toHaveValue('http://localhost:3100');
   await expect(pane).toContainText('Local reads a Loki or Grafana on this Mac');
@@ -244,7 +246,7 @@ test('Loki direct Connect on the Local tab sends the setup, route, URL, tenant a
     return route.fulfill({ status: 202 });
   });
   const { card, pane, local, prod, switches } = await openPane(page, connector);
-  await local.click();
+  await local.check();
   const url = pane.getByLabel('Loki URL');
   const connect = pane.getByRole('button', { name: 'Connect', exact: true });
   await url.fill('');
@@ -328,7 +330,7 @@ test('Self-hosted Grafana needs a URL and token, sends them with the route and s
     return route.fulfill({ status: 202 });
   });
   const { pane, local, prod } = await openPane(page, connector);
-  await local.click();
+  await local.check();
   await pane.getByRole('radio', { name: 'Self-hosted Grafana' }).check({ force: true });
   const connect = pane.getByRole('button', { name: 'Connect', exact: true });
   await expect(connect).toBeDisabled();

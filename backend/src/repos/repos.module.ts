@@ -7,13 +7,13 @@ import { ReposService } from './repos.service';
 /** Settings › Repos: local git repositories the console runs Sessions in. */
 @Module({})
 export class ReposModule {
-  static forRoot(config: { picker?: FolderPicker } = {}): DynamicModule {
+  static forRoot(config: { picker?: FolderPicker; git?: Git } = {}): DynamicModule {
     return {
       module: ReposModule,
       global: true,
       controllers: [ReposController],
       providers: [
-        { provide: GIT, useValue: new Git() },
+        { provide: GIT, useValue: config.git ?? new Git() },
         { provide: FOLDER_PICKER, useValue: config.picker ?? new MacFolderPicker() },
         ReposService,
       ],

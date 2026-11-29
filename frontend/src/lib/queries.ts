@@ -74,6 +74,7 @@ import {
   type PrReviewEvent,
   PrState,
   pickableListSchema,
+  pickFolderSchema,
   playbookListSchema,
   playbookSchema,
   prCommentSchema,
@@ -84,10 +85,12 @@ import {
   pushedSessionSchema,
   type RemovedRepoSessions,
   type Repo,
+  type ReposSetting,
   type ReviewAlert,
   repoListSchema,
   reportSchema,
   repoSchema,
+  reposSettingSchema,
   reviewSchema,
   routeViewSchema,
   runDetailSchema,
@@ -274,6 +277,7 @@ export function usePatchSettings() {
       agent_accounts?: AgentAccountsSetting;
       cliproxy?: CliProxySetting;
       health_checks?: HealthChecksSetting;
+      repos?: ReposSetting;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -940,17 +944,39 @@ export function useImportRepo() {
   });
 }
 
-/** Opens the Finder folder dialog on this machine; one folder or several. Empty when the operator closes it. */
+/**
+ * Opens the Finder folder dialog on this machine: git repositories to import, or with `options` one folder and its own
+ * prompt. Empty when the operator closes it.
+ */
 export function usePickFolder() {
   return useMutation({
-    mutationFn: () =>
-      apiSend(
-        'POST',
-        '/repos/pick-folder',
-        undefined,
-        z.object({ data: z.object({ paths: z.array(z.string()) }) }),
-      ).then((body) => body.data.paths),
+    mutationFn: (options?: z.infer<typeof pickFolderSchema>) =>
+      apiSend('POST', '/repos/pick-folder', options, z.object({ data: z.object({ paths: z.array(z.string()) }) })).then(
+        (body) => body.data.paths,
+      ),
   });
+}
+
+/** Clones a repository into the saved clone folder and imports it. `signal` stops the clone. */
+export function useCloneRepo() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ url, name, signal }: { url: string; name?: string; signal?: AbortSignal }) =>
+      apiSend('POST', '/repos/clone', { url, ...(name ? { name } : {}) }, z.object({ data: repoSchema }), signal).then(
+        (body) => body.data,
+      ),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: queryKeys.repos });
+      client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+  });
+}
+
+/** The folder every clone goes into, kept by the daemon; null until the operator chooses one. */
+export function useCloneFolder(): string | null {
+  const settings = useAgentSettings();
+  const parsed = reposSettingSchema.safeParse(settings.data?.data.repos);
+  return parsed.success ? parsed.data.clone_folder : null;
 }
 
 export function useRemoveRepo() {

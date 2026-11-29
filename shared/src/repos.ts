@@ -7,6 +7,16 @@ export enum GitHost {
   Local = 'local',
 }
 
+/** Bitbucket Cloud's website host and its two SSH hosts: `git@ssh.bitbucket.org:owner/name.git` is a Bitbucket remote. */
+const BITBUCKET_HOSTNAMES = ['bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'];
+
+/** The Git host a lowercase hostname belongs to; any other host is `local`. */
+export function gitHostOf(hostname: string): GitHost {
+  if (hostname === 'github.com') return GitHost.Github;
+  if (hostname === 'gitlab.com') return GitHost.Gitlab;
+  return BITBUCKET_HOSTNAMES.includes(hostname) ? GitHost.Bitbucket : GitHost.Local;
+}
+
 export const repoSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -42,6 +52,102 @@ export const removeRepoQuerySchema = z.object({ sessions: z.enum(RemovedRepoSess
 export const repoListSchema = z.object({ data: z.array(repoSchema), meta: z.object({ next_cursor: z.null() }) });
 
 export const importRepoSchema = z.object({ path: z.string().trim().min(1) });
+
+/** What the folder dialog asks for; no body is the dialog for one or more git repositories. */
+export const pickFolderSchema = z.object({
+  /** One folder, for a place to put things rather than a repository to import. */
+  multiple: z.boolean().optional(),
+  prompt: z.string().trim().min(1).max(200).optional(),
+});
+
+/** Where `POST /repos/clone` puts a clone: the operator's chosen folder, kept in the `repos` setting. */
+export const REPOS_SETTING = 'repos';
+
+export const reposSettingSchema = z.object({
+  /** An absolute folder; null until the operator chooses one. Every clone goes into it. */
+  clone_folder: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .refine((folder) => folder.startsWith('/'), 'an absolute path')
+    .nullable(),
+});
+
+export type ReposSetting = z.infer<typeof reposSettingSchema>;
+
+export const REPOS_SETTING_DEFAULT: ReposSetting = { clone_folder: null };
+
+/** Clones the repository at `url` into a new folder of the clone folder. `name` replaces the folder name the address gives. */
+export const cloneRepoSchema = z.object({
+  url: z.string().trim().min(1).max(1000),
+  name: z.string().trim().min(1).max(100).optional(),
+});
+
+export type CloneAddress =
+  | { ok: true; url: string; protocol: 'ssh' | 'https'; hostname: string; host: GitHost; name: string }
+  | { ok: false; reason: string };
+
+const ONLY_HTTPS_AND_SSH =
+  'Only https and ssh addresses can be cloned: https://host/owner/name, git@host:owner/name.git or host/owner/name';
+const SCHEME = /^(https|ssh):\/\/(?:([^/]*)@)?([A-Za-z0-9.-]+)(?::\d{1,5})?\/(.+)$/i;
+const OTHER_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+const SCP = /^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):(?!\/)(.+)$/;
+const SHORTHAND = /^([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/(.+)$/;
+const FOLDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A folder name a clone may take: letters, digits, dots, dashes and underscores, starting with a letter or digit. */
+export const isCloneFolderName = (name: string): boolean => FOLDER_NAME.test(name);
+
+const refuse = (reason: string): CloneAddress => ({ ok: false, reason });
+
+/**
+ * What an address typed into the clone box names, or why it cannot be cloned. Only https and ssh are cloned: a `file:`
+ * or `git:` address, a local path and an option are refused, and so is a password in the address, which would be saved in
+ * the repository's settings and shown on screen. A user name is kept. `host/owner/name` is read as `https://host/owner/name.git`.
+ */
+export function parseCloneAddress(input: string): CloneAddress {
+  const text = input.trim().replace(/\/+$/, '');
+  if (text === '') return refuse('Paste a repository address');
+  if (text.length > 500) return refuse('That address is too long');
+  if (/\s/.test(text) || text.startsWith('-')) return refuse(ONLY_HTTPS_AND_SSH);
+
+  let protocol: 'ssh' | 'https';
+  let hostname: string;
+  let path: string;
+  let url = text;
+  const scheme = SCHEME.exec(text);
+  const scp = scheme ? null : SCP.exec(text);
+  if (scheme) {
+    const userinfo = scheme[2] ?? '';
+    if (userinfo.includes(':')) {
+      return refuse(
+        'Take the password out of the address: use the SSH address, or let git’s credential helper keep the login',
+      );
+    }
+    protocol = scheme[1]?.toLowerCase() === 'ssh' ? 'ssh' : 'https';
+    hostname = (scheme[3] ?? '').toLowerCase();
+    path = scheme[4] ?? '';
+  } else if (scp) {
+    protocol = 'ssh';
+    hostname = (scp[2] ?? '').toLowerCase();
+    path = scp[3] ?? '';
+  } else if (!OTHER_SCHEME.test(text) && !text.includes('@') && SHORTHAND.test(text)) {
+    const shorthand = SHORTHAND.exec(text);
+    protocol = 'https';
+    hostname = (shorthand?.[1] ?? '').toLowerCase();
+    path = shorthand?.[2] ?? '';
+    url = `https://${hostname}/${path.replace(/\.git$/, '')}.git`;
+  } else {
+    return refuse(ONLY_HTTPS_AND_SSH);
+  }
+
+  const parts = path.split('/').filter(Boolean);
+  if (parts.length < 2) return refuse('The address needs an owner and a name, such as acme/orders');
+  const name = (parts.at(-1) ?? '').replace(/\.git$/, '');
+  if (!FOLDER_NAME.test(name)) return refuse('Could not make a folder name from that address');
+  return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
+}
 
 export const renameRepoSchema = z.object({ name: z.string().trim().min(1) });
 
