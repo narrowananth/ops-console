@@ -85,7 +85,7 @@ import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
 import { classifyCli, type IntegrationInput, integrationInputSchema, outsideFile, runCli } from './integration-cli';
-import { classifyToolCommand } from './local-tool-commands';
+import { changeTargets, classifyToolCommand } from './local-tool-commands';
 import { LocalToolsNote } from './local-tools-note';
 import { mcpScope, offersNewRelicQuery } from './mcp-scope';
 import { MessageInterceptors } from './message-interceptors';
@@ -1806,10 +1806,9 @@ export class AgentRuntime implements OnModuleDestroy {
           },
         };
       }
-      const localCommand =
-        input.tool_name === 'Bash' && typeof toolInput.command === 'string'
-          ? classifyToolCommand(toolInput.command)
-          : null;
+      const bashCommand =
+        input.tool_name === 'Bash' && typeof toolInput.command === 'string' ? toolInput.command : null;
+      const localCommand = bashCommand === null ? null : classifyToolCommand(bashCommand);
       if (localCommand && localCommand.commandClass !== 'read') {
         // A job or a pull request reads text the operator did not write: it changes no cluster, release or infrastructure.
         if (!isOperatorChat(run) && localCommand.tool !== 'docker') {
@@ -1824,6 +1823,25 @@ export class AgentRuntime implements OnModuleDestroy {
           };
         }
         if (isOperatorChat(run)) {
+          const prod = bashCommand === null ? null : await this.prodKubeChange(bashCommand);
+          if (prod) {
+            const what = prod.command.slice(0, 300);
+            return this.askLogged(
+              run,
+              input.tool_use_id,
+              `PROD write on ${prod.context}: ${what}`,
+              ActionKind.Shell,
+              prod.tool,
+              what,
+              true,
+              {
+                yes: 'The operator approved this PROD write.',
+                no: 'The operator denied this PROD write. Do not retry it.',
+              },
+              false,
+              ApprovalKind.ProdWrite,
+            );
+          }
           const what = localCommand.command.slice(0, 300);
           return this.askLogged(
             run,
@@ -2360,6 +2378,23 @@ export class AgentRuntime implements OnModuleDestroy {
     );
   }
 
+  /**
+   * The first kubectl or helm part of a command that changes a context the operator marked PROD: the one its flag names,
+   * else the one kubectl uses now. Null when none does, or when no context can be told.
+   */
+  private async prodKubeChange(
+    command: string,
+  ): Promise<{ tool: 'kubectl' | 'helm'; context: string; command: string } | null> {
+    const { current, prod } = this.localTools.kubeContexts();
+    const marked = prod();
+    if (marked.length === 0) return null;
+    for (const target of changeTargets(command)) {
+      const context = target.context ?? (await current());
+      if (context !== null && marked.includes(context)) return { tool: target.tool, context, command: target.command };
+    }
+    return null;
+  }
+
   private async askLogged(
     run: Run,
     stepId: string,
@@ -2370,12 +2405,13 @@ export class AgentRuntime implements OnModuleDestroy {
     isProd: boolean,
     reasons: { yes: string; no: string },
     always = false,
+    approvalKind = ApprovalKind.Command,
   ): Promise<HookJSONOutput> {
     const row = this.actionLog.start({ sessionId: run.sessionId, kind, target, command, isProd });
     run.toolRows.set(stepId, row);
     const decision = await this.ask(
       run,
-      { actionLogId: row, sessionId: run.sessionId, kind: ApprovalKind.Command, summary, isProd },
+      { actionLogId: row, sessionId: run.sessionId, kind: approvalKind, summary, isProd },
       stepId,
       always,
     );

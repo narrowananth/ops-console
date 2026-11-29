@@ -1,9 +1,16 @@
-import { FoundSource, type LocalTool, type LocalToolId } from '@ops-console/shared';
+import { FoundSource, type KubeContextProd, type LocalTool, type LocalToolId } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
-import { useFoundDatabases, useInstallLocalTools, useLocalTools, useRefreshLocalTools } from '../lib/queries';
+import { ProdTag } from '../devtools/connection-row';
+import {
+  useFoundDatabases,
+  useInstallLocalTools,
+  useLocalTools,
+  useMarkKubeContext,
+  useRefreshLocalTools,
+} from '../lib/queries';
 import { GroupHeader } from './group-header';
 
 /** Each tool's own mark. */
@@ -35,7 +42,51 @@ function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disable
   );
 }
 
-function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
+const PROD_CONTEXT_TIP = 'A PROD context: a kubectl or helm command that changes it always asks, even in full access.';
+
+/** A kube context's PROD switch: the red tag when on, a faint one to turn it on when off. */
+function ProdToggle({
+  context,
+  prod,
+  onMark,
+}: {
+  context: string;
+  prod: boolean;
+  onMark: (change: KubeContextProd) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={prod}
+      aria-label={`${prod ? 'Unmark' : 'Mark'} ${context} as PROD`}
+      className="cursor-pointer border-0 bg-transparent p-0"
+      onClick={() => onMark({ context, prod: !prod })}
+    >
+      {prod ? (
+        <ProdTag title={PROD_CONTEXT_TIP} />
+      ) : (
+        <span
+          title="Mark this context PROD"
+          className="text-xs font-semibold text-neutral-700/60 hover:text-accent-700"
+        >
+          PROD
+        </span>
+      )}
+    </button>
+  );
+}
+
+function Status({
+  tool,
+  busy,
+  onInstall,
+  onMark,
+}: {
+  tool: LocalTool;
+  busy: boolean;
+  onInstall: () => void;
+  onMark: (change: KubeContextProd) => void;
+}) {
   if (tool.installing) {
     return (
       <>
@@ -69,14 +120,17 @@ function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onI
           {items.map((item) => (
             <li
               key={item.name}
-              className={`rounded-full border px-2 py-0.5 text-xs ${
+              className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs ${
                 item.note === 'current'
                   ? 'border-accent/45 bg-accent-100 text-accent-700'
                   : 'border-line bg-neutral-200/60 text-neutral-700'
               }`}
             >
-              {item.name}
-              {item.note && ` (${item.note})`}
+              <span>
+                {item.name}
+                {item.note && ` (${item.note})`}
+              </span>
+              {tool.id === 'kubectl' && <ProdToggle context={item.name} prod={item.prod} onMark={onMark} />}
             </li>
           ))}
         </ul>
@@ -85,7 +139,17 @@ function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onI
   );
 }
 
-function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
+function ToolTile({
+  tool,
+  busy,
+  onInstall,
+  onMark,
+}: {
+  tool: LocalTool;
+  busy: boolean;
+  onInstall: () => void;
+  onMark: (change: KubeContextProd) => void;
+}) {
   return (
     <li
       aria-label={tool.name}
@@ -96,7 +160,7 @@ function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; o
         <span className="min-w-0 truncate font-heading text-sm font-semibold text-text">{tool.name}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <Status tool={tool} busy={busy} onInstall={onInstall} />
+        <Status tool={tool} busy={busy} onInstall={onInstall} onMark={onMark} />
       </div>
     </li>
   );
@@ -124,6 +188,7 @@ export function LocalTools() {
   const tools = useLocalTools();
   const refresh = useRefreshLocalTools();
   const install = useInstallLocalTools();
+  const mark = useMarkKubeContext();
   const list = tools.data ?? [];
   const missing = list.filter((tool) => !tool.found);
   const busy = install.isPending || list.some((tool) => tool.installing);
@@ -142,6 +207,7 @@ export function LocalTools() {
       </GroupHeader>
       {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
       {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
+      {mark.isError && <p className="m-0 pb-2 text-xs text-warn">Could not mark the context: {mark.error.message}</p>}
       {tools.isPending ? (
         <p className="m-0 text-[13px] text-neutral-700">Reading…</p>
       ) : tools.isError ? (
@@ -153,7 +219,13 @@ export function LocalTools() {
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
             {tools.data.map((tool) => (
-              <ToolTile key={tool.id} tool={tool} busy={busy} onInstall={() => install.mutate({ ids: [tool.id] })} />
+              <ToolTile
+                key={tool.id}
+                tool={tool}
+                busy={busy}
+                onInstall={() => install.mutate({ ids: [tool.id] })}
+                onMark={mark.mutate}
+              />
             ))}
           </ul>
           <DockerFound tools={tools.data} />

@@ -1,7 +1,7 @@
 # Local tools on this Mac
 
 **Status:** shipped
-**Open:** whether a Kubernetes context can be marked PROD (see Not required). Unverified: `hashicorp/tap/terraform` installs from a Mac with the tap not yet added; the other formulas and the `gcloud-cli` cask were found in Homebrew's local data.
+**Unverified:** `hashicorp/tap/terraform` installs from a Mac with the tap not yet added; the other formulas and the `gcloud-cli` cask were found in Homebrew's local data.
 **Design:** a section "On this Mac" on the Connections page (`design/ops-console.html`), under the databases, as plain rows. No new page.
 
 ## Problem
@@ -52,7 +52,8 @@ wants a Session to use them with no setup in the console, as their own terminal 
 ### Telling the agent
 
 6. A Session's own runs (the operator's messages) get a short note in the system prompt when at least one tool is found:
-   which tools exist, Docker's context and state, the kube contexts and which is current, and the rule in 8. A job the
+   which tools exist, Docker's context and state, the kube contexts and which is current with the PROD ones named (13), and
+   the rule in 8. A job the
    console starts and a pull request's Session get the note without the kube contexts.
 
 ### Command classes
@@ -92,6 +93,23 @@ wants a Session to use them with no setup in the console, as their own terminal 
 11. What must not regress: Sessions on a Mac with none of these tools (no section rows but "not found", no note in the prompt),
     the Approvals of PROD database writes and commands, the AWS Connector's profiles, the Run sandbox.
 
+### PROD contexts
+
+12. The operator marks a Kubernetes context PROD on the kubectl tile of "On this Mac": each context chip has a toggle, and a
+    marked one shows a red PROD tag. `PUT /machine/local-tools/kubectl/prod` with `{ context, prod }` marks or unmarks it. The
+    marked names are kept in the settings (`prod_kube_contexts`), so they survive a restart, and each kubectl item in the list
+    says `prod`.
+13. The note of 6 names a marked context: `prod-cluster (PROD: changes always ask)`.
+14. A `kubectl` or `helm` command of the write or destructive class, from an operator's Session, has a target context: the
+    one its `--context X` or `--context=X` (kubectl), or `--kube-context X` or `--kube-context=X` (Helm), names in that part of
+    the command, else the context kubectl uses at that moment (Settled). A target marked PROD raises a PROD write Approval in every Access
+    mode, `full` included, with the summary `PROD write on <context>: <command>` (the command capped in length), in place of
+    the question of 7. Its Action Log row is a PROD row, written before the command runs. Deny tells the agent the operator
+    denied it and not to retry. In a chain each part has its own target, and the first marked one asks.
+15. A read runs as before on a marked context. A target the console cannot tell (no flag, and neither kubectl nor the last scan
+    gives the current context) and a part that wraps another command (`sh -c`, `xargs`) ask as 7 says, with no PROD Approval. Jobs and
+    pull request Sessions refuse such a command before this step (10).
+
 ## Settled
 
 - **Found, not connected.** The tools use the operator's own logins, so there is nothing to connect. The console finds
@@ -104,14 +122,24 @@ wants a Session to use them with no setup in the console, as their own terminal 
 - **Docker in jobs.** Left open for Testcontainers and local databases, which ADR 0006 names.
 - **`terraform apply` is destructive.** It changes real infrastructure, and the roadmap counts deploys as destructive.
 - **Not a Connector.** There is no sign-in, status or Disconnect, so it is a list, not a Connector row.
+- **PROD for a context means it always asks.** A PROD database Connection is never given write access; a cluster is the
+  operator's own to change, so a change to a marked context asks in every Access mode, `full` included, and never runs
+  unasked. The operator decides each time.
+- **The operator marks it.** The console cannot tell which context is production. The mark is kept by name in the settings,
+  not read from `~/.kube/config`.
+- **The command's own flag wins.** `kubectl --context prod apply` changes `prod` whatever the current context is.
+- **The current context is read live.** When a command names none, the console asks `kubectl config current-context` at the
+  moment of the command (8-second limit), not the last scan, since a `use-context` or the operator's terminal may have switched
+  it since. Only when no context is marked is no read made. If the read fails the last scan's current context stands in, and
+  if that is unknown too the command asks as 7 says.
+- **A context is matched by name as written.** `--kubeconfig` and a `KUBECONFIG=` prefix are not resolved: a command that
+  points at another file is judged by its flag or by the current context of the default config. A PROD context in another
+  kubeconfig is caught only when the command names it.
 
 ## Not required
 
-- **Marking a Kubernetes context PROD.** The console marks nothing but a database Connection today, and PROD there means
-  never written. A PROD mark for a context needs its own store and a decision on what it allows, so it waits for the
-  operator's answer. Until then every write asks and every delete always asks, whatever the context.
-- **Treating an unmarked context as PROD.** Not built. It would make every write on a Mac with no mark refuse, which no
-  spec has asked for.
+- **Finding the context in a wrapped command** or a script file. A wrapped command asks as a destructive one, and the
+  Approval shows the whole command.
 - **A schedule.** The check runs at start and on Refresh.
 - **Running a tool for the operator** after it is installed (`colima start`, a sign-in). The console installs and finds; Sessions
   and the operator's terminal run them.
@@ -132,7 +160,7 @@ the boundary, and the Approval card shows the whole command.
 
 ## Database
 
-None.
+None. The marked contexts are the setting `prod_kube_contexts`, a list of names, empty by default.
 
 ## API
 
@@ -140,11 +168,11 @@ None.
 
 ```json
 { "data": [ { "id": "kubectl", "name": "kubectl", "found": true, "version": "v1.31.0",
-  "detail": null, "installing": false, "items": [ { "name": "dev-cluster", "note": "current" }, { "name": "prod-cluster", "note": null } ] } ] }
+  "detail": null, "installing": false, "items": [ { "name": "dev-cluster", "note": "current", "prod": false }, { "name": "prod-cluster", "note": null, "prod": true } ] } ] }
 ```
 
 `id` is one of `docker`, `kubectl`, `helm`, `terraform`, `tofu`, `aws`, `gcloud`, `az`. `installing` is true while Homebrew
-runs for it. `items` are names only. No field holds a
+runs for it. `items` are names only; `prod` is true for a kube context the operator marked PROD, false for every other item. No field holds a
 token, a path to a credential or a certificate.
 
 ### `POST /machine/local-tools/install`
@@ -152,15 +180,23 @@ token, a path to a credential or a certificate.
 Body `{ "ids": ["kubectl", "helm"] }`. Answers 202 with the list. `validation_failed` for an empty list or an unknown id;
 `invalid_state` while an install runs; `upstream_failed` is shown on the row, not returned.
 
+### `PUT /machine/local-tools/kubectl/prod`
+
+Body `{ "context": "prod-cluster", "prod": true }`; `context` is 1 to 200 characters. Answers 204. `validation_failed` for any
+other body. Marking a marked context, or unmarking one that is not, changes nothing.
+
 ### Approval for a classed command
 
-A `command` Approval of the existing list and decision endpoints. No new field.
+A `command` Approval of the existing list and decision endpoints. No new field. A change to a PROD context is a `prod_write`
+Approval with `is_prod` true, as for a database.
 
 ## UI
 
 - **On this Mac**: a titled list under the Connectors with Sync and, when tools are missing, "Install N missing". Eight rows,
   each with the tool's brand icon and name. Installed: the version and its facts as small chips, kube contexts with the current
   one first; a stopped Docker shows "installed, not running". Not installed: "Not installed" and an Install button.
+- **Kube context chips**: each has a small PROD toggle, faint when off. A marked context shows the red PROD tag of a PROD
+  Connection, and the toggle unmarks it.
 - **States**: reading (first start), listed, installing (spinner, "Installing…"), install failed (reason on the row), and a tool
   whose check failed, which shows "could not read" with the reason.
 
@@ -179,7 +215,7 @@ A `command` Approval of the existing list and decision endpoints. No new field.
 ## ADR
 
 - **Operator approves agent never merges** (0002): Docker, Kubernetes, Helm and Terraform commands join the services the agent
-  changes only by asking.
+  changes only by asking, and a change to a context the operator marked PROD asks in every Access mode, as a PROD write does.
 
 ## Seams
 
@@ -187,10 +223,11 @@ A `command` Approval of the existing list and decision endpoints. No new field.
 - **Detection** (backend, fake binaries on PATH): 1 to 4, 11.
 - **Install** (backend, fake Homebrew): 5a to 5c.
 - **Run guard and Approval** (backend + SQLite, fake agent runtime): 7, 9, 10.
-- **Prompt note** (backend, fake agent runtime): 6.
-- **Section** (frontend e2e, API mocked): 5, 5b, UI states.
+- **Prompt note** (backend, fake agent runtime): 6, 13.
+- **PROD contexts** (backend + SQLite, fake agent runtime and fake kubectl): 12 to 15; the target of a command (unit): 14.
+- **Section** (frontend e2e, API mocked): 5, 5b, 12, UI states.
 - **A real Docker, kubectl and Terraform** (by hand): 2, 7, 8.
 
 ## Out of scope
 
-- Marking a context PROD, a schedule, a Repo's own tool choice, hiding `~/.kube` from a run.
+- A schedule, a Repo's own tool choice, hiding `~/.kube` from a run.

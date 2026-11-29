@@ -18,8 +18,10 @@ import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
 import { connectors, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
+import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Call, Step } from './fakes/agent-sdk';
+import { mac } from './fakes/mac-host';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -1309,6 +1311,164 @@ describe('Local tools, command classes', () => {
       'kubectl get pods',
       'docker compose up -d',
     ]);
+  });
+
+  describe('on a Kubernetes context marked PROD', () => {
+    /** A Mac whose kubectl has dev-cluster and prod-cluster, `current` in use, with the contexts in `prod` marked. */
+    async function startKube(current: string, prod: string[] = ['prod-cluster']) {
+      const { host } = await mac(
+        {
+          'kubectl version --client': 'Client Version: v1.31.0',
+          'kubectl config get-contexts -o name': 'dev-cluster\nprod-cluster\n',
+          'kubectl config current-context': `${current}\n`,
+        },
+        ['kubectl'],
+      );
+      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+      running.push(daemon);
+      await api(daemon).get('/machine/local-tools');
+      for (const context of prod) await api(daemon).put('/machine/local-tools/kubectl/prod', { context, prod: true });
+      return daemon;
+    }
+    const ranCommands = (daemon: AgentDaemon) =>
+      daemon.sdk.ran.map((call) => (call.input as { command: string }).command);
+
+    it('asks about a write in every mode, full included, and runs it only after a yes', async () => {
+      const daemon = await startKube('prod-cluster');
+      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'), 'approved');
+      expect(approvals).toEqual([
+        expect.objectContaining({
+          kind: 'prod_write',
+          status: 'approved',
+          is_prod: true,
+          summary: 'PROD write on prod-cluster: kubectl apply -f deploy.yaml',
+        }),
+      ]);
+      expect(ranCommands(daemon)).toEqual(['kubectl apply -f deploy.yaml']);
+      expect((await api(daemon).get('/action-log?is_prod=true')).body.data).toEqual([
+        expect.objectContaining({ target: 'kubectl', command: 'kubectl apply -f deploy.yaml', outcome: 'ok' }),
+      ]);
+      // One question in a mode that asks about commands anyway, not two.
+      const auto = await runTool(daemon, AccessMode.Auto, cmd('helm upgrade api ./chart'), 'approved');
+      expect(auto.approvals).toHaveLength(2);
+    });
+
+    it('asks about a delete as a PROD write, and a denial never runs and is not to be retried', async () => {
+      const daemon = await startKube('prod-cluster');
+      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl delete pod api'), 'denied');
+      expect(approvals).toEqual([expect.objectContaining({ kind: 'prod_write', status: 'denied', is_prod: true })]);
+      expect(daemon.sdk.ran).toEqual([]);
+      expect((await api(daemon).get('/action-log?is_prod=true')).body.data).toEqual([
+        expect.objectContaining({ command: 'kubectl delete pod api', outcome: 'denied' }),
+      ]);
+    });
+
+    it('runs a write on another context at once in full access, and a read on the PROD one', async () => {
+      const daemon = await startKube('dev-cluster');
+      for (const command of ['kubectl apply -f deploy.yaml', 'kubectl --context prod-cluster get pods']) {
+        expect((await runTool(daemon, AccessMode.Full, cmd(command))).approvals, command).toEqual([]);
+      }
+      expect(daemon.sdk.ran).toHaveLength(2);
+      const prod = await startKube('prod-cluster');
+      expect((await runTool(prod, AccessMode.Full, cmd('kubectl get pods'))).approvals).toEqual([]);
+      expect(prod.sdk.ran).toHaveLength(1);
+      // A delete on a context that is not PROD keeps the question it has always had.
+      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl delete pod api'), 'approved');
+      expect(approvals).toEqual([expect.objectContaining({ kind: 'command', is_prod: false })]);
+    });
+
+    it('takes the context the command names over the current one', async () => {
+      const daemon = await startKube('dev-cluster');
+      for (const command of [
+        'kubectl --context prod-cluster scale deploy/api --replicas=3',
+        'kubectl scale deploy/api --replicas=3 --context=prod-cluster',
+        'helm upgrade api ./chart --kube-context "prod-cluster"',
+      ]) {
+        const { approvals } = await runTool(daemon, AccessMode.Full, cmd(command), 'denied');
+        expect(approvals, command).toContainEqual(
+          expect.objectContaining({
+            kind: 'prod_write',
+            is_prod: true,
+            summary: `PROD write on prod-cluster: ${command}`,
+          }),
+        );
+      }
+      expect(daemon.sdk.ran).toEqual([]);
+      const current = await startKube('prod-cluster');
+      expect(
+        (await runTool(current, AccessMode.Full, cmd('kubectl --context dev-cluster apply -f x.yaml'))).approvals,
+      ).toEqual([]);
+      expect(ranCommands(current)).toEqual(['kubectl --context dev-cluster apply -f x.yaml']);
+    });
+
+    it('asks about the part of a chain that changes the PROD context', async () => {
+      const daemon = await startKube('dev-cluster');
+      const chain = 'kubectl --context dev-cluster apply -f a.yaml && kubectl --context prod-cluster apply -f b.yaml';
+      const { approvals } = await runTool(daemon, AccessMode.Full, cmd(chain), 'approved');
+      expect(approvals).toEqual([
+        expect.objectContaining({
+          kind: 'prod_write',
+          summary: 'PROD write on prod-cluster: kubectl --context prod-cluster apply -f b.yaml',
+        }),
+      ]);
+      expect(ranCommands(daemon)).toEqual([chain]);
+    });
+
+    it('reads the current context at the moment of the command, not from the last scan', async () => {
+      const answers: Record<string, string> = {
+        'kubectl version --client': 'Client Version: v1.31.0',
+        'kubectl config get-contexts -o name': 'dev-cluster\nprod-cluster\n',
+        'kubectl config current-context': 'dev-cluster\n',
+      };
+      const { host } = await mac(answers, ['kubectl']);
+      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+      running.push(daemon);
+      await api(daemon).get('/machine/local-tools');
+      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
+      const apply = cmd('kubectl apply -f x.yaml');
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toEqual([]);
+
+      // A `kubectl config use-context`, or the operator in a terminal, switches with no rescan.
+      answers['kubectl config current-context'] = 'prod-cluster\n';
+      const { approvals } = await runTool(daemon, AccessMode.Full, apply, 'denied');
+      expect(approvals).toEqual([
+        expect.objectContaining({ kind: 'prod_write', summary: 'PROD write on prod-cluster: kubectl apply -f x.yaml' }),
+      ]);
+      expect(daemon.sdk.ran).toHaveLength(1);
+
+      answers['kubectl config current-context'] = 'dev-cluster\n';
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
+      expect(daemon.sdk.ran).toHaveLength(2);
+
+      // A live read that fails falls back to the last scan, which says dev-cluster.
+      delete answers['kubectl config current-context'];
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
+      expect(daemon.sdk.ran).toHaveLength(3);
+    });
+
+    it('runs at once again once the context is unmarked', async () => {
+      const daemon = await startKube('prod-cluster');
+      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: false });
+      expect((await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'))).approvals).toEqual([]);
+      expect(daemon.sdk.ran).toHaveLength(1);
+    });
+
+    it('asks as before when the context cannot be told', async () => {
+      // No scan answer for the current context, and a command that names none.
+      const { host } = await mac(
+        {
+          'kubectl version --client': 'Client Version: v1.31.0',
+          'kubectl config get-contexts -o name': 'prod-cluster\n',
+        },
+        ['kubectl'],
+      );
+      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+      running.push(daemon);
+      await api(daemon).get('/machine/local-tools');
+      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
+      expect((await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'))).approvals).toEqual([]);
+      expect(daemon.sdk.ran).toHaveLength(1);
+    });
   });
 
   it('adds no note to the prompt on a Mac with none of the tools', async () => {
