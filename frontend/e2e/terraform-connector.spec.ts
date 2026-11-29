@@ -27,7 +27,8 @@ const terraform = (extra: Record<string, unknown> = {}) => ({
 const error = (status: number, code: string, message: string) => ({ status, json: { error: { code, message } } });
 
 // The Connector's card sits in the Run & ship group; "On this Mac" lists the terraform command as a second item of that name.
-const card = (main: Locator) => main.getByRole('list', { name: 'Run & ship' }).getByRole('listitem', { name: 'Terraform' });
+const card = (main: Locator) =>
+  main.getByRole('list', { name: 'Run & ship' }).getByRole('listitem', { name: 'Terraform' });
 
 async function openPane(page: Page, connector: ReturnType<typeof terraform>, action: string) {
   await page.route('**/api/connectors', (route) =>
