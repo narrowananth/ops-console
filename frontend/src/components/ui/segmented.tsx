@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Hint } from './tip';
 
 /** A row of radio options drawn as a pill group; the legend names the choice. */
@@ -10,8 +11,8 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   hint?: string;
-  /** `title` shows on hover: what the option does, or why it is off. */
-  options: { value: T; label: string; disabled?: boolean; title?: string }[];
+  /** `title` shows on hover: what the option does, or why it is off. `detail` sits after the label, such as a status. */
+  options: { value: T; label: string; detail?: ReactNode; disabled?: boolean; title?: string }[];
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -41,6 +42,7 @@ export function Segmented<T extends string>({
               className="sr-only"
             />
             {option.label}
+            {option.detail}
           </label>
         ))}
       </div>

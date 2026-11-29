@@ -2,7 +2,7 @@ import { type Connector, HealthStatus, type LogSetup } from '@ops-console/shared
 import { useState } from 'react';
 import { Button } from '../components/ui/button';
 import { usePickLogFolder } from '../lib/queries';
-import { activeSetup, LogSetupTabs } from './setup-tabs';
+import { activeSetup, LogSetupSwitch } from './log-setup';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
 /** The Log folder the Connector reads, kept across a Disconnect; empty until one is chosen. */
@@ -18,9 +18,9 @@ const NOTES = {
 /** The Local / Prod tabs, then the folder of the tab picked. Each setup starts from its own saved folder. */
 export function LogFolderStep(pane: ConnectPane) {
   return (
-    <LogSetupTabs connector={pane.connector} notes={NOTES}>
+    <LogSetupSwitch connector={pane.connector} notes={NOTES}>
       {(view, setup) => <FolderSetup {...pane} connector={view} setup={setup} />}
-    </LogSetupTabs>
+    </LogSetupSwitch>
   );
 }
 
