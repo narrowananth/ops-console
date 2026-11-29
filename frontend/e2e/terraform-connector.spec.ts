@@ -26,6 +26,9 @@ const terraform = (extra: Record<string, unknown> = {}) => ({
 
 const error = (status: number, code: string, message: string) => ({ status, json: { error: { code, message } } });
 
+// The Connector's card sits in the Run & ship group; "On this Mac" lists the terraform command as a second item of that name.
+const card = (main: Locator) => main.getByRole('list', { name: 'Run & ship' }).getByRole('listitem', { name: 'Terraform' });
+
 async function openPane(page: Page, connector: ReturnType<typeof terraform>, action: string) {
   await page.route('**/api/connectors', (route) =>
     route.fulfill({ json: { data: [connector], meta: { next_cursor: null } } }),
@@ -33,7 +36,7 @@ async function openPane(page: Page, connector: ReturnType<typeof terraform>, act
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   const main = page.getByRole('main');
-  await main.getByRole('listitem', { name: 'Terraform' }).getByRole('button', { name: action, exact: true }).click();
+  await card(main).getByRole('button', { name: action, exact: true }).click();
   return { main, pane: main.getByRole('complementary', { name: 'Integration' }) };
 }
 
@@ -46,7 +49,7 @@ test('Terraform is not connected at first: a masked key field, the token link, t
   const { main, pane } = await openPane(page, terraform(), 'Connect');
   await expect(pane.getByText('Connect Terraform to Ops Console')).toBeVisible();
   await expect(pane.getByText('Reached through Terraform MCP.')).toBeVisible();
-  await expect(main.getByRole('listitem', { name: 'Terraform' })).toContainText('○ not connected');
+  await expect(card(main)).toContainText('○ not connected');
   await expect(keyField(pane)).toHaveAttribute('type', 'password');
   await expect(pane.getByRole('link', { name: /Create a user or team API token in HCP Terraform/ })).toHaveAttribute(
     'href',
@@ -79,7 +82,7 @@ test('Connect sends the trimmed token, the field empties, and the pane shows Rec
   await keyField(pane).fill('tfe_new_token_456');
   await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
   await expect(pane.getByRole('button', { name: 'Disconnect…' })).toBeVisible();
-  await expect(main.getByRole('listitem', { name: 'Terraform' })).toContainText('Manage');
+  await expect(card(main)).toContainText('Manage');
 });
 
 test('while the connection waits the field and Connect are disabled and Cancel stops it', async ({ page }) => {
@@ -94,7 +97,7 @@ test('while the connection waits the field and Connect are disabled and Cancel s
   await expect(pane.getByRole('button', { name: 'Waiting…' })).toBeDisabled();
   await pane.getByRole('button', { name: 'Cancel' }).click();
   await expect(pane.getByRole('button', { name: 'Waiting…' })).toHaveCount(0);
-  await expect(main.getByRole('listitem', { name: 'Terraform' })).toContainText('○ not connected');
+  await expect(card(main)).toContainText('○ not connected');
 });
 
 test('Disconnect says to delete the token in HCP Terraform', async ({ page }) => {
@@ -109,7 +112,7 @@ test('Disconnect says to delete the token in HCP Terraform', async ({ page }) =>
   await expect(pane.getByText(/delete it in your HCP Terraform settings/)).toBeVisible();
   await expect(pane.getByText(/Your workspaces, runs and state stay as they are/)).toBeVisible();
   await pane.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await expect(main.getByRole('listitem', { name: 'Terraform' })).toContainText('○ not connected');
+  await expect(card(main)).toContainText('○ not connected');
 });
 
 test('a token HCP Terraform refuses reads needs auth with its reason, and Reconnect takes a new token', async ({
@@ -119,7 +122,7 @@ test('a token HCP Terraform refuses reads needs auth with its reason, and Reconn
   const { main, pane } = await openPane(page, terraform({ status: 'auth', status_detail: reason }), 'Reconnect');
   await expect(pane.getByText('◐ needs auth')).toBeVisible();
   await expect(pane.getByRole('alert')).toHaveText(reason);
-  await expect(main.getByRole('listitem', { name: 'Terraform' })).toContainText('Reconnect');
+  await expect(card(main)).toContainText('Reconnect');
   await expect(connectButton(pane)).toBeDisabled();
   await keyField(pane).fill(KEY);
   await expect(connectButton(pane)).toBeEnabled();

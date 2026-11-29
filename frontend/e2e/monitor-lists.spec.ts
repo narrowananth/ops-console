@@ -854,6 +854,8 @@ test('a probe Alert carries a Suspicious badge with its reason, and the Suspicio
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await logs.getByRole('button', { name: /wp-login/ }).click();
   await expect(page.locator('article').getByText('Suspicious')).toHaveAttribute('title', 'Known probe path');
+  // The open Alert covers the toolbar; close it before turning the chip off.
+  await page.getByRole('button', { name: 'Close the Alert' }).click();
   await chip.click();
   await expect(logs.getByRole('button', { name: /\/v1\// })).toHaveCount(2);
 });
