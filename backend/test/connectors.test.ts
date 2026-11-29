@@ -2348,7 +2348,7 @@ describe('Loki logs Connector', () => {
         .all(),
     ]);
 
-  it('is listed last but one, off, with only a data source in its config and no sign-in', async () => {
+  it('is listed last but one, off, with its route, data source and setups in its config and no sign-in', async () => {
     const ctx = await start();
     expect(await one(ctx, 'loki_logs')).toMatchObject({
       name: 'Loki logs',
@@ -2356,7 +2356,12 @@ describe('Loki logs Connector', () => {
       status: 'off',
       sign_in: null,
       config: {
+        route: 'grafana_cloud',
         datasource_uid: '',
+        url: '',
+        org_id: '',
+        active_setup: 'prod',
+        parked: { route: 'direct', url: 'http://localhost:3100', status: 'off', status_detail: null, checked_at: null },
         environments: ['prod'],
         daily_scan_time: '09:00',
         default_interval: '24h',
@@ -2367,14 +2372,19 @@ describe('Loki logs Connector', () => {
       },
     });
     expect(Object.keys((await one(ctx, 'loki_logs')).config as object).sort()).toEqual([
+      'active_setup',
       'daily_scan_time',
       'datasource_uid',
       'default_interval',
       'environments',
       'failing_errors_per_hour',
       'ignore',
+      'org_id',
+      'parked',
       'rapid_errors_per_10m',
       'reports_folder',
+      'route',
+      'url',
     ]);
     expect(ctx.keychain.values.size).toBe(0);
   });

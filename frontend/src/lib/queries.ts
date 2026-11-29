@@ -54,6 +54,7 @@ import {
   keychainHandoverSchema,
   keychainWaitSchema,
   type LocalToolInstall,
+  type LogSetup,
   type LogSource,
   localServersSchema,
   localToolListSchema,
@@ -617,6 +618,26 @@ export function useConnectConnector() {
   );
 }
 
+/**
+ * Makes Local or Prod the setup Loki logs or OpenTelemetry logs read. The answer is the Connector with that setup's own
+ * fields, and replaces it in the list at once; the check of the new setup arrives as `connection.checked`. The daemon
+ * refuses with `invalid_state` while a Scan of that source runs.
+ */
+export function useSwitchLogSetup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, setup }: { id: ConnectorId.LokiLogs | ConnectorId.OtelLogs; setup: LogSetup }) =>
+      apiSend('POST', `/connectors/${id}/setup`, { setup }, z.object({ data: connectorSchema })),
+    onSuccess: ({ data }) => {
+      client.setQueryData<z.infer<typeof connectorListSchema>>(
+        queryKeys.connectors,
+        (list) => list && { ...list, data: list.data.map((item) => (item.id === data.id ? data : item)) },
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.connectors });
+    },
+  });
+}
+
 /** Opens the macOS folder dialog for the Log folder. The path is not stored; Connect sends it. Null when cancelled. */
 export function usePickLogFolder() {
   return useMutation({
@@ -630,12 +651,16 @@ export function usePickLogFolder() {
   });
 }
 
-/** What a signed-in Connector can read, for its picker: Loki data sources or New Relic accounts. */
-export function usePickables(id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs) {
+/**
+ * What a signed-in Connector can read, for its picker: Loki data sources or New Relic accounts. `setup` names the Loki
+ * setup whose Grafana is asked.
+ */
+export function usePickables(id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs, setup?: LogSetup) {
   const path = id === ConnectorId.LokiLogs ? 'datasources' : 'accounts';
+  const query = setup ? `?setup=${setup}` : '';
   return useQuery({
-    queryKey: queryKeys.connectorPicks(id),
-    queryFn: () => apiGet(`/connectors/${id}/${path}`, pickableListSchema).then((body) => body.data),
+    queryKey: [...queryKeys.connectorPicks(id), setup ?? null],
+    queryFn: () => apiGet(`/connectors/${id}/${path}${query}`, pickableListSchema).then((body) => body.data),
     retry: false,
     gcTime: 0,
   });

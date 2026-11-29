@@ -18,37 +18,58 @@ import {
   HealthStatus,
   isGoogleConnector,
   type LogGroupPick,
+  type LogSetup,
   type McpServer,
   NEW_RELIC_MCP_URLS,
   NEW_RELIC_REGIONS,
   type NewRelicRoute,
   type Pickable,
+  ScanStatus,
 } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
 import { StartupRecovery } from '../common/recovery';
-import { connectors } from '../db/schema';
+import { connectors, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
 import { McpServersService } from '../mcp/mcp-servers.service';
-import { cloudWatchLogsConfig, lokiLogsConfig, newRelicLogsConfig, otelLogsConfig } from '../monitor/log-source-config';
+import {
+  cloudWatchLogsConfig,
+  type LokiLogsConfig,
+  lokiLogsConfig,
+  newRelicLogsConfig,
+  otelLogsConfig,
+} from '../monitor/log-source-config';
+import { GRAFANA_TOKEN_REFUSED, lokiTokenKey } from '../monitor/loki-http';
 import { FOLDER_PICKER, type FolderPicker } from '../repos/folder-picker';
 import { CONNECTOR_TOOLS, type ConnectorTools, type SignInPrompt } from './connector-tools';
 import { GOOGLE_AUTH, type GoogleAuth, GoogleSignInError } from './google-auth';
 import { LOKI_OAUTH_KEY } from './grafana-auth';
-import {
-  HostedAuthError,
-  HostedFailed,
-  HostedRateLimited,
-  HostedUnreachable,
-  HostedUnreadable,
-  readFailure,
-} from './hosted-mcp';
+import { HostedAuthError, readFailure } from './hosted-mcp';
 import { HostedServers } from './hosted-servers';
+import {
+  addressReading,
+  addressSetupReading,
+  assertLokiAddress,
+  hostedReading,
+  LOKI_PICK_DETAIL,
+  LOKI_SELF_HOSTED_DETAIL,
+  LOKI_SETUP_FIELDS,
+  LOKI_SIGN_IN_DETAIL,
+  type LokiFields,
+  lokiConnectFailure,
+  lokiFieldsOf,
+  lokiSetupEmpty,
+  notSetUp,
+  OTEL_SETUP_FIELDS,
+  parkedStatusOf,
+  probeGrafana,
+  type Reading,
+} from './log-setups';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
 
@@ -59,8 +80,6 @@ const STOP_WAIT_MS = 5_000;
 
 /** A connected Connector is checked again on a list read when its last check is older than this. */
 export const RECHECK_AFTER_MS = 10 * 60_000;
-
-type Reading = { status: HealthStatus; detail: string | null; accountLabel: string | null; login: string | null };
 
 @Injectable()
 export class ConnectorsService implements OnModuleDestroy {
@@ -132,6 +151,10 @@ export class ConnectorsService implements OnModuleDestroy {
       const next = parsed.data as CloudWatchConfig;
       assertUniqueServices(next.log_groups);
     }
+    if (id === ConnectorId.LokiLogs) {
+      const next = parsed.data as LokiLogsConfig;
+      for (const url of [next.url, next.parked.url]) if (url !== '') assertLokiAddress(url);
+    }
     this.store.write((tx) => {
       tx.update(connectors)
         .set({ config: JSON.stringify(parsed.data) })
@@ -144,6 +167,70 @@ export class ConnectorsService implements OnModuleDestroy {
         await this.registerCloudWatch(next);
         await this.check(id);
       }
+    }
+    // The operator edited the parked setup: it is read again for its own status, and nothing else is touched.
+    if ((id === ConnectorId.LokiLogs || id === ConnectorId.OtelLogs) && 'parked' in changes) await this.checkParked(id);
+    return this.get(id);
+  }
+
+  /**
+   * Makes `setup` the active one of Loki logs or OpenTelemetry logs: the Connector's own setup fields and the parked ones
+   * swap places, and the status is read again for the new setup. No Service, Alert, Scan or secret is touched.
+   */
+  async switchSetup(id: ConnectorId, setup: LogSetup): Promise<Connector> {
+    if (id !== ConnectorId.OtelLogs && id !== ConnectorId.LokiLogs) {
+      throw validationFailed(`${CONNECTOR_NAMES[id]} has no Local and Prod setups`);
+    }
+    const config: Record<string, unknown> = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config));
+    if (config.active_setup === setup) return this.get(id);
+    const running = this.store.db
+      .select({ id: scans.id })
+      .from(scans)
+      .where(and(eq(scans.connector, id), eq(scans.status, ScanStatus.Running)))
+      .get();
+    if (running) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        `A Scan of ${CONNECTOR_NAMES[id]} is running: let it end, then switch`,
+      );
+    }
+    const fields = id === ConnectorId.OtelLogs ? OTEL_SETUP_FIELDS : LOKI_SETUP_FIELDS;
+    const row = this.row(id);
+    // The setup leaving the Monitor keeps the status it had, and the one coming in is read again.
+    const outgoing = {
+      ...Object.fromEntries(fields.map((field) => [field, config[field]])),
+      ...parkedStatusOf(
+        { status: row.status, detail: row.statusDetail, accountLabel: null, login: null },
+        row.lastCheckedAt,
+      ),
+    };
+    const {
+      status: _status,
+      status_detail: _detail,
+      checked_at: _at,
+      ...incoming
+    } = config.parked as Record<string, unknown>;
+    const saved = connectorConfigSchemas[id].parse({ ...config, ...incoming, active_setup: setup, parked: outgoing });
+    this.store.write((tx) => {
+      tx.update(connectors)
+        .set({ config: JSON.stringify(saved) })
+        .where(eq(connectors.id, id))
+        .run();
+    });
+    this.picks.delete(id);
+    if ('folder' in saved ? saved.folder === '' : lokiSetupEmpty(saved)) {
+      this.record(id, notSetUp(setup));
+    } else {
+      // Grafana Cloud's server for the agent is registered once the sign-in is there, for the setup that reads it.
+      if (id === ConnectorId.LokiLogs && 'route' in saved && saved.route === 'grafana_cloud') {
+        if (await this.hosted.grafanaSignIn.signedIn()) {
+          await this.mcp.ensureRegistered(CONNECTOR_SERVERS[id] as McpSpec).catch((error) => {
+            this.logger.warn(`could not register ${CONNECTOR_SERVERS[id]?.name}: ${String(error)}`);
+          });
+        }
+      }
+      await this.check(id);
     }
     return this.get(id);
   }
@@ -165,9 +252,16 @@ export class ConnectorsService implements OnModuleDestroy {
    */
   async connect(id: ConnectorId, input: ConnectInput = {}): Promise<void> {
     // The Log folder has no sign-in: choosing it connects, or is refused, before this answers.
-    if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder);
+    if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder, input.setup);
     // A key-only Connector's key is required: without one nothing starts.
     if (id === ConnectorId.Render || id === ConnectorId.Terraform) pastedKey(id, input);
+    // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
+    const parked = id === ConnectorId.LokiLogs ? this.parkedTarget(id, input.setup) : null;
+    if (id === ConnectorId.LokiLogs) {
+      const route = this.lokiRouteOf(input);
+      if (route === 'direct') return this.connectLokiDirect(input, parked);
+      if (route === 'grafana_url') return this.connectGrafanaUrl(input, parked);
+    }
     // A User API key replaces any sign-in waiting or held, and finishes before this answers.
     if (id === ConnectorId.NewRelicLogs && input.api_key !== undefined)
       return this.connectWithKey(input.api_key, input);
@@ -177,16 +271,17 @@ export class ConnectorsService implements OnModuleDestroy {
     }
     // A second Connect during the wait of a log source's sign-in changes nothing.
     if (LOG_SIGN_INS.includes(id) && this.signIns.has(id)) return;
-    if (id === ConnectorId.LokiLogs || id === ConnectorId.NewRelicLogs) await this.prepareHosted(id, input);
+    if (id === ConnectorId.LokiLogs || id === ConnectorId.NewRelicLogs)
+      await this.prepareHosted(id, input, parked !== null);
     // A profile that is already signed in connects before this answers; any other waits on its sign-in below.
     if (id === ConnectorId.CloudWatchLogs && (await this.prepareCloudWatch(input))) return;
     this.signIns.get(id)?.abort();
     const abort = new AbortController();
     this.signIns.set(id, abort);
     this.prompt(id, { code: null, url: null });
-    const run = this.signIn(id, abort.signal, input)
+    const run = this.signIn(id, abort.signal, input, parked)
       .catch((error) => {
-        if (!abort.signal.aborted) this.fail(id, error);
+        if (!abort.signal.aborted) this.fail(id, error, parked);
       })
       .finally(() => {
         this.running.delete(run);
@@ -245,13 +340,18 @@ export class ConnectorsService implements OnModuleDestroy {
       const token = (await this.mcp.envOf(server.name))[GOOGLE_ENV.refreshToken];
       if (token) await this.google.revoke(token).catch(() => {});
     }
-    if (server && !this.sharedServer(id, server.name)) {
+    // A Loki read at an address has no MCP server: the one registered is the other setup's Grafana Cloud.
+    const atAddress = id === ConnectorId.LokiLogs && lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
+    if (server && !atAddress && !this.sharedServer(id, server.name)) {
       const found = await this.mcp.find(server.name);
       // A read of the list that no longer holds the server means it is already gone: Disconnect goes on.
       if (found?.registered) await this.mcp.remove(server.name).catch(ignoreMissing);
     }
-    // The console's own Grafana sign-in leaves with it; New Relic's belongs to Claude Code and goes with the server.
-    if (id === ConnectorId.LokiLogs) await this.keychain.delete(LOKI_OAUTH_KEY);
+    // The active setup's secret leaves with it, the console's own Grafana sign-in or the token of a direct Loki; the other
+    // setup keeps its own. New Relic's sign-in belongs to Claude Code and goes with the server.
+    if (id === ConnectorId.LokiLogs) {
+      await this.keychain.delete(atAddress ? lokiTokenKey(lokiLogsConfig(this.store.db).active_setup) : LOKI_OAUTH_KEY);
+    }
     // The New Relic User API key leaves with it, and the next Connect starts on the MCP route again.
     if (id === ConnectorId.NewRelicLogs) {
       await this.keychain.delete(NEW_RELIC_KEY);
@@ -339,13 +439,17 @@ export class ConnectorsService implements OnModuleDestroy {
    * Loki and New Relic: stores the Region, and refuses what could not finish. A pick needs the sign-in it chooses from,
    * and a sign-in that waits on a choice is answered with `pick_required` until one comes.
    */
-  private async prepareHosted(id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs, input: ConnectInput): Promise<void> {
+  private async prepareHosted(
+    id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs,
+    input: ConnectInput,
+    forParked: boolean,
+  ): Promise<void> {
     if (id === ConnectorId.NewRelicLogs && input.region !== undefined) {
       await this.update(id, { region: this.assertRegion(input.region) });
     }
     const pick = id === ConnectorId.LokiLogs ? input.datasource_uid : input.account_id;
     if (pick === undefined || pick === '') {
-      const waiting = this.picks.get(id);
+      const waiting = forParked ? undefined : this.picks.get(id);
       if (waiting) throw new ApiError(409, ErrorCode.PickRequired, `Choose a ${waiting} to finish connecting`);
       return;
     }
@@ -366,12 +470,106 @@ export class ConnectorsService implements OnModuleDestroy {
     return found;
   }
 
-  /** Connects the Log folder: `folder`, or the one kept from before. Refused with `folder_not_found`, nothing stored. */
-  private async chooseFolder(chosen: string | undefined): Promise<void> {
-    const folder = (chosen ?? otelLogsConfig(this.store.db).folder).trim();
+  /**
+   * Loki at its own address: reads `/ready` and the labels with the tenant and token, keeps the address and tenant in the
+   * setup, and the token in the Keychain under the setup's own key. A field left out keeps its stored value. For the
+   * active setup nothing is stored when the read fails; for `parked`, a setup that is not active, the values are kept and
+   * the setup's own status says why it fails.
+   */
+  private async connectLokiDirect(input: ConnectInput, parked: LogSetup | null): Promise<void> {
+    const id = ConnectorId.LokiLogs;
+    const config = lokiLogsConfig(this.store.db);
+    const setup = parked ?? config.active_setup;
+    const stored = lokiFieldsOf(config, setup);
+    const address = assertLokiAddress(input.url ?? stored.url);
+    const orgId = input.org_id ?? stored.org_id;
+    const fields = { route: 'direct' as const, url: address, org_id: orgId, datasource_uid: stored.datasource_uid };
+    const api = await this.hosted.lokiApi(fields, setup, input.token ?? (await this.hosted.lokiToken(setup)));
+    let reading: Reading = { status: HealthStatus.Ok, detail: null, accountLabel: api.host, login: null };
+    try {
+      await api.check();
+    } catch (error) {
+      if (parked === null) throw lokiConnectFailure(error, api.who, api.host);
+      reading = addressReading(error, api.who, api.host);
+    }
+    if (input.token !== undefined) await this.keychain.set(lokiTokenKey(setup), input.token);
+    if (parked !== null) return this.saveParked(id, { route: 'direct', url: address, org_id: orgId }, reading);
+    this.leaveSignIn(id);
+    this.setConfig(id, { route: 'direct', url: address, org_id: orgId });
+    this.record(id, reading);
+  }
+
+  /**
+   * Loki behind a self-hosted Grafana: lists the Loki data sources with the service account token (required), reads the
+   * Loki through the proxy, and keeps the address, data source and token (Keychain, per setup). With several data sources
+   * and none picked, the setup waits on the pick. Failures are handled as for `connectLokiDirect`.
+   */
+  private async connectGrafanaUrl(input: ConnectInput, parked: LogSetup | null): Promise<void> {
+    const id = ConnectorId.LokiLogs;
+    const config = lokiLogsConfig(this.store.db);
+    const setup = parked ?? config.active_setup;
+    const stored = lokiFieldsOf(config, setup);
+    const url = assertLokiAddress(input.url ?? (stored.route === 'grafana_url' ? stored.url : ''));
+    const token = input.token ?? (await this.hosted.lokiToken(setup));
+    if (token === null) throw validationFailed('a service account token is required');
+    const host = new URL(url).host;
+    const storedUid = stored.route === 'grafana_url' ? stored.datasource_uid : '';
+    let reading: Reading;
+    let uid = input.datasource_uid || storedUid;
+    try {
+      const chosen = await probeGrafana(
+        this.hosted,
+        this.hosted.grafanaApi(url, token),
+        { url, org_id: '' },
+        setup,
+        token,
+        { asked: input.datasource_uid || undefined, stored: storedUid },
+      );
+      uid = chosen?.uid ?? '';
+      reading = chosen
+        ? { status: HealthStatus.Ok, detail: null, accountLabel: chosen.name, login: null }
+        : { status: HealthStatus.Auth, detail: LOKI_PICK_DETAIL, accountLabel: null, login: null };
+    } catch (error) {
+      if (parked === null) throw lokiConnectFailure(error, 'Grafana', host);
+      reading = addressReading(error, 'Grafana', host);
+    }
+    if (input.token !== undefined) await this.keychain.set(lokiTokenKey(setup), input.token);
+    const fields = { route: 'grafana_url', url, org_id: '', datasource_uid: uid };
+    if (parked !== null) return this.saveParked(id, fields, reading);
+    this.leaveSignIn(id);
+    this.setConfig(id, fields);
+    this.record(id, reading);
+  }
+
+  /** A Connect with an address ends any sign-in waiting or pick the Connector held. */
+  private leaveSignIn(id: ConnectorId): void {
+    this.signIns.get(id)?.abort();
+    this.signIns.delete(id);
+    this.prompts.delete(id);
+    this.picks.delete(id);
+  }
+
+  /** Stores `fields` in the Connector's config as they are, a blank one included, after the schema accepts the whole. */
+  private setConfig(id: ConnectorId, fields: Record<string, unknown>): void {
+    const merged = { ...JSON.parse(this.row(id).config), ...fields };
+    const config = JSON.stringify(connectorConfigSchemas[id].parse(merged));
+    this.store.write((tx) => {
+      tx.update(connectors).set({ config }).where(eq(connectors.id, id)).run();
+    });
+  }
+
+  /**
+   * Connects the Log folder of `setup` (the active one when left out): `folder`, or the one kept from before. The active
+   * setup is refused with `folder_not_found` and nothing stored; a parked one keeps the folder and its status says why not.
+   */
+  private async chooseFolder(chosen: string | undefined, setup: LogSetup | undefined): Promise<void> {
+    const config = otelLogsConfig(this.store.db);
+    const parked = setup === undefined || setup === config.active_setup ? null : setup;
+    const folder = (chosen ?? (parked === null ? config.folder : config.parked.folder)).trim();
     if (folder === '') throw validationFailed('a Log folder is required');
     if (!path.isAbsolute(folder)) throw validationFailed('the Log folder must be an absolute path');
     const reading = await folderReading(folder);
+    if (parked !== null) return this.saveParked(ConnectorId.OtelLogs, { folder }, reading);
     if (reading.status !== HealthStatus.Ok) {
       throw new ApiError(422, ErrorCode.FolderNotFound, reading.detail ?? 'Folder not found');
     }
@@ -389,7 +587,12 @@ export class ConnectorsService implements OnModuleDestroy {
     );
   }
 
-  private async signIn(id: ConnectorId, signal: AbortSignal, input: ConnectInput): Promise<void> {
+  private async signIn(
+    id: ConnectorId,
+    signal: AbortSignal,
+    input: ConnectInput,
+    parked: LogSetup | null,
+  ): Promise<void> {
     const config = JSON.parse(this.row(id).config) as Record<string, string>;
     const onPrompt = (prompt: SignInPrompt) => {
       if (!signal.aborted) this.prompt(id, prompt);
@@ -507,7 +710,7 @@ export class ConnectorsService implements OnModuleDestroy {
         return this.landed(id, signal, cloudWatchReading(settings.profile));
       }
       case ConnectorId.LokiLogs:
-        return this.signInLoki(signal, onPrompt, input);
+        return this.signInLoki(signal, onPrompt, input, parked);
       case ConnectorId.NewRelicLogs:
         return this.signInNewRelic(signal, input);
       case ConnectorId.GoogleDocs:
@@ -559,15 +762,20 @@ export class ConnectorsService implements OnModuleDestroy {
     await this.landed(id, signal);
   }
 
-  /** Grafana's sign-in for the console, then the data source the Connector reads, then the stack's server for the agent. */
+  /**
+   * Grafana's sign-in for the console, then the data source the Connector reads, then the stack's server for the agent.
+   * For `parked`, a setup that is not active, the sign-in and the data source are kept in that setup instead, and the
+   * agent's server and the Connector's own status are left alone.
+   */
   private async signInLoki(
     signal: AbortSignal,
     onPrompt: (prompt: SignInPrompt) => void,
     input: ConnectInput,
+    parked: LogSetup | null,
   ): Promise<void> {
     const id = ConnectorId.LokiLogs;
     const asked = input.datasource_uid || undefined;
-    // A pick is made with the sign-in already held; any other Connect signs in again.
+    // A pick is made with the sign-in held, as the Connector is already signed in; any other Connect signs in again.
     if (asked === undefined || !(await this.hosted.grafanaSignIn.signedIn())) {
       await this.hosted.grafanaSignIn.signIn(signal, (url) => {
         onPrompt({ code: null, url });
@@ -578,28 +786,49 @@ export class ConnectorsService implements OnModuleDestroy {
     }
     if (signal.aborted) return;
     const server = CONNECTOR_SERVERS[id] as McpSpec;
-    const added = await this.mcp.ensureRegistered(server);
+    const added = parked === null ? await this.mcp.ensureRegistered(server) : false;
     const sources = await this.lokiSources().catch((error) => {
       throw readFailure(error, 'Grafana');
     });
+    const stored = lokiFieldsOf(lokiLogsConfig(this.store.db), parked ?? lokiLogsConfig(this.store.db).active_setup);
     if (sources.length === 0) {
-      this.picks.delete(id);
-      return this.landed(id, signal, {
+      const none: Reading = {
         status: HealthStatus.Auth,
         detail: 'This Grafana stack has no Loki data source. Reconnect with a stack that has one.',
         accountLabel: null,
         login: null,
-      });
+      };
+      if (parked !== null) return this.landedParked(id, signal, { route: 'grafana_cloud' }, none);
+      this.picks.delete(id);
+      return this.landed(id, signal, none);
     }
-    const chosen = this.choose('data source', sources, lokiLogsConfig(this.store.db).datasource_uid, asked);
+    const chosen = this.choose(
+      'data source',
+      sources,
+      stored.route === 'grafana_cloud' ? stored.datasource_uid : '',
+      asked,
+    );
+    if (parked !== null) {
+      const reading: Reading = chosen
+        ? { status: HealthStatus.Ok, detail: null, accountLabel: chosen.name, login: null }
+        : { status: HealthStatus.Auth, detail: LOKI_PICK_DETAIL, accountLabel: null, login: null };
+      return this.landedParked(id, signal, { route: 'grafana_cloud', datasource_uid: chosen?.id ?? '' }, reading);
+    }
     if (chosen === null) return this.landedPick(id, signal, 'data source');
-    await this.update(id, { datasource_uid: chosen.id });
+    await this.update(id, { datasource_uid: chosen.id, route: 'grafana_cloud' });
     this.picks.delete(id);
     await this.landed(id, signal, { status: HealthStatus.Ok, detail: null, accountLabel: chosen.name, login: null });
     // Grafana's server for the agent signs in on its own, usually in one click; the Connector reads connected without it.
     await this.mcp.authenticateAndCheck(server.name, { signal, added }).catch((error) => {
       this.logger.warn(`the agent's sign-in to ${server.name} did not finish: ${String(error)}`);
     });
+  }
+
+  /** A sign-in for a parked setup finished: its fields and status are kept, and the drawer stops waiting. */
+  private landedParked(id: ConnectorId, signal: AbortSignal, fields: Record<string, unknown>, reading: Reading): void {
+    if (signal.aborted) return;
+    this.prompts.delete(id);
+    this.saveParked(id, fields, reading);
   }
 
   /** New Relic's server through Claude Code's sign-in, then the account the Connector reads. */
@@ -750,8 +979,32 @@ export class ConnectorsService implements OnModuleDestroy {
     this.record(id, { status: HealthStatus.Ok, detail: null, accountLabel: accountLabelOf(chosen), login: null });
   }
 
-  /** For the picker: the Loki data sources of the signed-in stack; 409 `invalid_state` when the Connector is not signed in. */
-  async lokiDatasources(): Promise<Pickable[]> {
+  /**
+   * For the picker: the Loki data sources of the setup's Grafana, Grafana Cloud's signed-in stack or a self-hosted Grafana
+   * with its stored token. `setup` is the active one when left out. 409 `invalid_state` while it cannot be listed.
+   */
+  async lokiDatasources(setup?: LogSetup): Promise<Pickable[]> {
+    const config = lokiLogsConfig(this.store.db);
+    const target = setup ?? config.active_setup;
+    const fields = lokiFieldsOf(config, target);
+    if (fields.route === 'grafana_url') {
+      const token = await this.hosted.lokiToken(target);
+      if (token === null || fields.url === '') {
+        throw new ApiError(
+          409,
+          ErrorCode.InvalidState,
+          'Loki logs is not connected to a Grafana: Connect with its address and token first',
+        );
+      }
+      const sources = await this.hosted
+        .grafanaApi(fields.url, token)
+        .lokiSources()
+        .catch((error) => {
+          if (error instanceof HostedAuthError) throw new ApiError(409, ErrorCode.InvalidState, GRAFANA_TOKEN_REFUSED);
+          throw readFailure(error, 'Grafana');
+        });
+      return sources.map(({ uid, name }) => ({ id: uid, name }));
+    }
     if (!(await this.hosted.grafanaSignIn.signedIn())) {
       throw new ApiError(409, ErrorCode.InvalidState, 'Loki logs is not signed in');
     }
@@ -845,9 +1098,14 @@ export class ConnectorsService implements OnModuleDestroy {
   }
 
   /** A sign-in that fails or is cancelled leaves `auth` with the reason (Behavior 6). */
-  private fail(id: ConnectorId, error: unknown): void {
+  private fail(id: ConnectorId, error: unknown, parked: LogSetup | null = null): void {
     this.logger.warn(`${id} sign-in did not finish`);
     const detail = error instanceof ApiError ? error.message : 'the sign-in did not finish';
+    // A sign-in for the parked setup is that setup's failure, not the Connector's.
+    if (parked !== null && id === ConnectorId.LokiLogs) {
+      this.saveParked(id, {}, { status: HealthStatus.Auth, detail, accountLabel: null, login: null });
+      return;
+    }
     // A picked group that is gone, or a server name already used, is a Connector that is down, not one that needs signing in.
     const down =
       error instanceof ApiError && (error.code === ErrorCode.LogGroupNotFound || error.code === ErrorCode.Duplicate);
@@ -890,22 +1148,8 @@ export class ConnectorsService implements OnModuleDestroy {
         );
       }
       case ConnectorId.LokiLogs: {
-        if (!(await this.hosted.grafanaSignIn.signedIn())) {
-          // The self-hosted note stays until the operator signs in to Grafana Cloud.
-          return signedOut(row.statusDetail === LOKI_SELF_HOSTED_DETAIL ? row.statusDetail : LOKI_SIGN_IN_DETAIL);
-        }
-        let sources: Pickable[];
-        try {
-          sources = await this.lokiSources();
-        } catch (error) {
-          return hostedReading(error, 'Grafana');
-        }
-        const uid = lokiLogsConfig(this.store.db).datasource_uid;
-        if (uid === '') return signedOut(LOKI_PICK_DETAIL);
-        const source = sources.find((found) => found.id === uid);
-        return source
-          ? { status: HealthStatus.Ok, detail: null, accountLabel: source.name, login: null }
-          : down('The Loki data source is not in this Grafana stack any more. Reconnect to choose another.');
+        const loki = lokiLogsConfig(this.store.db);
+        return this.lokiReading(lokiFieldsOf(loki, loki.active_setup), loki.active_setup, row.statusDetail);
       }
       case ConnectorId.NewRelicLogs: {
         const { region, account_id: accountId, route } = newRelicLogsConfig(this.store.db);
@@ -965,6 +1209,80 @@ export class ConnectorsService implements OnModuleDestroy {
         return serverReading(found, config, KEYED.includes(id));
       }
     }
+  }
+
+  /** What a setup of Loki logs reads as, by the route it uses. `previous` is the detail the Connector kept. */
+  private async lokiReading(fields: LokiFields, setup: LogSetup, previous: string | null): Promise<Reading> {
+    if (fields.route !== 'grafana_cloud')
+      return addressSetupReading(this.hosted, { ...fields, route: fields.route }, setup);
+    const signedOut = (detail: string): Reading => ({
+      status: HealthStatus.Auth,
+      detail,
+      accountLabel: null,
+      login: null,
+    });
+    if (!(await this.hosted.grafanaSignIn.signedIn())) {
+      // The self-hosted note stays until the operator signs in to Grafana Cloud.
+      return signedOut(previous === LOKI_SELF_HOSTED_DETAIL ? previous : LOKI_SIGN_IN_DETAIL);
+    }
+    let sources: Pickable[];
+    try {
+      sources = await this.lokiSources();
+    } catch (error) {
+      return hostedReading(error, 'Grafana');
+    }
+    if (fields.datasource_uid === '') return signedOut(LOKI_PICK_DETAIL);
+    const source = sources.find((found) => found.id === fields.datasource_uid);
+    return source
+      ? { status: HealthStatus.Ok, detail: null, accountLabel: source.name, login: null }
+      : {
+          status: HealthStatus.Fail,
+          detail: 'The Loki data source is not in this Grafana stack any more. Reconnect to choose another.',
+          accountLabel: null,
+          login: null,
+        };
+  }
+
+  /** The parked setup of Loki logs or OpenTelemetry logs read for its own status; the active setup is not touched. */
+  private async checkParked(id: ConnectorId.LokiLogs | ConnectorId.OtelLogs): Promise<void> {
+    const config = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config));
+    const setup: LogSetup = config.active_setup === 'local' ? 'prod' : 'local';
+    const parked = config.parked;
+    const reading =
+      'folder' in parked
+        ? parked.folder === ''
+          ? notSetUp(setup)
+          : await folderReading(parked.folder)
+        : lokiSetupEmpty(parked)
+          ? notSetUp(setup)
+          : await this.lokiReading(parked, setup, null).catch(unreachable);
+    this.saveParked(id, {}, reading);
+  }
+
+  /** Keeps the fields and the status of the parked setup. Nothing else of the Connector changes. */
+  private saveParked(id: ConnectorId, fields: Record<string, unknown>, reading: Reading): void {
+    const config = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config)) as {
+      parked: Record<string, unknown>;
+    };
+    this.setConfig(id, {
+      parked: { ...config.parked, ...fields, ...parkedStatusOf(reading, new Date().toISOString()) },
+    });
+    // The pane reads both setups from the Connector: tell it to read again.
+    this.announce(id);
+  }
+
+  /** The setup a Connect configures when it is not the active one; null for the active setup. */
+  private parkedTarget(id: ConnectorId.LokiLogs | ConnectorId.OtelLogs, setup: LogSetup | undefined): LogSetup | null {
+    const active = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config)).active_setup;
+    return setup === undefined || setup === active ? null : setup;
+  }
+
+  /** The route a Loki Connect uses: the one asked for, else the stored route of that setup (an address alone means direct). */
+  private lokiRouteOf(input: ConnectInput): LokiFields['route'] {
+    if (input.route !== undefined) return input.route;
+    const config = lokiLogsConfig(this.store.db);
+    const stored = lokiFieldsOf(config, input.setup ?? config.active_setup).route;
+    return input.url !== undefined && stored === 'grafana_cloud' ? 'direct' : stored;
   }
 
   private record(id: ConnectorId, reading: Reading): ConnectorCheck {
@@ -1037,11 +1355,24 @@ export class ConnectorsService implements OnModuleDestroy {
   private async view(row: Row): Promise<Connector> {
     // A row stored before the route existed reads with its default.
     const stored = JSON.parse(row.config) as Record<string, unknown>;
-    const config = row.id === ConnectorId.NewRelicLogs ? { ...stored, route: stored.route ?? 'mcp' } : stored;
+    const config =
+      row.id === ConnectorId.NewRelicLogs
+        ? { ...stored, route: stored.route ?? 'mcp' }
+        : row.id === ConnectorId.LokiLogs || row.id === ConnectorId.OtelLogs
+          ? withSetups(row.id, stored)
+          : stored;
+    const via =
+      row.id === ConnectorId.NewRelicLogs && config.route === 'key'
+        ? NEW_RELIC_API_VIA
+        : row.id === ConnectorId.LokiLogs && config.route === 'direct'
+          ? LOKI_API_VIA
+          : row.id === ConnectorId.LokiLogs && config.route === 'grafana_url'
+            ? GRAFANA_API_VIA
+            : CONNECTOR_VIA[row.id];
     return {
       id: row.id,
       name: CONNECTOR_NAMES[row.id],
-      via: row.id === ConnectorId.NewRelicLogs && config.route === 'key' ? NEW_RELIC_API_VIA : CONNECTOR_VIA[row.id],
+      via,
       status: row.status,
       status_detail: row.statusDetail,
       account_label: row.accountLabel,
@@ -1136,12 +1467,20 @@ export type ConnectInput = ConnectBody;
 /** The log Connectors whose Connect waits on a sign-in; a second Connect during the wait changes nothing. */
 const LOG_SIGN_INS = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs];
 
-const LOKI_SIGN_IN_DETAIL = 'Sign in again to use Grafana Cloud.';
-const LOKI_PICK_DETAIL = 'Choose a Loki data source to finish connecting.';
 const NEW_RELIC_PICK_DETAIL = 'Choose a New Relic account to finish connecting.';
-const LOKI_SELF_HOSTED_DETAIL = 'Loki on Grafana Cloud only: the self-hosted URL is no longer read.';
 const NEW_RELIC_SIGN_IN_DETAIL = 'Sign in again to use the New Relic MCP server.';
 const NEW_RELIC_API_VIA = 'New Relic API';
+const LOKI_API_VIA = 'Loki HTTP API';
+const GRAFANA_API_VIA = 'Grafana API';
+
+/** A config stored before the setups existed, with their defaults: Prod active, Local empty. */
+function withSetups(
+  id: ConnectorId.LokiLogs | ConnectorId.OtelLogs,
+  stored: Record<string, unknown>,
+): Record<string, unknown> {
+  const parsed = connectorConfigSchemas[id].safeParse(stored);
+  return parsed.success ? parsed.data : stored;
+}
 
 /** Keychain items of Loki logs that nothing reads; removed at start. */
 const RETIRED_KEYS = [`connection:${ConnectorId.LokiLogs}`];
@@ -1182,19 +1521,6 @@ function pickerFailure(error: unknown, who: string, connector: string): ApiError
     return new ApiError(409, ErrorCode.InvalidState, `${connector} is not signed in`);
   }
   return readFailure(error, who);
-}
-
-/** A hosted server's failure as the health check reads it (Behavior 13). */
-function hostedReading(error: unknown, who: string): Reading {
-  const fail = (status: HealthStatus, detail: string): Reading => ({ status, detail, accountLabel: null, login: null });
-  if (error instanceof HostedAuthError)
-    return fail(HealthStatus.Auth, `${who} needs signing in again: ${error.message}`);
-  if (error instanceof HostedUnreachable) return fail(HealthStatus.Fail, `Could not reach ${who}: ${error.reason}`);
-  if (error instanceof HostedRateLimited) return fail(HealthStatus.Fail, `${who} rate limit reached`);
-  if (error instanceof HostedFailed || error instanceof HostedUnreadable) {
-    return fail(HealthStatus.Fail, error.message.slice(0, 300));
-  }
-  throw error;
 }
 
 const INSTALL = {

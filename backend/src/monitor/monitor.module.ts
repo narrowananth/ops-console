@@ -51,7 +51,15 @@ export class MonitorModule {
               return { profile, region, log_groups };
             }, config.cloudWatch),
             [ConnectorId.LokiLogs]: new LokiLogs(
-              () => lokiLogsConfig(store.db).datasource_uid,
+              async () => {
+                const config = lokiLogsConfig(store.db);
+                return config.route === 'grafana_cloud'
+                  ? { route: 'grafana_cloud', datasourceUid: config.datasource_uid }
+                  : {
+                      route: 'api',
+                      api: await hosted.lokiApi({ ...config, route: config.route }, config.active_setup),
+                    };
+              },
               hosted.grafana(),
               () => connectors.needsSignIn(ConnectorId.LokiLogs),
             ),

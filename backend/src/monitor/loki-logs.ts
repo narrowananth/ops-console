@@ -2,13 +2,7 @@ import { createHash } from 'node:crypto';
 import { NO_ENV, NO_SERVICE, type Sample, type ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
 import { z } from 'zod';
 import { mapLimit } from '../common/map-limit';
-import {
-  HostedAuthError,
-  HostedFailed,
-  type HostedOpen,
-  type HostedTools,
-  readFailure,
-} from '../connectors/hosted-mcp';
+import { HostedAuthError, HostedFailed, type HostedOpen, readFailure } from '../connectors/hosted-mcp';
 import {
   FATAL_ERROR_LEVEL,
   groupEntries,
@@ -23,6 +17,7 @@ import {
   statusCodeOf,
   withRouteCounts,
 } from './log-reader';
+import type { LokiApi } from './loki-http';
 
 /** The names a log line may use for each field after parsing, first present wins. Nested keys are joined with `_`. */
 const STATUS_FIELDS = ['status', 'statusCode', 'status_code', 'http_status_code'];
@@ -69,6 +64,10 @@ const answerSchema = z.looseObject({
   metadata: z.looseObject({ resultsTruncated: z.boolean().optional() }).optional(),
 });
 type Answer = z.infer<typeof answerSchema>;
+/** One query of a reading, answered the same way by either route. */
+type Ask = (query: Record<string, unknown>) => Promise<Answer>;
+/** The route the active setup reads by. */
+export type LokiSource = { route: 'grafana_cloud'; datasourceUid: string } | { route: 'api'; api: LokiApi };
 /** The filter an Alert keeps to find its lines again. */
 const filterSchema = z.object({
   service: z.string(),
@@ -122,15 +121,16 @@ function timeOf(stamp: string | undefined): number {
 type Found = { at: number; line: string };
 
 /**
- * Loki read through Grafana Cloud's hosted MCP server, signed in with the console's own token. A Scan lists the
+ * Loki read through Grafana Cloud's hosted MCP server, signed in with the console's own token, or through a Loki's own
+ * HTTP API (`LokiApi`) that answers in the same rows. A Scan lists the
  * Services from the streams the service label names, counts failing lines per 10 minutes with a metric query, and
  * reads the newest failing lines as Samples, a page at a time. The failing test, the field names and the ignored codes
  * are LogQL, so Loki does the filtering. A failure names the server and its own words.
  */
 export class LokiLogs implements LogReader {
   constructor(
-    /** The Loki data source the Connector reads. */
-    private readonly source: () => string,
+    /** Where the active setup reads: the Connector's data source in Grafana Cloud, or a Loki's own API. */
+    private readonly source: () => Promise<LokiSource>,
     private readonly open: HostedOpen,
     /** Told when Grafana refuses the sign-in, so the Connector reads needs auth. */
     private readonly onAuthLost: () => void,
@@ -138,8 +138,8 @@ export class LokiLogs implements LogReader {
 
   async read(request: ReadRequest): Promise<ServiceReading[]> {
     const window = this.windowOf(request.window);
-    return this.within(async (tools, uid) => {
-      const streams = (await this.streams(tools, uid, window.to - window.from, request)).filter(
+    return this.within(async (ask) => {
+      const streams = (await this.streams(ask, window.to - window.from, request)).filter(
         (stream) => request.envs.includes(stream.env) && (!request.services || request.services.includes(stream.name)),
       );
       const readings = await mapLimit(streams, SERVICES_AT_ONCE, async (service): Promise<ServiceReading | null> => {
@@ -147,8 +147,7 @@ export class LokiLogs implements LogReader {
         const evaluated = this.evaluationPoints(window);
         const [counts, lines] = await Promise.all([
           this.rows(
-            tools,
-            uid,
+            ask,
             {
               logql: this.counted(base, '10m'),
               queryType: 'range',
@@ -158,7 +157,7 @@ export class LokiLogs implements LogReader {
             },
             request.signal,
           ),
-          this.lines(tools, uid, base, window, request.signal),
+          this.lines(ask, base, window, request.signal),
         ]);
         const entries = this.entries(service, lines.found);
         const total = counts.reduce((sum, row) => sum + row.points.reduce((points, [, count]) => points + count, 0), 0);
@@ -193,18 +192,18 @@ export class LokiLogs implements LogReader {
   }
 
   async envs(): Promise<string[]> {
-    return this.within(async (tools, uid) => {
-      const streams = await this.streams(tools, uid, ENV_WINDOW_MS, {});
+    return this.within(async (ask) => {
+      const streams = await this.streams(ask, ENV_WINDOW_MS, {});
       return [...new Set(streams.map((stream) => stream.env))].sort();
     });
   }
 
   async services(envs: string[], window: ScanWindow, codes: number[]): Promise<ServiceCount[]> {
-    const rows = await this.within(async (tools, uid) => {
+    const rows = await this.within(async (ask) => {
       const byService = `sum by (${SERVICE_LABEL}, ${ENV_LABEL}, f_code)`;
       const byEnv = `sum by (${ENV_LABEL}, f_code)`;
       const counted = (by: string, selector: string) =>
-        this.rows(tools, uid, {
+        this.rows(ask, {
           logql: `${by} (count_over_time(${this.pipeline(selector, [FAILING])} [${rangeOf(window)}]))`,
           queryType: 'instant',
         });
@@ -231,9 +230,9 @@ export class LokiLogs implements LogReader {
   }
 
   async statusCodes(window: ScanWindow): Promise<{ code: number; count: number }[]> {
-    const rows = await this.within(async (tools, uid) => {
+    const rows = await this.within(async (ask) => {
       const counted = (selector: string) =>
-        this.rows(tools, uid, {
+        this.rows(ask, {
           logql: `sum by (f_code) (count_over_time(${this.pipeline(selector, [FAILING_CODE])} [${rangeOf(window)}]))`,
           queryType: 'instant',
         });
@@ -259,15 +258,25 @@ export class LokiLogs implements LogReader {
     if (filter.path !== null) conditions.push(`| f_route=~${quote(pathPattern(filter.path))}`);
     const selector = this.selector({ name: filter.service, env: filter.env });
     const text = `sum(count_over_time(${this.pipeline(selector, conditions)} [${rangeOf(window)}]))`;
-    const [row] = await this.within((tools, uid) => this.rows(tools, uid, { logql: text, queryType: 'instant' }));
+    const [row] = await this.within((ask) => this.rows(ask, { logql: text, queryType: 'instant' }));
     return row?.points.reduce((sum, [, count]) => sum + count, 0) ?? 0;
   }
 
-  /** `use` in one session with the Connector's data source; a failure ends as the Scan's error, a refused sign-in also tells the Connector. */
-  private async within<T>(use: (tools: HostedTools, uid: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const uid = this.source();
+  /**
+   * `use` with a way to ask the active setup's Loki: one session of Grafana's server with the Connector's data source,
+   * or the Loki's own API. A failure ends as the Scan's error, a refused sign-in or token also tells the Connector.
+   */
+  private async within<T>(use: (ask: Ask) => Promise<T>, signal?: AbortSignal): Promise<T> {
     try {
-      return await this.open((tools) => use(tools, uid), signal);
+      const source = await this.source();
+      if (source.route === 'api') return await use((query) => source.api.query(query, signal));
+      return await this.open(
+        (tools) =>
+          use((query) =>
+            tools.callJson('query_loki_logs', { datasourceUid: source.datasourceUid, ...query }, answerSchema),
+          ),
+        signal,
+      );
     } catch (error) {
       if (error instanceof HostedAuthError) this.onAuthLost();
       throw readFailure(error, 'Loki logs');
@@ -325,15 +334,13 @@ export class LokiLogs implements LogReader {
 
   /** Every (service, env) with a stream in the last `span` ms. Told when none has the service label. */
   private async streams(
-    tools: HostedTools,
-    uid: string,
+    ask: Ask,
     span: number,
     request: Pick<ReadRequest, 'signal'>,
   ): Promise<{ name: string; env: string }[]> {
     const counted = (by: string, selector: string) =>
       this.rows(
-        tools,
-        uid,
+        ask,
         { logql: `sum by (${by}) (count_over_time(${selector} [${minutesOf(span)}]))`, queryType: 'instant' },
         request.signal,
       );
@@ -356,14 +363,9 @@ export class LokiLogs implements LogReader {
   }
 
   /** One metric query as rows, each with its points; one point for an instant query. */
-  private async rows(
-    tools: HostedTools,
-    uid: string,
-    query: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<Row[]> {
+  private async rows(ask: Ask, query: Record<string, unknown>, signal?: AbortSignal): Promise<Row[]> {
     signal?.throwIfAborted();
-    const answer = await this.query(tools, uid, query);
+    const answer = await ask(query);
     if (answer.metadata?.resultsTruncated) {
       throw new HostedFailed('the server cut the result at its own row limit');
     }
@@ -375,17 +377,12 @@ export class LokiLogs implements LogReader {
     }));
   }
 
-  private query(tools: HostedTools, uid: string, query: Record<string, unknown>): Promise<Answer> {
-    return tools.callJson('query_loki_logs', { datasourceUid: uid, ...query }, answerSchema);
-  }
-
   /**
    * The newest failing lines in the window, at most `SAMPLE_LINES`: the server returns a hundred a call, so each call
    * starts where the last one's oldest line ended. A server that returns the same lines again is not paging.
    */
   private async lines(
-    tools: HostedTools,
-    uid: string,
+    ask: Ask,
     logql: string,
     window: { from: number; to: number },
     signal?: AbortSignal,
@@ -397,7 +394,7 @@ export class LokiLogs implements LogReader {
       signal?.throwIfAborted();
       // One more than is missing: each call after the first starts on the line the last one ended with.
       const asked = Math.min(LINES_PER_CALL, SAMPLE_LINES - found.size + 1);
-      const answer = await this.query(tools, uid, {
+      const answer = await ask({
         logql,
         startRfc3339: new Date(window.from).toISOString(),
         endRfc3339: new Date(end).toISOString(),

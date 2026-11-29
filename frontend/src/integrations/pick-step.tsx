@@ -1,4 +1,4 @@
-import { type Connector, ConnectorId } from '@ops-console/shared';
+import { type Connector, ConnectorId, type LogSetup } from '@ops-console/shared';
 import { Dropdown } from '../components/ui/dropdown';
 import { usePickables } from '../lib/queries';
 import { ascending } from '../lib/sort';
@@ -32,9 +32,20 @@ export function asksPick(connector: Connector, id: PickId): boolean {
 }
 
 /** The signed-in Connector's own list, as a picker under the sign-in step; picking one finishes Connect. */
-export function PickStep({ id, pending, onPick }: { id: PickId; pending: boolean; onPick: (pick: string) => void }) {
+export function PickStep({
+  id,
+  setup,
+  pending,
+  onPick,
+}: {
+  id: PickId;
+  /** The Loki setup whose list is read. */
+  setup?: LogSetup;
+  pending: boolean;
+  onPick: (pick: string) => void;
+}) {
   const { noun, prompt, ask } = KINDS[id];
-  const found = usePickables(id);
+  const found = usePickables(id, setup);
   const options = [
     { value: '', label: prompt },
     ...ascending(found.data ?? [], (pick) => pick.name).map((pick) => ({ value: pick.id, label: pick.name })),

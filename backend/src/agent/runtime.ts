@@ -66,6 +66,7 @@ import {
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain, KeychainTimeout } from '../keychain/keychain';
 import { storedEnvVar } from '../mcp/launcher';
+import { lokiLogsConfig } from '../monitor/log-source-config';
 import { PlaybooksService } from '../playbooks/playbooks.service';
 import { systemAppend } from '../playbooks/prompts';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
@@ -1278,7 +1279,10 @@ export class AgentRuntime implements OnModuleDestroy {
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
     run.editRoots = editRoots({ workingDir: run.workingDir, outputFolder, repoFolders, configDir });
     const logSource = this.logSourceOf(session.alertId);
-    const scope = mcpScope(run.purpose, kind?.deniedServers !== undefined, logSource);
+    const lokiDirect =
+      (logSource === null || logSource === ConnectorId.LokiLogs) &&
+      lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
+    const scope = mcpScope(run.purpose, kind?.deniedServers !== undefined, logSource, lokiDirect);
     // Servers the operator disabled stay out of the run.
     const deniedServers = [
       ...this.store.db

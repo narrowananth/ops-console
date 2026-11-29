@@ -191,6 +191,65 @@ export const CONNECTOR_SERVERS: Partial<
   },
 };
 
+/**
+ * Loki logs and OpenTelemetry logs each keep two setups, Local and Prod, and one is active at a time. The active one is
+ * kept in the Connector's own fields, which everything that reads the Connector already uses; the other is `parked`.
+ * Switching swaps them: it deletes no Service and no Alert, and the other setup's fields come back as they were.
+ */
+export const LOG_SETUPS = ['local', 'prod'] as const;
+
+export type LogSetup = (typeof LOG_SETUPS)[number];
+
+/**
+ * How a Loki is reached: Grafana Cloud's hosted MCP server; a self-hosted Grafana at a URL, through its data source
+ * proxy with a service account token; or the Loki's own HTTP API at a URL.
+ */
+export const LOKI_ROUTES = ['grafana_cloud', 'grafana_url', 'direct'] as const;
+
+const lokiSetupShape = {
+  route: z.enum(LOKI_ROUTES).default('grafana_cloud'),
+  datasource_uid: z.string(),
+  url: z.string().default(''),
+  org_id: z.string().default(''),
+};
+
+/**
+ * The status the parked setup reads, from its own check, so the pane shows both setups' state while only the active one is read.
+ * `status` is `off` until the setup has been configured and checked.
+ */
+const parkedStatusShape = {
+  status: z.enum([HealthStatus.Ok, HealthStatus.Auth, HealthStatus.Fail, HealthStatus.Off]).default(HealthStatus.Off),
+  status_detail: z.string().nullable().default(null),
+  checked_at: z.string().nullable().default(null),
+};
+
+const lokiParkedSchema = z.strictObject({
+  route: z.enum(LOKI_ROUTES),
+  datasource_uid: z.string(),
+  url: z.string(),
+  org_id: z.string(),
+  ...parkedStatusShape,
+});
+
+const otelParkedSchema = z.strictObject({ folder: z.string(), ...parkedStatusShape });
+
+const PARKED_STATUS_DEFAULT = { status: HealthStatus.Off, status_detail: null, checked_at: null } as const;
+
+/** What the parked setup holds before the operator has set it: a Loki on this Mac's usual port. */
+const LOKI_PARKED_DEFAULT = {
+  route: 'direct',
+  datasource_uid: '',
+  url: 'http://localhost:3100',
+  org_id: '',
+  ...PARKED_STATUS_DEFAULT,
+} as const;
+const OTEL_PARKED_DEFAULT = { folder: '', ...PARKED_STATUS_DEFAULT } as const;
+
+/** `POST /connectors/:id/setup`: makes Local or Prod the active setup of `loki_logs` or `otel_logs`. */
+export const switchSetupSchema = z.strictObject({ setup: z.enum(LOG_SETUPS) });
+
+export type SwitchSetup = z.infer<typeof switchSetupSchema>;
+
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 const count = z.number().int().min(1);
 /** An AWS profile or region name: it goes into the MCP server's command line, so no spaces or quotes. */
@@ -251,9 +310,14 @@ export const connectorConfigSchemas = {
   [ConnectorId.GoogleDocs]: z.strictObject({}),
   [ConnectorId.GoogleSheets]: z.strictObject({}),
   [ConnectorId.GoogleDrive]: z.strictObject({}),
-  /** `folder`: the absolute path of the Log folder; empty until chosen. */
+  /**
+   * `folder`: the absolute path of the Log folder; empty until chosen. It is the ACTIVE setup's folder: `active_setup` names
+   * it, and `parked` holds the other setup's folder until the operator switches (see `LOG_SETUPS`).
+   */
   [ConnectorId.OtelLogs]: z.strictObject({
     folder: z.string(),
+    active_setup: z.enum(LOG_SETUPS).default('prod'),
+    parked: otelParkedSchema.default(OTEL_PARKED_DEFAULT),
     environments: z.array(z.string().min(1)),
     daily_scan_time: time,
     default_interval: z.enum(['24h', '12h', '6h']),
@@ -275,9 +339,16 @@ export const connectorConfigSchemas = {
     ignore: z.array(z.strictObject({ kind: z.enum(['status_class', 'route']), value: z.string().min(1) })),
     reports_folder: z.string().min(1),
   }),
-  /** `datasource_uid`: the Loki data source of the stack, empty until chosen. The sign-in is in the Keychain, never here. */
+  /**
+   * The ACTIVE setup's Loki: `route` says how it is reached, `datasource_uid` is the Loki data source of a Grafana Cloud
+   * stack (empty until chosen), `url` and `org_id` are a Loki's own address and tenant for the direct route. `active_setup`
+   * names the active one and `parked` holds the other until the operator switches (see `LOG_SETUPS`). The sign-in and any
+   * token are in the Keychain, never here.
+   */
   [ConnectorId.LokiLogs]: z.strictObject({
-    datasource_uid: z.string(),
+    ...lokiSetupShape,
+    active_setup: z.enum(LOG_SETUPS).default('prod'),
+    parked: lokiParkedSchema.default(LOKI_PARKED_DEFAULT),
     environments: z.array(z.string().min(1)),
     daily_scan_time: time,
     default_interval: z.enum(['24h', '12h', '6h']),
@@ -339,6 +410,8 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.GoogleDrive]: {},
   [ConnectorId.OtelLogs]: {
     folder: '',
+    active_setup: 'prod',
+    parked: OTEL_PARKED_DEFAULT,
     environments: ['prod'],
     daily_scan_time: '09:00',
     default_interval: '24h',
@@ -360,7 +433,12 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
     reports_folder: 'reports',
   },
   [ConnectorId.LokiLogs]: {
+    route: 'grafana_cloud',
     datasource_uid: '',
+    url: '',
+    org_id: '',
+    active_setup: 'prod',
+    parked: LOKI_PARKED_DEFAULT,
     environments: ['prod'],
     daily_scan_time: '09:00',
     default_interval: '24h',
@@ -409,6 +487,20 @@ export const connectBodySchema = z.object({
   log_groups: z.array(logGroupSchema).optional(),
   /** OpenTelemetry: the Log folder, as the folder dialog answered. */
   folder: z.string().optional(),
+  /**
+   * Which setup this Connect configures, Local or Prod; the active one when left out. A Connect for the setup that is not
+   * active saves it as the parked setup and leaves the active one, its status and the Monitor alone.
+   */
+  setup: z.enum(LOG_SETUPS).optional(),
+  /** Loki: how it is reached (see `LOKI_ROUTES`). */
+  route: z.enum(LOKI_ROUTES).optional(),
+  /**
+   * Loki, `direct` route: the Loki's own address (`http://localhost:3100`), its tenant, and a token when it has one. `grafana_url`
+   * route: the Grafana's address, a service account token (required), and `datasource_uid` for its Loki data source.
+   */
+  url: z.string().trim().max(500).optional(),
+  org_id: z.string().trim().max(200).optional(),
+  token: z.string().trim().min(1).max(2000).optional(),
 });
 
 export type ConnectBody = z.infer<typeof connectBodySchema>;
