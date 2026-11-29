@@ -127,7 +127,7 @@ async function open(page: Page, uncommitted: number, extra: Record<string, unkno
     return route.fulfill({
       json: {
         data: {
-          can_open: extra.pull_request ? false : true,
+          can_open: !extra.pull_request,
           pull_request: extra.pull_request ?? null,
           base_branch: 'main',
           uncommitted_files: uncommitted,

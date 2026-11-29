@@ -9,7 +9,7 @@ import { usePullRequests, useRefreshPullRequests } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
-import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
+import { ListGroup, SearchField, useFolded } from './list-parts';
 
 type Pull = { repoId: string; number: number };
 
