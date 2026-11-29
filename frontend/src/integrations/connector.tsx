@@ -20,10 +20,10 @@ import { type StatusLook, statusGlyph } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { LogFolderStep, savedFolder } from './log-folder';
 import { CloudWatchStep, savedCloudWatch } from './log-groups';
+import { logSetupLine } from './log-setup';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
-import { logSetupLine } from './log-setup';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
 import { TerraformStep } from './terraform-key';
 

@@ -5,8 +5,8 @@ import { Dropdown } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
 import { usePickables } from '../lib/queries';
 import { ascending } from '../lib/sort';
-import { asksPick, PickStep } from './pick-step';
 import { LogSetupSwitch } from './log-setup';
+import { asksPick, PickStep } from './pick-step';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
 const NOTES = {

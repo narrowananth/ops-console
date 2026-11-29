@@ -257,7 +257,12 @@ test('The list is three cards wide, filters by words, and Needs attention keeps 
   await expect(page.getByRole('listitem', { name: 'billing-api' })).toHaveCount(0);
   await page.getByRole('searchbox', { name: 'Filter repos' }).fill('');
 
-  await page.getByRole('radio', { name: /Needs attention/ }).check();
+  // The radio is visually hidden inside its label, so the label is what is clicked.
+  await page
+    .getByRole('group', { name: 'Show' })
+    .locator('label')
+    .filter({ hasText: /Needs attention/ })
+    .check();
   await expect(page.getByRole('listitem', { name: 'billing-api' })).toBeVisible();
   await expect(page.getByRole('listitem', { name: 'scratch' })).toBeVisible();
   await expect(page.getByRole('listitem', { name: 'checkout-api' })).toHaveCount(0);
