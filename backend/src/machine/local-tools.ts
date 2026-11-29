@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { ErrorCode, LOCAL_TOOL_IDS, type LocalTool, type LocalToolId, type LocalToolItem } from '@ops-console/shared';
 import { z } from 'zod';
-import { type KubeContexts, LocalToolsNote } from '../agent/local-tools-note';
+import { LocalToolsNote } from '../agent/local-tools-note';
 import { ApiError } from '../common/errors';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -164,6 +164,19 @@ export class LocalToolsScanner {
     await this.host.brew(BREW[id], { ...process.env, PATH: searchPath });
   }
 
+  /** The context `kubectl` uses now, asked of kubectl itself; null when kubectl is missing, fails or times out. */
+  async currentKubeContext(): Promise<string | null> {
+    try {
+      const searchPath = await this.host.loginPath();
+      const bin = await onPath('kubectl', searchPath);
+      if (!bin) return null;
+      const out = await this.host.exec(bin, ['config', 'current-context'], { ...process.env, PATH: searchPath });
+      return firstLine(out) || null;
+    } catch {
+      return null;
+    }
+  }
+
   async hasHomebrew(): Promise<boolean> {
     return (await onPath('brew', await this.host.loginPath())) !== null;
   }
@@ -244,19 +257,23 @@ export class LocalToolsService implements OnApplicationBootstrap {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: PROD_KUBE_CONTEXTS_KEY, schema: prodContextsSchema, default: [] });
-    note.use(
-      (kubeContexts) => noteOf(this.view(this.tools ?? []), kubeContexts),
-      () => this.kubeContexts(),
-    );
+    note.use((kubeContexts) => noteOf(this.view(this.tools ?? []), kubeContexts), {
+      current: () => this.currentKubeContext(),
+      prod: () => this.prodContexts(),
+    });
   }
 
-  /** The kube contexts of the last scan, as far as it got: the one in use and the PROD ones. Never scans. */
-  kubeContexts(): KubeContexts {
+  /**
+   * The context a kubectl command with no flag changes, read from kubectl at the moment of asking: a `use-context` or a
+   * terminal may have switched it since the last scan. The last scan's answer stands in when kubectl does not answer.
+   */
+  async currentKubeContext(): Promise<string | null> {
+    return (await this.scanner.currentKubeContext()) ?? this.scanned().current;
+  }
+
+  private scanned(): { current: string | null } {
     const kubectl = this.tools?.find((tool) => tool.id === 'kubectl');
-    return {
-      current: kubectl?.items.find((item) => item.note === 'current')?.name ?? null,
-      prod: this.prodContexts(),
-    };
+    return { current: kubectl?.items.find((item) => item.note === 'current')?.name ?? null };
   }
 
   /** Marks a kube context PROD, or unmarks it. */

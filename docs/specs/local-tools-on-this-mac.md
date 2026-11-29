@@ -102,12 +102,12 @@ wants a Session to use them with no setup in the console, as their own terminal 
 13. The note of 6 names a marked context: `prod-cluster (PROD: changes always ask)`.
 14. A `kubectl` or `helm` command of the write or destructive class, from an operator's Session, has a target context: the
     one its `--context X` or `--context=X` (kubectl), or `--kube-context X` or `--kube-context=X` (Helm), names in that part of
-    the command, else the current context of the last scan. A target marked PROD raises a PROD write Approval in every Access
+    the command, else the context kubectl uses at that moment (Settled). A target marked PROD raises a PROD write Approval in every Access
     mode, `full` included, with the summary `PROD write on <context>: <command>` (the command capped in length), in place of
     the question of 7. Its Action Log row is a PROD row, written before the command runs. Deny tells the agent the operator
     denied it and not to retry. In a chain each part has its own target, and the first marked one asks.
-15. A read runs as before on a marked context. A target the console cannot tell (no flag, and the scan has not read the
-    current context) and a part that wraps another command (`sh -c`, `xargs`) ask as 7 says, with no PROD Approval. Jobs and
+15. A read runs as before on a marked context. A target the console cannot tell (no flag, and neither kubectl nor the last scan
+    gives the current context) and a part that wraps another command (`sh -c`, `xargs`) ask as 7 says, with no PROD Approval. Jobs and
     pull request Sessions refuse such a command before this step (10).
 
 ## Settled
@@ -128,11 +128,18 @@ wants a Session to use them with no setup in the console, as their own terminal 
 - **The operator marks it.** The console cannot tell which context is production. The mark is kept by name in the settings,
   not read from `~/.kube/config`.
 - **The command's own flag wins.** `kubectl --context prod apply` changes `prod` whatever the current context is.
+- **The current context is read live.** When a command names none, the console asks `kubectl config current-context` at the
+  moment of the command (8-second limit), not the last scan, since a `use-context` or the operator's terminal may have switched
+  it since. Only when no context is marked is no read made. If the read fails the last scan's current context stands in, and
+  if that is unknown too the command asks as 7 says.
+- **A context is matched by name as written.** `--kubeconfig` and a `KUBECONFIG=` prefix are not resolved: a command that
+  points at another file is judged by its flag or by the current context of the default config. A PROD context in another
+  kubeconfig is caught only when the command names it.
 
 ## Not required
 
-- **Finding the context in a wrapped command**, a script file, `KUBECONFIG` or `--kubeconfig`. The target is the flag or the
-  current context of the default config; a wrapped command asks as a destructive one, and the Approval shows the whole command.
+- **Finding the context in a wrapped command** or a script file. A wrapped command asks as a destructive one, and the
+  Approval shows the whole command.
 - **A schedule.** The check runs at start and on Refresh.
 - **Running a tool for the operator** after it is installed (`colima start`, a sign-in). The console installs and finds; Sessions
   and the operator's terminal run them.

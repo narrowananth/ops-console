@@ -1823,7 +1823,7 @@ export class AgentRuntime implements OnModuleDestroy {
           };
         }
         if (isOperatorChat(run)) {
-          const prod = bashCommand === null ? null : this.prodKubeChange(bashCommand);
+          const prod = bashCommand === null ? null : await this.prodKubeChange(bashCommand);
           if (prod) {
             const what = prod.command.slice(0, 300);
             return this.askLogged(
@@ -2380,13 +2380,17 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * The first kubectl or helm part of a command that changes a context the operator marked PROD: the one its flag names,
-   * else the current one of the last scan. Null when none does, or when no context can be told.
+   * else the one kubectl uses now. Null when none does, or when no context can be told.
    */
-  private prodKubeChange(command: string): { tool: 'kubectl' | 'helm'; context: string; command: string } | null {
+  private async prodKubeChange(
+    command: string,
+  ): Promise<{ tool: 'kubectl' | 'helm'; context: string; command: string } | null> {
     const { current, prod } = this.localTools.kubeContexts();
+    const marked = prod();
+    if (marked.length === 0) return null;
     for (const target of changeTargets(command)) {
-      const context = target.context ?? current;
-      if (context !== null && prod.includes(context)) return { tool: target.tool, context, command: target.command };
+      const context = target.context ?? (await current());
+      if (context !== null && marked.includes(context)) return { tool: target.tool, context, command: target.command };
     }
     return null;
   }

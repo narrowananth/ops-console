@@ -1,7 +1,7 @@
-/** The Kubernetes contexts of the Mac: the one in use, and the ones the operator marked PROD. */
+/** The Kubernetes contexts of the Mac: the one in use now, read live, and the ones the operator marked PROD. */
 export interface KubeContexts {
-  current: string | null;
-  prod: string[];
+  current(): Promise<string | null>;
+  prod(): string[];
 }
 
 /**
@@ -12,9 +12,9 @@ export interface KubeContexts {
  */
 export class LocalToolsNote {
   private source: (kubeContexts: boolean) => string = () => '';
-  private contexts: () => KubeContexts = () => ({ current: null, prod: [] });
+  private contexts: KubeContexts = { current: async () => null, prod: () => [] };
 
-  use(source: (kubeContexts: boolean) => string, contexts: () => KubeContexts): void {
+  use(source: (kubeContexts: boolean) => string, contexts: KubeContexts): void {
     this.source = source;
     this.contexts = contexts;
   }
@@ -24,6 +24,6 @@ export class LocalToolsNote {
   }
 
   kubeContexts(): KubeContexts {
-    return this.contexts();
+    return this.contexts;
   }
 }

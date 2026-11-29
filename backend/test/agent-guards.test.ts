@@ -1414,6 +1414,38 @@ describe('Local tools, command classes', () => {
       expect(ranCommands(daemon)).toEqual([chain]);
     });
 
+    it('reads the current context at the moment of the command, not from the last scan', async () => {
+      const answers: Record<string, string> = {
+        'kubectl version --client': 'Client Version: v1.31.0',
+        'kubectl config get-contexts -o name': 'dev-cluster\nprod-cluster\n',
+        'kubectl config current-context': 'dev-cluster\n',
+      };
+      const { host } = await mac(answers, ['kubectl']);
+      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+      running.push(daemon);
+      await api(daemon).get('/machine/local-tools');
+      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
+      const apply = cmd('kubectl apply -f x.yaml');
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toEqual([]);
+
+      // A `kubectl config use-context`, or the operator in a terminal, switches with no rescan.
+      answers['kubectl config current-context'] = 'prod-cluster\n';
+      const { approvals } = await runTool(daemon, AccessMode.Full, apply, 'denied');
+      expect(approvals).toEqual([
+        expect.objectContaining({ kind: 'prod_write', summary: 'PROD write on prod-cluster: kubectl apply -f x.yaml' }),
+      ]);
+      expect(daemon.sdk.ran).toHaveLength(1);
+
+      answers['kubectl config current-context'] = 'dev-cluster\n';
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
+      expect(daemon.sdk.ran).toHaveLength(2);
+
+      // A live read that fails falls back to the last scan, which says dev-cluster.
+      delete answers['kubectl config current-context'];
+      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
+      expect(daemon.sdk.ran).toHaveLength(3);
+    });
+
     it('runs at once again once the context is unmarked', async () => {
       const daemon = await startKube('prod-cluster');
       await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: false });
