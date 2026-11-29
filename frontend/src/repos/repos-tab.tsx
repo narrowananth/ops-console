@@ -1,7 +1,9 @@
 import type { Repo } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
+import { useUi } from '../app/ui-store';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
+import { cardColumns } from '../lib/card-columns';
 import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { AddRepo } from './add-repo';
@@ -19,6 +21,7 @@ function matches(repo: Repo, needle: string): boolean {
 }
 
 export function ReposTab() {
+  const { collapsed } = useUi();
   const repos = useRepos();
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
@@ -82,7 +85,7 @@ export function ReposTab() {
           <Note>{needle !== '' ? `No repos match “${query.trim()}”.` : 'No repo needs attention.'}</Note>
         ) : (
           <div className="@container">
-            <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 @2xl:grid-cols-2 @4xl:grid-cols-3 @7xl:grid-cols-4">
+            <ul className={`m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`}>
               {listed.map((repo) => (
                 <RepoCard key={repo.id} repo={repo} />
               ))}

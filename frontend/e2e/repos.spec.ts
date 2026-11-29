@@ -237,20 +237,45 @@ async function cardsAcross(page: Page): Promise<number> {
   return boxes.filter((top) => Math.abs(top - (boxes[0] ?? 0)) < 2).length;
 }
 
-test('The list is four cards across on a wide window, then three, two and one as it narrows', async ({ page }) => {
+test('With the sidebar open the list is three cards across at most, then two and one as the window narrows', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1900, height: 1000 });
   await openRepos(page, {
     folder: '/Users/operator/Code',
     repos: [1, 2, 3, 4, 5, 6, 7].map((n) => repo(`repo-${n}`)),
   });
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
   await expect(page.getByRole('listitem', { name: 'repo-7' })).toBeVisible();
-  expect(await cardsAcross(page)).toBe(4);
-  await page.setViewportSize({ width: 1300, height: 1000 });
+  expect(await cardsAcross(page)).toBe(3);
+  await page.setViewportSize({ width: 1470, height: 1000 });
   await expect.poll(() => cardsAcross(page)).toBe(3);
   await page.setViewportSize({ width: 1100, height: 1000 });
   await expect.poll(() => cardsAcross(page)).toBe(2);
   await page.setViewportSize({ width: 900, height: 1000 });
   await expect.poll(() => cardsAcross(page)).toBe(1);
+});
+
+test('With the sidebar collapsed the list is four cards across when the window is wide, then three', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1470, height: 1000 });
+  await openRepos(page, {
+    folder: '/Users/operator/Code',
+    repos: [1, 2, 3, 4, 5, 6, 7].map((n) => repo(`repo-${n}`)),
+  });
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+  await expect.poll(() => cardsAcross(page)).toBe(4);
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(4);
+  await page.setViewportSize({ width: 1300, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(3);
+  // Opening the sidebar again takes the fourth card away.
+  await page.setViewportSize({ width: 1470, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(4);
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect.poll(() => cardsAcross(page)).toBe(3);
 });
 
 test('The list filters by words, and Needs attention keeps what wants a look', async ({ page }) => {

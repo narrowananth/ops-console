@@ -161,6 +161,40 @@ test('on a wide screen the cards fill the page: at least three in a row', async 
   expect(macTops.filter((top) => top === macTops[0]).length).toBeGreaterThanOrEqual(3);
 });
 
+/** How many cards of a group sit on its first row. */
+async function across(page: Page, group: string): Promise<number> {
+  const tops = await page
+    .getByRole('region', { name: group })
+    .getByRole('listitem')
+    .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().top));
+  return tops.filter((top) => Math.abs(top - (tops[0] ?? 0)) < 2).length;
+}
+
+test('the cards go four across with the sidebar collapsed and three with it open, then fewer as the window narrows', async ({
+  page,
+}) => {
+  const many = [1, 2, 3, 4, 5, 6].map((n) =>
+    found(`docker:postgres:${5440 + n}:db-${n}`, 'postgres', `db-${n}`, 5440 + n, 'docker'),
+  );
+  await page.setViewportSize({ width: 1470, height: 1000 });
+  await mock(page, many);
+  await open(page);
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  await expect.poll(() => across(page, 'On this Mac')).toBe(3);
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await expect.poll(() => across(page, 'On this Mac')).toBe(3);
+  await page.setViewportSize({ width: 1100, height: 1000 });
+  await expect.poll(() => across(page, 'On this Mac')).toBe(2);
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await expect.poll(() => across(page, 'On this Mac')).toBe(1);
+
+  await page.setViewportSize({ width: 1470, height: 1000 });
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect.poll(() => across(page, 'On this Mac')).toBe(4);
+  await page.setViewportSize({ width: 1300, height: 1000 });
+  await expect.poll(() => across(page, 'On this Mac')).toBe(3);
+});
+
 test('a Connection whose port a found Docker database has says where it runs; the others say nothing', async ({
   page,
 }) => {
