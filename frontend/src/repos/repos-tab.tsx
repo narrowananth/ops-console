@@ -1,161 +1,90 @@
-import { RemovedRepoSessions, type Repo } from '@ops-console/shared';
+import type { Repo } from '@ops-console/shared';
 import { useState } from 'react';
-import { RepoIcon } from '../components/ui/brand-icon';
-import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
-import { useImportRepo, usePickFolder, useRemoveRepo, useRepos } from '../lib/queries';
+import { Segmented } from '../components/ui/segmented';
+import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { AddRepo } from './add-repo';
+import { RepoCard } from './repo-card';
 
-function RepoRow({ repo }: { repo: Repo }) {
-  const remove = useRemoveRepo();
-  const [confirming, setConfirming] = useState(false);
-  return (
-    <li aria-label={repo.name} className="flex items-center gap-3.5 border-b border-line px-5 py-3">
-      <RepoIcon host={repo.host} size="lg" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <strong className="font-mono text-[13px]">{repo.name}</strong>
-          <span className="rounded-full bg-neutral-200 px-2 py-px text-xs text-neutral-700">{repo.host}</span>
-          {repo.dirty && <span className="text-xs text-accent-700">uncommitted changes</span>}
-        </div>
-        <div className="truncate font-mono text-xs text-neutral-700">{repo.path}</div>
-        <div className={`text-xs ${repo.missing ? 'text-accent-700' : 'text-neutral-700'}`}>
-          {repo.missing ? 'This folder is gone from the machine.' : `branch ${repo.branch ?? '?'}`}
-        </div>
-        {repo.origin_slug && (
-          <div className="text-xs text-neutral-700">
-            The Git host now calls this <span className="font-mono">{repo.remote_slug}</span>. The folder's origin still
-            says <span className="font-mono">{repo.origin_slug}</span>.
-          </div>
-        )}
-        {remove.error && (
-          <div role="alert" className="text-xs text-accent-700">
-            {remove.error.message}
-          </div>
-        )}
-      </div>
-      {confirming && repo.session_count > 0 ? (
-        <div className="flex max-w-80 flex-col items-end gap-1.5 text-xs">
-          <span className="text-right">
-            Remove from the list? It has {repo.session_count} {repo.session_count === 1 ? 'Session' : 'Sessions'}. Kept
-            ones come back when you import this folder again.
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="primary"
-              className="px-2.5 py-1 text-xs"
-              title="Hide the Sessions with the Repo. They come back if you import this folder again."
-              disabled={remove.isPending}
-              onClick={() => remove.mutate({ id: repo.id, sessions: RemovedRepoSessions.Keep })}
-            >
-              Keep Sessions
-            </Button>
-            <Button
-              className="px-2.5 py-1 text-xs"
-              title="Delete the Sessions and their conversations for good. The folder on disk stays as it is."
-              disabled={remove.isPending}
-              onClick={() => remove.mutate({ id: repo.id, sessions: RemovedRepoSessions.Delete })}
-            >
-              Delete Sessions
-            </Button>
-            <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : confirming ? (
-        <div className="flex items-center gap-1.5 text-xs">
-          <span>Remove from the list?</span>
-          <Button
-            variant="primary"
-            className="px-2.5 py-1 text-xs"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate({ id: repo.id })}
-          >
-            Remove
-          </Button>
-          <Button className="px-2.5 py-1 text-xs" onClick={() => setConfirming(false)}>
-            Cancel
-          </Button>
-        </div>
-      ) : (
-        <Button
-          className="px-2.5 py-1 text-xs"
-          title="Take this Repo off the console. The folder on disk and its git history stay as they are. Asks first."
-          onClick={() => setConfirming(true)}
-        >
-          Remove
-        </Button>
-      )}
-    </li>
-  );
+type Show = 'all' | 'attention';
+
+/** A Repo that wants a look: changes not committed, or a folder that is gone. */
+const needsAttention = (repo: Repo) => repo.dirty || repo.missing;
+
+/** Every word of `needle` sits in the Repo's name, folder or branch, in any case. */
+function matches(repo: Repo, needle: string): boolean {
+  const text = `${repo.name}\n${repo.path}\n${repo.branch ?? ''}`.toLowerCase();
+  return needle.split(/\s+/).every((word) => text.includes(word));
 }
 
 export function ReposTab() {
   const repos = useRepos();
-  const importRepo = useImportRepo();
-  const pick = usePickFolder();
-  const browse = () =>
-    pick.mutate(undefined, {
-      onSuccess: (chosen) => {
-        if (chosen.length > 0) importRepo.mutate(chosen);
-      },
-    });
+  const [query, setQuery] = useState('');
+  const [show, setShow] = useState<Show>('all');
+  const all = repos.data?.data ?? [];
+  const attention = all.filter(needsAttention).length;
+  const needle = query.trim().toLowerCase();
+  const listed = ascending(all, (repo) => repo.name).filter(
+    (repo) => (show === 'all' || needsAttention(repo)) && (needle === '' || matches(repo, needle)),
+  );
 
   return (
     <div>
-      <div className="flex flex-col gap-2 border-b border-line px-5 py-4">
-        <div className="text-xs font-semibold">Import a local repo</div>
-        <button
-          type="button"
-          disabled={pick.isPending || importRepo.isPending}
-          title="Pick the top folder of one git repository or several: ⌘-click to pick more. Sessions then run in them, on their branches."
-          onClick={browse}
-          className="flex cursor-pointer flex-col items-start gap-0.5 border border-divider bg-card px-3 py-2.5 text-left text-text hover:bg-neutral-200 disabled:cursor-wait"
-        >
-          <span className="text-[13px] font-semibold">Local folder</span>
-          <span className="text-xs text-neutral-700">
-            {pick.isPending
-              ? 'Waiting for the folder dialog…'
-              : importRepo.isPending
-                ? 'Importing…'
-                : 'Browse folders on disk: ⌘-click to pick several'}
-          </span>
-        </button>
-        {pick.isError && (
-          <div role="alert" className="text-xs text-accent-700">
-            {pick.error.message}
-          </div>
-        )}
-        {importRepo.isSuccess && importRepo.data.imported.length > 0 && (
-          <div role="status" className="text-xs">
-            Imported {importRepo.data.imported.map((repo) => `${repo.name} · branch ${repo.branch}`).join(', ')}
-          </div>
-        )}
-        {importRepo.isSuccess &&
-          importRepo.data.failed.map((failure) => (
-            <div key={failure.path} role="alert" className="text-xs text-accent-700">
-              {failure.path}: {failure.message}
-            </div>
-          ))}
-      </div>
+      <AddRepo />
       {repos.isPending ? (
         <Empty>Reading repos…</Empty>
       ) : repos.isError ? (
         <Empty>Could not read repos: {repos.error.message}</Empty>
       ) : (
         <>
-          <div className="px-5 py-3 text-xs tracking-[0.08em] text-neutral-700 uppercase">
-            Imported repos · {repos.data.data.length}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line px-6 py-4">
+            <h2 className="m-0 flex items-center gap-2.5 text-[15px] font-extrabold tracking-tight">
+              Imported repos
+              <span className="rounded-full bg-neutral-200 px-2 py-px font-mono text-[11px] font-semibold text-neutral-700">
+                {all.length}
+              </span>
+            </h2>
+            <span className="flex-1" />
+            {all.length > 0 && (
+              <>
+                <input
+                  type="search"
+                  aria-label="Filter repos"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Filter by name, path or branch"
+                  className="w-64 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-text outline-none focus:border-accent-400"
+                />
+                <Segmented<Show>
+                  label="Show"
+                  hideLabel
+                  value={show}
+                  onChange={setShow}
+                  options={[
+                    { value: 'all', label: `All ${all.length}` },
+                    {
+                      value: 'attention',
+                      label: `Needs attention ${attention}`,
+                      title: 'Changes not committed, or a folder that is gone',
+                    },
+                  ]}
+                />
+              </>
+            )}
           </div>
-          {repos.data.data.length === 0 ? (
-            <Empty>No repos yet. Import one above.</Empty>
+          {all.length === 0 ? (
+            <Empty>No repos yet. Add one above.</Empty>
+          ) : listed.length === 0 ? (
+            <Empty>{needle !== '' ? `No repos match “${query.trim()}”.` : 'No repo needs attention.'}</Empty>
           ) : (
-            <ul className="m-0 list-none p-0">
-              {ascending(repos.data.data, (repo) => repo.name).map((repo) => (
-                <RepoRow key={repo.id} repo={repo} />
-              ))}
-            </ul>
+            <div className="@container">
+              <ul className="m-0 grid list-none grid-cols-1 gap-3 p-6 @2xl:grid-cols-2 @4xl:grid-cols-3">
+                {listed.map((repo) => (
+                  <RepoCard key={repo.id} repo={repo} />
+                ))}
+              </ul>
+            </div>
           )}
         </>
       )}

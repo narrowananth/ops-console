@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstat, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { GitHost, type SessionDiff, type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
+import { GitHost, gitHostOf, type SessionDiff, type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
 import { gitPool } from '../common/spawn-pool';
 
 const exec = promisify(execFile);
@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 const run = (
   bin: string,
   args: string[],
-  options: { maxBuffer?: number; env?: NodeJS.ProcessEnv; timeout?: number } = {},
+  options: { maxBuffer?: number; env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal } = {},
 ) => gitPool.run(() => exec(bin, args, { ...options, encoding: 'utf8' }));
 
 /**
@@ -31,6 +31,9 @@ const UNTRACKED_BYTES = 512 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
 /** A fetch of the same ref this recent stands for a new one, for callers that do not need the very newest commit. */
 const FETCH_REUSE_MS = 30_000;
+
+/** A clone that takes longer is given up. */
+const CLONE_TIMEOUT_MS = 10 * 60_000;
 
 export const GIT = Symbol('GIT');
 
@@ -265,15 +268,26 @@ export class Git {
     }
   }
 
-  /** Clones `url` into `dir`, which must be empty or missing. Throws with git's first line when it refuses. */
-  async clone(url: string, dir: string): Promise<void> {
+  /**
+   * Clones `url` into `dir`, which must be empty or missing, and makes any missing folder above it. Throws with git's
+   * first line when it refuses, and with "Cancelled" when `signal` aborts: git then removes the folder it made.
+   */
+  async clone(url: string, dir: string, signal?: AbortSignal): Promise<void> {
     try {
       await run(this.bin, [...NO_PROGRAMS, 'clone', '--quiet', '--', url, dir], {
         maxBuffer: 10 * 1024 * 1024,
-        // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        timeout: CLONE_TIMEOUT_MS,
+        signal,
+        env: {
+          ...process.env,
+          // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
+          GIT_TERMINAL_PROMPT: '0',
+          // Nor for an ssh passphrase or an unknown host key, unless the operator set their own ssh command.
+          GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+        },
       });
     } catch (error) {
+      if (signal?.aborted) throw new GitFailed('Cancelled');
       const { stderr } = error as { stderr?: unknown };
       throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
     }
@@ -694,22 +708,12 @@ export function remoteHostname(url: string | null): string | null {
   return splitRemote(url).hostname;
 }
 
-/** Bitbucket Cloud's website host and its two SSH hosts: `git@ssh.bitbucket.org:owner/name.git` is a Bitbucket remote. */
-const BITBUCKET_HOSTNAMES = ['bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'];
-
 /** The host and `owner/name` an `origin` URL points at; any other host is `local`. */
 export function parseRemote(url: string | null): { host: GitHost; slug: string | null } {
   if (url === null) return { host: GitHost.Local, slug: null };
   const { hostname, slug } = splitRemote(url);
-  const host =
-    hostname === 'github.com'
-      ? GitHost.Github
-      : hostname === 'gitlab.com'
-        ? GitHost.Gitlab
-        : hostname !== null && BITBUCKET_HOSTNAMES.includes(hostname)
-          ? GitHost.Bitbucket
-          : null;
-  return host === null ? { host: GitHost.Local, slug: null } : { host, slug };
+  const host = hostname === null ? GitHost.Local : gitHostOf(hostname);
+  return host === GitHost.Local ? { host, slug: null } : { host, slug };
 }
 
 /** A `git diff` split per file: its status, counts and lines, hunk headers kept for line numbers. */

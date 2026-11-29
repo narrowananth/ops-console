@@ -1,9 +1,11 @@
-import type { FolderPicker } from '../../src/repos/folder-picker';
+import type { FolderPicker, PickOptions } from '../../src/repos/folder-picker';
 
-/** Answers the folder dialog with `next`: the chosen paths, or none for a closed dialog. */
+/** Answers the folder dialog with `next`: the chosen paths, or none for a closed dialog. `asked` holds what each call asked for. */
 export class FakeFolderPicker implements FolderPicker {
   next: string[] = [];
-  async pick(): Promise<string[]> {
+  asked: (PickOptions | undefined)[] = [];
+  async pick(options?: PickOptions): Promise<string[]> {
+    this.asked.push(options);
     return this.next;
   }
 }

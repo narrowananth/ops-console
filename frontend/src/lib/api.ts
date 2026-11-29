@@ -43,8 +43,9 @@ export function apiSend<T extends z.ZodType>(
   path: string,
   body: unknown,
   schema: T,
+  signal?: AbortSignal,
 ): Promise<z.infer<T>> {
-  return request(method, path, body, schema);
+  return request(method, path, body, schema, undefined, signal);
 }
 
 /** POSTs a file as the raw request body. */
@@ -72,11 +73,13 @@ async function request<T extends z.ZodType>(
   json: unknown,
   schema: T,
   file?: Blob,
+  signal?: AbortSignal,
 ): Promise<z.infer<T>> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
+      signal,
       headers: {
         Authorization: `Bearer ${sessionToken() ?? ''}`,
         ...(file !== undefined
@@ -87,7 +90,9 @@ async function request<T extends z.ZodType>(
       },
       body: file ?? (json === undefined ? undefined : JSON.stringify(json)),
     });
-  } catch {
+  } catch (error) {
+    // A request the caller stopped is theirs to read, not a daemon that went quiet.
+    if (signal?.aborted) throw error;
     throw new DaemonUnreachableError('no answer from the daemon');
   }
   if (response.status === 204) return schema.parse(undefined);
