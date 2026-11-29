@@ -2,7 +2,7 @@ import { chmod, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, type LocalTool } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { LocalToolsHost } from '../src/machine/local-tools';
+import { type LocalToolsHost, MacHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
@@ -87,6 +87,38 @@ describe('Local tools on this Mac', () => {
     const daemon = await start(host);
     await api(daemon).get('/machine/local-tools');
     expect(calls.sort()).toEqual(Object.keys(ANSWERS).sort());
+  });
+
+  it('gives the slow Python CLIs (az, gcloud) more time than the quick tools, since az takes 12 seconds on a cold start', async () => {
+    const { host, limits } = await mac(
+      {
+        'docker --version': 'Docker version 27.1.1',
+        'docker context show': 'colima',
+        'docker info --format {{.ServerVersion}}': '27.1.1',
+        'helm version --short': 'v3.15.0',
+        'az --version': 'azure-cli                         2.93.0',
+        'gcloud --version': 'Google Cloud SDK 594.0.1',
+      },
+      ['docker', 'helm', 'az', 'gcloud'],
+    );
+    const daemon = await start(host);
+    const { body } = await api(daemon).get('/machine/local-tools');
+    const byId = Object.fromEntries(body.data.map((tool: { id: string }) => [tool.id, tool]));
+    expect(byId.az).toMatchObject({ found: true, version: '2.93.0', detail: null });
+    expect(limits['az --version']).toBeGreaterThanOrEqual(30_000);
+    expect(limits['gcloud --version']).toBeGreaterThanOrEqual(30_000);
+    for (const key of ['docker --version', 'docker context show', 'helm version --short']) {
+      expect(limits[key], key).toBeLessThanOrEqual(10_000);
+    }
+  });
+
+  it('says a tool took too long in plain words, not as a failed command with its path', async () => {
+    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 150)).rejects.toThrow('took longer than 150 ms');
+    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 1500)).rejects.toThrow('took longer than 1.5 s');
+    // Any other failure keeps its own message.
+    await expect(new MacHost().exec('/bin/sh', ['-c', 'echo nope >&2; exit 3'], process.env, 5000)).rejects.toThrow(
+      /nope|Command failed/,
+    );
   });
 
   it('reads again on Refresh, and keeps nothing in the database', async () => {
