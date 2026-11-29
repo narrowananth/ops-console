@@ -50,6 +50,7 @@ import {
   healthChecksSettingSchema,
   healthOverviewSchema,
   healthSchema,
+  type KubeContextProd,
   keychainHandoverSchema,
   keychainWaitSchema,
   type LocalToolInstall,
@@ -798,6 +799,15 @@ export function useInstallLocalTools() {
   return useMutation({
     mutationFn: (body: LocalToolInstall) => apiSend('POST', '/machine/local-tools/install', body, localToolListSchema),
     onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
+  });
+}
+
+/** Marks a kube context PROD, or unmarks it, and reads the list again. */
+export function useMarkKubeContext() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: KubeContextProd) => apiSend('PUT', '/machine/local-tools/kubectl/prod', body, z.undefined()),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.localTools }),
   });
 }
 

@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
-import { type LocalTool, localToolInstallSchema } from '@ops-console/shared';
+import { Body, Controller, Get, HttpCode, Inject, Post, Put } from '@nestjs/common';
+import { kubeContextProdSchema, type LocalTool, localToolInstallSchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
 import { LocalToolsService } from './local-tools';
 
@@ -23,5 +23,12 @@ export class LocalToolsController {
   @HttpCode(202)
   async install(@Body() body: unknown): Promise<{ data: LocalTool[] }> {
     return { data: await this.tools.install(parseInput(localToolInstallSchema, body, 'body').ids) };
+  }
+
+  @Put('kubectl/prod')
+  @HttpCode(204)
+  markKubeContext(@Body() body: unknown): void {
+    const { context, prod } = parseInput(kubeContextProdSchema, body, 'body');
+    this.tools.markKubeContext(context, prod);
   }
 }

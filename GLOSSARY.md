@@ -448,7 +448,8 @@ launches, not only shown.
 
 **PROD**:
 The Environment tag on a Connection that reaches production data. Always visible, and the agent only
-reads it: a PROD Connection is never given write access.
+reads it: a PROD Connection is never given write access. The operator can also mark a Kubernetes context
+PROD: a `kubectl` or `helm` command that changes it asks in every Access mode, `full` included.
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
