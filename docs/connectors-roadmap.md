@@ -3,7 +3,7 @@
 **Status:** draft, followed up one Connector at a time. Official documentation was read on 2026-11-26; nothing below has been run against the services.
 
 The order in which new Connectors are built, shipped one at a time, each with a spec, tests and a release. Figma comes first,
-then Notion, Shortcut and Render. After them come three tracks in order: backend, front end and DevOps; the mobile developer;
+then Notion, Shortcut, Render and Terraform. After them come three tracks in order: backend, front end and DevOps; the mobile developer;
 then product manager and product designer. Figma is read only. Every other Connector supports
 everything its vendor offers, reads and writes, with the writes asking first.
 
@@ -12,9 +12,9 @@ already be added in Integrations without one, which is the route for local devel
 
 ## Today
 
-Twenty Connectors: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets,
+Twenty-one Connectors: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets,
 Google Drive, four log sources (OpenTelemetry, CloudWatch, Loki, New Relic), Figma, which is read only, and Notion, Shortcut
-and Render, whose changes ask. Jira's Atlassian server also reaches
+Render and Terraform, whose changes ask. Jira's Atlassian server also reaches
 Confluence. Database Connections cover Postgres, MongoDB, Redis, ClickHouse, Firebase and Kafka.
 
 ## The stack this plan assumes
@@ -49,7 +49,7 @@ Read from the console's own screens, not confirmed by the operator. Correct it a
 ## Order
 
 Three tracks, in this order: backend, front end and DevOps first; then the mobile developer (Android, iOS, Flutter); then
-product manager and product designer. Steps 0 to 4 are shipped. The Mac's own tools (Docker, Kubernetes) and Terraform come first
+product manager and product designer. Steps 0 to 5 are built. The Mac's own tools (Docker, Kubernetes) and Terraform come first
 because they serve all three engineering tracks.
 
 | Step | Track | Connector | Why now | Route | Tools the agent gets |
@@ -59,7 +59,7 @@ because they serve all three engineering tracks.
 | 2 | All | Notion | Requested: specs and docs in a Session | Hosted MCP | All tools: 21 read, 19 write found so far |
 | 3 | Product | Shortcut | Requested: stories and iterations | Hosted MCP | All tools, classed by the words of the name |
 | 4 | DevOps | Render | Requested: services, deploys, logs | Hosted MCP with an API key, through `mcp-remote` | All tools: 32 read, 15 write, 3 destructive |
-| 5 | DevOps | Terraform | Requested next: infrastructure state and registry | Open: hosted MCP with a token, a local MCP server, or the CLI | All tools the route offers |
+| 5 | DevOps | Terraform | Requested next: infrastructure state and registry | Hosted MCP with an HCP Terraform token, through `mcp-remote` | All tools: 42 read, 15 write, 7 destructive (5 of them left out by the remote server) |
 | 6 | DevOps | Local tools on this Mac | Docker, Kubernetes and the other tools the Mac already has, with no setup | Console, read-only detection | Commands classed by a classifier (rule 8) |
 | 7 | DevOps | AWS | SSM, ECS and cost reads beyond CloudWatch | Local MCP, read-only IAM role | Read only until a classifier exists (rule 8) |
 | 8 | DevOps | PagerDuty | Incidents beside the Alerts, if PagerDuty is used | Hosted MCP | All tools, incident changes write |
@@ -76,7 +76,7 @@ and Dart have no Connector: their local server is added as an MCP server in Inte
 ## 0. Tool classes
 
 **Status:** built, in `agent/tool-classes.ts`. A server's policy is `read-only` (Figma: refuse what the Read list does not name) or
-`ask` (Notion, Shortcut, Render: a write asks in every Access mode but `full`, a delete and any tool no class places ask in every mode; Notion and Render name their tools, Shortcut classes them by the words of the name). The Approval is
+`ask` (Notion, Shortcut, Render, Terraform: a write asks in every Access mode but `full`, a delete and any tool no class places ask in every mode; Notion, Render and Terraform name their tools, Shortcut classes them by the words of the name). The Approval is
 a `command` one with an Action Log row before the call.
 
 ## 1. Figma
@@ -198,14 +198,23 @@ chose reads only.
 
 ## 5. Terraform
 
-- Route is open: HashiCorp's remote MCP server below, a local MCP server, or the `terraform` CLI that item 6 finds on the
-  Mac. The spec reads HashiCorp's current documentation and picks one. The remote server's beta status, token and lack of
-  Terraform Enterprise support are what the roadmap read so far, and are unverified against the running service.
-- Tools: all the remote server offers. It already leaves out its destructive tools (`delete_workspace_safely`,
-  `force_unlock_workspace`, `delete_project`, `delete_team`, `action_run`), and the rest follows the token's permissions.
-- Remote server route: HashiCorp's server at `https://mcp.terraform.io/mcp`, in beta, with an HCP Terraform API token.
-  It has no read-only mode and no OAuth. It does not support Terraform Enterprise. Claude Code is not among its documented
-  clients.
+**Status:** built, Connect, the token handling and the lists. Run against no real HCP Terraform token; HashiCorp's documentation
+was read on 2026-11-28 and not checked against the running service.
+
+- Route: HashiCorp's hosted MCP server at `https://mcp.terraform.io/mcp`, Streamable HTTP, in beta, HCP Terraform (US) only:
+  no Terraform Enterprise, no HCP Terraform in Europe. It signs in with a user or team API token as `Authorization: Bearer
+  <token>`; an organization token cannot start runs. The console starts `npx -y mcp-remote https://mcp.terraform.io/mcp
+  --header Authorization:${TERRAFORM_AUTH}` through the launcher, with `TERRAFORM_AUTH=Bearer <token>` from the Keychain, as
+  for Render.
+- Read tools: the registry, the private registry, the account and its organizations, projects and teams, workspaces, runs,
+  plans, applies, state versions, variables, policy sets, tags and stacks, plus `execute_search_query`, `prepare_import` and
+  `verify_import_plan`.
+- Write tools (ask): creating projects, teams, workspaces, variable sets and variables and tags, team membership and
+  access, `update_workspace`, `update_workspace_variable`, and attaching or detaching policy sets and variable sets.
+- Destructive (always ask): `create_run` (it can plan and apply), `delete_variable_in_variable_set`, the deletes and
+  `force_unlock_workspace` and `action_run` that the remote server leaves out, and any tool not listed.
+- Limits: 5 requests a second per session, burst 10, as tool errors.
+- Spec: [terraform-connector](specs/terraform-connector.md).
 - Documentation: [Terraform MCP server](https://developer.hashicorp.com/terraform/mcp-server)
 
 ## 6. Local tools on this Mac

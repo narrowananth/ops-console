@@ -166,8 +166,8 @@ export class ConnectorsService implements OnModuleDestroy {
   async connect(id: ConnectorId, input: ConnectInput = {}): Promise<void> {
     // The Log folder has no sign-in: choosing it connects, or is refused, before this answers.
     if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder);
-    // Render's key is required: without one nothing starts.
-    if (id === ConnectorId.Render) renderKey(input);
+    // A key-only Connector's key is required: without one nothing starts.
+    if (id === ConnectorId.Render || id === ConnectorId.Terraform) pastedKey(id, input);
     // A User API key replaces any sign-in waiting or held, and finishes before this answers.
     if (id === ConnectorId.NewRelicLogs && input.api_key !== undefined)
       return this.connectWithKey(input.api_key, input);
@@ -482,11 +482,12 @@ export class ConnectorsService implements OnModuleDestroy {
         if (!signal.aborted) this.record(id, serverReading(found, config));
         return;
       }
-      case ConnectorId.Render: {
+      case ConnectorId.Render:
+      case ConnectorId.Terraform: {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         // The key reaches the server through the Keychain and the launcher, never Claude Code's config. A key that
         // differs from the stored one registers the server again.
-        await this.mcp.ensureRegistered(server, { RENDER_AUTH: `Bearer ${renderKey(input)}` });
+        await this.mcp.ensureRegistered(server, { [`${id.toUpperCase()}_AUTH`]: `Bearer ${pastedKey(id, input)}` });
         const found = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(found, config, true));
         return;
@@ -961,7 +962,7 @@ export class ConnectorsService implements OnModuleDestroy {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         const found = await this.mcp.checkOne(server.name).catch(() => null);
         if (found === null || !found.registered) return signedOut(`${server.name} is not registered`);
-        return serverReading(found, config, id === ConnectorId.Render);
+        return serverReading(found, config, KEYED.includes(id));
       }
     }
   }
@@ -1013,7 +1014,7 @@ export class ConnectorsService implements OnModuleDestroy {
       const reading = serverReading(
         found,
         JSON.parse(row.config) as Record<string, string | null>,
-        row.id === ConnectorId.Render,
+        KEYED.includes(row.id),
       );
       // Same status: the stored reason stays, such as why the last sign-in failed.
       if (reading.status !== row.status) this.record(row.id, reading);
@@ -1100,7 +1101,11 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Notion,
   ConnectorId.Shortcut,
   ConnectorId.Render,
+  ConnectorId.Terraform,
 ];
+
+/** The Connectors that hold a pasted key or token: a failure that says the service refused it reads `auth`. */
+const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform];
 
 type McpSpec = NonNullable<(typeof CONNECTOR_SERVERS)[ConnectorId]>;
 
@@ -1233,11 +1238,12 @@ function unreachable(error: unknown): Reading {
 // A status number stands alone: `retry in 401ms` and `10.4.0.3` are not a refusal.
 const REFUSED_KEY = /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|forbidden|invalid (?:api )?(?:key|token))\b/i;
 
-/** The key Render's Connect needs, trimmed by the body's schema; 422 `validation_failed` without one. */
-function renderKey(input: ConnectInput): string {
-  if (input.api_key === undefined) throw validationFailed('an API key is required');
-  // A shorter value is no Render key, and scrubbing it from an error would hide every letter it holds.
-  if (input.api_key.length < 8) throw validationFailed('that is too short to be a Render API key');
+/** The key or token a key-only Connector's Connect needs, trimmed by the body's schema; 422 `validation_failed` without one. */
+function pastedKey(id: ConnectorId, input: ConnectInput): string {
+  const noun = id === ConnectorId.Terraform ? 'API token' : 'API key';
+  if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);
+  // A shorter value is no key, and scrubbing it from an error would hide every letter it holds.
+  if (input.api_key.length < 8) throw validationFailed(`that is too short to be a ${CONNECTOR_NAMES[id]} ${noun}`);
   return input.api_key;
 }
 

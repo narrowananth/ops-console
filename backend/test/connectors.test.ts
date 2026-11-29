@@ -844,13 +844,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(20);
-    expect(rows.slice(-11, -8).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(21);
+    expect(rows.slice(-12, -9).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-12)).toEqual([
+    expect(rows.map((row) => row.id).slice(-13)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -861,6 +861,7 @@ describe('Google Connectors', () => {
       'notion',
       'shortcut',
       'render',
+      'terraform',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1089,7 +1090,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-5)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1198,7 +1199,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-4)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1308,7 +1309,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-3)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1441,9 +1442,9 @@ describe('Render Connector', () => {
     return found;
   };
 
-  it('lists Render last, off, with an empty config that takes no field', async () => {
+  it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-2)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1662,6 +1663,193 @@ describe('Render Connector', () => {
   });
 });
 
+describe('Terraform Connector', () => {
+  const KEY = 'tfm_marker7Qz93kLmWp2xVbN8';
+  const NEW_KEY = 'tfm_marker4Tj61sDfHq0yCaE5';
+  const ENV_KEY = 'mcp:terraform';
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.terraform : undefined;
+  };
+  const connectWith = (ctx: Ctx, key: string) =>
+    api(ctx.daemon).post('/connectors/terraform/connect', { api_key: key });
+  const ready = (ctx: Ctx, why: string) =>
+    until(
+      () => one(ctx, 'terraform'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      why,
+    );
+  /** Every file under the data folder, the database and its journal included, that holds `text`. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && (await readFile(file)).includes(text)) found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Terraform last, off, with an empty config that takes no field', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'terraform',
+      name: 'Terraform',
+      via: 'Terraform MCP',
+      status: 'off',
+      config: {},
+    });
+    const bad = await api(ctx.daemon).patch('/connectors/terraform', { config: { api_key: KEY } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('validation_failed');
+    expect(JSON.stringify(bad.body)).not.toContain(KEY);
+  });
+
+  it('refuses a missing, blank or oversized key before anything starts', async () => {
+    const ctx = await start();
+    // A key of under 8 characters is no Terraform token, and scrubbing it would hide every letter it holds in an error.
+    for (const body of [
+      {},
+      { api_key: '' },
+      { api_key: '   ' },
+      { api_key: 'k'.repeat(7) },
+      { api_key: 'k'.repeat(201) },
+    ]) {
+      const refused = await api(ctx.daemon).post('/connectors/terraform/connect', body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(refused.body.error.code).toBe('validation_failed');
+    }
+    expect((await one(ctx, 'terraform')).status).toBe('off');
+    expect((await one(ctx, 'terraform')).sign_in).toBeNull();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'terraform')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('registers the server through the launcher in every account with the key only in the Keychain, and follows the server', async () => {
+    const ctx = await start();
+    expect((await connectWith(ctx, `  ${KEY}  `)).status).toBe(202);
+    await ready(ctx, 'the connect');
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: [
+          'mcp-exec',
+          'terraform',
+          '--',
+          'npx',
+          '-y',
+          'mcp-remote',
+          'https://mcp.terraform.io/mcp',
+          '--header',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
+          'Authorization:${TERRAFORM_AUTH}',
+        ],
+      });
+    }
+    // Trimmed, and the whole header value held, so a space is never in an argument.
+    expect(JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}')).toEqual({ TERRAFORM_AUTH: `Bearer ${KEY}` });
+    expect(await mcpServer(ctx, 'terraform')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'terraform',
+      env_keys: ['TERRAFORM_AUTH'],
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
+      target: 'npx -y mcp-remote https://mcp.terraform.io/mcp --header Authorization:${TERRAFORM_AUTH}',
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'terraform', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/terraform/checks', {});
+    await until(
+      () => one(ctx, 'terraform'),
+      (row) => row.status === 'fail',
+      'the failed check',
+    );
+  });
+
+  it('never lets the key out: not in a response, an event, the log, a row, a config file or an error', async () => {
+    const ctx = await start();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    // A server that echoes the whole header, or the key alone, in its failure reads without either.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'terraform', { status: 'failed', error: `401 for Authorization: Bearer ${KEY} (key ${KEY})` });
+    }
+    bodies.push((await connectWith(ctx, KEY)).body);
+    await until(
+      () => one(ctx, 'terraform'),
+      (row) => row.status === 'auth' && row.sign_in === null,
+      'the refused key',
+    );
+    bodies.push((await api(ctx.daemon).post('/connectors/terraform/checks', {})).body);
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).get('/mcp-servers/terraform')).body);
+    bodies.push((await api(ctx.daemon).post('/connectors/terraform/connect', { api_key: 'k'.repeat(201) + KEY })).body);
+    bodies.push((await api(ctx.daemon).patch('/connectors/terraform', { config: { api_key: KEY } })).body);
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'terraform', {});
+    await connectWith(ctx, KEY);
+    await ready(ctx, 'the second connect');
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).delete('/connectors/terraform/credentials')).body);
+    await ctx.daemon.app.get(McpServersService).settled();
+    close();
+
+    expect(JSON.stringify(bodies)).not.toContain(KEY);
+    expect(JSON.stringify(events)).not.toContain(KEY);
+    expect(ctx.daemon.log.join('\n')).not.toContain(KEY);
+    // The Connector row, the config files of every account and everything else under the data folder.
+    expect(await filesHolding(ctx.daemon.dataDir, KEY)).toEqual([]);
+  });
+
+  it("leaves auth with Terraform's reason when it refuses the key, and Reconnect with a new key recovers", async () => {
+    const ctx = await start();
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'terraform', { status: 'failed', error: 'Unauthorized: invalid API key' });
+    await connectWith(ctx, KEY);
+    const refused = await until(
+      () => one(ctx, 'terraform'),
+      (row) => row.status === 'auth' && row.sign_in === null && row.status_detail !== null,
+      'the refusal',
+    );
+    expect(refused.status_detail).toContain('Unauthorized: invalid API key');
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'terraform', {});
+    await connectWith(ctx, NEW_KEY);
+    await ready(ctx, 'the second key');
+    expect(JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}')).toEqual({ TERRAFORM_AUTH: `Bearer ${NEW_KEY}` });
+  });
+
+  it('removes the server and the stored key on Disconnect and leaves the other Connectors as they were', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/github/connect', {});
+    await until(
+      () => one(ctx, 'github'),
+      (row) => row.status === 'ok',
+      'the github sign-in',
+    );
+    await until(
+      () => mcpServer(ctx, 'github'),
+      (found) => found !== undefined,
+      'the github registration',
+    );
+    await connectWith(ctx, KEY);
+    await ready(ctx, 'the connect');
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(true);
+
+    const off = await api(ctx.daemon).delete('/connectors/terraform/credentials');
+    expect(off.body.data).toMatchObject({ status: 'off', status_detail: null, login: null, account_label: null });
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await mcpServer(ctx, 'terraform')).toMatchObject({ registered: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    // GitHub's own token and server stay.
+    expect(ctx.keychain.values.has('mcp:github')).toBe(true);
+    expect((await one(ctx, 'github')).status).toBe('ok');
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -1700,7 +1888,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-8, -4)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-9, -5)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -2488,7 +2676,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-5)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-6)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

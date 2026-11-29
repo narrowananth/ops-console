@@ -407,6 +407,13 @@
       "when": 1795708027745,
       "tag": "0057_connector_render",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1795934368151,
+      "tag": "0058_connector_terraform",
+      "breakpoints": true
     }
   ]
 }

@@ -43,7 +43,7 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
     ConnectorId.GoogleSheets,
     ConnectorId.GoogleDrive,
   ],
-  [ServiceGroup.Run]: [ConnectorId.Render, ConnectorId.Shopify],
+  [ServiceGroup.Run]: [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Shopify],
   [ServiceGroup.Chat]: [ConnectorId.Slack],
 };
 
