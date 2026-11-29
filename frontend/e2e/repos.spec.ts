@@ -227,9 +227,33 @@ test('Cancel ends a clone that is running and gives the button back', async ({ p
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('The list is three cards wide, filters by words, and Needs attention keeps what wants a look', async ({
-  page,
-}) => {
+/** How many cards sit on the first row of the list, by where each one is on the page. */
+async function cardsAcross(page: Page): Promise<number> {
+  const boxes = await page
+    .getByRole('list')
+    .filter({ has: page.getByRole('listitem', { name: 'repo-1' }) })
+    .getByRole('listitem')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+  return boxes.filter((top) => Math.abs(top - (boxes[0] ?? 0)) < 2).length;
+}
+
+test('The list is four cards across on a wide window, then three, two and one as it narrows', async ({ page }) => {
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await openRepos(page, {
+    folder: '/Users/operator/Code',
+    repos: [1, 2, 3, 4, 5, 6, 7].map((n) => repo(`repo-${n}`)),
+  });
+  await expect(page.getByRole('listitem', { name: 'repo-7' })).toBeVisible();
+  expect(await cardsAcross(page)).toBe(4);
+  await page.setViewportSize({ width: 1300, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(3);
+  await page.setViewportSize({ width: 1100, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(2);
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await expect.poll(() => cardsAcross(page)).toBe(1);
+});
+
+test('The list filters by words, and Needs attention keeps what wants a look', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 1000 });
   await openRepos(page, {
     folder: '/Users/operator/Code',
@@ -240,13 +264,6 @@ test('The list is three cards wide, filters by words, and Needs attention keeps 
       repo('scratch', { host: 'local', branch: null, missing: true }),
     ],
   });
-  const cards = page.getByRole('list').filter({ has: page.getByRole('listitem', { name: 'billing-api' }) });
-  const box = (at: number) => cards.getByRole('listitem').nth(at).boundingBox();
-  const [one, two, three, four] = [await box(0), await box(1), await box(2), await box(3)];
-  // Three across on one row, the fourth wrapped below the first.
-  expect(one && two && three && Math.abs(one.y - two.y) < 2 && Math.abs(one.y - three.y) < 2).toBe(true);
-  expect(one && two && three && two.x > one.x + 100 && three.x > two.x + 100).toBe(true);
-  expect(one && four && four.y > one.y + 50 && Math.abs(four.x - one.x) < 2).toBe(true);
   await expect(page.getByRole('listitem', { name: 'billing-api' })).toContainText('uncommitted changes');
   await expect(page.getByRole('listitem', { name: 'scratch' })).toContainText('folder missing');
   await expect(page.getByRole('listitem', { name: 'admin-panel' })).toContainText('2 Sessions');

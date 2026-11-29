@@ -158,7 +158,7 @@ function GitUrlTile() {
             disabled={cloning}
             spellCheck={false}
             autoComplete="off"
-            placeholder="git@github.com:owner/repo.git  or  https://github.com/owner/repo"
+            placeholder="https://host/owner/repo  or  git@host:owner/repo.git"
             onChange={(event) => {
               setUrl(event.target.value);
               setTypedName(null);
@@ -317,8 +317,11 @@ function GitUrlTile() {
 /** The two ways to bring a repository in: a folder already on this Mac, or an address on a Git host. */
 export function AddRepo() {
   return (
-    <section aria-label="Add a repo" className="flex flex-col gap-4 border-b border-line px-6 py-6">
-      <h2 className="m-0 text-[15px] font-extrabold tracking-tight">Add a repo</h2>
+    <section aria-label="Add a repo" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="m-0 text-[15px] font-extrabold tracking-tight">Add a repo</h2>
+        <p className="m-0 text-xs text-neutral-700">A folder on this Mac, or an address on a Git host</p>
+      </div>
       <div className="grid gap-4 lg:grid-cols-[5fr_7fr]">
         <LocalFolderTile />
         <GitUrlTile />
