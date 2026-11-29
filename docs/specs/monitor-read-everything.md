@@ -60,7 +60,8 @@ Seen with Datadog and New Relic connected:
 
 ## Not required
 
-- **A detector for malicious logs.** Not built: what makes a log malicious is not defined here.
+- **A detector for malicious logs.** Not built here: what makes a log malicious is not defined here. The label
+  [suspicious-alerts](suspicious-alerts.md) adds reads no extra log.
 
 ## Safety
 

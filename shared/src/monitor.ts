@@ -280,6 +280,8 @@ export const alertSchema = z.object({
   scan_overdue: z.boolean(),
   /** Resolved, and no Scan has read its Service without seeing it since. */
   awaiting_prod_check: z.boolean(),
+  /** Why the route or log line looks like an attack probe (a label only; the Alert is read and ranked as any other); null when it does not. */
+  suspicious: z.string().nullable().default(null),
 });
 
 export type Alert = z.infer<typeof alertSchema>;

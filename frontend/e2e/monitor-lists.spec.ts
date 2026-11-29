@@ -32,6 +32,7 @@ const alertOf = (id: string, severity: string, path: string, extra: Record<strin
   last_scanned_at: ago(1),
   scan_overdue: false,
   awaiting_prod_check: false,
+  suspicious: null,
   ...extra,
 });
 
@@ -813,4 +814,55 @@ test('a CloudWatch Alert shows its filter as a line and never names Datadog or t
   await expect(detail).toContainText('log group /ecs/shop-api, 502 POST /checkout');
   await expect(detail).not.toContainText('Datadog');
   await expect(detail.locator('[title*="Datadog"], [title*="Log folder"]')).toHaveCount(0);
+});
+
+/** routeMonitor with one probe Alert among normal ones; a route registered later wins. */
+async function routeSuspicious(page: Page) {
+  await routeMonitor(page);
+  const alerts = [
+    alertOf('s1', 'high', '/wp-login.php', { suspicious: 'Known probe path' }),
+    alertOf('s2', 'high', '/v1/orders'),
+    alertOf('s3', 'medium', '/v1/notify'),
+  ];
+  await page.route(/\/api\/alerts(\?.*)?$/, (route) => route.fulfill(list(alerts)));
+  await page.route('**/api/alerts/s1', (route) =>
+    route.fulfill({ json: { data: { ...alerts[0], samples: [], latest_report: null, review: null, fix: null } } }),
+  );
+  await page.route('**/api/alerts/s1/events', (route) => route.fulfill(list([])));
+  await page.route('**/api/alerts/s1/reports', (route) => route.fulfill(list([])));
+}
+
+test('a probe Alert carries a Suspicious badge with its reason, and the Suspicious chip keeps only those', async ({
+  page,
+}) => {
+  await routeSuspicious(page);
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  const logs = page.getByRole('table', { name: 'Logs' });
+  // Every Alert is listed; only the probe one is badged, and the badge says why.
+  await expect(logs.getByRole('button', { name: /\/(wp-login\.php|v1\/orders|v1\/notify)/ })).toHaveCount(3);
+  await expect(logs.getByText('Suspicious')).toHaveCount(1);
+  await expect(logs.getByText('Suspicious')).toHaveAttribute('title', 'Known probe path');
+
+  const chip = page.getByRole('button', { name: 'Suspicious', exact: true });
+  await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(logs.getByRole('button', { name: /wp-login/ })).toBeVisible();
+  await expect(logs.getByRole('button', { name: /\/v1\// })).toHaveCount(0);
+  // The choice survives a reload, and the badge shows in the Alert's header too.
+  await page.reload();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await logs.getByRole('button', { name: /wp-login/ }).click();
+  await expect(page.locator('article').getByText('Suspicious')).toHaveAttribute('title', 'Known probe path');
+  await chip.click();
+  await expect(logs.getByRole('button', { name: /\/v1\// })).toHaveCount(2);
+});
+
+test('searching the word suspicious finds the suspicious Alerts', async ({ page }) => {
+  await routeSuspicious(page);
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  await page.getByRole('searchbox', { name: 'Search logs' }).fill('suspicious');
+  const logs = page.getByRole('table', { name: 'Logs' });
+  await expect(logs.getByRole('button', { name: /wp-login/ })).toBeVisible();
+  await expect(logs.getByRole('button', { name: /\/v1\// })).toHaveCount(0);
 });

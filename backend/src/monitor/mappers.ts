@@ -11,6 +11,7 @@ import {
   type Sample,
 } from '@ops-console/shared';
 import { alertEvents, alerts, fixes, reports, reviews, routes, services } from '../db/schema';
+import { suspicionOf } from './suspicious';
 
 export type AlertRow = typeof alerts.$inferSelect;
 /** An Alert without its Samples: what a list reads, since each Alert's Samples are some 9 KB. */
@@ -130,6 +131,7 @@ export function toAlert(
     last_scanned_at: extra.lastScannedAt,
     scan_overdue: extra.scanOverdue,
     awaiting_prod_check: extra.awaitingProdCheck,
+    suspicious: suspicionOf({ method: route.method, path: route.path, message: row.logLine }),
   };
 }
 

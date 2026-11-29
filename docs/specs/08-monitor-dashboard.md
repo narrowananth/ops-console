@@ -75,6 +75,7 @@ Scans kept and Alerts listed
 
 39. Scans, their Route results and Alert events older than 30 days are deleted in small batches, once a day and after a Scan (at most hourly). The newest `ok` Scan that read each Service, and the newest one that read it for every status code, stay, so Freshness and each Route's state hold. The events of an Alert in `verifying`, `verified`, `fixing` or `pr_open` stay. The Action Log is never touched.
 40. `GET /alerts` lists every Alert not `resolved` or `dismissed`, newest sighting first, with no Samples and no source query and a `log_line` cut to 300 characters; `GET /alerts/:id` has them whole. `scope=closed` lists the resolved and dismissed ones a page at a time (`limit`, default 50, at most 200; `cursor` from `meta.next_cursor`). `GET /alerts/summary` answers `{ open }`, the count behind the sidebar badge (Behavior 33). Each Alert carries `last_scanned_at`, `scan_overdue` and `awaiting_prod_check` ([prod-parity-check](prod-parity-check.md)).
+41. Each Alert carries `suspicious`, the reason its route or log line matches an attack-probe pattern, or null. It is a label read when the Alert is listed: it hides, ranks and stores nothing ([suspicious-alerts](suspicious-alerts.md)).
 
 ## Settled
 

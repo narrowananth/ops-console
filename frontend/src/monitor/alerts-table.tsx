@@ -10,6 +10,7 @@ import { FreshnessNote, MergeNote } from './prod-notes';
 import { ago, shown as inMonitor } from './scan-scope';
 import { SEVERITY_LABEL } from './severity';
 import { StatusBadge } from './status-picker';
+import { SuspiciousBadge } from './suspicious-badge';
 
 export { STATUS_TIP };
 
@@ -31,7 +32,7 @@ const TAB_LABEL: Record<Tier, string> = {
   low: 'Low',
 };
 
-/** Every word of `needle` sits in the Alert's route, message, title, status code, Service or status. */
+/** Every word of `needle` sits in the Alert's route, message, title, status code, Service, status or `suspicious`. */
 function matches(alert: AlertListItem, needle: string): boolean {
   const text = [
     alert.route ? `${alert.route.method} ${alert.route.path}` : '',
@@ -40,6 +41,7 @@ function matches(alert: AlertListItem, needle: string): boolean {
     alert.http_status ?? '',
     alert.service.name,
     alert.status.replace('_', ' '),
+    alert.suspicious ? `suspicious ${alert.suspicious}` : '',
   ]
     .join('\n')
     .toLowerCase();
@@ -134,9 +136,13 @@ function Row({
                 >
                   {route.path}
                 </span>
+                <SuspiciousBadge reason={alert.suspicious} />
               </>
             ) : (
-              <span className="min-w-0 truncate text-[13px] font-semibold">{alert.title}</span>
+              <>
+                <span className="min-w-0 truncate text-[13px] font-semibold">{alert.title}</span>
+                <SuspiciousBadge reason={alert.suspicious} />
+              </>
             )}
             {alert.status !== AlertStatus.Open && (
               <span
@@ -219,10 +225,11 @@ export function AlertsTable({
         b.last_seen_at.localeCompare(a.last_seen_at),
       )
     : (alerts.data ?? []);
+  const [suspiciousOnly, setSuspiciousOnly] = useStored('monitor.suspicious', z.boolean(), false);
   const [query, setQuery] = useStored('monitor.logs-search', z.string(), '');
   const needle = query.trim().toLowerCase();
   // How many rows are drawn, for the list as it is now picked; a new pick starts at one page again.
-  const view = `${tier}|${source}|${showClosed}|${codes.join(',')}|${needle}`;
+  const view = `${tier}|${source}|${showClosed}|${suspiciousOnly}|${codes.join(',')}|${needle}`;
   const [paged, setPaged] = useStored(
     'monitor.logs-shown',
     z.object({ view: z.string(), limit: z.number().int().positive() }),
@@ -234,6 +241,7 @@ export function AlertsTable({
       (source === 'all' || alert.connector === source) &&
       inMonitor(alert, codes) &&
       (showClosed || !CLOSED.includes(alert.status)) &&
+      (!suspiciousOnly || alert.suspicious) &&
       (needle === '' || matches(alert, needle)),
   );
   const counts = Object.fromEntries(
@@ -299,10 +307,19 @@ export function AlertsTable({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Route, message, code, Service"
-            title="Keeps the logs whose route, message, status code, Service or status holds these words, in any case"
+            title="Keeps the logs whose route, message, status code, Service or status holds these words, in any case. The word suspicious finds the suspicious ones."
             className="w-full rounded-lg border border-line bg-card py-1.5 pr-2.5 pl-7.5 text-xs text-text outline-none focus:border-accent-400"
           />
         </div>
+        <button
+          type="button"
+          aria-pressed={suspiciousOnly}
+          onClick={() => setSuspiciousOnly(!suspiciousOnly)}
+          title="Only logs whose route or message matches a known attack probe: path traversal, probe paths such as /wp-login.php or /.env, or injection fragments. They are read like any other."
+          className={`flex-none cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent ${suspiciousOnly ? 'border-warn bg-warn/15 font-semibold text-warn' : 'border-line bg-card text-neutral-700 hover:text-text'}`}
+        >
+          Suspicious
+        </button>
         <label
           className="flex flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-neutral-700 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
           title="Also show resolved and dismissed Alerts"
@@ -338,9 +355,11 @@ export function AlertsTable({
             <Empty>
               {needle !== ''
                 ? `No logs match “${query.trim()}”.`
-                : inScope.length > 0
-                  ? 'None here.'
-                  : `No logs yet. Scan the last ${range}.`}
+                : suspiciousOnly && inScope.length === 0
+                  ? 'No suspicious logs.'
+                  : inScope.length > 0
+                    ? 'None here.'
+                    : `No logs yet. Scan the last ${range}.`}
             </Empty>
           ) : (
             <table aria-label="Logs" className="w-full border-separate border-spacing-0 text-left">
