@@ -6,7 +6,7 @@ import { Segmented } from '../components/ui/segmented';
 import { usePickables } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { asksPick, PickStep } from './pick-step';
-import { LogSetupTabs } from './setup-tabs';
+import { LogSetupSwitch } from './log-setup';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
 const NOTES = {
@@ -34,9 +34,9 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '');
 /** The Local / Prod tabs, then the route and fields of the tab picked. Each setup starts from its own saved values. */
 export function LokiStep(pane: ConnectPane) {
   return (
-    <LogSetupTabs connector={pane.connector} notes={NOTES}>
+    <LogSetupSwitch connector={pane.connector} notes={NOTES}>
       {(view, setup) => <LokiSetup {...pane} connector={view} setup={setup} />}
-    </LogSetupTabs>
+    </LogSetupSwitch>
   );
 }
 

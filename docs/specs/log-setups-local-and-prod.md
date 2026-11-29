@@ -16,8 +16,8 @@ setup, which then has to be typed again.
 ### Setups
 
 1. Loki logs and OpenTelemetry logs each keep two setups, **Local** and **Prod**. The operator configures either one at any
-   time, whichever is active, and each shows its own status. One is **active**, which the operator chooses with a **Use this
-   setup** button: the Monitor, its schedule, its Scans and the agent's Verify and Fix read the active one only. Datadog,
+   time, whichever is active, and each shows its own status. One is **active**, which the operator chooses with the switch
+   "The Monitor reads this setup": the Monitor, its schedule, its Scans and the agent's Verify and Fix read the active one only. Datadog,
    CloudWatch and New Relic are unchanged.
 2. A new Connector starts with Prod active. A Connector configured before this change keeps what it had as the Prod setup,
    active, and its Local setup starts empty. Nothing moves and no migration runs: the new fields have defaults.
@@ -28,8 +28,8 @@ setup, which then has to be typed again.
     Monitor. Configuring the active setup works as before. Each setup keeps its own status and last check in its fields, so
     both show their state in the pane while only one is read.
 4. `POST /connectors/:id/setup` with `{ setup: 'local' | 'prod' }` (`switchSetupSchema`) makes that setup active: the active
-   values go into `parked`, the parked ones become the Connector's own, and `active_setup` changes. This is what **Use this
-   setup** sends. It is for `loki_logs` and
+   values go into `parked`, the parked ones become the Connector's own, and `active_setup` changes. This is what the switch
+   sends. It is for `loki_logs` and
    `otel_logs` only (`validation_failed` for another id), is a no-op for the setup already active, and answers the Connector.
    It deletes no Service, Alert, Scan or secret. It is refused with `invalid_state` while a Scan of that source runs.
 5. After a switch the Connector's status is checked again for the new setup (a Local Loki that is not running reads `fail`
@@ -71,10 +71,11 @@ setup, which then has to be typed again.
 
 ### Pane
 
-14. Each of the two panes has a **Local / Prod** tab strip at the top. Each tab shows its setup's status (connected, failing,
-    needs sign-in, not set up), and the active one carries an **Active** tag. Picking a tab shows that setup's fields to
-    configure, whether or not it is active. A **Use this setup** button, shown on the tab that is not active, makes it the
-    active one; the active tab shows "Active: the Monitor reads this setup". Under the tab: for Loki the route (Grafana Cloud,
+14. Each of the two panes has a **Local / Prod** pill group at the top (the console's segmented control). Each pill shows its
+    setup's status (connected, failing, needs sign-in, not set up), and the active one carries an **Active** tag. Picking a
+    pill shows that setup's fields to configure, whether or not it is active. Under the pills a switch, "The Monitor reads
+    this setup", is on and disabled for the active setup; for the other it is off, and turning it on makes that setup the
+    active one (it is disabled while a sign-in waits). Under the switch: for Loki the route (Grafana Cloud,
     Self-hosted Grafana, Direct Loki), then the fields of that route (data source picker; Grafana URL, Token and data
     source; Loki URL, Tenant and Token); for OpenTelemetry the folder. The Integrations card says which setup is active and
     that one's status (`Local · http://localhost:3100`, `Prod · Grafana Cloud`, `Local · ~/otel`).
@@ -145,7 +146,7 @@ self-hosted Grafana).
 
 ## Seams
 
-- **Config, parked setups and Use this setup** (backend + SQLite, over HTTP): 1 to 6, 3a, 13, 16.
+- **Config, parked setups and the switch** (backend + SQLite, over HTTP): 1 to 6, 3a, 13, 16.
 - **Direct and self-hosted Grafana Loki readers** (backend, a fake Loki and a fake Grafana HTTP server): 7 to 12a.
 - **Panes** (frontend e2e, API mocked): 14, 15.
 - **A real Loki, Grafana Cloud and Collector** (by hand): 7 to 10, 13.

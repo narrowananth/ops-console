@@ -23,7 +23,7 @@ import { CloudWatchStep, savedCloudWatch } from './log-groups';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
-import { logSetupLine } from './setup-tabs';
+import { logSetupLine } from './log-setup';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
 import { TerraformStep } from './terraform-key';
 
