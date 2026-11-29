@@ -9,8 +9,8 @@ import { redact } from '../action-log/redact';
  * - `read-only` (Figma): every tool off the list is refused with no Approval. `writes` are the tools known to change
  *   things, left out of the run's tool list; the list of reads is what refuses the rest, so a tool the vendor adds
  *   later is refused until the list names it.
- * - `ask` (Notion, Shortcut, Render): a write asks the operator in every Access mode but `full`. A delete, and any tool no
- *   class places, asks in every Access mode. The classes are lists of tool names (Notion, Render), or for a server that
+ * - `ask` (Notion, Shortcut, Render, Terraform): a write asks the operator in every Access mode but `full`. A delete, and any
+ *   tool no class places, asks in every Access mode. The classes are lists of tool names (Notion, Render, Terraform), or for a server that
  *   publishes no names, `verbs`: words of the tool name, split at `-` and `_`. The first group with a word in the
  *   name wins: destructive, then write, then read. A read needs every word to be a read word or a `noun` the server
  *   names things by, so a name with a word nothing places (`mark`, `reorder`) is not run unasked.
@@ -340,6 +340,84 @@ const CLASSES: Record<string, ToolClasses> = {
     // `update_environment_variables` replaces the whole list. Render has no delete tool; one added later is unlisted.
     destructive: ['trigger_deploy', 'update_environment_variables', 'approve_blueprint'],
   },
+  [serverOf(ConnectorId.Terraform)]: {
+    service: 'Terraform',
+    policy: 'ask',
+    alias: /^(claude_ai_terraform|plugin_terraform_terraform)$/i,
+    reads: [
+      'search_providers',
+      'get_provider_details',
+      'get_provider_capabilities',
+      'get_latest_provider_version',
+      'search_modules',
+      'get_module_details',
+      'get_latest_module_version',
+      'search_policies',
+      'get_policy_details',
+      'search_private_modules',
+      'get_private_module_details',
+      'search_private_providers',
+      'get_private_provider_details',
+      'whoami',
+      'get_token_permissions',
+      'list_terraform_orgs',
+      'list_terraform_projects',
+      'get_project',
+      'list_teams',
+      'get_team',
+      'list_workspaces',
+      'get_workspace_details',
+      'list_runs',
+      'get_run_details',
+      'get_run_comments',
+      'get_plan_details',
+      'get_plan_logs',
+      'get_plan_json_output',
+      'get_apply_details',
+      'get_apply_logs',
+      'get_sentinel_mock',
+      'list_state_versions',
+      'get_state_version',
+      'list_workspace_policy_sets',
+      'list_variable_sets',
+      'list_workspace_variables',
+      'read_workspace_tags',
+      'list_stacks',
+      'get_stack_details',
+      // HashiCorp's README describes these three as read only.
+      'execute_search_query',
+      'prepare_import',
+      'verify_import_plan',
+    ],
+    writes: [
+      'create_project',
+      'create_team',
+      'add_team_member',
+      'grant_team_access',
+      'create_workspace',
+      'create_no_code_workspace',
+      'update_workspace',
+      'attach_policy_set_to_workspaces',
+      'create_variable_set',
+      'create_variable_in_variable_set',
+      'attach_variable_set_to_workspaces',
+      'detach_variable_set_from_workspaces',
+      'create_workspace_variable',
+      'update_workspace_variable',
+      'create_workspace_tags',
+    ],
+    // `create_run` plans and, with `plan_and_apply`, applies: an apply changes real infrastructure. The remote server leaves
+    // out the other deletes and `action_run`; they stay listed for a server that carries them.
+    destructive: [
+      'create_run',
+      'delete_variable_in_variable_set',
+      'delete_project',
+      'delete_team',
+      'delete_workspace_safely',
+      'force_unlock_workspace',
+      'action_run',
+    ],
+  },
 };
 
 const full = (server: string, tool: string) => `mcp__${server}__${tool}`;
@@ -433,7 +511,7 @@ const CAP = 120;
 const PIECES = 5;
 /** The inputs that say what a call acts on and what it writes: ids, titles and text. */
 const MAIN_INPUT =
-  /^(?:.*_ids?|.*[a-z]Ids?|ids?|title|name|text|content|new_str|comment|rich_text|query|sql|command|archived|archive)$/;
+  /^(?:.*_ids?|.*[a-z]Ids?|ids?|.*_name|run_type|title|name|text|content|new_str|comment|rich_text|query|sql|command|archived|archive)$/;
 const IS_ID = /(?:^|_)ids?$|[a-z]Ids?$/;
 
 const cap = (text: string) => (text.length > CAP ? `${text.slice(0, CAP)}…` : text);

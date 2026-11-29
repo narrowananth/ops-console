@@ -31,6 +31,7 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Notion]: 'notion',
   [ConnectorId.Shortcut]: 'shortcut',
   [ConnectorId.Render]: 'render',
+  [ConnectorId.Terraform]: 'terraform',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */

@@ -25,6 +25,7 @@ import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
 import { logSetupLine } from './setup-tabs';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
+import { TerraformStep } from './terraform-key';
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
 const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
@@ -35,6 +36,7 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
     'Not set up yet. Connect signs in to Grafana Cloud, in your browser, and starts reading Loki.',
   [ConnectorId.NewRelicLogs]: 'Not set up yet. Connect signs in to New Relic, in your browser, and starts reading it.',
   [ConnectorId.Render]: 'Not set up yet. Paste a Render API key, then Connect adds its MCP Server.',
+  [ConnectorId.Terraform]: 'Not set up yet. Paste an HCP Terraform API token, then Connect adds its MCP Server.',
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -71,6 +73,8 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     'Stops Sessions using Shortcut and removes the Shortcut MCP Server. Your Shortcut account, stories and epics stay as they are.',
   [ConnectorId.Render]:
     'Stops Sessions using Render and removes the Render MCP Server and the API key from the Keychain. The key stays valid at Render: delete it in the Render dashboard. Your services and databases stay as they are.',
+  [ConnectorId.Terraform]:
+    'Stops Sessions using Terraform and removes the Terraform MCP Server and the API token from the Keychain. The token stays valid at HCP Terraform: delete it in your HCP Terraform settings. Your workspaces, runs and state stay as they are.',
 };
 
 /** What Disconnect says for New Relic logs read with a User API key. */
@@ -87,6 +91,8 @@ const NOTES: Partial<Record<ConnectorId, string>> = {
     "Sessions can read your stories, epics and iterations. A change asks you first, a delete always asks, and Full access skips the first. A tool the console cannot place asks every time. Shortcut's own limit is 200 requests a minute.",
   [ConnectorId.Render]:
     'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let approved changes run. A change asks you first, a deploy or an environment change always asks, and Full access skips the first.',
+  [ConnectorId.Terraform]:
+    'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry. A change asks you first, a run always asks because an apply changes real infrastructure, and Full access skips the first.',
 };
 
 const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
@@ -98,6 +104,7 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Notion]: 'Stop Sessions using Notion and remove its MCP Server. Asks first.',
   [ConnectorId.Shortcut]: 'Stop Sessions using Shortcut and remove its MCP Server. Asks first.',
   [ConnectorId.Render]: 'Stop Sessions using Render and remove its MCP Server and API key. Asks first.',
+  [ConnectorId.Terraform]: 'Stop Sessions using Terraform and remove its MCP Server and API token. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
@@ -165,6 +172,8 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <NewRelicStep {...logPane} />
         ) : connector.id === ConnectorId.Render ? (
           <RenderStep {...logPane} />
+        ) : connector.id === ConnectorId.Terraform ? (
+          <TerraformStep {...logPane} />
         ) : (
           <SignInStep
             connector={connector}
@@ -246,8 +255,9 @@ function lineSuffix(connector: Connector): string {
 
 /** A Connector in the Integrations list. Off reads "not connected": a Connector is never disabled. */
 export function ConnectorAction({ connector, onOpen }: { connector: Connector; onOpen: () => void }) {
-  // A log source, and Render with its key, sign in again from the pane's Reconnect.
-  const reconnects = LOG_SOURCES.includes(connector.id) || connector.id === ConnectorId.Render;
+  // A log source, and Render and Terraform with their keys, sign in again from the pane's Reconnect.
+  const reconnects =
+    LOG_SOURCES.includes(connector.id) || connector.id === ConnectorId.Render || connector.id === ConnectorId.Terraform;
   const action =
     connector.status === HealthStatus.Off
       ? 'Connect'

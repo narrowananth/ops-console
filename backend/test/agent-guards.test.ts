@@ -1159,6 +1159,177 @@ describe('Render Connector, tool classes by lists', () => {
   });
 });
 
+describe('Terraform Connector, tool classes by lists', () => {
+  const MARKER = 'marker-value-7f3c9';
+  const read: Step = { tool: 'mcp__terraform__list_workspaces', input: { terraform_org_name: 'example-org' } };
+  const write: Step = {
+    tool: 'mcp__terraform__create_workspace',
+    input: { terraform_org_name: 'example-org', workspace_name: 'staging-network' },
+  };
+  const variable: Step = {
+    tool: 'mcp__terraform__create_workspace_variable',
+    input: {
+      workspace_name: 'staging-network',
+      key: 'DATABASE_URL',
+      value: `postgres://u:${MARKER}@db.example.com/app`,
+    },
+  };
+  const run: Step = {
+    tool: 'mcp__terraform__create_run',
+    input: { terraform_org_name: 'example-org', workspace_name: 'prod-network', run_type: 'plan_and_apply' },
+  };
+  const unlisted: Step = { tool: 'mcp__terraform__delete_workspace', input: { workspace_name: 'prod-network' } };
+  const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
+  const append = (daemon: AgentDaemon) =>
+    (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
+  const denied = (daemon: AgentDaemon) =>
+    (
+      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+  const connect = (daemon: AgentDaemon, status: HealthStatus) =>
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status })
+        .where(eq(connectors.id, 'terraform' as ConnectorId))
+        .run();
+    });
+
+  it('a read runs with no Approval in auto and full access', async () => {
+    const daemon = await start();
+    for (const mode of [AccessMode.Auto, AccessMode.Full]) {
+      expect((await runTool(daemon, mode, read)).approvals, mode).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([
+      'mcp__terraform__list_workspaces',
+      'mcp__terraform__list_workspaces',
+    ]);
+  });
+
+  it('asks once about a write in every mode but full, and runs it only after a yes', async () => {
+    const daemon = await start();
+    let asked = 0;
+    for (const mode of [AccessMode.Supervised, AccessMode.AcceptEdits, AccessMode.Auto]) {
+      asked += 1;
+      const { approvals } = await runTool(daemon, mode, write, 'approved');
+      expect(approvals, mode).toHaveLength(asked);
+      expect(daemon.sdk.ran, mode).toHaveLength(asked);
+    }
+    expect(await api(daemon).get('/approvals')).toMatchObject({
+      body: {
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'command',
+            status: 'approved',
+            summary: 'Terraform: create_workspace, "example-org", "staging-network"',
+          }),
+        ]),
+      },
+    });
+  });
+
+  it('a denied write never runs', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, write, 'denied');
+    expect(approvals).toEqual([expect.objectContaining({ status: 'denied' })]);
+    expect(daemon.sdk.ran).toEqual([]);
+  });
+
+  it('runs a write in full access at once with no Approval, and logs it before the call', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...write, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ kind: 'query', target: 'Terraform', outcome: 'pending', is_prod: false });
+    expect(row.command).toBe('create_workspace, "example-org", "staging-network"');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(['mcp__terraform__create_workspace']);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+  });
+
+  it('asks about a run and an unlisted tool in every mode, full included, and a denied run never starts', async () => {
+    const daemon = await start();
+    for (const [done, step] of [run, unlisted].entries()) {
+      const { approvals } = await runTool(daemon, AccessMode.Full, step, 'approved');
+      expect(approvals).toHaveLength(done + 1);
+      expect(daemon.sdk.ran).toHaveLength(done + 1);
+    }
+    const { approvals } = await runTool(daemon, AccessMode.Full, run, 'denied');
+    expect(approvals).toHaveLength(3);
+    expect(daemon.sdk.ran).toHaveLength(2);
+    expect(approvals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          summary: 'Terraform: create_run, "example-org", "prod-network", "plan_and_apply"',
+        }),
+      ]),
+    );
+  });
+
+  it('never writes a variable value into the Approval or the Action Log', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, variable, 'approved');
+    expect(approvals).toEqual([
+      expect.objectContaining({ summary: 'Terraform: create_workspace_variable, "staging-network"' }),
+    ]);
+    const rows = (await api(daemon).get('/action-log')).body.data;
+    expect(JSON.stringify(approvals)).not.toContain(MARKER);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('starts its server for a chat and for no job, and no pull request Session', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    connect(daemon, HealthStatus.Ok);
+    await converse(daemon, daemon.createSession(), 'list the workspaces');
+    expect(denied(daemon)).not.toContain('terraform');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('terraform');
+      expect(append(daemon), purpose).not.toMatch(/terraform/i);
+    }
+    const pr = daemon.createSession();
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run();
+    });
+    await converse(daemon, pr, 'review it');
+    expect(denied(daemon)).toContain('terraform');
+    expect(append(daemon)).not.toMatch(/terraform/i);
+  });
+
+  it('tells the agent the lists only while the Connector is connected', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'one');
+    expect(append(daemon)).not.toMatch(/terraform/i);
+
+    connect(daemon, HealthStatus.Ok);
+    await converse(daemon, daemon.createSession(), 'two');
+    expect(append(daemon)).toMatch(/Terraform can be read and changed/);
+    expect(append(daemon)).toContain('mcp__terraform__list_workspaces');
+    expect(append(daemon)).toMatch(/always ask, in every Access mode/);
+
+    connect(daemon, HealthStatus.Auth);
+    await converse(daemon, daemon.createSession(), 'three');
+    expect(append(daemon)).not.toMatch(/terraform/i);
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, false, source);

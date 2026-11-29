@@ -31,6 +31,8 @@ export enum ConnectorId {
   Shortcut = 'shortcut',
   /** Render's services, deploys, logs and databases, through its hosted MCP server and an API key the operator pastes. Tool classes as Notion's. */
   Render = 'render',
+  /** HCP Terraform's workspaces, runs, state and registry, through HashiCorp's hosted MCP server and an API token the operator pastes. Tool classes as Render's. */
+  Terraform = 'terraform',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -75,6 +77,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Notion]: 'Notion',
   [ConnectorId.Shortcut]: 'Shortcut',
   [ConnectorId.Render]: 'Render',
+  [ConnectorId.Terraform]: 'Terraform',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -99,6 +102,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Notion]: 'Notion MCP',
   [ConnectorId.Shortcut]: 'Shortcut MCP',
   [ConnectorId.Render]: 'Render MCP',
+  [ConnectorId.Terraform]: 'Terraform MCP',
 };
 
 /**
@@ -171,6 +175,13 @@ export const CONNECTOR_SERVERS: Partial<
     transport: McpTransport.Stdio,
     // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
     target: 'npx -y mcp-remote https://mcp.render.com/mcp --header Authorization:${RENDER_AUTH}',
+  },
+  // HashiCorp's hosted server (HCP Terraform only) signs in with a user or team token as a bearer header, bridged as Render's.
+  [ConnectorId.Terraform]: {
+    name: 'terraform',
+    transport: McpTransport.Stdio,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
+    target: 'npx -y mcp-remote https://mcp.terraform.io/mcp --header Authorization:${TERRAFORM_AUTH}',
   },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
@@ -366,6 +377,7 @@ export const connectorConfigSchemas = {
   [ConnectorId.Notion]: z.strictObject({}),
   [ConnectorId.Shortcut]: z.strictObject({}),
   [ConnectorId.Render]: z.strictObject({}),
+  [ConnectorId.Terraform]: z.strictObject({}),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -451,6 +463,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Notion]: {},
   [ConnectorId.Shortcut]: {},
   [ConnectorId.Render]: {},
+  [ConnectorId.Terraform]: {},
 };
 
 /**
@@ -463,8 +476,8 @@ export const connectBodySchema = z.object({
   /** New Relic: the account to read, when the sign-in can read several. */
   account_id: z.string().optional(),
   /**
-   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render: its API key, which
-   * Connect requires. Either goes to the Keychain.
+   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render and Terraform: the API key or
+   * token, which Connect requires. Any of them goes to the Keychain.
    */
   api_key: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */

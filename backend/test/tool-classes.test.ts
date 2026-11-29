@@ -431,6 +431,7 @@ describe('which tools belong to a server with classes', () => {
       'mcp__plugin_notion_notion__notion-fetch',
       'mcp__Shortcut__stories-get-by-id',
       'mcp__claude_ai_Render__list_services',
+      'mcp__plugin_terraform_terraform__list_runs',
       'mcp__figma__whoami',
       'mcp__figma-desktop__get_metadata',
     ]) {
@@ -550,5 +551,78 @@ describe('the tool classes of the Render server (ask, by lists)', () => {
     expect(askSummary(ask, { sql: 'SELECT 1 /* token=hunter2 */' })).not.toContain('hunter2');
     const many = Array.from({ length: 200 }, (_, index) => ({ key: `VARIABLE_${index}`, value: 'v' }));
     expect(askSummary({ ...ask, tool: 'update_environment_variables' }, { envVars: many }).length).toBeLessThan(220);
+  });
+});
+
+/** The tools HashiCorp's hosted server lists in its reference, by what each does. */
+const TERRAFORM_REAL = {
+  read: `search_providers get_provider_details get_provider_capabilities get_latest_provider_version search_modules
+    get_module_details get_latest_module_version search_policies get_policy_details search_private_modules
+    get_private_module_details search_private_providers get_private_provider_details whoami get_token_permissions
+    list_terraform_orgs list_terraform_projects get_project list_teams get_team list_workspaces get_workspace_details
+    list_runs get_run_details get_run_comments get_plan_details get_plan_logs get_plan_json_output get_apply_details
+    get_apply_logs get_sentinel_mock list_state_versions get_state_version list_workspace_policy_sets
+    list_variable_sets list_workspace_variables read_workspace_tags list_stacks get_stack_details execute_search_query
+    prepare_import verify_import_plan`.split(/\s+/),
+  write: `create_project create_team add_team_member grant_team_access create_workspace create_no_code_workspace
+    update_workspace attach_policy_set_to_workspaces create_variable_set create_variable_in_variable_set
+    attach_variable_set_to_workspaces detach_variable_set_from_workspaces create_workspace_variable
+    update_workspace_variable create_workspace_tags`.split(/\s+/),
+  // `create_run` can apply, so it asks in every mode. The rest the remote server leaves out or deletes.
+  destructive: `create_run delete_variable_in_variable_set delete_project delete_team delete_workspace_safely
+    force_unlock_workspace action_run`.split(/\s+/),
+};
+
+describe('the tool classes of the Terraform server (ask, by lists)', () => {
+  it('lets every read through, and asks about nothing', () => {
+    for (const tool of TERRAFORM_REAL.read) {
+      expect(toolAsk(`mcp__terraform__${tool}`), tool).toBeNull();
+      expect(toolRefusal(`mcp__terraform__${tool}`), tool).toBeNull();
+    }
+  });
+
+  it('asks about a write, which full access skips', () => {
+    for (const tool of TERRAFORM_REAL.write) {
+      expect(toolAsk(`mcp__terraform__${tool}`), tool).toEqual({ service: 'Terraform', tool, destructive: false });
+    }
+  });
+
+  it('asks in every mode about a run, a delete and any tool no list names', () => {
+    for (const tool of [...TERRAFORM_REAL.destructive, 'delete_workspace', 'a_later_tool']) {
+      expect(toolAsk(`mcp__terraform__${tool}`), tool).toEqual({ service: 'Terraform', tool, destructive: true });
+    }
+  });
+
+  it('holds under the other names the server can carry, whatever the case, and no look-alike', () => {
+    for (const server of ['Terraform', 'claude_ai_Terraform', 'plugin_terraform_terraform']) {
+      expect(toolAsk(`mcp__${server}__list_runs`), server).toBeNull();
+      expect(toolAsk(`mcp__${server}__create_workspace`), server).toMatchObject({ destructive: false });
+      expect(toolAsk(`mcp__${server}__create_run`), server).toMatchObject({ destructive: true });
+    }
+    for (const tool of ['mcp__terraform-docs__create_run', 'mcp__terraformer__create_run']) {
+      expect(toolAsk(tool), tool).toBeNull();
+    }
+  });
+
+  it('tells the agent every tool of each class', () => {
+    const note = toolNote('terraform');
+    for (const tool of [...TERRAFORM_REAL.read, ...TERRAFORM_REAL.write, ...TERRAFORM_REAL.destructive])
+      expect(note).toContain(`mcp__terraform__${tool}`);
+  });
+
+  it('shows the organization, workspace and run type of a run in the summary, and no variable value', () => {
+    const run = { service: 'Terraform', tool: 'create_run', destructive: true };
+    expect(
+      askSummary(run, {
+        terraform_org_name: 'example-org',
+        workspace_name: 'prod-network',
+        run_type: 'plan_and_apply',
+        message: 'long free text',
+      }),
+    ).toBe('create_run, "example-org", "prod-network", "plan_and_apply"');
+    const variable = { service: 'Terraform', tool: 'create_workspace_variable', destructive: false };
+    expect(askSummary(variable, { workspace_name: 'prod-network', key: 'DB_URL', value: 'marker-value-9' })).toBe(
+      'create_workspace_variable, "prod-network"',
+    );
   });
 });
