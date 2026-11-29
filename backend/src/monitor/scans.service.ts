@@ -46,7 +46,7 @@ import {
   type LogReaders,
   type ServiceReading,
 } from './log-reader';
-import { type LogSourceConfig, logSourceConfig } from './log-source-config';
+import { type LogSourceConfig, logSetupOf, logSourceConfig } from './log-source-config';
 import { type AlertRow, parseJson, type RouteRow, type ServiceRow, samplesOf } from './mappers';
 import { MonitorRetention } from './retention';
 
@@ -447,7 +447,9 @@ export class ScansService {
     this.running.set(scan.id, read);
     try {
       const config = this.config(scan.connector);
-      const notes: string[] = [];
+      const setup = logSetupOf(this.store.db, scan.connector);
+      // Only a Local setup is named: a Scan of Prod reads as it always has.
+      const notes: string[] = setup === 'local' ? ['Reading the Local setup'] : [];
       const readings = await this.readers[scan.connector].read({
         signal: read.signal,
         envs: parseJson<string[]>(scan.envs, []),

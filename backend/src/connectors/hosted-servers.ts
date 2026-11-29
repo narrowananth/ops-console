@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { CONNECTOR_SERVERS, ConnectorId, type NewRelicRoute } from '@ops-console/shared';
+import { CONNECTOR_SERVERS, ConnectorId, type LogSetup, type NewRelicRoute } from '@ops-console/shared';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { McpServersService } from '../mcp/mcp-servers.service';
+import { GrafanaApi, LokiApi, lokiTokenKey } from '../monitor/loki-http';
 import { CLAUDE_CREDENTIALS, type ClaudeCredentials } from './claude-credentials';
 import { GRAFANA_AUTH, type GrafanaAuth } from './grafana-auth';
 import { type HostedOpen, hostedMcp } from './hosted-mcp';
@@ -30,7 +31,7 @@ export class HostedServers {
     @Inject(GRAFANA_AUTH) private readonly grafanaAuth: GrafanaAuth,
     @Inject(CLAUDE_CREDENTIALS) credentials: ClaudeCredentials,
     @Inject(McpServersService) mcp: McpServersService,
-    @Inject(KEYCHAIN) keychain: Keychain,
+    @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(HOSTED_HOSTS) private readonly hosts: HostedHosts,
   ) {
     this.newRelicApi = new NewRelicApi(() => keychain.get(NEW_RELIC_KEY), hosts.newRelicApi);
@@ -48,6 +49,32 @@ export class HostedServers {
   grafana(): HostedOpen {
     const url = this.hosts.grafana ?? (CONNECTOR_SERVERS[ConnectorId.LokiLogs] as { target: string }).target;
     return hostedMcp(url, { provider: this.grafanaAuth.provider() });
+  }
+
+  /**
+   * A Loki read by the daemon at an address: its own (`direct`), or through a Grafana's data source proxy (`grafana_url`).
+   * The token is `token`, or the one kept for `setup` read from the Keychain now. Throws when the address is refused.
+   */
+  async lokiApi(
+    config: { route: 'direct' | 'grafana_url'; url: string; org_id: string; datasource_uid: string },
+    setup: LogSetup,
+    token?: string | null,
+  ): Promise<LokiApi> {
+    const kept = token === undefined ? await this.keychain.get(lokiTokenKey(setup)) : token;
+    if (config.route === 'grafana_url') {
+      return new LokiApi({ url: config.url, orgId: '', token: kept }, config.datasource_uid);
+    }
+    return new LokiApi({ url: config.url, orgId: config.org_id, token: kept });
+  }
+
+  /** A self-hosted Grafana's API at `url`, with `token`. Throws when the address is refused. */
+  grafanaApi(url: string, token: string): GrafanaApi {
+    return new GrafanaApi(url, token);
+  }
+
+  /** The token kept for a setup's direct Loki or self-hosted Grafana. */
+  lokiToken(setup: LogSetup): Promise<string | null> {
+    return this.keychain.get(lokiTokenKey(setup));
   }
 
   /** New Relic by the route in use: Claude Code's MCP sign-in, or the User API key in the Keychain. */

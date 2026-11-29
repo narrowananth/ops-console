@@ -3,6 +3,8 @@
 **Status:** shipped
 **Design:** Monitor and Integrations in `design/ops-console.html`. Departure: Alerts and Services carry a small source label, and Integrations lists a thirteenth Connector with a Choose folder button in place of a sign-in.
 
+A Local and a Prod setup follow [log-setups-local-and-prod](log-setups-local-and-prod.md).
+
 ## Problem
 
 Datadog is the only place Monitor can read failing requests from. A team that ships its logs through an OpenTelemetry Collector, and has no Datadog, cannot use Monitor at all, and the roadmap's step 3 names generic OpenTelemetry logs as the source that reaches the most other tools. The console runs on the operator's Mac and keeps its server on `127.0.0.1` ([ADR 0003](../adr/0003-local-only-server.md)), so a receiver that other machines push to is out. The operator can point a Collector's file exporter at a folder on the Mac instead, and the console reads it.

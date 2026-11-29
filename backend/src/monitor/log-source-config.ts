@@ -1,4 +1,10 @@
-import { ConnectorId, connectorConfigSchemas, type LogSource } from '@ops-console/shared';
+import {
+  ConnectorId,
+  connectorConfigSchemas,
+  type LogSetup,
+  type LogSource,
+  type NewRelicRoute,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import { connectors } from '../db/schema';
@@ -10,6 +16,7 @@ export type OtelLogsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId
 export type CloudWatchLogsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId.CloudWatchLogs]>;
 export type LokiLogsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId.LokiLogs]>;
 export type NewRelicLogsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId.NewRelicLogs]>;
+export type LokiRoute = LokiLogsConfig['route'];
 
 /** What every log source holds: when and how often to scan, the Severity thresholds, and what to ignore. */
 export type LogSourceConfig = Omit<DatadogConfig, 'site'>;
@@ -44,4 +51,18 @@ export function logSourceConfig(db: Store['db'], connector: LogSource): LogSourc
   if (connector === ConnectorId.LokiLogs) return lokiLogsConfig(db);
   if (connector === ConnectorId.NewRelicLogs) return newRelicLogsConfig(db);
   return datadogConfig(db);
+}
+
+/** The route a log source reads by, for the two that have one: Loki's (of the active setup) or New Relic's. */
+export function logSourceRoute(db: Store['db'], connector: LogSource): NewRelicRoute | LokiRoute | null {
+  if (connector === ConnectorId.LokiLogs) return lokiLogsConfig(db).route;
+  if (connector === ConnectorId.NewRelicLogs) return newRelicLogsConfig(db).route;
+  return null;
+}
+
+/** The setup a Scan of `connector` reads: Local or Prod for Loki and OpenTelemetry logs, none for the other sources. */
+export function logSetupOf(db: Store['db'], connector: LogSource): LogSetup | null {
+  if (connector === ConnectorId.LokiLogs) return lokiLogsConfig(db).active_setup;
+  if (connector === ConnectorId.OtelLogs) return otelLogsConfig(db).active_setup;
+  return null;
 }

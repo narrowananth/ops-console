@@ -201,7 +201,7 @@ One read of the Alert's log source for its query over the last hour, made when a
 model turn. It says whether the failure is still happening.
 
 **Log source**:
-Where a Scan reads failing requests from: Datadog, a Log folder, CloudWatch logs, Loki or New Relic. Loki means Grafana Cloud's Loki. Each is a Connector, and a Service, an Alert and a
+Where a Scan reads failing requests from: Datadog, a Log folder, CloudWatch logs, Loki or New Relic. Loki means a Loki read through Grafana Cloud's hosted server or at its own address. Each is a Connector, and a Service, an Alert and a
 Scan belong to one source. Monitor shows a tab per connected source after All sources, each with that source's open Alerts by tier.
 _Avoid_: log provider, backend
 
@@ -215,6 +215,11 @@ A sign-in the console performs itself, with its own client, and keeps in the Key
 The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.
 The console reads it and never writes in it, and the agent never reads it.
 _Avoid_: log directory, log drop
+
+**Setup**:
+One of the two saved configurations, Local or Prod, of the Loki logs and OpenTelemetry logs Connectors. One is active and the
+Monitor reads that one; the other is parked, and switching swaps them and deletes no Service, Alert or secret.
+_Avoid_: profile, environment
 
 **Log group**:
 A CloudWatch Logs group the CloudWatch logs Connector reads. The operator picks it, and it is one Service.
