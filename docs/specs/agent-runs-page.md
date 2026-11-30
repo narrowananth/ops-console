@@ -64,7 +64,8 @@ one browser tab, so no other view can show it.
     can. Dismiss ended takes every ended run off the page.
 13. The queued message is kept by the daemon, one per Session. It goes out when the run ends unless the operator stopped
     or paused the run, which holds it as "On hold". Send now sends it at once and stops a run that is going first. Take
-    back clears it. Queue with no run going sends the message. A Session whose run is paused or stopped shows Play
+    back clears it for the box to take up again, and Delete clears it for good after asking; both are
+    `DELETE /sessions/:id/queue`, and either on a Session with nothing queued is not an error. Queue with no run going sends the message. A Session whose run is paused or stopped shows Play
     beside Send in its chat; Play carries the run on from the conversation, as it does on the page.
 14. Desktop alerts, off until the operator turns each on: when a run needs them, and when a run ends. The switches are
     in Accounts & Privacy, Notifications. The Alerts pill in the page bar and in the tray shows on, off or blocked and
@@ -75,7 +76,7 @@ one browser tab, so no other view can show it.
     sit in three groups: needs you, going (the first three, then Show all, which becomes Show less) and ended, which
     stay until dismissed. The popup is never taller than the room above the Running button, so its header stays in
     view. A row opens in place to its facts (kind, start or end, access, model, account, usage), links to the
-    Session, pull request and Alert, the queued message with Send now and Take back, the same stage, why it is slow
+    Session, pull request and Alert, the queued message with Send now, Take back and Delete, the same stage, why it is slow
     or ended, time split, timeline and steps as the page (5 to 9), and its subagents with a link to each. The footer
     links to the page and has Dismiss all ended.
 

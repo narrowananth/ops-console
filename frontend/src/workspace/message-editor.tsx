@@ -22,6 +22,8 @@ export type MessageEditorHandle = {
   insertText: (text: string) => void;
   /** Puts an attached file's chip where the cursor is, or where it was last, or at the end. */
   insertFile: (name: string) => void;
+  /** Puts text at the cursor with a chip for each mention and file in it, as a paste of the box's own text does. */
+  insertMessage: (text: string) => void;
 };
 
 type Props = {
@@ -34,6 +36,13 @@ type Props = {
   /** The option the open menu has picked, for assistive technology. */
   activeId?: string;
   onPasteFiles: (files: File[]) => void;
+  /**
+   * Sees pasted text first: true means the page took it (a copied message brings its files back) and the editor leaves
+   * it, and the page puts the result in with `insertMessage`.
+   */
+  onPasteMessage?: (text: string) => boolean;
+  /** The text of what was just copied or cut from the box. */
+  onCopyText?: (text: string) => void;
   onSubmit: () => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
@@ -53,7 +62,21 @@ const CLIPBOARD_TYPE = 'application/x-ops-console-composer';
  * comes in plain, and a paste that came from this box brings its chips back.
  */
 export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function MessageEditor(
-  { label, value, placeholder, onChange, onToken, activeId, onPasteFiles, onSubmit, onOpenFile, onKey, known },
+  {
+    label,
+    value,
+    placeholder,
+    onChange,
+    onToken,
+    activeId,
+    onPasteFiles,
+    onPasteMessage,
+    onCopyText,
+    onSubmit,
+    onOpenFile,
+    onKey,
+    known,
+  },
   handle,
 ) {
   const root = useRef<HTMLDivElement>(null);
@@ -155,6 +178,18 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         document.execCommand('insertText', false, ' ');
         revealCaret(node);
       },
+      insertMessage: (text) => {
+        const node = root.current;
+        if (!node) return;
+        node.focus();
+        const selection = document.getSelection();
+        const inside = selection && selection.rangeCount > 0 && node.contains(selection.anchorNode);
+        if (!inside)
+          placeCaret(
+            lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : endOf(node),
+          );
+        insertChips(node, text, namesRef.current);
+      },
     }),
     [],
   );
@@ -187,8 +222,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           const name = attachedName(target?.getAttribute(MENTION_ATTR) ?? '');
           if (name !== null) onOpenFile?.(name);
         }}
-        onCopy={(event) => copy(event, false)}
-        onCut={(event) => copy(event, true)}
+        onCopy={(event) => copy(event, false, onCopyText)}
+        onCut={(event) => copy(event, true, onCopyText)}
         onPaste={(event) => {
           event.preventDefault();
           const files = filesIn(event.clipboardData);
@@ -197,15 +232,13 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             onPasteFiles(files);
             return;
           }
+          const text = event.clipboardData.getData('text/plain');
+          if (text && onPasteMessage?.(text)) return;
           const own = event.clipboardData.getData(CLIPBOARD_TYPE);
           if (own) {
-            const holder = document.createElement('div');
-            draw(holder, own, false, namesRef.current);
-            insertHtml(holder.innerHTML);
-            revealCaret(event.currentTarget);
+            insertChips(event.currentTarget, own, namesRef.current);
             return;
           }
-          const text = event.clipboardData.getData('text/plain');
           // Text too long to draw in the box attaches as a file the operator can still open and read.
           if (text.length > PASTE_AS_FILE_LIMIT) {
             onPasteFiles([new File([text], 'pasted-text.txt', { type: 'text/plain' })]);
@@ -262,14 +295,23 @@ function replaceTokenIn(node: HTMLElement, raw: string | null) {
   document.execCommand('insertText', false, ' ');
 }
 
+/** Puts `text` at the cursor with a chip for each mention and attached file in it. */
+function insertChips(node: HTMLElement, text: string, names?: KnownNames) {
+  const holder = document.createElement('div');
+  draw(holder, text, false, names);
+  insertHtml(holder.innerHTML);
+  revealCaret(node);
+}
+
 /** Writes the selection as plain text and as the box's own form; a cut takes it out too. */
-function copy(event: React.ClipboardEvent<HTMLElement>, cut: boolean) {
+function copy(event: React.ClipboardEvent<HTMLElement>, cut: boolean, onCopyText?: (text: string) => void) {
   const selection = document.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
   event.preventDefault();
   const text = serialize(selection.getRangeAt(0).cloneContents());
   event.clipboardData.setData('text/plain', text);
   event.clipboardData.setData(CLIPBOARD_TYPE, text);
+  onCopyText?.(text);
   if (cut) document.execCommand('delete');
 }
 

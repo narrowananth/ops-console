@@ -693,3 +693,25 @@ for (const size of [
     await page.screenshot({ path: `/tmp/ops-console-shots/limit-${size.width}.png` });
   });
 }
+
+test('a queued message on the Agent runs page can be deleted from the opened run, after asking', async ({ page }) => {
+  const queued = run('ok', {}, { queued_message: 'later, add a test' });
+  const calls = await routeRuns(page, [queued]);
+  await page.goto(`${daemon.url}/agent-runs?run=ok#token=${daemon.token}`);
+
+  // The card only reads the queued message; the opened run has Delete beside Send now and Take back.
+  await expect(page.getByText('“later, add a test”')).toHaveCount(2);
+  const remove = page.getByRole('button', { name: 'Delete', exact: true });
+  await expect(remove).toHaveCount(1);
+  const cleared = () => calledPaths(calls, 'DELETE').filter((path) => path.endsWith('/queue'));
+
+  await remove.click();
+  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  expect(cleared()).toEqual([]);
+
+  await remove.click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(cleared).toEqual(['/api/sessions/ok/queue']);
+});

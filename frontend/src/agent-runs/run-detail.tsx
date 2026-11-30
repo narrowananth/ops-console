@@ -1,6 +1,7 @@
 import type { AgentRun, RunDetail } from '@ops-console/shared';
 import { useState } from 'react';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
+import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
 import { Split, SubagentTable } from './run-breakdown';
@@ -31,6 +32,14 @@ function QueueBox({ run }: { run: AgentRun }) {
       <Pill className="py-0.5" disabled={queue.takeBack.isPending} onClick={() => queue.takeBack.mutate()}>
         Take back
       </Pill>
+      <DeleteQueued
+        sessionId={run.session.id}
+        button={(open) => (
+          <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
+            Delete
+          </Pill>
+        )}
+      />
     </section>
   );
 }

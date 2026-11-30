@@ -60,7 +60,7 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
     as `Code Review`, `caveman:cavecrew` as `Caveman Cavecrew`) with a cube, a file as its own name with a badge for its
     extension and its path in the tip. Text goes before, between and after chips. Mentions of both kinds mix in any order.
 23. A chip is one unit: Backspace and Delete remove it whole, the arrow keys step over it, a selection that holds it copies it,
-    and undo and redo step over it. A copy from the message box pastes back as chips; text from anywhere else pastes as text.
+    and undo and redo step over it. A copy from the message box, or of a sent message with its Copy button, pastes back as chips; text from anywhere else pastes as text.
 24. What is sent is the plain text: `$code-review`, `@src/app.ts`, and in an Anonymous Session the absolute path. A chip only
     changes how the console draws it. A skill runs as a skill only when its mention opens the message; elsewhere it is text
     the agent reads. A message restored from a draft, taken back from the queue or sent shows its `$name` and `@path` words as
@@ -73,6 +73,14 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
 26. The agent gets each sent file as a line `- <name>: <path> (<type>, <size>)` under "Attached files", saved in the Session's
     `attachments/` folder that a run may read. Pictures are read from that path like every other file. The conversation shows
     the sent files as chips with their size under the text.
+27. A message copied with its Copy button, or text copied from the message box, carries more than its words: this browser
+    keeps beside it the files, the skill and the picked elements. The words copy as written, each file as its
+    `[📎 name]` where it sat, with no list of paths. Pasted into any Session's box, the same words bring all of it back: each
+    file is fetched from where it sat and attached to this Session, so it outlives the Session it came from (under another
+    name if this box already holds that name, and the words follow); the skill is picked again; the elements are carried.
+    A file that cannot be fetched is left out of the words, and a line above the box names it. The same holds for a paste
+    of words that name `[📎 name]` files nothing carried, which are left out and named. Only the last copy is kept, and only
+    for a paste of exactly its words.
 
 ## Settled
 
