@@ -1,7 +1,6 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { playBuzz } from './buzz';
 import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
 import { patchTranscript, queryKeys } from './queries';
@@ -141,10 +140,7 @@ export function useLiveEvents(): void {
         refetch(queryKeys.outputs(event.data.session_id));
         refetch(queryKeys.sessionDiff(event.data.session_id));
         // Only the operator's own runs: a Monitor job's steps would chime once per step.
-        if (event.data.started_by === 'operator') {
-          playChime(event.data.status);
-          playBuzz(event.data.status);
-        }
+        if (event.data.started_by === 'operator') playChime(event.data.status);
       }
       if (
         event.event === 'pull_request.refreshed' ||

@@ -20,7 +20,6 @@ import { Button } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
-import { BUZZ_KEY, BUZZ_LEVEL_KEY, buzzLevelSchema, buzzSchema, DEFAULT_BUZZ_LEVEL, playBuzz } from '../lib/buzz';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import {
   useActivateAccount,
@@ -731,8 +730,6 @@ function NotifyRow({ title, text, children }: { title: string; text: string; chi
 function NotificationsSection() {
   const [on, setOn] = useStored(CHIME_KEY, chimeSchema, true);
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
-  const [shake, setShake] = useStored(BUZZ_KEY, buzzSchema, true);
-  const [shakeLevel, setShakeLevel] = useStored(BUZZ_LEVEL_KEY, buzzLevelSchema, DEFAULT_BUZZ_LEVEL);
   const alerts = useDesktopAlerts();
   const permission = useAlertPermission();
   const [tested, setTested] = useState<TestAlertResult | null>(null);
@@ -741,7 +738,6 @@ function NotificationsSection() {
     unlockChime();
     playChime('done', true);
   };
-  const feel = () => playBuzz('done', true);
   return (
     <div id="notifications" className="mb-8 scroll-mt-6">
       <Section title="Notifications" sub="What this browser does when the agent is done, or needs you.">
@@ -771,32 +767,6 @@ function NotificationsSection() {
               className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
             />
             <span className={`w-10 text-right font-mono text-xs ${on ? '' : 'opacity-40'}`}>{volume}%</span>
-          </NotifyRow>
-          <NotifyRow
-            title="Vibration when the agent finishes"
-            text="A Mac cannot vibrate from a web page, so the console window shakes for a moment when a run you started ends: short when it finished, longer when it failed. Not shown when your Mac is set to reduce motion."
-          >
-            <Button className="px-3 py-1.25 text-xs" title="Shake the window once" onClick={feel}>
-              Shake
-            </Button>
-            <Toggle label="Vibration when the agent finishes" checked={shake} onChange={setShake} />
-          </NotifyRow>
-          <NotifyRow title="Vibration level" text="How hard the window shakes. Release the slider to feel it.">
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={shakeLevel}
-              disabled={!shake}
-              aria-label="Vibration level"
-              title={shake ? `${shakeLevel}%` : 'Turn the vibration on to set the level'}
-              onChange={(event) => setShakeLevel(Number(event.target.value))}
-              onPointerUp={feel}
-              onKeyUp={feel}
-              className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
-            />
-            <span className={`w-10 text-right font-mono text-xs ${shake ? '' : 'opacity-40'}`}>{shakeLevel}%</span>
           </NotifyRow>
           <NotifyRow
             title="Alert when a run needs me"
