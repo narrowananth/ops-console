@@ -22,9 +22,11 @@ import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
 import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
+import { rememberCopy } from '../workspace/copied-message';
 import { messageLink } from '../workspace/links';
 import { MentionChip } from '../workspace/mention-chip';
 import { type KnownNames, mentionsIn } from '../workspace/mentions';
+import { unpackMessage } from '../workspace/queued-message';
 import { FileChange } from './file-change';
 import { InlineText } from './inline-text';
 import { asReport, ReportDocument } from './report-document';
@@ -148,6 +150,21 @@ function MessageItem({
   const [pending, setPending] = useState(false);
   const [copied, copy] = useCopy();
   const [linkCopied, copyLink] = useCopy();
+  // The operator's message as they wrote it: their words with each file where it sat, and what goes with it (the files,
+  // the skill, the elements) kept beside, so a paste into any Session's box brings it all back, not the list of paths.
+  const copyMessage = () => {
+    const { text: said, files, picks } = unpackMessage(text);
+    const placed = new Set(namesInText(said));
+    const loose = files.filter((file) => !placed.has(file.name)).map((file) => fileToken(file.name));
+    const words = [said, loose.join(' ')].filter(Boolean).join('\n\n');
+    rememberCopy({
+      text: words,
+      files: files.map(({ name, path, type }) => ({ name, path, type })),
+      picks,
+      skill: message.skill ?? null,
+    });
+    copy(words);
+  };
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   const fork = () => {
@@ -271,7 +288,7 @@ function MessageItem({
                 type="button"
                 aria-label={copyLabel(copied, 'Copy message')}
                 title={copied === 'failed' ? COPY_FAILED : 'Copy message'}
-                onClick={() => copy(text)}
+                onClick={copyMessage}
                 className={`${responseAction} ${revealed}`}
               >
                 <CopyIcon />

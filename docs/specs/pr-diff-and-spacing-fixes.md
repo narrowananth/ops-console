@@ -1,13 +1,13 @@
 # Pull request diff and spacing fixes
 
 **Status:** shipped
-**Design:** Pull requests page, Files changed (`design/workspace-pr-bitbucket.html`), the sidebar (`design/ops-console-sidebar.html`), Accounts & Usage.
+**Design:** Pull requests page, Files changed (`design/workspace-pr-bitbucket.html`), the sidebar (`design/ops-console-sidebar.html`), Accounts & Privacy.
 
 ## Problem
 
 Seen in daily use after the console UI batch:
 
-- On Accounts & Usage, "On this machine" sits flush against the Notifications card; every other section has a gap.
+- On Accounts & Privacy, "On this machine" sits flush against the Notifications card; every other section has a gap.
 - In Files changed, the three-dot Delete menu on a comment does not open, though it does on Overview.
 - The file tree is plain text with small triangles, where Bitbucket draws guide lines for each level.
 - The hover tip on a long path runs past the edge of its own bubble.
@@ -19,7 +19,7 @@ Seen in daily use after the console UI batch:
 
 ### Spacing
 
-1. Accounts & Usage leaves the same gap above "On this machine" as between its other sections.
+1. Accounts & Privacy leaves the same gap above "On this machine" as between its other sections.
 2. In the sidebar, two neighbouring items never touch: the selected item's shadow and the hovered item's background are 6 px apart or more, expanded and folded.
 3. In the Files changed tree, rows are separated the same way, so the selected file's shadow and a hovered file do not merge.
 
@@ -58,7 +58,7 @@ No change.
 
 ## Seams
 
-- **Sidebar and tree spacing, Accounts & Usage gap** (frontend e2e): 1 to 3.
+- **Sidebar and tree spacing, Accounts & Privacy gap** (frontend e2e): 1 to 3.
 - **Comment menu in Files changed** (frontend e2e): 4.
 - **File tree and tip** (frontend e2e): 5, 6 (tip wrapping on any element).
 - **Diff comment box and thread** (frontend e2e): 7, 8.

@@ -1,7 +1,7 @@
 # Console UI batch
 
 **Status:** draft
-**Design:** Sessions list, Session view, Pull requests page, sidebar, Accounts & Usage in `design/`. The Setup screens leave the design.
+**Design:** Sessions list, Session view, Pull requests page, sidebar, Accounts & Privacy in `design/`. The Setup screens leave the design.
 
 ## Problem
 
@@ -63,8 +63,8 @@ The operator reported a set of faults and gaps in daily use:
 25. The Setup page, its terminal and the Setup agent are gone from the console, its tests, its design screens, its documents and its glossary terms.
 26. An Anonymous Session's agent can do what the Setup agent did, with the same limits: test and save a Connection, list Connections, connect a Connector, add, list and authenticate an MCP Server, read a local file, folder or web page with secrets masked, read other apps' saved passwords with the operator's consent, and ask for a secret in a masked field that goes to the Keychain and never to the agent.
 27. Each tool that saves, registers or reads a secret asks the operator for an Approval in every Access mode but `full`, naming what it will do. A masked field shows in the Session where the question would, and the agent is told only that a secret was stored.
-28. Full Disk Access, Start at login and the Run sandbox status show on Accounts & Usage, in a section after Notifications, with the rows and wording the Setup page had. A refused Keychain handover shows there too.
-29. When macOS refuses a read for lack of permission, `read_local_file` and `list_local_folder` tell the operator to turn on Full Disk Access under Accounts & Usage, On this machine. Runs themselves are unchanged.
+28. Full Disk Access, Start at login and the Run sandbox status show on Accounts & Privacy, in a section after Notifications, with the rows and wording the Setup page had. A refused Keychain handover shows there too.
+29. When macOS refuses a read for lack of permission, `read_local_file` and `list_local_folder` tell the operator to turn on Full Disk Access under Accounts & Privacy, On this machine. Runs themselves are unchanged.
 
 ### What must not regress
 
@@ -83,7 +83,7 @@ The operator reported a set of faults and gaps in daily use:
 - **Merging**: a pull request's merged state keeps showing as it does (the badge colour and the status word). T3 Code has no further merge indication to copy.
 - **Numbering**: 33 to 35 sit in the Session browser group and follow 24, so no number the tests cite moved.
 - **Browser clipboard**: the page's selection is read in the page and written by the console to the operator's clipboard. Headless Chrome has no clipboard of its own.
-- **Moved to Accounts & Usage**: the section is named `On this machine`. Start at login is included where the daemon can read it.
+- **Moved to Accounts & Privacy**: the section is named `On this machine`. Start at login is included where the daemon can read it.
 - **Setup tools**: the services the Setup agent called stay (Connections, Connectors, MCP Servers, masking, the local reads). The Setup page, its terminal, the `mcp-setup` entry and the terminal gateway go.
 
 ## Not required
@@ -110,7 +110,7 @@ Move out of the `terminals` module to a `keychain` controller at the same paths.
 
 ### `GET /terminals/disk-access`, `GET /terminals/start-at-login`, `GET /terminals/run-sandbox`
 
-Unchanged, kept for Accounts & Usage. `POST /terminals/disk-access/settings` and `POST /terminals/start-at-login/settings` stay.
+Unchanged, kept for Accounts & Privacy. `POST /terminals/disk-access/settings` and `POST /terminals/start-at-login/settings` stay.
 
 ### Removed
 
@@ -151,7 +151,7 @@ Existing rows stay null.
 - **Sessions list**: Draft badge, PR badge hover, row card, status chips.
 - **Session view**: subagent row, hover card, waiting and approval lines, Syncing line, Copy prompt link.
 - **Pull requests page**: dropdown, spacing, comment menu.
-- **Accounts & Usage**: the `On this machine` section after Notifications.
+- **Accounts & Privacy**: the `On this machine` section after Notifications.
 - **Sidebar**: order, no Setup entry, larger toggles.
 - Departures from the design are written back into `design/`.
 
@@ -165,7 +165,7 @@ Existing rows stay null.
 ## Glossary
 
 - **Setup agent**: removed.
-- **Handover refusal**: shows on Accounts & Usage, not the Setup page.
+- **Handover refusal**: shows on Accounts & Privacy, not the Setup page.
 - **Draft**: text in a Session's composer that was not sent.
 
 ## ADR
@@ -185,7 +185,7 @@ Existing rows stay null.
 - **Pull requests page** (frontend e2e): 15, 16, 17.
 - **Sidebar and shell** (frontend e2e): 1 to 3.
 - **Anonymous Session tools** (backend + SQLite): 26, 27, and the closed folders of Safety. **Local reads** (`local-sources.test.ts`): 29 and the closed folders.
-- **Accounts & Usage** (frontend e2e): 28.
+- **Accounts & Privacy** (frontend e2e): 28.
 - **Regression**: 30 to 32 by the existing tests.
 
 ## Out of scope

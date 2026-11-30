@@ -1018,6 +1018,49 @@ describe('the Agent runs page', () => {
       );
       expect((await api(daemon).post(`/sessions/${id}/queue/send`, {})).body.error.code).toBe('invalid_state');
     });
+
+    it('never sends a deleted message when the run ends, and deleting twice or with nothing queued is fine', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      daemon.sdk.script({ wait: hold.promise });
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
+      await stateOf(daemon, id, 'working');
+      await api(daemon).put(`/sessions/${id}/queue`, { text: 'delete me' });
+      expect(await queued(daemon, id)).toBe('delete me');
+
+      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
+      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
+      expect(await queued(daemon, id)).toBeNull();
+
+      hold.open();
+      await stateOf(daemon, id, 'idle');
+      // The run ended with nothing queued: no second run started.
+      expect(daemon.sdk.calls).toHaveLength(1);
+      expect(await queued(daemon, id)).toBeNull();
+    });
+
+    it('drops a message held after Stop, so Send now has nothing to send', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      daemon.sdk.script({ wait: gate().promise });
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
+      await stateOf(daemon, id, 'working');
+      await api(daemon).put(`/sessions/${id}/queue`, { text: 'held then dropped' });
+      await api(daemon).post(`/sessions/${id}/stop`, {});
+      await stateOf(daemon, id, 'idle');
+      expect(await queued(daemon, id)).toBe('held then dropped');
+
+      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
+      expect(await queued(daemon, id)).toBeNull();
+      expect((await api(daemon).post(`/sessions/${id}/queue/send`, {})).body.error.code).toBe('invalid_state');
+      expect(daemon.sdk.calls).toHaveLength(1);
+    });
+
+    it('answers 404 for a Session that is not there', async () => {
+      const daemon = await start();
+      expect((await api(daemon).delete('/sessions/no-such-session/queue')).status).toBe(404);
+    });
   });
 
   it('stops every run going and dismisses every ended run', async () => {

@@ -16,6 +16,7 @@ import {
   branchSchema,
   browserStateSchema,
   type CliProxySetting,
+  type CompactMonitor,
   type ConnectBody,
   type ConnectionTestResult,
   type ConnectionType,
@@ -28,14 +29,18 @@ import {
   type CreateTabBody,
   checkoutResultSchema,
   claudeAccountSchema,
+  cleanedLeftoversSchema,
   cliProxySchema,
   committedSessionSchema,
+  compactedMonitorSchema,
   connectionCheckSchema,
   connectionListSchema,
   connectionSchema,
   connectionTestResultSchema,
   connectorListSchema,
   connectorSchema,
+  type DeleteSessions,
+  deletedSessionsSchema,
   diskAccessSchema,
   editedMessageSchema,
   type FolderTarget,
@@ -70,6 +75,7 @@ import {
   type PatchTabBody,
   type PlaybookPatch,
   type PlaybookTrigger,
+  type PrivacySetting,
   ProcessState,
   type PrReviewEvent,
   PrState,
@@ -121,6 +127,7 @@ import {
   stagedFileSchema,
   startAtLoginSchema,
   statusCodeCountSchema,
+  storageReportSchema,
   type Tab,
   tabSchema,
   type UpdateConnection,
@@ -148,6 +155,7 @@ export const queryKeys = {
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
   agentRuns: ['sessions', 'runs'] as const,
+  privacyStorage: ['privacy', 'storage'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
   pulls: ['pull-requests'] as const,
   pullRequest: (repoId: string, number: number) => ['pull-requests', 'detail', repoId, number] as const,
@@ -278,6 +286,7 @@ export function usePatchSettings() {
       cliproxy?: CliProxySetting;
       health_checks?: HealthChecksSetting;
       repos?: ReposSetting;
+      privacy?: PrivacySetting;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -792,7 +801,7 @@ export function useOpenLoginItemsSettings() {
   });
 }
 
-/** Read again each time Accounts & Usage opens: the daemon tests the sandbox then. */
+/** Read again each time Accounts & Privacy opens: the daemon tests the sandbox then. */
 export function useRunSandbox() {
   return useQuery({
     queryKey: queryKeys.runSandbox,
@@ -2164,5 +2173,61 @@ export function useProcessAction(sessionId: string) {
         ? apiSend('DELETE', `/processes/${id}`, undefined, z.undefined())
         : apiSend('POST', `/processes/${id}/${action}`, undefined, processResponse),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.processes(sessionId) }),
+  });
+}
+
+/** What the console keeps on this Mac, measured when asked: the Privacy tab reads it when it opens and after each cleanup. */
+export function useStorage() {
+  return useQuery({
+    queryKey: queryKeys.privacyStorage,
+    queryFn: () => apiGet('/privacy/storage', z.object({ data: storageReportSchema })).then((body) => body.data),
+    staleTime: 0,
+  });
+}
+
+/** After a cleanup the Sessions, their runs and the sizes all change. */
+function useAfterCleanup() {
+  const client = useQueryClient();
+  return () => {
+    client.invalidateQueries({ queryKey: queryKeys.privacyStorage });
+    client.invalidateQueries({ queryKey: queryKeys.sessions });
+    client.invalidateQueries({ queryKey: queryKeys.agentRuns });
+    client.invalidateQueries({ queryKey: queryKeys.monitor });
+  };
+}
+
+/** Deletes Sessions with their files: `ended` leaves any with a run going, `all` stops those first. */
+export function useDeleteSessions() {
+  const after = useAfterCleanup();
+  return useMutation({
+    mutationFn: (body: DeleteSessions) =>
+      apiSend('POST', '/privacy/sessions/delete', body, z.object({ data: deletedSessionsSchema })).then(
+        (result) => result.data,
+      ),
+    onSuccess: after,
+  });
+}
+
+/** Deletes the attached files, agent files and Session folders that belong to no Session. */
+export function useCleanLeftovers() {
+  const after = useAfterCleanup();
+  return useMutation({
+    mutationFn: () =>
+      apiSend('POST', '/privacy/leftovers/clean', undefined, z.object({ data: cleanedLeftoversSchema })).then(
+        (result) => result.data,
+      ),
+    onSuccess: after,
+  });
+}
+
+/** Clears the sample log lines of resolved Alerts last seen more than `older_than_days` days ago. */
+export function useCompactMonitor() {
+  const after = useAfterCleanup();
+  return useMutation({
+    mutationFn: (body: CompactMonitor) =>
+      apiSend('POST', '/privacy/monitor/compact', body, z.object({ data: compactedMonitorSchema })).then(
+        (result) => result.data,
+      ),
+    onSuccess: after,
   });
 }

@@ -39,7 +39,7 @@ test('a Keychain wait shows a banner on every page until it ends', async ({ page
   await expect(banner).toHaveCount(0);
 });
 
-test('Accounts & Usage reads the Run sandbox as on, or unavailable with the reason, and has no control for it', async ({
+test('Accounts & Privacy reads the Run sandbox as on, or unavailable with the reason, and has no control for it', async ({
   page,
 }) => {
   let sandbox: { status: string; reason: string | null } = { status: 'on', reason: null };

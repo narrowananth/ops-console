@@ -4,12 +4,12 @@ The agent runs on a Claude account. The console keeps its own Claude accounts, a
 
 ## Claude accounts
 
-A Claude account is one Claude subscription signed in on this Mac, named by its email, with its own 5-hour and weekly usage windows. Add each account once, in Accounts & Usage, in one of two ways:
+A Claude account is one Claude subscription signed in on this Mac, named by its email, with its own 5-hour and weekly usage windows. Add each account once, in Accounts & Privacy, in one of two ways:
 
 - **In this browser.** The console opens Anthropic's sign-in.
 - **By link.** For a Mac with no browser tab to spare: the console shows Anthropic's sign-in link, anyone opens it in any browser, and the one-time code Anthropic shows goes back to the console.
 
-The agent runs under the active account. Accounts & Usage shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by kind of run and by subagent type.
+The agent runs under the active account. Accounts & Privacy shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by kind of run and by subagent type.
 
 ## Moving between accounts
 

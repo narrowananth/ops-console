@@ -27,6 +27,7 @@ import { MachineModule } from './machine/machine.module';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
 import { MonitorModule } from './monitor/monitor.module';
+import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
 import { ScriptInstaller } from './updates/installer';
@@ -153,6 +154,7 @@ const daemon = await startDaemon({
     MonitorModule.forRoot(),
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
+    PrivacyModule.forRoot(),
     AnonymousToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),

@@ -154,6 +154,7 @@ export class SessionsController {
     const { id } = parseInput(idParams, params, 'params');
     this.sessions.remove(id);
     await this.outputs.remove(id);
+    await this.attachments.remove(id);
   }
 
   /** Edits the last message and runs it again (Behavior 8a). */

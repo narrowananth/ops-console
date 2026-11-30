@@ -7,7 +7,13 @@ import {
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { useDesktopAlerts } from '../agent-runs/alerts';
+import {
+  type AlertPermission,
+  sendTestAlert,
+  type TestAlertResult,
+  useAlertPermission,
+  useDesktopAlerts,
+} from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { BrandIcon } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
@@ -29,6 +35,7 @@ import {
 } from '../lib/queries';
 import { useAddress, useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { PrivacyPane } from '../privacy/privacy-pane';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import { AccountUsageView } from './account-usage-view';
 import { CliProxyHub } from './cliproxy-hub';
@@ -390,6 +397,7 @@ function Paused({ paused, children }: { paused: boolean; children: ReactNode }) 
 const TABS = [
   { id: 'accounts', label: 'Accounts', icon: <PersonIcon /> },
   { id: 'usage', label: 'Usage', icon: <BarsIcon /> },
+  { id: 'privacy', label: 'Privacy', icon: <LockIcon /> },
 ] as const;
 
 function PersonIcon() {
@@ -397,6 +405,15 @@ function PersonIcon() {
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
       <circle cx="12" cy="8" r="4" />
       <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </svg>
   );
 }
@@ -409,11 +426,11 @@ function BarsIcon() {
   );
 }
 
-/** Accounts & Usage: the Claude accounts with their Enable switch, and what each account's credit was spent on. */
+/** Accounts & Privacy: the Claude accounts with their Enable switch, and what each account's credit was spent on. */
 export function AgentsTab() {
   const [address, setAddress] = useAddress('tab', 'account', 'range');
   const accounts = useAgentAccounts(true);
-  const tab = address.tab === 'usage' ? 'usage' : 'accounts';
+  const tab = address.tab === 'usage' || address.tab === 'privacy' ? address.tab : 'accounts';
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
   const { hash } = useLocation();
   // A link to `#notifications` means the Accounts tab, where that section is.
@@ -481,7 +498,9 @@ export function AgentsTab() {
         ))}
       </div>
       <div role="tabpanel" id="agents-panel" aria-labelledby={`agents-tab-${tab}`}>
-        {tab === 'usage' ? (
+        {tab === 'privacy' ? (
+          <PrivacyPane />
+        ) : tab === 'usage' ? (
           <AccountUsageView
             account={address.account}
             range={address.range}
@@ -664,6 +683,33 @@ function AccountsPane() {
   );
 }
 
+/** What the browser's permission means for the alerts, in a line. It is kept per address, so the dev copy has its own. */
+function permissionText(permission: AlertPermission): string {
+  switch (permission) {
+    case 'allowed':
+      return `Allowed for ${location.host}. An alert shows while this console is open in a tab you are not looking at, so none shows while you are on this page. If a test shows nothing, check your Mac's System Settings › Notifications for this browser, and Focus.`;
+    case 'blocked':
+      return `Blocked in this browser for ${location.host}, so no alert below can show. Allow notifications for this site in the browser's site settings.`;
+    case 'not-asked':
+      return `Not asked yet for ${location.host}. Turning an alert on, or sending a test, asks the browser once.`;
+    case 'unsupported':
+      return 'This browser has no desktop alerts.';
+  }
+}
+
+function testedText(result: TestAlertResult): string {
+  switch (result) {
+    case 'sent':
+      return 'Sent. If nothing appeared, your Mac is holding it back: open System Settings › Notifications, allow this browser, and check that no Focus is on.';
+    case 'blocked':
+      return 'The browser did not allow the alert. Allow notifications for this site in the browser, then send a test again.';
+    case 'unsupported':
+      return 'This browser has no desktop alerts.';
+    case 'failed':
+      return 'The browser refused to show the alert.';
+  }
+}
+
 /** One row of Notifications: what it does, and the control that sets it. */
 function NotifyRow({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return (
@@ -685,6 +731,9 @@ function NotificationsSection() {
   const [on, setOn] = useStored(CHIME_KEY, chimeSchema, true);
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
   const alerts = useDesktopAlerts();
+  const permission = useAlertPermission();
+  const [tested, setTested] = useState<TestAlertResult | null>(null);
+  const anyOn = alerts.needs || alerts.ends || alerts.health;
   const hear = () => {
     unlockChime();
     playChime('done', true);
@@ -742,6 +791,28 @@ function NotificationsSection() {
             />
           </NotifyRow>
         </div>
+        <NotifyRow title="Alert status" text={permissionText(permission)}>
+          <Button
+            className="px-3 py-1.25 text-xs"
+            title="Show one alert now, to see that this browser and your Mac let it through"
+            onClick={() => void sendTestAlert().then(setTested)}
+          >
+            Send a test alert
+          </Button>
+        </NotifyRow>
+        {anyOn && permission !== 'allowed' && (
+          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
+            An alert is on, but this browser has not allowed desktop alerts for {location.host}, so none will show.
+            {permission === 'blocked'
+              ? ' Allow notifications for this site in the browser, then send a test.'
+              : ' Send a test alert to be asked.'}
+          </p>
+        )}
+        {tested !== null && (
+          <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
+            {testedText(tested)}
+          </p>
+        )}
         {alerts.refused && (
           <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
             The browser did not allow alerts. Allow notifications for this site in the browser, then turn this on again.

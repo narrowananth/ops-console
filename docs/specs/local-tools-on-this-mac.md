@@ -30,7 +30,7 @@ wants a Session to use them with no setup in the console, as their own terminal 
 
 ### Showing them
 
-5. Connections shows "On this Mac" under the databases: always the same eight rows, in a fixed order. An installed tool
+5. Connections shows "On this Mac" under the databases: always the same eight rows, in a fixed order, then the programs Connectors use ([connector-programs-on-this-mac](connector-programs-on-this-mac.md)). An installed tool
    shows its name, version and facts (Docker's context and state, the kube contexts with the current one marked). A tool that
    is not installed shows "Not installed" and an Install button. "Sync" beside the title looks again; "Install N missing"
    beside it, when any are missing, installs them all.

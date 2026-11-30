@@ -1611,3 +1611,251 @@ test('an old /workspace link opens the page and the item it named', async ({ pag
   await expect(page).toHaveURL(/\/sessions$/);
   await expect(page.getByText('Pick a Session, or start one on a branch.')).toBeVisible();
 });
+
+test('Delete drops a queued message after asking: nothing is sent, nothing comes back, what was typed since stays', async ({
+  page,
+}) => {
+  const daemonState = await routeQueue(page);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.fill('drop this one');
+  await page.getByRole('button', { name: 'Queue' }).click();
+  const note = page.getByRole('status').filter({ hasText: 'Queued' });
+  await expect(note).toContainText('drop this one');
+  await box.fill('and keep this');
+
+  // Cancel leaves the message where it was.
+  await note.getByRole('button', { name: 'Delete' }).click();
+  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(note).toContainText('drop this one');
+  expect(daemonState.queued).toBe('drop this one');
+
+  await note.getByRole('button', { name: 'Delete' }).click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect(note).toHaveCount(0);
+  expect(daemonState.queued).toBeNull();
+  await expect(box).toHaveText('and keep this');
+  await page.waitForTimeout(300);
+  expect(daemonState.sent).toEqual([]);
+});
+
+test('Delete drops a message held after Stop, and it stays gone after a reload', async ({ page }) => {
+  const daemonState = await routeQueue(page);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  await page.getByRole('textbox', { name: 'Message' }).fill('held then dropped');
+  await page.getByRole('button', { name: 'Queue' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  const held = page.getByRole('status').filter({ hasText: 'On hold' });
+  await expect(held).toContainText('held then dropped');
+
+  await held.getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Delete the queued message?' })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await expect(held).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  await expect(page.getByRole('status').filter({ hasText: /Queued|On hold/ })).toHaveCount(0);
+  expect(daemonState.sent).toEqual([]);
+});
+
+test('Delete is off while Send now is sending', async ({ page }) => {
+  await routeQueue(page);
+  await page.route('**/api/sessions/s1/queue/send', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  await page.getByRole('textbox', { name: 'Message' }).fill('on its way');
+  await page.getByRole('button', { name: 'Queue' }).click();
+  const note = page.getByRole('status').filter({ hasText: 'Queued' });
+  await note.getByRole('button', { name: 'Send now' }).click();
+  await expect(note.getByRole('button', { name: 'Delete' })).toBeDisabled();
+});
+
+test('when the daemon refuses Delete, the question says why and the message stays', async ({ page }) => {
+  const daemonState = await routeQueue(page);
+  await page.route('**/api/sessions/s1/queue', (route) =>
+    route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'could not clear it' } } })
+      : route.fallback(),
+  );
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  await page.getByRole('textbox', { name: 'Message' }).fill('stuck message');
+  await page.getByRole('button', { name: 'Queue' }).click();
+  const note = page.getByRole('status').filter({ hasText: 'Queued' });
+  await note.getByRole('button', { name: 'Delete' }).click();
+  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect(ask).toContainText('could not clear it');
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(note).toContainText('stuck message');
+  expect(daemonState.queued).toBe('stuck message');
+});
+
+/** Two Sessions of one Repo, the first holding a message sent with a file and a skill, and a daemon that keeps the file. */
+async function copyFixture(page: Page, fileStatus = 200) {
+  const seen: { uploads: string[]; sent: { text: string; skill?: { kind: string; name: string } } | null } = {
+    uploads: [],
+    sent: null,
+  };
+  await repoRoutes(page, [repo('r1', 'apis', 2)], [session('s1', 'r1', 'first'), session('s2', 'r1', 'second')]);
+  await page.route('**/api/sessions/s1/messages', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: 'm1',
+            role: 'user',
+            status: 'done',
+            created_at: NOW,
+            skill: { kind: 'builtin', name: 'pr' },
+            parts: [
+              {
+                kind: 'text',
+                text: '$pr [📎 shot.png] fix this\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s1/abc.png (image/png, 3 KB)',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/sessions/s1/attachments/abc.png', (route) =>
+    fileStatus === 200
+      ? route.fulfill({ status: 200, contentType: 'image/png', body: 'png-bytes' })
+      : route.fulfill({ status: fileStatus, json: { error: { code: 'not_found', message: 'gone' } } }),
+  );
+  await page.route(/\/api\/sessions\/s2\/attachments\?/, (route) => {
+    const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+    seen.uploads.push(name);
+    return route.fulfill({
+      status: 201,
+      json: { data: { name, path: `/data/attachments/s2/${seen.uploads.length}.png`, size: 2048, type: 'image/png' } },
+    });
+  });
+  await page.route('**/api/sessions/s2/messages', (route) => {
+    if (route.request().method() === 'POST') {
+      seen.sent = route.request().postDataJSON();
+      return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+  return seen;
+}
+
+/** Pastes `text` into the Message box as the browser would: plain text on the clipboard. */
+const pasteText = (page: Page, text: string) =>
+  page.getByRole('textbox', { name: 'Message' }).evaluate((element, pasted) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', pasted);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+
+test('a copied message pastes into another Session with its words, skill and file; the file is attached there', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const seen = await copyFixture(page);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('listitem', { name: 'Your message' }).getByRole('button', { name: 'Copy message' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  // The words as written: no list of paths, no heading.
+  expect(copied).toBe('$pr [📎 shot.png] fix this');
+
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeEnabled();
+  await pasteText(page, copied);
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  await expect(box.locator('[data-mention="$pr"]')).toBeVisible();
+  await expect(box).toContainText('fix this');
+  expect(seen.uploads).toEqual(['shot.png']);
+
+  // Sent from here, the file is this Session's own and the skill goes with it.
+  await box.press('Enter');
+  await expect.poll(() => seen.sent?.skill).toEqual({ kind: 'builtin', name: 'pr' });
+  expect(seen.sent?.text).toBe(
+    '$pr [📎 shot.png] fix this\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s2/1.png (image/png, 2 KB)',
+  );
+});
+
+test('a copied message whose file is gone pastes its words and says which file did not come', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const seen = await copyFixture(page, 404);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('listitem', { name: 'Your message' }).getByRole('button', { name: 'Copy message' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeEnabled();
+  await pasteText(page, copied);
+  await expect(box).toContainText('fix this');
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Not brought back: shot.png' })).toBeVisible();
+  expect(seen.uploads).toEqual([]);
+});
+
+test('words that name files nothing carried leave those names out and say so; mentions from elsewhere stay text', async ({
+  page,
+}) => {
+  await copyFixture(page);
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeEnabled();
+
+  await pasteText(page, 'look at [📎 gone.png] and [📎 other.log] please');
+  await expect(box).toHaveText('look at and please');
+  await expect(page.getByRole('status').filter({ hasText: 'Not brought back: gone.png, other.log' })).toBeVisible();
+
+  // Text from anywhere else stays text: a `$` in prose is not a skill.
+  await box.fill('');
+  await pasteText(page, 'costs $pr then @src/app.ts');
+  await expect(box).toHaveText('costs $pr then @src/app.ts');
+  await expect(box.locator('[data-mention]')).toHaveCount(0);
+});
+
+test('text copied from the box with an attached file pastes into another Session with the file', async ({ page }) => {
+  const seen = await copyFixture(page);
+  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route(/\/api\/sessions\/s1\/attachments\?/, (route) => {
+    const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+    return route.fulfill({
+      status: 201,
+      json: { data: { name, path: '/data/attachments/s1/abc.png', size: 2048, type: 'image/png' } },
+    });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'note.png', mimeType: 'image/png', buffer: Buffer.from('png') });
+  await expect(box.locator('[data-mention="[📎 note.png]"]')).toBeVisible();
+  await box.pressSequentially('see this');
+  await box.press('ControlOrMeta+a');
+  const copied = await box.evaluate((element) => {
+    const data = new DataTransfer();
+    element.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData('text/plain');
+  });
+  expect(copied).toContain('[📎 note.png]');
+
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  await pasteText(page, copied);
+  await expect(page.getByRole('textbox', { name: 'Message' }).locator('[data-mention="[📎 note.png]"]')).toBeVisible();
+  expect(seen.uploads).toEqual(['note.png']);
+});

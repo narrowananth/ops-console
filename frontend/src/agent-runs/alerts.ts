@@ -11,12 +11,74 @@ export const ALERT_ENDS_KEY = 'agent-runs.alert-ends';
 export const ALERT_HEALTH_KEY = 'notify.alert-health';
 export const alertSchema = z.boolean();
 
+/** Sent on the window when the browser has answered a request for permission, so what shows the permission can read it again. */
+const PERMISSION_ASKED = 'ops-console:alert-permission';
+
 /** Asks the browser for permission to show desktop alerts; false when it is refused or not offered. */
 export async function allowDesktopAlerts(): Promise<boolean> {
   if (typeof Notification === 'undefined') return false;
   if (Notification.permission === 'granted') return true;
   if (Notification.permission === 'denied') return false;
-  return (await Notification.requestPermission()) === 'granted';
+  const answer = await Notification.requestPermission();
+  window.dispatchEvent(new Event(PERMISSION_ASKED));
+  return answer === 'granted';
+}
+
+/** What this browser says about desktop alerts for this address. */
+export type AlertPermission = 'allowed' | 'blocked' | 'not-asked' | 'unsupported';
+
+function readPermission(): AlertPermission {
+  if (typeof Notification === 'undefined') return 'unsupported';
+  if (Notification.permission === 'granted') return 'allowed';
+  return Notification.permission === 'denied' ? 'blocked' : 'not-asked';
+}
+
+/**
+ * The browser's permission for desktop alerts, read again when the tab comes back and when the browser reports a change:
+ * the operator sets it in the browser's own site settings, outside this page, and it belongs to this address alone.
+ */
+export function useAlertPermission(): AlertPermission {
+  const [permission, setPermission] = useState<AlertPermission>(readPermission);
+  useEffect(() => {
+    const read = () => setPermission(readPermission());
+    window.addEventListener('focus', read);
+    window.addEventListener(PERMISSION_ASKED, read);
+    document.addEventListener('visibilitychange', read);
+    let status: PermissionStatus | null = null;
+    void navigator.permissions
+      ?.query({ name: 'notifications' })
+      .then((found) => {
+        status = found;
+        found.addEventListener('change', read);
+      })
+      .catch(() => undefined);
+    return () => {
+      window.removeEventListener('focus', read);
+      window.removeEventListener(PERMISSION_ASKED, read);
+      document.removeEventListener('visibilitychange', read);
+      status?.removeEventListener('change', read);
+    };
+  }, []);
+  return permission;
+}
+
+export type TestAlertResult = 'sent' | 'blocked' | 'unsupported' | 'failed';
+
+/**
+ * Shows one alert now, whatever tab is in front and whatever is switched on, asking the browser first when it has not
+ * been asked. It proves the page and the browser agree; whether the system shows it is up to macOS.
+ */
+export async function sendTestAlert(): Promise<TestAlertResult> {
+  if (typeof Notification === 'undefined') return 'unsupported';
+  if (!(await allowDesktopAlerts())) return 'blocked';
+  try {
+    new Notification('Test alert from Ops Console', {
+      body: 'If you can read this, desktop alerts work for this browser.',
+    });
+    return 'sent';
+  } catch {
+    return 'failed';
+  }
 }
 
 type Seen = { title: string; health: RunHealth; running: boolean };

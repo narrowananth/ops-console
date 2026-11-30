@@ -37,13 +37,28 @@ const ANSWERS = {
   'aws configure list-profiles': 'default\nshop-ro\n',
 };
 
+const PROGRAM_ANSWERS = {
+  'pup --version': 'pup 2.3.5',
+  'gh --version': 'gh version 2.101.0 (2026-09-15)\nhttps://github.com/cli/cli/releases/tag/v2.101.0',
+  'github-mcp-server --version': 'GitHub MCP Server\nVersion: 2.0.3\nCommit: b98d115bbb',
+  'glab --version': 'glab 1.131.0 (206ebab4f)',
+  'bkt --version': 'bkt version 0.36.0',
+  'slashdocs version': 'slashdocs v0.4.0 (e3f165b8009e)',
+  'uvx --version': 'uvx 0.13.6 (329bf9448 2026-10-26 aarch64-apple-darwin)',
+  'npx --version': '11.17.0',
+  'brew --version': 'Homebrew 7.0.15-119-gb7bb7b0',
+};
+const PROGRAMS = ['pup', 'gh', 'github-mcp-server', 'glab', 'bkt', 'slashdocs', 'uvx', 'npx', 'brew'];
+
 describe('Local tools on this Mac', () => {
   it('lists each tool as found or not, with its version and the one fact worth showing', async () => {
     const { host } = await mac(ANSWERS, ['docker', 'kubectl', 'terraform', 'aws']);
     const daemon = await start(host);
     const { body } = await api(daemon).get('/machine/local-tools');
     const byId = Object.fromEntries(body.data.map((tool: { id: string }) => [tool.id, tool]));
-    expect(Object.keys(byId)).toEqual(['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az']);
+    expect(
+      body.data.filter((tool: { kind: string }) => tool.kind === 'tool').map((tool: { id: string }) => tool.id),
+    ).toEqual(['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az']);
     expect(byId.docker).toMatchObject({
       found: true,
       version: '27.1.1',
@@ -327,14 +342,164 @@ describe('Local tools on this Mac', () => {
       expect(none.brewed).toEqual([]);
     });
 
-    it('takes only known tool ids, one to eight of them', async () => {
+    it('takes only known ids, one to seventeen of them', async () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
-      for (const body of [{ ids: [] }, { ids: ['rm -rf /'] }, { ids: ['helm', 'nope'] }, {}, { ids: 'helm' }]) {
+      const tooMany = { ids: new Array(18).fill('helm') };
+      for (const body of [
+        { ids: [] },
+        { ids: ['rm -rf /'] },
+        { ids: ['helm', 'nope'] },
+        {},
+        { ids: 'helm' },
+        tooMany,
+      ]) {
         const res = await api(daemon).post('/machine/local-tools/install', body);
         expect(res.status, JSON.stringify(body)).toBe(400);
         expect(res.body.error.code).toBe('validation_failed');
       }
+      expect(brewed).toEqual([]);
+    });
+  });
+});
+
+describe('Connector programs on this Mac', () => {
+  const listOf = async (daemon: AgentDaemon): Promise<LocalTool[]> =>
+    (await api(daemon).get('/machine/local-tools')).body.data;
+  const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
+
+  it('lists the nine after the eight tools, each with its version and the Connectors that use it', async () => {
+    const { host } = await mac(PROGRAM_ANSWERS, PROGRAMS);
+    const daemon = await start(host);
+    const list = await listOf(daemon);
+    expect(list.map((tool) => tool.id)).toEqual([
+      'docker',
+      'kubectl',
+      'helm',
+      'terraform',
+      'tofu',
+      'aws',
+      'gcloud',
+      'az',
+      ...PROGRAMS,
+    ]);
+    expect(list.slice(8).every((tool) => tool.kind === 'connector' && tool.found)).toBe(true);
+    expect(list.slice(0, 8).every((tool) => tool.kind === 'tool' && tool.used_by.length === 0)).toBe(true);
+    const seen = Object.fromEntries(list.slice(8).map((tool) => [tool.id, [tool.version, tool.used_by]]));
+    expect(seen).toEqual({
+      pup: ['2.3.5', ['Datadog']],
+      gh: ['2.101.0', ['GitHub']],
+      'github-mcp-server': ['2.0.3', ['GitHub']],
+      glab: ['1.131.0', ['GitLab']],
+      bkt: ['0.36.0', ['Bitbucket']],
+      slashdocs: ['v0.4.0', ['slashdocs']],
+      uvx: ['0.13.6', ['CloudWatch logs']],
+      npx: ['11.17.0', ['Render', 'Terraform']],
+      brew: ['7.0.15', ['GitHub', 'GitLab']],
+    });
+  });
+
+  it('asks each program only its own version command, and nothing else', async () => {
+    const { host, calls } = await mac(PROGRAM_ANSWERS, PROGRAMS);
+    const daemon = await start(host);
+    await listOf(daemon);
+    expect(calls.sort()).toEqual(Object.keys(PROGRAM_ANSWERS).sort());
+  });
+
+  it('reads a missing program as not installed, and says where to get the ones the console cannot install', async () => {
+    const { host } = await mac({}, []);
+    const daemon = await start(host);
+    const list = await listOf(daemon);
+    for (const id of PROGRAMS) expect(row(list, id), id).toMatchObject({ found: false, version: null, detail: null });
+    for (const id of ['gh', 'github-mcp-server', 'glab', 'uvx']) {
+      expect(row(list, id), id).toMatchObject({ installable: true, hint: null });
+    }
+    expect(row(list, 'pup')).toMatchObject({
+      installable: false,
+      hint: expect.stringContaining('github.com/datadog-labs/pup'),
+    });
+    expect(row(list, 'bkt')).toMatchObject({
+      installable: false,
+      hint: expect.stringContaining('github.com/avivsinai/bitbucket-cli'),
+    });
+    expect(row(list, 'slashdocs')).toMatchObject({
+      installable: false,
+      hint: expect.stringContaining('slashdocs CLI'),
+    });
+    expect(row(list, 'npx')).toMatchObject({ installable: false, hint: expect.stringContaining('Node.js') });
+    expect(row(list, 'brew')).toMatchObject({ installable: false, hint: expect.stringContaining('brew.sh') });
+    // The eight tools are all installable, with no hint.
+    expect(list.slice(0, 8).every((tool) => tool.installable && tool.hint === null)).toBe(true);
+  });
+
+  it('reads a program whose check fails without failing the list', async () => {
+    const { host } = await mac({ ...PROGRAM_ANSWERS, 'pup --version': new Error('took longer than 8 s') }, PROGRAMS);
+    const daemon = await start(host);
+    expect(row(await listOf(daemon), 'pup')).toMatchObject({
+      found: true,
+      version: null,
+      detail: 'could not read: took longer than 8 s',
+    });
+  });
+
+  it('does not tell the agent about them, and says nothing when only they are installed', async () => {
+    const both = await mac({ ...ANSWERS, ...PROGRAM_ANSWERS }, ['docker', 'terraform', ...PROGRAMS]);
+    const daemon = await start(both.host);
+    await listOf(daemon);
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'what is installed?');
+    const prompt = promptOf(daemon);
+    expect(prompt).toContain('docker (27.1.1');
+    expect(prompt).toContain('terraform (v1.9.5)');
+    for (const name of PROGRAMS) expect(prompt, name).not.toContain(`${name} (`);
+
+    const only = await mac(PROGRAM_ANSWERS, PROGRAMS);
+    const second = await start(only.host);
+    await listOf(second);
+    const other = second.createSession({ access_mode: AccessMode.Full });
+    await converse(second, other, 'hello');
+    expect(promptOf(second)).not.toContain('Tools on this Mac');
+  });
+
+  describe('installing', () => {
+    it('installs the ones Homebrew has, each with its own fixed command', async () => {
+      const { host, brewed } = await mac({}, ['brew']);
+      const daemon = await start(host);
+      const started = await api(daemon).post('/machine/local-tools/install', {
+        ids: ['gh', 'glab', 'github-mcp-server', 'uvx'],
+      });
+      expect(started.status).toBe(202);
+      await until(
+        async () => brewed.length,
+        (count) => count === 4,
+        'every install to run',
+      );
+      expect(brewed).toEqual([
+        ['install', 'gh'],
+        ['install', 'glab'],
+        ['install', 'github-mcp-server'],
+        ['install', 'uv'],
+      ]);
+    });
+
+    it('refuses a program the console cannot install, names where to get it, and runs nothing', async () => {
+      const { host, brewed } = await mac({}, ['brew']);
+      const daemon = await start(host);
+      for (const ids of [['pup'], ['gh', 'bkt'], ['slashdocs'], ['npx'], ['brew']]) {
+        const res = await api(daemon).post('/machine/local-tools/install', { ids });
+        expect(res.status, ids.join()).toBe(400);
+        expect(res.body.error.code).toBe('validation_failed');
+      }
+      const named = await api(daemon).post('/machine/local-tools/install', { ids: ['pup'] });
+      expect(named.body.error.message).toContain('github.com/datadog-labs/pup');
+      expect(brewed).toEqual([]);
+    });
+
+    it('skips a program that is already installed', async () => {
+      const { host, brewed } = await mac(PROGRAM_ANSWERS, ['brew', 'gh']);
+      const daemon = await start(host);
+      const res = await api(daemon).post('/machine/local-tools/install', { ids: ['gh'] });
+      expect(res.status).toBe(202);
       expect(brewed).toEqual([]);
     });
   });

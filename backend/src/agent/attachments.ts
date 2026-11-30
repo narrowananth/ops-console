@@ -134,6 +134,11 @@ export class Attachments {
     return { name: shown, path: file, size, type: mediaType(shown) };
   }
 
+  /** Deletes the Session's attached files with the Session, so nothing is left behind in the data folder. */
+  async remove(sessionId: string): Promise<void> {
+    await rm(this.folder(sessionId), { recursive: true, force: true });
+  }
+
   /** A saved file of the Session's, to show the operator; a name not saved here is `not_found`. */
   read(sessionId: string, file: string): { stream: ReadStream; type: string; size: number } {
     const full = path.join(this.folder(sessionId), file);

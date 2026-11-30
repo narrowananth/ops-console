@@ -21,13 +21,16 @@ import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { useIncomingPicks } from '../browser/element-picks';
-import { AttachmentViewer, PaperClip, type Viewed } from '../components/ui/attachment-viewer';
+import { AttachmentViewer, attachmentAddress, PaperClip, type Viewed } from '../components/ui/attachment-viewer';
+import { apiBlob } from '../lib/api';
 import { useConnections, useRunQueue, useSendMessage, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, useAttachments } from './attachments';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
+import { type CopiedMessage, copiedFor, rememberCopy } from './copied-message';
+import { DeleteQueued } from './delete-queued';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, type KnownNames, type Token, taggable } from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
@@ -117,6 +120,73 @@ export function SessionComposer({
     const item = attachments.find(name);
     if (item?.file) setViewed({ name, file: item.file });
     else if (item?.saved) setViewed({ name, path: item.saved.path });
+  };
+  // What a paste could not bring back, until the next paste or send.
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  // A copy from this box keeps its attached files, so a paste into another Session's box brings them along.
+  const copiedText = (selected: string) => {
+    const listed = attachments.saved(namesInText(selected)).map(({ name, path, type }) => ({ name, path, type }));
+    rememberCopy({ text: selected, files: listed, picks: [], skill: null });
+  };
+  // Pasted words that name files this box does not hold, or that a copied message came with: the files are fetched from
+  // where the message sat and attached here, so they are this Session's own and outlive the Session they came from.
+  const pasteMessage = (pasted: string): boolean => {
+    const copied = copiedFor(pasted);
+    const named = namesInText(pasted);
+    const missing = named.filter((name) => !attachments.find(name));
+    const loose = (copied?.files ?? []).filter((file) => !named.includes(file.name) && !attachments.find(file.name));
+    // Words copied from the console come back as they were, chips included; text from anywhere else is the editor's.
+    if (!copied && missing.length === 0) return false;
+    void bringBack(pasted, copied, missing, loose);
+    return true;
+  };
+  const bringBack = async (
+    pasted: string,
+    copied: CopiedMessage | null,
+    missing: string[],
+    loose: NonNullable<CopiedMessage>['files'],
+  ) => {
+    setPasteNote(null);
+    const listed = new Map((copied?.files ?? []).map((file) => [file.name, file]));
+    const wanted = [...missing, ...loose.map((file) => file.name)];
+    const fetched: File[] = [];
+    const left: string[] = [];
+    for (const name of wanted) {
+      const file = listed.get(name);
+      if (!file) {
+        left.push(name);
+        continue;
+      }
+      try {
+        const blob = await apiBlob(attachmentAddress(file.path));
+        fetched.push(new File([blob], name, { type: file.type ?? blob.type }));
+      } catch {
+        left.push(name);
+      }
+    }
+    let next = pasted;
+    // One call, so two files of one name get two names; a file whose name was taken goes under its new name in the words.
+    const names = attachments.add(fetched);
+    fetched.forEach((file, index) => {
+      const now = names[index];
+      if (now && now !== file.name) next = next.split(fileToken(file.name)).join(fileToken(now));
+    });
+    for (const name of left.filter((one) => missing.includes(one))) {
+      next = next
+        .split(`${fileToken(name)} `)
+        .join('')
+        .split(fileToken(name))
+        .join('');
+    }
+    const picks = copied?.picks ?? [];
+    if (picks.length > 0)
+      setCarried((now) => [...now, ...picks.filter((pick) => !now.some((one) => one.block === pick.block))]);
+    const skill = copied?.skill;
+    if (skill)
+      setPicked((now) => [...now.filter((one) => one.name !== skill.name), { kind: skill.kind, name: skill.name }]);
+    editor.current?.insertMessage(next);
+    if (left.length > 0)
+      setPasteNote(`Not brought back: ${left.join(', ')}. The file is gone, or was not copied with the words.`);
   };
   // An element picked in the Browser panel or a tab's window lands here with its crop attached.
   useIncomingPicks(id, elements.add);
@@ -235,6 +305,7 @@ export function SessionComposer({
             held={!busy}
             sending={queue.sendNow.isPending}
             onSendNow={() => queue.sendNow.mutate()}
+            sessionId={id}
             onCancel={() => {
               // The message comes back as the operator wrote it: the files it listed are attached again, and the
               // elements it carried wait beside the box, instead of the list of paths showing in the text.
@@ -326,6 +397,19 @@ export function SessionComposer({
               );
             }}
           />
+          {pasteNote !== null && (
+            <p role="status" className="m-0 flex items-start gap-2 px-4 pt-3 text-xs text-accent-700">
+              <span className="min-w-0 flex-1">{pasteNote}</span>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setPasteNote(null)}
+                className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+              >
+                ×
+              </button>
+            </p>
+          )}
           <MessageEditor
             ref={editor}
             label="Message"
@@ -346,6 +430,8 @@ export function SessionComposer({
             }}
             onOpenFile={openFile}
             onPasteFiles={addFiles}
+            onPasteMessage={pasteMessage}
+            onCopyText={copiedText}
             onSubmit={submit}
             onKey={composerMenus.onKey}
           />
@@ -451,6 +537,7 @@ function QueuedNote({
   held,
   sending,
   onSendNow,
+  sessionId,
   onCancel,
 }: {
   text: string;
@@ -458,6 +545,7 @@ function QueuedNote({
   held: boolean;
   sending: boolean;
   onSendNow: () => void;
+  sessionId: string;
   onCancel: () => void;
 }) {
   return (
@@ -484,6 +572,20 @@ function QueuedNote({
       >
         Take back
       </button>
+      <DeleteQueued
+        sessionId={sessionId}
+        button={(open) => (
+          <button
+            type="button"
+            disabled={sending}
+            onClick={open}
+            title="Delete this message: it is not sent and does not come back into the box."
+            className="cursor-pointer border-0 bg-transparent p-0 text-xs text-neutral-700 hover:text-accent-700 disabled:cursor-default disabled:opacity-50"
+          >
+            Delete
+          </button>
+        )}
+      />
     </div>
   );
 }

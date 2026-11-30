@@ -61,7 +61,7 @@ function fileError(error: unknown, where: string): ApiError {
   if (code === 'ENOENT') return new ApiError(404, ErrorCode.NotFound, `nothing at ${where}`);
   if (code === 'EACCES' || code === 'EPERM') {
     return validationFailed(
-      `no permission to read ${where}. Tell the operator to turn on Full Disk Access under Accounts & Usage, On this machine, then read it again.`,
+      `no permission to read ${where}. Tell the operator to turn on Full Disk Access under Accounts & Privacy, On this machine, then read it again.`,
     );
   }
   if (code === 'EISDIR') return validationFailed(`${where} is a folder; list it instead`);

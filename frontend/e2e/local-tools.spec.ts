@@ -226,3 +226,152 @@ test('A kube context shows a PROD tag when marked, and its toggle marks and unma
     'false',
   );
 });
+
+/** The nine programs a Connector uses, as the daemon lists them after the eight tools. */
+const PROGRAMS: [string, string, string[], string | null][] = [
+  ['pup', 'Datadog pup', ['Datadog'], 'Get it from github.com/datadog-labs/pup'],
+  ['gh', 'GitHub CLI', ['GitHub'], null],
+  ['github-mcp-server', 'GitHub MCP server', ['GitHub'], null],
+  ['glab', 'GitLab CLI', ['GitLab'], null],
+  ['bkt', 'Bitbucket CLI', ['Bitbucket'], 'Get it from github.com/avivsinai/bitbucket-cli'],
+  ['slashdocs', 'slashdocs CLI', ['slashdocs'], 'Install the slashdocs CLI'],
+  ['uvx', 'uv (uvx)', ['CloudWatch logs'], null],
+  ['npx', 'Node (npx)', ['Render', 'Terraform'], 'It comes with Node.js'],
+  ['brew', 'Homebrew', ['GitHub', 'GitLab'], 'Install Homebrew from brew.sh'],
+];
+
+/** The nine rows; each id not in `have` is not installed. */
+function programs(have: Record<string, Tool>): Tool[] {
+  return PROGRAMS.map(([id, name, usedBy, hint]) => ({
+    id,
+    name,
+    found: id in have,
+    version: id in have ? '1.0.0' : null,
+    detail: null,
+    installing: false,
+    items: [],
+    kind: 'connector',
+    used_by: usedBy,
+    installable: hint === null,
+    hint,
+    ...have[id],
+  }));
+}
+
+const WITH_PROGRAMS = [...FIRST, ...programs({ pup: { version: '2.3.5' }, gh: { version: '2.101.0' }, glab: {} })];
+
+/** The "Used by Connectors" section, which sits after On this Mac. */
+const programsSection = (page: Page) => page.getByRole('region', { name: 'Used by Connectors' });
+
+test('Used by Connectors lists the programs with their version and who uses them, and a missing one says how to get it', async ({
+  page,
+}) => {
+  const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
+  const group = programsSection(page).getByRole('list', { name: 'Programs Connectors use' });
+  const tile = (name: string) => group.getByRole('listitem').filter({ hasText: name });
+
+  await expect(programsSection(page).getByRole('heading', { name: 'Used by Connectors' })).toBeVisible();
+  await expect(group.getByRole('listitem')).toHaveCount(9);
+  await expect(tile('Datadog pup')).toContainText('2.3.5');
+  await expect(tile('Datadog pup')).toContainText('Used by Datadog');
+  await expect(tile('Datadog pup').getByRole('button')).toHaveCount(0);
+  await expect(tile('Node (npx)')).toContainText('Used by Render, Terraform');
+  // Homebrew cannot install pup, Bitbucket's CLI, slashdocs, Node or itself: the tile says where to get it, with no button.
+  await expect(tile('Bitbucket CLI')).toContainText('Not installed');
+  await expect(tile('Bitbucket CLI')).toContainText('github.com/avivsinai/bitbucket-cli');
+  await expect(tile('Bitbucket CLI').getByRole('button')).toHaveCount(0);
+  await expect(tile('Node (npx)')).toContainText('It comes with Node.js');
+  // Homebrew can install the GitHub MCP server.
+  await expect(tile('GitHub MCP server')).toContainText('Not installed');
+  await expect(tile('GitHub MCP server').getByRole('button', { name: 'Install GitHub MCP server' })).toBeEnabled();
+  // Each program carries its own product's mark.
+  await expect(tile('Datadog pup').getByTitle('Datadog')).toBeVisible();
+  await expect(tile('Node (npx)').getByTitle('Node.js')).toBeVisible();
+  await expect(tile('uv (uvx)').getByTitle('uv')).toBeVisible();
+  await expect(tile('Homebrew').getByTitle('Homebrew')).toBeVisible();
+  // The eight tools stay a section of their own.
+  await expect(
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
+  ).toHaveCount(8);
+  await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toHaveCount(0);
+});
+
+test('no Connector program takes a name a Connector card is found by', async ({ page }) => {
+  await openIntegrations(page, () => WITH_PROGRAMS);
+  await expect(programsSection(page).getByRole('list', { name: 'Programs Connectors use' })).toBeVisible();
+  // A name matches as a substring, so a tile called "GitHub CLI" would be found as the GitHub card. (Terraform is left out:
+  // the Terraform tool already carries that name, which the specs that look up its card scope around.)
+  for (const name of [
+    'GitHub',
+    'GitLab',
+    'Bitbucket',
+    'Datadog',
+    'slashdocs',
+    'Render',
+    'CloudWatch',
+    'Node',
+    'Homebrew',
+  ]) {
+    await expect(page.getByRole('listitem', { name }), name).toHaveCount(0);
+  }
+});
+
+test('each section counts and installs only its own missing programs', async ({ page }) => {
+  await page.route('**/api/machine/local-tools/install', (route) =>
+    route.fulfill({ status: 202, json: { data: WITH_PROGRAMS } }),
+  );
+  const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
+
+  // On this Mac: terraform and tofu. Used by Connectors: the GitHub MCP server and uv, not pup, bkt, slashdocs, Node or
+  // Homebrew, which the console cannot install.
+  const tools = posted(page, '/install');
+  await section.getByRole('button', { name: 'Install 2 missing' }).click();
+  expect((await tools).postDataJSON()).toEqual({ ids: ['terraform', 'tofu'] });
+  const programs = posted(page, '/install');
+  await programsSection(page).getByRole('button', { name: 'Install 2 missing' }).click();
+  expect((await programs).postDataJSON()).toEqual({ ids: ['github-mcp-server', 'uvx'] });
+});
+
+test('Install on a program sends that program', async ({ page }) => {
+  await page.route('**/api/machine/local-tools/install', (route) =>
+    route.fulfill({ status: 202, json: { data: WITH_PROGRAMS } }),
+  );
+  await openIntegrations(page, () => WITH_PROGRAMS);
+  const request = posted(page, '/install');
+  await programsSection(page).getByRole('button', { name: 'Install uv (uvx)' }).click();
+  expect((await request).postDataJSON()).toEqual({ ids: ['uvx'] });
+});
+
+test('a daemon from before Connector programs shows the eight tools and no second section', async ({ page }) => {
+  const { section } = await openIntegrations(page, () => FIRST);
+  // The eight tiles by name: kubectl's context chips are list items of the same list.
+  await expect(
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
+  ).toHaveCount(8);
+  await expect(programsSection(page)).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: /^Used by/ }),
+  ).toHaveCount(0);
+});
+
+test('the side tab has On this Mac with the eight tools and Used by Connectors with the nine, each showing its own section', async ({
+  page,
+}) => {
+  await openIntegrations(page, () => WITH_PROGRAMS);
+  const categories = page.getByRole('navigation', { name: 'Categories' });
+  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toContainText('8');
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toContainText('9');
+
+  await categories.getByRole('button', { name: /^Used by Connectors/ }).click();
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveAttribute('aria-current', 'true');
+  await expect(programsSection(page)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toHaveCount(0);
+
+  await categories.getByRole('button', { name: /^On this Mac/ }).click();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await expect(programsSection(page)).toHaveCount(0);
+
+  await categories.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await expect(programsSection(page)).toBeVisible();
+});

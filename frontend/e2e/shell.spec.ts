@@ -37,7 +37,7 @@ test('the sidebar holds every page, and Setup is no page of it', async ({ page }
     'Integrations',
     'Connections',
     'Repos',
-    'Accounts & Usage',
+    'Accounts & Privacy',
     'Agent runs',
     'Playbooks',
     'Skills',
@@ -118,7 +118,7 @@ test('Start at login shows in the On this machine section, after Notifications',
   expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
 });
 
-test('Accounts & Usage leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({
+test('Accounts & Privacy leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({
   page,
 }) => {
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);

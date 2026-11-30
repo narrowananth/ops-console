@@ -338,6 +338,14 @@ or destructive: a read runs, a write asks except in full access, a delete and an
 not a Connector: there is nothing to sign in to.
 _Avoid_: integration, plugin
 
+**Leftover**:
+A folder in the data folder that was kept for a Session, such as its attached files, and belongs to none now. Privacy counts them and clears them by name; a worktree is never cleared as one.
+_Avoid_: orphan, garbage
+
+**Connector program**:
+A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this Mac beside the Local tools, with the Connectors that use it. A run is not told about it and no command of it is classed: a `gh` or `pup` command goes through the integration command tool. The console installs the ones Homebrew has; for the rest the tile says where to get it.
+_Avoid_: dependency, local tool
+
 **Local server**:
 A Session's process listening on a loopback port, with its port, name and folder: one a Session process started, or one
 running in the Session's folders. Other listeners on the Mac are not shown.
@@ -523,7 +531,7 @@ The first start of a new version taking the Keychain items from the previous ver
 login password once per item.
 
 **Handover refusal**:
-The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Usage,
+The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Privacy,
 under On this machine, until the next start.
 
 **Brew entry command**:

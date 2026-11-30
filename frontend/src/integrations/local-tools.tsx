@@ -13,7 +13,7 @@ import {
 } from '../lib/queries';
 import { GroupHeader } from './group-header';
 
-/** Each tool's own mark. */
+/** Each program's own mark; a program with none gets the plain terminal tile. */
 const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   docker: 'docker',
   kubectl: 'kubernetes',
@@ -23,6 +23,15 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   aws: 'aws',
   gcloud: 'googlecloud',
   az: 'azure',
+  pup: 'datadog',
+  gh: 'github',
+  'github-mcp-server': 'github',
+  glab: 'gitlab',
+  bkt: 'bitbucket',
+  slashdocs: 'slashdocs',
+  uvx: 'uv',
+  npx: 'nodejs',
+  brew: 'homebrew',
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {
@@ -105,7 +114,11 @@ function Status({
         <span className={`text-xs ${failed ? 'text-warn' : 'text-neutral-700'}`}>
           {failed ? tool.detail : 'Not installed'}
         </span>
-        <InstallButton tool={tool} disabled={busy} onInstall={onInstall} />
+        {tool.installable ? (
+          <InstallButton tool={tool} disabled={busy} onInstall={onInstall} />
+        ) : (
+          tool.hint && <span className="basis-full text-xs text-neutral-700">{tool.hint}</span>
+        )}
       </>
     );
   }
@@ -152,7 +165,9 @@ function ToolTile({
 }) {
   return (
     <li
-      aria-label={tool.name}
+      // A Connector program has no name of its own for assistive tools: its card on this page is found by a name such as
+      // GitHub, which "GitHub CLI" would match as well.
+      aria-label={tool.kind === 'tool' ? tool.name : undefined}
       className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-card px-3 py-2.5"
     >
       <div className="flex items-center gap-2.5">
@@ -162,6 +177,7 @@ function ToolTile({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Status tool={tool} busy={busy} onInstall={onInstall} onMark={onMark} />
       </div>
+      {tool.used_by.length > 0 && <p className="m-0 text-xs text-neutral-700">Used by {tool.used_by.join(', ')}</p>}
     </li>
   );
 }
@@ -183,30 +199,57 @@ function DockerFound({ tools }: { tools: LocalTool[] }) {
   );
 }
 
-/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
-export function LocalTools() {
+/** Reads, syncs and installs the programs of one group, so the two sections on the page act alike. */
+function useProgramGroup(kind: LocalTool['kind']) {
   const tools = useLocalTools();
   const refresh = useRefreshLocalTools();
   const install = useInstallLocalTools();
+  const all = tools.data ?? [];
+  const group = all.filter((tool) => tool.kind === kind);
+  // Only what the console can install: pup, bkt, slashdocs, Node and Homebrew say where to get them instead.
+  const missing = group.filter((tool) => !tool.found && tool.installable);
+  const busy = install.isPending || all.some((tool) => tool.installing);
+  return { tools, refresh, install, all, group, missing, busy };
+}
+
+function SectionButtons({ state }: { state: ReturnType<typeof useProgramGroup> }) {
+  const { refresh, install, missing, busy } = state;
+  return (
+    <>
+      <Button className="px-3 py-1 text-xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+        {refresh.isPending && <Spinner />}
+        Sync
+      </Button>
+      {missing.length > 0 && !busy && (
+        <Button className="px-3 py-1 text-xs" onClick={() => install.mutate({ ids: missing.map((tool) => tool.id) })}>
+          Install {missing.length} missing
+        </Button>
+      )}
+    </>
+  );
+}
+
+function SectionMessages({ state }: { state: ReturnType<typeof useProgramGroup> }) {
+  const { refresh, install } = state;
+  return (
+    <>
+      {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
+      {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
+    </>
+  );
+}
+
+/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
+export function LocalTools() {
+  const state = useProgramGroup('tool');
   const mark = useMarkKubeContext();
-  const list = tools.data ?? [];
-  const missing = list.filter((tool) => !tool.found);
-  const busy = install.isPending || list.some((tool) => tool.installing);
+  const { tools, install, group, busy } = state;
   return (
     <section aria-label="On this Mac">
       <GroupHeader title="On this Mac" sub="Programs already on your Mac. Nothing to sign in to.">
-        <Button className="px-3 py-1 text-xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-          {refresh.isPending && <Spinner />}
-          Sync
-        </Button>
-        {missing.length > 0 && !busy && (
-          <Button className="px-3 py-1 text-xs" onClick={() => install.mutate({ ids: missing.map((tool) => tool.id) })}>
-            Install {missing.length} missing
-          </Button>
-        )}
+        <SectionButtons state={state} />
       </GroupHeader>
-      {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
-      {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
+      <SectionMessages state={state} />
       {mark.isError && <p className="m-0 pb-2 text-xs text-warn">Could not mark the context: {mark.error.message}</p>}
       {tools.isPending ? (
         <p className="m-0 text-[13px] text-neutral-700">Reading…</p>
@@ -218,7 +261,7 @@ export function LocalTools() {
             aria-label="On this Mac"
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
-            {tools.data.map((tool) => (
+            {group.map((tool) => (
               <ToolTile
                 key={tool.id}
                 tool={tool}
@@ -231,6 +274,36 @@ export function LocalTools() {
           <DockerFound tools={tools.data} />
         </>
       )}
+    </section>
+  );
+}
+
+/** Used by Connectors: the programs a Connector runs, or installs with, with the Connectors that use each. */
+export function ConnectorPrograms() {
+  const state = useProgramGroup('connector');
+  const { tools, install, group, busy } = state;
+  // A daemon from before Connector programs lists none: there is nothing to show.
+  if (!tools.isSuccess || group.length === 0) return null;
+  return (
+    <section aria-label="Used by Connectors">
+      <GroupHeader title="Used by Connectors" sub="Programs a Connector runs, or installs with.">
+        <SectionButtons state={state} />
+      </GroupHeader>
+      <SectionMessages state={state} />
+      <ul
+        aria-label="Programs Connectors use"
+        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
+      >
+        {group.map((tool) => (
+          <ToolTile
+            key={tool.id}
+            tool={tool}
+            busy={busy}
+            onInstall={() => install.mutate({ ids: [tool.id] })}
+            onMark={() => undefined}
+          />
+        ))}
+      </ul>
     </section>
   );
 }
