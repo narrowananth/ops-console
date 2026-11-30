@@ -1,6 +1,6 @@
 # Monitor: a Suspicious badge on Alerts that look like attack probes
 
-**Status:** built
+**Status:** shipped
 **Design:** the Monitor table and the Alert header (`design/ops-console.html`), with one small badge and one toolbar chip.
 
 ## Problem

@@ -639,7 +639,7 @@ function AccountsPane() {
           </Paused>
           <Section
             title="Defaults for new sessions"
-            sub="Every agent the console starts begins with these: Workspace and Dev tools terminals, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
+            sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
           >
             <div className="divide-y divide-line">
               {DEFAULTS.map((row) => (

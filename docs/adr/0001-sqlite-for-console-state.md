@@ -10,3 +10,5 @@ There is no offline pull request list, and no message history apart from Claude 
 daemon opens `state.db`. Small records sit beside it as files: `runtime.json` (what the CLI reads to reach the
 daemon, with the session token), `update.json`, `keychain-owner.json`, `keychain-manifest.json` (the names of the
 Keychain items, never their values), and `daemon.lock` while a daemon runs.
+
+The file grows with the Monitor: a resolved Alert keeps up to 9 KB of sample log lines, which was most of one install's 180 MB. The Privacy tab shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep theirs, because Verify reads them.

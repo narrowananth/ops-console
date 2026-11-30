@@ -16,13 +16,18 @@ Samples and Reports the console stores reach Anthropic only when a Verification 
 | Route | Connectors | Who calls the service | Where the result goes |
 | ----- | ---------- | --------------------- | --------------------- |
 | CLI the daemon calls | Datadog (`pup`), GitHub (`gh`), GitLab (`glab`), Bitbucket (`bkt`), slashdocs | The daemon, for the console's own reads. For the agent, the daemon runs the command it asks for through `run_integration`: a read at once, a write after your Approval unless the Session is in full mode or you chose not to be asked again. | A console read stays on your Mac. A command the agent asked for returns its output to the agent, so it goes to Anthropic's API. |
-| Hosted MCP server | Loki logs, New Relic logs | The daemon, for Scans of Loki and New Relic, with no model turn. It calls Grafana Cloud's tools with a token it holds in your Keychain, which it got by signing in itself. It calls New Relic's tools with the sign-in Claude Code stored for that server, which it reads at the moment of the call and never writes or refreshes. For the agent, Claude Code calls the same servers, registered by Connect, with its own sign-in. When you choose the User API key route for New Relic, the daemon calls New Relic's own API (NerdGraph) with your key, which sits in your Keychain, and the agent asks the console to run its NRQL queries, so the agent never holds the key. | A console read stays on your Mac. What a server returns to the agent goes to Anthropic's API. Loki lines and New Relic events reach Anthropic only as Samples in a prompt or as the agent's tool output. |
-| MCP Server Claude Code calls | Jira, Slack, Sentry, Shopify, GitHub, Datadog, and Bitbucket through Atlassian | Claude Code, from your Mac, with the sign-in the Connector holds | The agent, then Anthropic's API |
+| Hosted MCP server | Loki logs, New Relic logs | The daemon, for Scans of Loki on the Grafana Cloud route and of New Relic, with no model turn. It calls Grafana Cloud's tools with a token it holds in your Keychain, which it got by signing in itself. It calls New Relic's tools with the sign-in Claude Code stored for that server, which it reads at the moment of the call and never writes or refreshes. For the agent, Claude Code calls the same servers, registered by Connect, with its own sign-in. When you choose the User API key route for New Relic, the daemon calls New Relic's own API (NerdGraph) with your key, which sits in your Keychain, and the agent asks the console to run its NRQL queries, so the agent never holds the key. | A console read stays on your Mac. What a server returns to the agent goes to Anthropic's API. Loki lines and New Relic events reach Anthropic only as Samples in a prompt or as the agent's tool output. |
+| Loki's own address | Loki logs on a self-hosted Grafana or a Direct Loki | The daemon, for Scans, with no model turn. It calls the Grafana or Loki URL you entered, which may be on your Mac or elsewhere, with the token you gave, which sits in your Keychain. The agent gets no MCP server for it and works from the Samples in its brief. | A console read stays on your Mac. Lines reach Anthropic's API only as Samples in a prompt. |
+| MCP Server Claude Code calls | Jira, Slack, Sentry, Shopify, GitHub, Datadog, Figma, Notion, Shortcut, and Bitbucket through Atlassian | Claude Code, from your Mac, with the sign-in the Connector holds | The agent, then Anthropic's API |
+| MCP Server with a key | Render, Terraform | Claude Code starts the server through `npx mcp-remote` on your Mac. The key or token comes from your Keychain when the server starts and reaches that process only. The server calls Render or HCP Terraform with it. | The agent, then Anthropic's API. The agent never sees the key. |
+| Program on your Mac | Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az | The agent, when it runs the command in your Session, as you would in a terminal. The console's own check of which programs exist runs each program's version command, and reads no config file or credential. | A command the agent ran returns its output to the agent, so it goes to Anthropic's API. The console's own check stays on your Mac. |
 | Log folder | OpenTelemetry logs | The daemon, which reads the folder on your Mac as you, read only. No service is called. | A console read stays on your Mac. The records reach Anthropic's API only as Samples in a prompt. The agent never reads the folder. |
 | AWS CLI and MCP Server | CloudWatch logs | The daemon, which calls the AWS CLI as you with your profile, for the console's own reads. For the agent, Claude Code starts AWS's CloudWatch MCP server on your Mac, and it calls AWS from there with the same profile. | A console read stays on your Mac. What the MCP server returns goes to the agent, then Anthropic's API. Events reach Anthropic only as Samples in a prompt or as the agent's tool output. |
 | Google bridge | Google Docs, Google Sheets, Google Drive | The bridge the console ships, which calls the product's REST API when the agent calls a Google tool | The agent, then Anthropic's API. The agent never sees the refresh token, which stays in your Keychain. |
 
 Secrets stay in your Keychain and are read at the moment of use.
+
+The Connections page finds databases already running on your Mac by reading `docker ps` and the programs listening on local ports. It reads nothing from a database, guesses no login and sends nothing anywhere. Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, never a Verification, a Fix, or a pull request job.
 
 ## Anthropic's API
 
@@ -35,6 +40,18 @@ Claude Code, which the console runs, has its own traffic to Anthropic and its ow
 ## Production data
 
 Rows the agent reads from a PROD Connection are part of what goes to Anthropic's API. The Access Level of a Connection limits what the agent may do with it.
+
+## What your Mac keeps
+
+The console keeps its data in `~/Library/Application Support/ops-console`. Open Accounts & Privacy and its Privacy tab to see how much of it each kind takes: Session worktrees, Claude transcripts, attached files, Sessions without a Repo, files the agent made, the database, browser data and MCP packages. The tab also deletes it:
+
+- Clear what no Session holds removes the attached files, agent files and Session folders of Sessions that are gone.
+- Shrink the Monitor's saved log lines clears the sample log lines of resolved Alerts older than 7, 30 or 90 days, or of every resolved Alert. The Alerts, their counts and their history stay. Open Alerts keep their samples.
+- Delete Sessions that have ended removes each Session with no run going, with its worktree, conversation and files.
+- Delete every Session stops each run that is going, then deletes every Session. You type the word DELETE first.
+- Clean up by itself runs once a day. It can delete ended Sessions after 7, 30, 90 or 180 days, and clear resolved Alerts' log lines after 7, 30 or 90 days. Both are off until you turn them on.
+
+A deleted Session takes its worktree, its conversation in every Claude account folder, its attached files, the files the agent made and its Browser tabs. Your Git host, the Repo and its branches are not touched, and nothing here can be undone. The Monitor also deletes Scans and Alert history older than 30 days by itself, and the Action Log is never trimmed. Secrets in your Keychain are removed when you Disconnect a Connector, not here.
 
 ## The project's servers
 

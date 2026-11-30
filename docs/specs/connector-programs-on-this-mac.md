@@ -1,6 +1,6 @@
 # Connector programs on this Mac
 
-**Status:** built
+**Status:** shipped
 **Design:** the "On this Mac" section of Integrations (`frontend/src/integrations/local-tools.tsx`): the same tiles, in a second section, "Used by Connectors", with its own entry in the side tab.
 **Open:** nothing was run against a real Homebrew. Unverified: the formulas for `gh`, `github-mcp-server`, `glab` and `uv` come from Connect's own install code and its messages; where to get `pup` comes from the name of its mise install (`github-datadog-labs-pup`). No Homebrew formula was checked for `pup`, `bkt` or `slashdocs`.
 

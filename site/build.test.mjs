@@ -82,6 +82,7 @@ test('the troubleshooting page has its place, its sections and its links', async
     'Keychain',
     'Run sandbox',
     'Permissions',
+    'Integrations',
     'When it is not here',
   ]);
   const install = await readFile(path.join(dist, 'docs', 'install', 'index.html'), 'utf8');
@@ -139,13 +140,13 @@ test('the data-flow docs page sits between Claude accounts and Safety, and the s
   assert.match(home, /href="\/docs\/data-flow\/"/);
 });
 
-test('the Connectors page lists sixteen Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
+test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
-  assert.match(page, /<h2 id="[^"]+">The sixteen Connectors<\/h2>/);
+  assert.match(page, /<h2 id="[^"]+">The twenty-one Connectors<\/h2>/);
   const [table] = page.match(/<table>[\s\S]*?<\/table>/) ?? [];
   assert.ok(table, 'the page has the Connector table');
-  assert.equal(table.match(/<tr><td>/g)?.length, 16, 'one row per Connector');
+  assert.equal(table.match(/<tr><td>/g)?.length, 21, 'one row per Connector');
   assert.match(table, /<td>OpenTelemetry logs<\/td>/);
   assert.match(page, /<h2 id="opentelemetry-logs">OpenTelemetry logs<\/h2>/);
   assert.match(page, /<pre><code>[\s\S]*exporters:[\s\S]*<\/code><\/pre>/, 'the section shows a Collector config');
@@ -167,12 +168,13 @@ test('the Connectors page lists sixteen Connectors and has OpenTelemetry logs, C
   assert.match(section, /<code>brew upgrade awscli<\/code>/);
   const [otel] = page.match(/<h2 id="opentelemetry-logs">OpenTelemetry logs<\/h2>[\s\S]*?(?=<h2 )/) ?? [];
   assert.match(otel, /Choose folder/);
-  assert.match(otel, /no files were found/);
+  assert.match(otel, /The Log folder has no \.json or \.jsonl files/);
   assert.match(table, /<td>Loki logs<\/td>/);
   const [loki] = page.match(/<h2 id="loki-logs">Loki logs<\/h2>[\s\S]*?(?=<h2 )/) ?? [];
   assert.ok(loki, 'the page has a Loki logs section');
   assert.match(loki, /Grafana Cloud/);
-  assert.match(loki, /self-hosted URL is no longer read/);
+  assert.match(loki, /Self-hosted Grafana/);
+  assert.match(loki, /Direct Loki/);
   assert.match(loki, /picker with their names/);
   assert.match(loki, /<code>service_name<\/code>/);
   assert.match(loki, /<code>deployment_environment_name<\/code>/);

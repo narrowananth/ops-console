@@ -12,19 +12,19 @@ The agent runs on a Claude account. Open Accounts & Privacy and add one: sign in
 
 ## 3. Import a Repo
 
-Open Repos and import a local git repository by its folder. Sessions run in a Repo, each in its own git worktree, so your checkout is never switched.
+Open Repos and add a repository: choose its folder on this Mac, or paste a Git URL (https or ssh) to clone it into a folder you choose once. Clone & import uses your own git login. Sessions run in a Repo, each in its own git worktree, so your checkout is never switched.
 
 ## 4. Start a Session
 
-Open Sessions, pick the Repo and write the task. The Access mode decides what the agent may do without asking. Start with supervised if you want to see every edit and command before it happens. See [Sessions and Access modes](/docs/sessions/).
+Open Sessions, pick the Repo and a branch, and write the task. Pick No Repo for an Anonymous Session, which works in a folder of its own. The Access mode decides what the agent may do without asking. Start with supervised if you want to see every edit and command before it happens. See [Sessions and Access modes](/docs/sessions/).
 
 ## 5. Connect your services
 
-Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira for Tickets, and more. Each one signs in in your browser. See [Connectors](/docs/connectors/).
+Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira for Tickets, and more. Most sign in in your browser. Render and Terraform take a key you paste, and a Log folder is chosen on your Mac. See [Connectors](/docs/connectors/).
 
 ## 6. Watch a Service
 
-Once a log source is connected, Monitor shows each Service's health and its Alerts. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Playbooks](/docs/monitor/).
+Once a log source is connected, press Scan in Monitor to read its failing logs, and each kind of failure becomes an Alert. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Playbooks](/docs/monitor/).
 
 ## When something goes wrong
 

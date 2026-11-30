@@ -1,6 +1,6 @@
 # Terraform Connector
 
-**Status:** built
+**Status:** shipped
 **Open:** no real HCP Terraform token ran. Read from HashiCorp's documentation on 2026-11-28 and not checked against the running service: that the server is at `https://mcp.terraform.io/mcp`, that it takes `Authorization: Bearer <token>` on every request, the tool names and which of them the remote server leaves out, that `create_run` cannot auto-approve or destroy, and the wording of its refusals. The `mcp-remote` header path is the one proved for [render-connector](render-connector.md) against a stand-in server; it was not run against HashiCorp's server. A refused token reads `fail` after the Probe's wait, not `auth`, unless the failure's text says 401, 403 or unauthorized, as for Render.
 **Design:** the Connector pane of Integrations (`design/ops-console.html`): Render's pane with its key field is the model. The Approval card is the existing one.
 
