@@ -124,6 +124,28 @@ The On this machine section gives a reason, such as `it is not an app bundle` or
 
 On Accounts & Privacy, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
 
+## Integrations
+
+### Connect says a program is not installed
+
+`<tool> is not installed: install <how>, then Connect again`
+
+Connect needs a program that is not on your login PATH, such as `aws` or `uvx`. Install it with the command the message gives, then press Connect again. Integrations lists the programs Connectors use under Used by Connectors, with Not installed on each missing one.
+
+`<tool> is not installed and Homebrew is missing: install Homebrew from brew.sh, then Connect again`
+
+The console installs a CLI with Homebrew and Homebrew is not there. Install it from brew.sh, then press Connect again.
+
+### Install on a program row fails
+
+`Homebrew is missing: install it from brew.sh, then try again`
+
+The Install button runs Homebrew, and Homebrew is not installed. Install it from brew.sh and press Install again.
+
+`install failed: <reason>`
+
+Homebrew's first error line shows on the row until you try again or press Sync. Run the `brew install` command in a terminal to see the whole message. `pup`, `bkt`, `slashdocs`, `npx` and `brew` have no Install button. The row says where to get them.
+
 ## When it is not here
 
 Run `ops-console status`, copy the last lines of `~/Library/Logs/ops-console/daemon.log`, and note the version from `ops-console --version`. Open an issue on the [issue tracker](https://github.com/narrowananth/ops-console/issues) with them. The repo is public, so remove secrets, connection strings and customer data from the log first.

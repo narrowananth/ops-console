@@ -1,6 +1,6 @@
 # Repos: import from a Git URL, and a card list
 
-**Status:** built
+**Status:** shipped
 **Design:** the Repos page (`frontend/src/repos/`): an "Add a repo" section of two tiles, Local folder and Git URL, and the imported repos as cards, three across on a wide page.
 **Open:** no clone ran against a real Git host. Unverified: that an ssh clone finds the operator's key when the daemon is started by launchd, that a credential helper answers an https clone made with prompts off, and the wording git gives for each refusal, which the advice under a failure matches by text.
 

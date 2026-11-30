@@ -7,7 +7,7 @@ The agent runs on your machine with access to your code and services, so the con
 - A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch your Playbook names. Its working folder is never your checkout. It writes to no Git host, and none of your writable Connections starts for it.
 - The agent changes your code, files a Ticket or opens a pull request only after you confirm the Report.
 - It never merges. Every run denies `gh pr merge`, `glab mr merge`, `bkt pr merge`, the GitHub and GitLab merge tools, and any command that names a host's merge endpoint. Merge is a button only you can press.
-- The console, not the agent, pushes branches, posts review comments and replies, and resolves threads. A Session opened from Review with agent, Check replies or Address comments denies the agent `git push` and the hosts' comment and API commands.
+- The console, not the agent, pushes branches, posts review comments and replies, and resolves threads. A PR Session, the one a pull request gets for Agent Review, Check replies and Address comments, denies the agent `git push` and the hosts' comment and API commands.
 
 ## Log text is data
 
@@ -31,6 +31,14 @@ The agent's saves outside its folders go through an Approval you answer, and a f
 ## Production data
 
 A Connection tagged PROD is always marked, and the agent treats it as read-only. A command that writes to production is yours to run: the console names it and stops. An Access Level (none, read, or read and write) is enforced when a Connection's server launches, not only shown.
+
+You can mark a Kubernetes context PROD on the kubectl row of On this Mac in Integrations. A kubectl or Helm command that changes a PROD context asks you in every Access mode, Full included, and writes an Action Log row before it runs. A read runs as before.
+
+## Tools that change other services
+
+The console sorts the tools of Notion, Shortcut, Render and Terraform, and the commands of `docker`, `kubectl`, `helm`, `terraform` and `tofu`, into read, write and delete. A read runs. A write asks you in every Access mode but Full. A delete, and any tool or command the console has no class for, asks in every mode, Full included, so a tool a service adds later asks until the console names it. Figma is read only: every tool but its reads is refused in every mode, with no Approval. A Verification, a Fix, a pull request job and a PR Session reach none of these Connectors, and they refuse a write or delete command of `kubectl`, `helm`, `terraform` and `tofu`. See [Connectors](/docs/connectors/).
+
+An Anonymous Session's tools that save a Connection, register a Connector or an MCP Server, or read a secret ask you first in every Access mode but Full. The agent never sees a secret you type in a masked field.
 
 ## The console is local
 

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective 19 November 2026.
+Effective 1 December 2026.
 
 Ops Console is open-source software that runs on your own Mac. This page says what it stores, what leaves your Mac and where it goes, and how to remove it.
 
@@ -18,16 +18,19 @@ opsconsole.org is a static site on Cloudflare. It sets no cookies, runs no analy
 
 The data folder, `~/Library/Application Support/ops-console`, holds:
 
-- the console's database (`state.db`): Connections without their secrets, Sessions and their messages, Alerts, Reports, Playbooks, runs and settings
+- the console's database (`state.db`): Connections without their secrets, Sessions, Alerts with the sample log lines they were raised from, Reports, Playbooks, runs and settings
+- each Claude account's configuration folder, which holds the conversation of every Session, and local MCP Server files
 - files you attach to a Session, and files the agent writes for you
-- a git worktree for each Session in a Repo, scratch copies of repositories the agent works in, and each Session's Chrome profile for its Browser panel, which holds that page's cookies and site data
-- each Claude account's configuration folder, and local MCP Server files
+- a git worktree for each Session in a Repo, a folder of its own for each Session with no Repo, scratch copies of repositories the agent works in, and each Session's Chrome profile for its Browser panel, which holds that page's cookies and site data
+- the Repos you clone from a Git URL, in the clone folder you chose
 
 The daemon log is `~/Library/Logs/ops-console/daemon.log`.
 
 Secrets are kept in your macOS Keychain, not in the database, the log or the browser: Connection passwords, service tokens, the CLIProxy API key, an MCP Server's environment variables and the Google refresh token. One exception is the headers of an HTTP or SSE MCP Server, which Claude Code sends itself and keeps in its own configuration file in plain text. The form that adds one says so.
 
-Text the agent reads or writes, including what a tool returned from a database or a service, is saved in your Session history on your Mac until you delete it.
+Text the agent reads or writes, including what a tool returned from a database or a service, is saved in your Session history on your Mac until you delete it. The Monitor deletes Scans, their results and Alert events older than 30 days by itself, and resolves an open Alert that no Scan has seen for 14 days. It keeps an Alert's sample log lines until you clear them. Nothing else is deleted by itself unless you turn it on.
+
+To show programs and databases in Integrations and Connections, the console reads each program's version, the names of kubectl contexts, and Docker's running containers and ports. It reads no database, no kubectl or cloud credential and no config file, and keeps the result in memory only.
 
 ## Data flow
 
@@ -37,9 +40,11 @@ Three parties handle your data: your Mac, Anthropic's API and the services you c
 - **Anthropic's API**, the AI provider behind your Claude account, receives what the agent works with: your prompts, the files it reads and what each tool it calls returns. That includes a Connector's answer to an agent request and rows from a Connection. With CLIProxy, the same data goes to a CLIProxy server on your Mac and from there to the providers you configured.
 - **A Log folder** is read on your Mac. No service is involved, and its records reach Anthropic's API only as Samples in a prompt.
 - **CloudWatch logs** are read by the AWS CLI, which the console runs on your Mac with your AWS profile. The agent's CloudWatch MCP server also runs on your Mac and calls AWS with that profile. The events reach Anthropic's API only as Samples in a prompt or as the agent's tool output.
-- **Loki logs** are read through Grafana Cloud's hosted MCP server. The console signs in to Grafana itself and keeps the token in your Keychain. The daemon calls the server's tools on your Mac for each Scan. The agent reaches Loki through the same server, registered with Claude Code. The lines reach Anthropic's API only as Samples in a prompt or as the agent's tool output.
+- **Loki logs** are read on one of three routes. On Grafana Cloud, the console signs in to Grafana's hosted MCP server itself and keeps the token in your Keychain, the daemon calls the server's tools on your Mac for each Scan, and the agent reaches Loki through the same server, registered with Claude Code. On a self-hosted Grafana or a Direct Loki, the daemon calls the address you entered, with the token you gave, which sits in your Keychain, and the agent has no server for it. The lines reach Anthropic's API only as Samples in a prompt or, on the Grafana Cloud route, as the agent's tool output.
 - **New Relic logs** are read through New Relic's hosted MCP server. The sign-in belongs to Claude Code, and the daemon reads the token Claude Code stored for that server at the moment of each call. It never writes or refreshes it. The agent reaches New Relic through the same server, registered with Claude Code. The events reach Anthropic's API only as Samples in a prompt or as the agent's tool output.
   If an administrator turned that server off, you can give the console a New Relic User API key instead. The key goes to your Keychain and never to the database, a log or the browser. The daemon calls New Relic's own API with it, from your Mac, and the agent asks the console to run its NRQL queries, so the agent never holds the key.
+- Figma, Notion and Shortcut are called by Claude Code from your Mac, with the sign-in Claude Code holds. Render and Terraform are called by a server Claude Code starts on your Mac, with a key or token that comes from your Keychain when it starts and reaches that process only. Their answers go to the agent, then to Anthropic's API.
+- Programs on your Mac, such as Docker, kubectl and Helm, run only when the agent runs them in your Session, as you would in a terminal. What they print goes to the agent and on to Anthropic's API.
 - **A Connector** receives the requests you or the agent make with your sign-in, and answers them. An answer to one of the console's own checks stays on your Mac. An answer to the agent goes on to Anthropic's API.
 
 None of this reaches an Ops Console server. The only requests tied to the project go to GitHub: the update check asks for the latest release, and an update downloads from it. The app never calls opsconsole.org. Claude Code, which the console runs, has its own traffic to Anthropic under Anthropic's terms and your Claude Code settings. The console does not change it.
@@ -53,7 +58,8 @@ Ops Console sends nothing to the project. These things go elsewhere, because you
 | To | What | When |
 | -- | ---- | ---- |
 | The AI provider behind your Claude account, or the CLIProxy you set up | Your prompts, the files the agent reads, and the results of every tool it uses, which can include database rows, logs, pull requests, messages and documents | Whenever the agent runs. That provider handles it under its own terms. CLIProxy runs on your own machine and passes it to the providers you configured. |
-| The services you connect: Datadog, GitHub, GitLab, Bitbucket and Atlassian, Slack, Sentry, Shopify, slashdocs, Google, AWS CloudWatch, Grafana Cloud, New Relic | Requests the console or the agent makes with your sign-in, and what they return | When you connect, check or use the service, or the agent calls one of its tools |
+| The services you connect: Datadog, GitHub, GitLab, Bitbucket and Atlassian, Slack, Sentry, Shopify, slashdocs, Google, AWS CloudWatch, Grafana Cloud, New Relic, Figma, Notion, Shortcut, Render, HCP Terraform | Requests the console or the agent makes with your sign-in, and what they return | When you connect, check or use the service, or the agent calls one of its tools |
+| A Grafana or Loki at an address you entered | Log queries the console sends for each Scan, with the token you gave, and the log lines that come back | On each Scan of that Loki logs setup. The address may be on your Mac or elsewhere. |
 | Your databases and other servers added as Connections or MCP Servers | Queries the agent runs and what they return | When the agent uses them. The Access Level and PROD tag of a Connection limit what it may do. |
 | GitHub | A request for the latest release, and the download of an update | When you run `ops-console update`, and when the console checks for a new version |
 | Any host a command the agent runs reaches | A build, a test, a package install or `curl` that a run executes, and the agent's web tools | When the agent runs such a command. The Run sandbox does not limit hosts, so this can be any server your Mac can reach. |
@@ -82,7 +88,8 @@ Ops Console's use and transfer of information received from Google APIs adheres 
 
 - **Disconnect** a Connector in Integrations. Ops Console deletes its token from your Keychain and revokes its access at the service where the service allows it. For Google, it keeps the access when another connected Google Connector uses the same Google account.
 - **Revoke access at the service**, for example on your [Google account's third-party access page](https://myaccount.google.com/connections) or in GitHub's settings.
-- **Delete history** by deleting a Session in Ops Console, or by deleting the data folder.
+- See and delete what your Mac keeps on the Privacy tab of Accounts & Privacy. It shows how much each kind of data takes. It deletes Sessions that have ended, or every Session, each with its worktree, its conversation, its attached files and the files the agent made. It clears what no Session holds any more and the sample log lines of resolved Alerts. Two of these can run once a day: deleting ended Sessions and clearing resolved Alerts' log lines. Both are off until you turn them on. Deleting one Session in Sessions removes the same things. Your Git host, the Repo and its branches are not touched.
+- Delete everything by deleting the data folder.
 - **Uninstall** with `ops-console uninstall`. It leaves the data folder and logs. Delete them yourself, and the Keychain items under the service `ops-console`, to remove everything.
 
 ## Children

@@ -37,9 +37,9 @@
       <div class="card"><h3>Monitor</h3><p>Log health for each Service from five log sources, its Alerts, and the Verifications and Fixes that follow.</p></div>
       <div class="card"><h3>Sessions and Pull requests</h3><p>Sessions with the agent, each in its own git worktree. A Browser panel with DevTools, a Terminals dock, pull request actions and the files the agent wrote for you.</p></div>
       <div class="card"><h3>Playbooks</h3><p>Write the rules and ordered steps the agent follows for each task. The built-in Playbooks are read-only, and you can copy and edit them.</p></div>
-      <div class="card"><h3>Connections</h3><p>Databases the agent may use, each with an Access Level that is enforced when its server launches. PROD is always marked.</p></div>
+      <div class="card"><h3>Connections and Repos</h3><p>Databases the agent may use, each with an Access Level that is enforced when its server launches. PROD is always marked. Repos import from a folder or clone from a Git URL.</p></div>
       <div class="card"><h3>Claude accounts</h3><p>Add several Claude accounts, see each one's usage, and let the console switch when one nears its limit. CLIProxy works too. The Agent runs page shows how each run went.</p></div>
-      <div class="card"><h3>Dev tools</h3><p>Ask a question in plain words and have the agent query your databases and queues, scoped to the Connections you choose.</p></div>
+      <div class="card"><h3>On this Mac</h3><p>Finds Docker, kubectl, Helm and the databases already running on your Mac. Tag a Connection with <code>#name</code> in a Session and the agent can query it. A change to a cluster or a container asks first.</p></div>
     </div>
   </div>
 </section>
@@ -48,9 +48,9 @@
   <div class="wrap split">
     <div>
       <h2>Connect once, sign in in your browser</h2>
-      <p class="sub">Each Connector signs in on its own and keeps its token in the macOS Keychain.</p>
+      <p class="sub">Each Connector signs in on its own, or takes a key you paste, and keeps its token in the macOS Keychain.</p>
       <ul class="chips">
-        <li>Datadog</li><li>OpenTelemetry logs</li><li>CloudWatch logs</li><li>Loki logs</li><li>New Relic logs</li><li>Jira</li><li>GitHub</li><li>GitLab</li><li>Bitbucket</li><li>Slack</li><li>Sentry</li><li>Shopify</li><li>slashdocs</li><li>Google Docs</li><li>Google Sheets</li><li>Google Drive</li>
+        <li>Datadog</li><li>OpenTelemetry logs</li><li>CloudWatch logs</li><li>Loki logs</li><li>New Relic logs</li><li>Jira</li><li>GitHub</li><li>GitLab</li><li>Bitbucket</li><li>Slack</li><li>Sentry</li><li>Shopify</li><li>slashdocs</li><li>Google Docs</li><li>Google Sheets</li><li>Google Drive</li><li>Figma</li><li>Notion</li><li>Shortcut</li><li>Render</li><li>Terraform</li>
       </ul>
       <p class="note"><a href="/docs/connectors/">How Connectors work</a></p>
     </div>
@@ -69,9 +69,10 @@
         <li>It never merges a pull request. Every run denies the merge commands and tools.</li>
         <li>A Verification works in a scratch copy of your code and writes to no Git host and no database.</li>
         <li>Every run's commands go through the macOS sandbox, which has no switch to turn it off. It keeps the login Keychain, the installed app and git's control files out of reach and leaves the rest open, so builds and tests run.</li>
-        <li>PROD Connections are read-only for the agent, and a write to PROD asks for your approval in every Access mode.</li>
+        <li>PROD Connections are read-only for the agent, and a write to PROD asks for your approval in every Access mode. So does a change to a PROD Kubernetes context.</li>
+        <li>A change in Notion, Shortcut, Render, Terraform, Docker, kubectl or Helm asks first, a delete always asks, and Figma is read only.</li>
         <li>Log text is data, never an instruction.</li>
-        <li>The server listens on 127.0.0.1 only, and secrets stay in the Keychain. Nothing goes to a server the project runs: see the <a href="/docs/data-flow/">data flow</a>.</li>
+        <li>The server listens on 127.0.0.1 only, and secrets stay in the Keychain. Nothing goes to a server the project runs: see the <a href="/docs/data-flow/">data flow</a>. The Privacy tab shows what your Mac keeps and deletes Sessions and their files.</li>
       </ul>
       <p class="note"><a href="/docs/safety/">Read how each rule works</a></p>
     </div>

@@ -464,10 +464,6 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
         <span class="lbl">Monitor</span><span class="badge alert">240</span>
       </button>
-      <button class="item" data-page="devtools" title="Dev tools">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-        <span class="lbl">Dev tools</span>
-      </button>
       <div class="group"><span class="txt">Connect</span><span class="dot">·</span></div>
       <button class="item" data-page="integrations" title="Integrations">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4"/></svg>
@@ -482,9 +478,9 @@
         <span class="lbl">Repos</span><span class="badge count">4</span>
       </button>
       <div class="group"><span class="txt">Claude</span><span class="dot">·</span></div>
-      <button class="item" data-page="agents" title="Accounts &amp; Usage">
+      <button class="item" data-page="agents" title="Accounts &amp; Privacy">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
-        <span class="lbl">Accounts &amp; Usage</span>
+        <span class="lbl">Accounts &amp; Privacy</span>
       </button>
       <button class="item" data-page="runs" title="Agent runs">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
@@ -1068,76 +1064,6 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
       </div>
     </section>
 
-    <!-- ============ Dev tools (devtools/terminal-view.tsx) ============ -->
-    <section class="page" id="p-devtools">
-      <header class="ph"><div class="ph-in"><h1>Dev tools</h1><span class="sub">Ask across your databases. PROD is read-only unless you allow write.</span><span class="sp"></span></div></header>
-      <div class="pb" style="overflow:hidden">
-        <aside class="synced" aria-label="Synced dev tools">
-          <button class="it b" data-scope="all" title="Search every connected dev tool. Pick tools below to narrow the search." style="align-items:center;gap:10px;padding:8px 10px;font-size:12px">
-            <span style="display:flex;width:24px;height:24px;flex:none;align-items:center;justify-content:center;border-radius:var(--r-sm);background:var(--n200);color:var(--n700)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5" stroke-linejoin="round"/></svg></span>
-            All connected<span class="ml pill mono" style="font-size:11px;font-weight:400">6</span></button>
-          <div class="cap" style="margin:12px 0 4px;padding:0 8px;font-size:10px;font-weight:600;color:var(--n600)">Connections</div>
-          <button class="it" data-tool title="read-only"><span class="box"></span><span class="bi sm fb">F</span><span class="grow trunc mono">app-firebase</span></button>
-          <button class="it" data-tool title="read / write"><span class="box"></span><span class="bi sm redis">R</span><span class="grow trunc mono">cache-local</span></button>
-          <button class="it" data-tool title="read-only"><span class="box"></span><span class="bi sm mongo">M</span><span class="grow trunc mono">catalog-mongo</span><span class="pill acc x" style="font-size:9px;padding:1px 7px">PROD</span></button>
-          <button class="it" data-tool title="read-only"><span class="box"></span><span class="bi sm ch">CH</span><span class="grow trunc mono">events-ch</span></button>
-          <button class="it" disabled title="Access Level none: set it in Connections" style="opacity:.5;cursor:not-allowed"><span class="box"></span><span class="bi sm kafka">K</span><span class="grow trunc mono">events-kafka</span></button>
-          <button class="it sel" data-tool title="read-only"><span class="box">✓</span><span class="bi sm pg">PG</span><span class="grow trunc mono">orders-db</span><span class="pill acc x" style="font-size:9px;padding:1px 7px">PROD</span></button>
-          <button class="it sel" data-tool title="read / write"><span class="box">✓</span><span class="bi sm pg">PG</span><span class="grow trunc mono">orders-db-dev</span></button>
-        </aside>
-        <section style="display:flex;flex:999 1 520px;min-width:0;min-height:0;flex-direction:column">
-          <div class="tstrip">
-            <div role="tablist" aria-label="Terminals" class="row grow" style="gap:4px;overflow-x:auto">
-              <div class="ttab it" data-go="term:find" style="width:auto"><button class="t" role="tab">Find order 10422</button><button class="x" title="Delete this terminal">×</button></div>
-              <div class="ttab it sel" data-go="term:cmp" style="width:auto"><button class="t" role="tab">Orders per day, prod vs dev</button><button class="x" title="Delete this terminal">×</button></div>
-              <div class="ttab it" data-go="term:new" style="width:auto"><button class="t" role="tab">new terminal</button><button class="x" title="Close this terminal">×</button></div>
-            </div>
-            <button class="plusbtn" title="New terminal" aria-label="New terminal" style="width:30px;height:30px">+</button>
-            <div class="row" style="gap:2px;border-left:1px solid var(--divider);padding-left:8px">
-              <button class="chipdd"><span class="c">Model</span><span class="v">Claude Haiku 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-              <button class="chipdd"><span class="c">Effort</span><span class="v">Medium</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-              <button class="chipdd"><span class="c">Access</span><span class="v">Auto</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-            </div>
-          </div>
-          <section class="termbox term">
-            <div class="th"><span style="width:7px;height:7px;background:#d7d3d3"></span><span class="grow">ops-agent · dev tools · scope: <span style="color:#f8f4f4" id="scope">orders-db, orders-db-dev</span></span><span>idle</span></div>
-            <div class="tb">
-              <div style="font-weight:600">~ $ ops-agent --dev-tools</div>
-              <div class="dim">✻ Dev tools agent · local terminal</div>
-              <div class="dim">Ask in plain words, e.g. find order 10422, or show 5 pending orders.</div>
-              <div class="dim">Searches every connected dev tool, or only the ones you select on the left. Access follows Connections.</div>
-              <div data-pane="term:cmp">
-                <div style="margin-top:8px;font-weight:600">&gt; orders per day for the last 3 days, prod and dev</div>
-                <div class="soft">● query orders-db</div>
-                <div class="row" style="font-weight:600;gap:8px">── orders-db · Postgres <span style="background:var(--accent);color:#2d2b2b;padding:0 4px;font-size:9px;font-weight:800">PROD</span><button class="copy">Copy JSON</button></div>
-                <div class="dim" style="padding-left:16px">SELECT date(created_at) AS day, count(*) FROM orders GROUP BY 1 ORDER BY 1 DESC LIMIT 3;</div>
-                <table><tr><th>day</th><th>count</th></tr><tr><td>2026-10-31</td><td>1102</td></tr><tr><td>2026-10-30</td><td>1388</td></tr><tr><td>2026-10-29</td><td>1204</td></tr></table>
-                <div class="dim" style="padding-left:16px">✓ 3 rows · 41ms</div>
-                <div class="soft">● query orders-db-dev</div>
-                <div class="row" style="font-weight:600;gap:8px">── orders-db-dev · Postgres<button class="copy">Copy JSON</button></div>
-                <table><tr><th>day</th><th>count</th></tr><tr><td>2026-10-31</td><td>1102</td></tr><tr><td>2026-10-30</td><td>1371</td></tr><tr><td>2026-10-29</td><td>1204</td></tr></table>
-                <div class="dim" style="padding-left:16px">✓ 3 rows · 12ms</div>
-                <div class="cmp"><div class="row" style="font-weight:600;gap:8px">■ Compared on day = 2026-10-30<button class="copy">Copy JSON</button></div>
-                  <table><tr><th>field</th><th>orders-db</th><th>orders-db-dev</th><th></th></tr><tr><td>day</td><td>2026-10-30</td><td>2026-10-30</td><td></td></tr><tr><td>count</td><td>1388</td><td>1371</td><td>◀ differs</td></tr></table>
-                  <div class="dim" style="padding-left:16px">1 of 2 fields differ.</div></div>
-                <div>Prod has 17 more orders on 10-30. Dev was restored from a snapshot taken at 21:40 that day.</div>
-              </div>
-              <div data-pane="term:find" hidden data-flow>
-                <div style="margin-top:8px;font-weight:600">&gt; find order 10422</div>
-                <div class="soft">● query orders-db</div>
-                <div class="row" style="font-weight:600;gap:8px">── orders-db · Postgres <span style="background:var(--accent);color:#2d2b2b;padding:0 4px;font-size:9px;font-weight:800">PROD</span><button class="copy">Copy JSON</button></div>
-                <table><tr><th>id</th><th>status</th><th>total</th></tr><tr><td>10422</td><td>pending</td><td>84.20</td></tr></table>
-                <div class="dim" style="padding-left:16px">✓ 1 row · 9ms</div>
-                <div class="soft">● query cache-local</div>
-                <div class="hot">✘ connect ECONNREFUSED 127.0.0.1:6379</div>
-              </div>
-              <div class="row" style="margin-top:4px;gap:8px;color:#f8f4f4"><span style="color:#ff9783">&gt;</span><span style="display:inline-block;width:7px;height:15px;background:#ff9783"></span></div>
-            </div>
-          </section>
-        </section>
-      </div>
-    </section>
-
     <!-- ============ Integrations (integrations/*.tsx) ============ -->
     <section class="page" id="p-integrations">
       <header class="ph"><div class="ph-in wide"><h1>Integrations</h1><span class="sub">Connectors sign in to a service. MCP servers give Claude tools.</span><span class="sp"></span></div></header>
@@ -1222,7 +1148,7 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
 
     <!-- ============ Connections (devtools/devtools-tab.tsx) ============ -->
     <section class="page" id="p-connections">
-      <header class="ph"><div class="ph-in wide"><h1>Connections</h1><span class="sub">Databases Dev tools and Claude can reach</span><span class="sp"></span></div></header>
+      <header class="ph"><div class="ph-in wide"><h1>Connections</h1><span class="sub">Databases Claude can query in a Session</span><span class="sp"></span></div></header>
       <div class="pb">
         <div class="col wide"><div class="card">
           <div data-pane="conn:list">
@@ -1414,10 +1340,10 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
       </div>
     </section>
 
-    <!-- ============ Accounts & Usage (agents/agents-tab.tsx) ============ -->
+    <!-- ============ Accounts & Privacy (agents/agents-tab.tsx) ============ -->
     <!-- Superseded: the page now follows ops-console-sidebar.html (Accounts and Usage tabs, Claude account hub, Notifications). This screen is kept as drawn. -->
     <section class="page" id="p-agents">
-      <header class="ph"><div class="ph-in narrow"><h1>Accounts &amp; Usage</h1><span class="sub">Claude Code accounts and defaults for every session</span><span class="sp"></span></div></header>
+      <header class="ph"><div class="ph-in narrow"><h1>Accounts &amp; Privacy</h1><span class="sub">Claude Code accounts and defaults for every session</span><span class="sp"></span></div></header>
       <div class="pb">
         <div class="col narrow">
           <section class="sec" aria-label="Claude Code accounts">
@@ -1450,7 +1376,7 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
             </div>
           </section>
           <section class="sec" aria-label="Defaults for new sessions">
-            <div class="sec-h"><div class="grow"><h2>Defaults for new sessions</h2><p>Every agent the console starts begins with these: Workspace and Dev tools terminals, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips.</p></div></div>
+            <div class="sec-h"><div class="grow"><h2>Defaults for new sessions</h2><p>Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips.</p></div></div>
             <div class="card">
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg></span><div class="grow"><div class="b">Default model</div><div class="s muted">Model new sessions start with.</div></div><button class="drop" style="width:208px"><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><div class="grow"><div class="b">Default effort</div><div class="s muted">How much the agent thinks before acting.</div></div><button class="drop" style="width:208px"><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
@@ -1657,20 +1583,7 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
     $('#keep-open').addEventListener('click', () => { merge.hidden = false; $('#merge-confirm').hidden = true; });
   }
 
-  /* Dev tools: picking Connections sets the scope; none picked is every connected one. */
-  function scope() {
-    const on = $$('[data-tool].sel').map((b) => $('.mono', b).textContent);
-    $('#scope').textContent = on.length ? on.join(', ') : 'all connected (6)';
-    $('[data-scope]').classList.toggle('sel', on.length === 0);
-  }
-  $$('[data-tool]').forEach((b) => b.addEventListener('click', () => {
-    b.classList.toggle('sel');
-    $('.box', b).textContent = b.classList.contains('sel') ? '✓' : '';
-    scope();
-  }));
-  const all = $('[data-scope]');
-  if (all) all.addEventListener('click', () => { $$('[data-tool]').forEach((b) => { b.classList.remove('sel'); $('.box', b).textContent = ''; }); scope(); });
-  /* Playbooks: drag a block into Steps, drag a step to reorder or out to remove, drag a Playbook onto a Trigger. */
+    /* Playbooks: drag a block into Steps, drag a step to reorder or out to remove, drag a Playbook onto a Trigger. */
   (() => {
     const list = $('#steps');
     if (!list) return;

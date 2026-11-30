@@ -49,7 +49,7 @@ Read from the console's own screens, not confirmed by the operator. Correct it a
 ## Order
 
 Three tracks, in this order: backend, front end and DevOps first; then the mobile developer (Android, iOS, Flutter); then
-product manager and product designer. Steps 0 to 5 are built. The Mac's own tools (Docker, Kubernetes) and Terraform come first
+product manager and product designer. Steps 0 to 6 are built. The Mac's own tools (Docker, Kubernetes) and Terraform come first
 because they serve all three engineering tracks.
 
 | Step | Track | Connector | Why now | Route | Tools the agent gets |
@@ -219,10 +219,10 @@ was read on 2026-11-28 and not checked against the running service.
 
 ## 6. Local tools on this Mac
 
-**Status:** proposal, needs a spec. It is not a Connector: there is nothing to sign in to.
+**Status:** shipped in 0.1.82 ([local-tools-on-this-mac](specs/local-tools-on-this-mac.md)); the programs Connectors themselves run (`pup`, `gh`, `uvx` and the rest) were added in 0.1.86 as Used by Connectors ([connector-programs-on-this-mac](specs/connector-programs-on-this-mac.md)). It is not a Connector: there is nothing to sign in to. The notes below are the plan it was built from.
 
 The tools a developer's Mac already has set up are found and offered to Sessions with no setup in the console. A read-only
-check at start, and on Refresh, lists what is there and shows it on the Connections page under "On this Mac". The agent's prompt names
+check at start, and on Refresh, lists what is there and shows it on the Integrations page under "On this Mac". The agent's prompt names
 it, so a Session knows `kubectl` has contexts and Docker is running without being told.
 
 - Looks for: the Docker CLI, its daemon and its current context (including Colima and Rancher Desktop sockets); `kubectl`

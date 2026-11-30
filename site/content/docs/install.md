@@ -55,17 +55,17 @@ The console listens on `127.0.0.1:4545`. Set `OPS_CONSOLE_PORT` when you run `st
 
 ## Update
 
-Run `ops-console update`. It installs the latest release and restarts a running daemon. It keeps the new version and the previous one. What changed in each version is in the [release notes](/releases/).
+Run `ops-console update`. It installs the latest release and restarts a running daemon. It keeps the new version and the previous one. The console can also do it: the version at the foot of the sidebar opens a panel with the release notes, Check now and an Update button, and its Update automatically switch installs new versions when no agent runs. The restart stops the agent runs that are going. What changed in each version is in the [release notes](/releases/).
 
 ## Where things live
 
 | What | Where |
 | ---- | ----- |
-| Data: database, attachments, scratch copies, Claude account folders | `~/Library/Application Support/ops-console` |
+| Data: database, Session worktrees, attachments, files the agent made, scratch copies, Claude account folders | `~/Library/Application Support/ops-console` |
 | Daemon log | `~/Library/Logs/ops-console/daemon.log` |
 | Secrets | The macOS Keychain, under the service `ops-console` |
 | The install | `~/.ops-console` |
 
 ## Uninstall
 
-`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew, run it before `brew uninstall ops-console`, which removes only the command. To remove everything, delete the data folder and the log folder yourself, and the Keychain items named `ops-console` in Keychain Access. Disconnect your Connectors first, so each one revokes its access at the service.
+`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew, run it before `brew uninstall ops-console`, which removes only the command. To remove everything, delete the data folder and the log folder yourself, and the Keychain items named `ops-console` in Keychain Access. Disconnect your Connectors first, so each one revokes its access at the service. To delete Sessions and the files saved for them while keeping the console, use the Privacy tab of Accounts & Privacy instead.

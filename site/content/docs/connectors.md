@@ -1,39 +1,59 @@
 # Connectors
 
-A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Grafana Cloud stack or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the stack or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations, the one place a source is connected.
+A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations, the one place a source is connected.
 
-## The sixteen Connectors
+## The twenty-one Connectors
 
-| Connector | How the console reaches it |
-| --------- | -------------------------- |
-| Datadog | `pup` CLI and the `datadog-pup` MCP server |
-| Jira | Atlassian MCP |
-| GitHub | `gh` CLI and the GitHub MCP server |
-| GitLab | `glab` CLI |
-| Bitbucket | `bkt` CLI and Atlassian MCP |
-| Slack | Slack MCP |
-| Sentry | Sentry MCP |
-| Shopify | Shopify Dev MCP |
-| slashdocs | `slashdocs` CLI |
-| Google Docs | The console's Google tools, over the Google Docs API |
-| Google Sheets | The console's Google tools, over the Google Sheets API |
-| Google Drive | The console's Google tools, over the Google Drive API |
-| OpenTelemetry logs | A Log folder on your Mac, read by the daemon |
-| CloudWatch logs | The `aws` CLI and AWS's CloudWatch MCP server, started with `uvx` |
-| Loki logs | Grafana Cloud's hosted MCP server, signed in by the console itself with a token kept in the Keychain |
-| New Relic logs | New Relic's hosted MCP server, signed in through Claude Code, or New Relic's own API with your User API key |
+Integrations lists them in groups. Pick a group in the list on its left, or Needs attention to see only the ones that need you.
 
-The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs, New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
+| Group | Connector | How the console reaches it |
+| ----- | --------- | -------------------------- |
+| Code & tickets | GitHub | `gh` CLI and the GitHub MCP server |
+| Code & tickets | GitLab | `glab` CLI |
+| Code & tickets | Bitbucket | `bkt` CLI and Atlassian MCP |
+| Code & tickets | Jira | Atlassian MCP |
+| Code & tickets | Shortcut | Shortcut MCP |
+| Logs & monitoring | Datadog | `pup` CLI and the `datadog-pup` MCP server |
+| Logs & monitoring | Sentry | Sentry MCP |
+| Logs & monitoring | New Relic logs | New Relic's hosted MCP server, signed in through Claude Code, or New Relic's own API with your User API key |
+| Logs & monitoring | Loki logs | Grafana Cloud's hosted MCP server, a self-hosted Grafana, or a Loki's own HTTP API |
+| Logs & monitoring | CloudWatch logs | The `aws` CLI and AWS's CloudWatch MCP server, started with `uvx` |
+| Logs & monitoring | OpenTelemetry logs | A Log folder on your Mac, read by the daemon |
+| Docs & design | Figma | Figma MCP, read only |
+| Docs & design | Notion | Notion MCP |
+| Docs & design | slashdocs | `slashdocs` CLI |
+| Docs & design | Google Docs | The console's Google tools, over the Google Docs API |
+| Docs & design | Google Sheets | The console's Google tools, over the Google Sheets API |
+| Docs & design | Google Drive | The console's Google tools, over the Google Drive API |
+| Run & ship | Render | Render MCP, through `npx mcp-remote`, with an API key kept in the Keychain |
+| Run & ship | Terraform | HCP Terraform's MCP server, through `npx mcp-remote`, with an API token kept in the Keychain |
+| Run & ship | Shopify | Shopify Dev MCP |
+| Chat | Slack | Slack MCP |
+
+The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
+
+Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, the ones started by your messages. A Verification, a Fix, a pull request review or a Session opened for a pull request does not reach them.
+
+## Programs on your Mac
+
+Integrations also lists programs that are already on your Mac, in two groups under Programs. Neither needs a sign-in.
+
+- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. For a kubectl context, a PROD switch marks it: a kubectl or Helm command that changes a PROD context asks you in every Access mode, Full included. The agent runs these programs as you would in a terminal. A command that only reads runs. A command that changes something asks in every Access mode but Full, and one that deletes, or that the console cannot place, asks in every mode.
+- Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest. This is how you see what a Connect will need before you press it.
+
+The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, show on the Connections page under On this Mac, with a Set up button. Nothing is read from them until you add one as a Connection.
 
 ## Connect
 
 Press Connect on a Connector. Its sign-in opens in your browser, and when you finish, the Connector reads connected. Cancel stops the wait. Where a CLI needs installing, the console can install it with Homebrew.
 
-Slack, Atlassian, Sentry and other MCP servers sign in with their own OAuth. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token.
+Slack, Atlassian, Sentry, Figma, Notion, Shortcut and other MCP servers sign in with their own OAuth, through Claude Code. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
 
 ## OpenTelemetry logs
 
-This Connector gives Monitor a second log source beside Datadog. It reads a Log folder: OTLP JSON lines that an OpenTelemetry Collector's `file` exporter writes on your Mac. There is no sign-in. Press Choose folder in Integrations to open the macOS folder dialog, the one the Repos page uses. The pane shows the path you chose, and Connect starts reading. The Connector reads connected when the folder exists and the console can read it. A folder with no `.json` or `.jsonl` files connects, and its Scan says no files were found.
+This Connector gives Monitor a log source beside Datadog. It reads a Log folder: OTLP JSON lines that an OpenTelemetry Collector's `file` exporter writes on your Mac. There is no sign-in. Press Choose folder in Integrations to open the macOS folder dialog, the one the Repos page uses. The pane shows the path you chose, and Start reading checks it. The Connector reads connected when the folder exists and the console can read it. A folder with no `.json` or `.jsonl` files connects, and its Scan says "The Log folder has no .json or .jsonl files".
+
+The pane has a Local and a Prod setup, each with its own folder and its own status, and one of them is active. See [Local and Prod setups](#local-and-prod-setups). A Prod folder is whatever folder your production Collector's files reach, such as a mounted share or a copy. The console reads only folders on this Mac.
 
 What a Scan reads:
 
@@ -63,7 +83,7 @@ service:
 
 The `file` exporter ships in the Collector's contrib distribution. Leave compression off so the file is plain JSON lines. Add `rotation` settings if you want the exporter to roll the file, and keep the rolled files in the same folder.
 
-A record counts as failing when its status code is 400 or more, or its severity number is 17 or more. The Connector reads these attributes:
+A record counts as failing when its status code is 400 or more, or its severity number is 17 or more. A record whose resource has no `service.name` is the Service `(no service)`. The Connector reads these attributes:
 
 | Field | Attribute |
 | ----- | --------- |
@@ -78,7 +98,7 @@ Alerts and Services from this source carry an OpenTelemetry label in Monitor, an
 
 ## CloudWatch logs
 
-This Connector gives Monitor a third log source. It reads the CloudWatch Log groups you pick, in one AWS region, with an AWS CLI profile on your Mac.
+This Connector gives Monitor a log source. It reads the CloudWatch Log groups you pick, in one AWS region, with an AWS CLI profile on your Mac.
 
 You need the `aws` CLI and `uvx` on your PATH. When one is missing, Connect stops and Integrations names the tool and the command that installs it. The console installs neither.
 
@@ -132,17 +152,27 @@ That server is started by Claude Code, outside the Run sandbox, and it has the r
 
 Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect removes the MCP server and leaves the AWS profile and the account as they are.
 
+## Local and Prod setups
+
+Loki logs and OpenTelemetry logs each keep two setups, Local and Prod. You can set up either one at any time. Each shows its own status, and one is active. The switch "The Monitor reads this setup" makes the setup you are looking at the active one. Scans, the schedule, Verify and Fix read the active setup only. Switching deletes no Service, Alert or secret, and the other setup comes back as you left it. A switch is refused while a Scan of that source runs.
+
+A new Connector starts with Prod active. A Local setup of Loki starts as a Direct Loki at `http://localhost:3100`. Services keep their env, so Local and Prod logs show as different Services when their env values differ.
+
 ## Loki logs
 
-This Connector gives Monitor a fourth log source. It reads the logs of a Loki data source in a Grafana Cloud stack, through Grafana's hosted MCP server. It reads Grafana Cloud's Loki only: a self-hosted Loki is not read.
+This Connector gives Monitor a Loki log source. A setup reaches Loki by one of three routes:
 
-Connect it in Integrations:
+- Grafana Cloud reads a Loki data source in a Grafana Cloud stack through Grafana's hosted MCP server.
+- Self-hosted Grafana reads a Grafana you host, through its data source proxy, with a service account token that has the Viewer role.
+- Direct Loki reads a Loki's own HTTP API at a URL, with no Grafana.
+
+Either setup can use any route. Connect it in Integrations. For Grafana Cloud:
 
 1. Press Connect. The console opens Grafana's sign-in in your browser. The console signs in itself and keeps its token in the macOS Keychain. The browser comes back to a page on your Mac that closes after one use.
 2. Finish the sign-in in the browser. When the stack has one Loki data source, the Connector uses it. When it has several, the pane shows a picker with their names, and Connect finishes when you pick one. A stack with no Loki data source says so, and the Connector stays at needs auth with Reconnect.
 3. Connect also registers Grafana's MCP server with Claude Code for the agent. Claude Code can open one more browser sign-in for it, usually one click.
 
-A Connector that held a self-hosted URL reads needs auth with the note "Loki on Grafana Cloud only: the self-hosted URL is no longer read." until you press Reconnect and sign in to Grafana Cloud. Its Services, Alerts and Scans stay.
+For Self-hosted Grafana, enter the Grafana URL and the service account token, then pick the Loki data source it lists. For Direct Loki, enter the Loki URL, an optional Tenant that is sent as `X-Scope-OrgID`, and an optional Token that is sent as a Bearer token. A URL is `http` or `https` and holds no user or password. The console keeps each setup's token in the Keychain, separate for each setup, and never shows it again. Connect checks the address before it answers, and a failure gives its reason, such as "Could not reach Loki at ...", "Loki refused the token", "Could not reach Grafana at ..." or "that Grafana has no Loki data source".
 
 ### Names
 
@@ -150,14 +180,14 @@ A Scan reads two labels, and you cannot change them:
 
 | Field | Label |
 | ----- | ----- |
-| Service | `service_name` |
+| Service | `service_name`. A stream without it reads as the Service `(no service)`. |
 | Env | `deployment_environment_name`. A stream without it reads as `no env`. |
 
-A source whose logs have no `service_name` label connects, and its Scan says it found no Services under that name. Each connected log source runs its own Scan schedule, with its own Check interval and daily scan time.
+A stream with neither label cannot be picked. Each connected log source runs its own Scan schedule, with its own Check interval and daily scan time.
 
 ### What a Scan reads
 
-The daemon calls Grafana's query tools itself, on the Connector's schedule, with the Connector's own token and no model turn. A Scan finds the Services from the values of the service label over the Scan's window. It then runs two queries for each Service. The first counts failing lines per 10-minute bucket. The second reads the newest failing lines as Samples, at most 5,000 per Service. Grafana's server returns 100 lines for each call, so the Scan pages through the window until it has 5,000 lines or reaches the end. When a Service has more, a Route with one message group takes its count and 10-minute peak from the first query, and a Route with several message groups counts the newest 5,000 lines read. The Scan's notes say so. A server that refuses to page, an answer the console cannot read, or an error the server returns fails the source with the server's words shown. A rate limit the server names fails it as rate limited.
+The daemon queries Loki itself, on the Connector's schedule, with no model turn. For Grafana Cloud it calls Grafana's query tools with the Connector's own token. A Scan finds the Services from the values of the service label over the Scan's window. It then runs two queries for each Service. The first counts failing lines per 10-minute bucket. The second reads the newest failing lines as Samples, at most 5,000 per Service. A call returns 100 lines, so the Scan pages through the window until it has 5,000 lines or reaches the end. When a Service has more, a Route with one message group takes its count and 10-minute peak from the first query, and a Route with several message groups counts the newest 5,000 lines read. The Scan's notes say so. A server that refuses to page, an answer the console cannot read, or an error the server returns fails the source with the server's words shown. A rate limit the server names fails it as rate limited.
 
 ### Log fields
 
@@ -184,13 +214,13 @@ A line that does not parse has none of these fields and is not read as a failure
 
 The console reads logs and writes nothing to Loki, and a PROD env is read-only like any other. The console sends no write tool call to Grafana.
 
-A Verification or a Fix of a Loki Alert starts with a Recheck that counts the Alert's failing lines for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. When it needs more logs, the agent reads them through the Grafana MCP server that Connect registered with Claude Code, as it reads Jira. The agent may call only the server's read tools: data sources, labels and log queries.
+A Verification or a Fix of a Loki Alert starts with a Recheck that counts the Alert's failing lines for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. On the Grafana Cloud route, when it needs more logs, the agent reads them through the Grafana MCP server that Connect registered with Claude Code, as it reads Jira. The agent may call only the server's read tools: data sources, labels and log queries. On the Self-hosted Grafana and Direct Loki routes there is no MCP server for the agent, and its brief says so. It works from the Samples and the filter in its brief.
 
-Alerts and Services from this source carry a Loki label in Monitor. Disconnect removes Grafana's MCP server from Claude Code's config and the console's token from the Keychain, and leaves Grafana untouched. The picked data source stays for the next Connect.
+Alerts and Services from this source carry a Loki label in Monitor. Disconnect removes Grafana's MCP server from Claude Code's config when the active setup uses Grafana Cloud, and the active setup's token from the Keychain, and leaves Grafana or Loki untouched. The other setup and the picked data source stay for the next Connect.
 
 ## New Relic logs
 
-This Connector gives Monitor a fifth log source. It reads the logs in a New Relic account through New Relic's hosted MCP server, or through New Relic's own API with a User API key when your administrator has turned the MCP server off.
+This Connector gives Monitor a log source. It reads the logs in a New Relic account through New Relic's hosted MCP server, or through New Relic's own API with a User API key when your administrator has turned the MCP server off.
 
 Connect it in Integrations:
 
@@ -221,15 +251,15 @@ A Scan reads two attributes, and you cannot change them:
 | Service | `service.name` |
 | Env | `environment`. An event without it reads as `no env`. |
 
-A source whose logs have no `service.name` attribute connects, and its Scan says it found no Services under that name. One Connector reads one account. Each connected log source runs its own Scan schedule, with its own Check interval and daily scan time.
+An event with no `service.name` attribute reads as the Service `(no service)`. One Connector reads one account. Each connected log source runs its own Scan schedule, with its own Check interval and daily scan time.
 
 ### What a Scan reads
 
-The daemon calls New Relic's NRQL query tool itself, on the Connector's schedule, with the stored sign-in and no model turn. A Scan finds the Services from the distinct values of the service attribute on failing events over the Scan's window. It then runs two queries for each Service. The first counts failing events per 10-minute bucket. The second reads the newest failing events as Samples, at most 5,000 per Service. When a Service has more, a Route with one message group takes its count and 10-minute peak from the first query, and a Route with several message groups counts the newest 5,000 events read. A window longer than 61 hours counts only the newest 61 hours. The Scan's notes say so. A result the server cuts at its own row limit, an answer the console cannot read, or an error the server returns fails the source with the server's words shown. A rate limit the server names fails it as rate limited.
+The daemon calls New Relic's NRQL query tool itself, on the Connector's schedule, with the stored sign-in and no model turn. A Scan finds the Services from the distinct values of the service attribute on failing events over the Scan's window, and an event with none is the Service `(no service)`. It then runs two queries for each Service. The first counts failing events per 10-minute bucket. The second reads the newest failing events as Samples, at most 5,000 per Service. When a Service has more, a Route with one message group takes its count and 10-minute peak from the first query, and a Route with several message groups counts the newest 5,000 events read. A window longer than 61 hours counts only the newest 61 hours. The Scan's notes say so. A result the server cuts at its own row limit, an answer the console cannot read, or an error the server returns fails the source with the server's words shown. A rate limit the server names fails it as rate limited.
 
 ### Log fields
 
-The reader asks New Relic which attributes a Service's logs have, once per Service. For each field it takes the first name in the list that the logs have:
+The reader asks New Relic which attributes the logs have. For each field it takes the first name in the list that the logs have. For Method and Route it reads every name in the list that the logs have, and an event's own value is the first it holds, so a log that sets `path` and no `route` still has a Route:
 
 | Field | Names |
 | ----- | ----- |
@@ -255,6 +285,36 @@ The console reads logs and writes nothing to New Relic, and a PROD env is read-o
 A Verification or a Fix of a New Relic Alert starts with a Recheck that counts the Alert's failing events for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. When it needs more logs, the agent reads them through the New Relic MCP server that Connect registered with Claude Code. The agent may call only the server's read tools: NRQL queries and the account list. On the key route there is no MCP server for the agent, and it never holds the key. It calls a tool of the console's own, `query_new_relic`, that takes NRQL text only and runs one read-only query for the picked account, with the key the daemon holds. The tool refuses anything that is not a `SELECT`, `FROM` or `SHOW` query, returns at most 200 rows, and runs with no Approval. Each call is a row in the Action Log.
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
+
+## Figma, Notion, Shortcut, Render and Terraform
+
+These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' own runs can then call its tools. The tools are sorted into three classes:
+
+- Read tools run with no question of their own.
+- Write tools ask you in every Access mode but Full, where they run at once.
+- Delete tools ask in every Access mode, Full included. So does any tool the console has no class for, which means a tool a service adds later asks until the console names it.
+
+An Approval names the service, the tool and its main inputs, such as the page, the story or the service it acts on. Each call that is not a read writes an Action Log row before it runs, and no variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+
+### Figma
+
+Figma is read only. Connect opens Figma's sign-in through Claude Code. A Session can read frames, layout, text, variables, styles, comments, Code Connect mappings and the design system. Every other Figma tool is refused before it runs, in every Access mode, Full included, with no Approval, and the agent is told nothing was changed. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none. When Figma refuses a call, the agent calls `whoami` once, tells you the account, plan and seat it reports, and does not retry. A sign-in Figma refuses for the console's client reads needs auth with Figma's reason.
+
+### Notion
+
+Connect opens Notion's sign-in through Claude Code. Search, fetch, query, and reading comments and versions are reads. Creating or updating a page, a database, a view or a comment is a write. Deleting a page, a database or a comment is a delete. Notion's limits apply: 180 requests a minute, 600 on Business and Enterprise.
+
+### Shortcut
+
+Connect opens Shortcut's sign-in through Claude Code. Shortcut does not publish its tool names, so the console sorts a tool by the words in its name. A name with `delete`, `remove`, `archive` or `destroy` is a delete. A name with a word such as `create`, `update`, `add`, `move` or `assign` is a write. A name made only of read words such as `get`, `search` and `list`, and nouns such as `story` and `epic`, is a read. Any other name asks every time. Shortcut's own limit is 200 requests a minute.
+
+### Render
+
+Render signs in with an API key. Create one in the Render dashboard, paste it in the pane and press Connect. The console keeps it in the macOS Keychain and never shows it again. It reaches only the MCP server's process, from the Keychain, when that server starts. A key with Read only lets Sessions read services, deploys, events, logs, metrics and databases. A key with Read and write also lets approved changes run. Creating a service or a database is a write. Triggering a deploy, changing environment variables and approving a Blueprint always ask. A key Render refuses reads needs auth, and Reconnect takes a new one. Disconnect also removes the key from the Keychain. Delete the key in the Render dashboard too, because Disconnect does not revoke it.
+
+### Terraform
+
+Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise or HCP Terraform in Europe, and HashiCorp's server is in beta. Create a user or team API token in HCP Terraform, paste it in the pane and press Connect. An organization token cannot start runs. The token is kept in the Keychain as Render's key is. Sessions can read organizations, projects, workspaces, runs, plans, state versions, variables and the provider and module registry. Creating a workspace or a variable is a write. Starting a run always asks, because an apply changes real infrastructure. Disconnect removes the token from the Keychain and revokes nothing at HCP Terraform, so delete it there too.
 
 ## Checks and Disconnect
 

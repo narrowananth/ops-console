@@ -52,4 +52,4 @@ The [architecture notes](https://github.com/narrowananth/ops-console/blob/main/d
 
 ## Release
 
-Pushing a `v*` tag builds both tarballs on macOS runners, installs and runs each, then attaches them to the GitHub release.
+Pushing a `v*` tag builds both tarballs on macOS runners, installs and runs each, then attaches them to the GitHub release, and commits the Homebrew formula for that version to `main`.
