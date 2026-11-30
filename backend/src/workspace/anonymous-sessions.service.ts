@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -47,6 +48,10 @@ export class AnonymousSessionsService {
         if (branch) await this.git.remoteHead(dir, branch).catch(() => undefined);
       },
       create: (body) => this.create(parseInput(createAnonymousSessionSchema, body, 'body')),
+      // The folder, and any clone in it, goes with the Session; it was left in the data folder before.
+      removed: async (session) => {
+        await rm(path.join(this.dataDir, 'anonymous', session.id), { recursive: true, force: true });
+      },
       instructions: ANONYMOUS_INSTRUCTIONS,
       ...scopedConnections(scopes, 'none'),
     });

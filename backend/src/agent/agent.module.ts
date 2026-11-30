@@ -95,6 +95,7 @@ export class AgentModule {
         ConnectionScopes,
         ProdWriteRule,
         LocalToolsNote,
+        Attachments,
         OutputFiles,
         SessionsService,
         ActionLogService,

@@ -10,6 +10,7 @@ export * from './local-tools';
 export * from './mcp';
 export * from './monitor';
 export * from './playbooks';
+export * from './privacy';
 export * from './repos';
 export * from './run-time';
 export * from './settings';

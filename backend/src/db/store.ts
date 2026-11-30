@@ -20,6 +20,22 @@ export class Store {
     this.db = drizzle({ client: sqlite, schema });
   }
 
+  /** The database file. Its write-ahead log and shared-memory file sit beside it with `-wal` and `-shm` added. */
+  get file(): string {
+    return this.sqlite.name;
+  }
+
+  /**
+   * Empties the write-ahead log and rebuilds the file without its free pages, so what was deleted stops taking disk. The
+   * driver is synchronous, so the daemon waits for it: about a second for 200 MB. Never call it inside a transaction.
+   * `VACUUM` writes the new file through the log, which grows to its size until the second checkpoint empties it.
+   */
+  compact(): void {
+    this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
+    this.sqlite.exec('VACUUM');
+    this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
+  }
+
   /** Moves the write-ahead log into the database file without blocking readers or writers. */
   checkpoint(): void {
     this.sqlite.pragma('wal_checkpoint(PASSIVE)');

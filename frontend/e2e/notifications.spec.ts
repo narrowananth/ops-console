@@ -150,3 +150,81 @@ test('the tabs move with the arrow keys, and a link to #notifications opens the 
   await expect(accounts).toContainText('1');
   await expect(page.getByRole('tabpanel')).toBeVisible();
 });
+
+/** A browser whose alert permission is `permission`; each alert the page makes is kept, and asking answers `answer`. */
+const recordAlerts = (page: Page, permission: string, answer = permission) =>
+  page.addInitScript(
+    ([start, reply]) => {
+      (window as unknown as { __shown: unknown[]; __asked: number }).__shown = [];
+      (window as unknown as { __asked: number }).__asked = 0;
+      const stub = class {
+        static permission = start;
+        static requestPermission = async () => {
+          (window as unknown as { __asked: number }).__asked++;
+          stub.permission = reply;
+          return reply;
+        };
+        constructor(title: string, options: unknown) {
+          (window as unknown as { __shown: unknown[] }).__shown.push([title, options]);
+        }
+      };
+      Object.defineProperty(window, 'Notification', { value: stub });
+    },
+    [permission, answer],
+  );
+const shownAlerts = (page: Page) => page.evaluate(() => (window as unknown as { __shown: unknown[] }).__shown);
+
+test('Alert status says the browser allows alerts, and Send a test alert shows one now', async ({ page }) => {
+  await recordAlerts(page, 'granted');
+  await agents(page);
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  const section = page.getByRole('region', { name: 'Notifications' });
+  const row = section.getByText('Alert status').locator('..');
+  await expect(row).toContainText('Allowed for');
+  await expect(row).toContainText('none shows while you are on this page');
+  await expect(section.getByRole('alert')).toHaveCount(0);
+
+  await section.getByRole('button', { name: 'Send a test alert' }).click();
+  await expect(section.getByRole('status')).toContainText('Sent.');
+  expect(await shownAlerts(page)).toEqual([
+    ['Test alert from Ops Console', { body: 'If you can read this, desktop alerts work for this browser.' }],
+  ]);
+});
+
+test('an alert left on while the browser blocks alerts says none will show, and a test says why', async ({ page }) => {
+  await recordAlerts(page, 'denied');
+  await agents(page);
+  await page.addInitScript(([key]) => localStorage.setItem(key as string, 'true'), [NEEDS]);
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  const section = page.getByRole('region', { name: 'Notifications' });
+  await expect(section.getByRole('switch', { name: 'Alert when a run needs me' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect(section.getByText('Alert status').locator('..')).toContainText('Blocked in this browser for');
+  await expect(section.getByRole('alert')).toContainText(
+    'An alert is on, but this browser has not allowed desktop alerts',
+  );
+  await expect(section.getByRole('alert')).toContainText('Allow notifications for this site in the browser');
+
+  await section.getByRole('button', { name: 'Send a test alert' }).click();
+  await expect(section.getByRole('status')).toContainText('The browser did not allow the alert.');
+  expect(await shownAlerts(page)).toEqual([]);
+});
+
+test('before the browser is asked, the status says so, and a test asks once and then shows the alert', async ({
+  page,
+}) => {
+  await recordAlerts(page, 'default', 'granted');
+  await agents(page);
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  const section = page.getByRole('region', { name: 'Notifications' });
+  await expect(section.getByText('Alert status').locator('..')).toContainText('Not asked yet for');
+  await expect(section.getByRole('alert')).toHaveCount(0);
+
+  await section.getByRole('button', { name: 'Send a test alert' }).click();
+  await expect(section.getByRole('status')).toContainText('Sent.');
+  expect(await page.evaluate(() => (window as unknown as { __asked: number }).__asked)).toBe(1);
+  expect(await shownAlerts(page)).toHaveLength(1);
+  await expect(section.getByText('Alert status').locator('..')).toContainText('Allowed for');
+});
