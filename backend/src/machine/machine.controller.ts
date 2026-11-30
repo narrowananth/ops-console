@@ -4,7 +4,7 @@ import { DISK_ACCESS, type DiskAccessGate } from './disk-access';
 import { RUN_SANDBOX, type RunSandboxGate } from './run-sandbox-gate';
 import { START_AT_LOGIN, type StartAtLoginGate } from './start-at-login';
 
-/** What the daemon needs from this Mac, shown on Accounts & Usage under On this machine. */
+/** What the daemon needs from this Mac, shown on Accounts & Privacy under On this machine. */
 @Controller('terminals')
 export class MachineController {
   constructor(

@@ -86,7 +86,7 @@ export function FailureBox({ failure, run }: { failure: Failure; run: AgentRun }
             title={
               other
                 ? `Makes ${other.email ?? other.label} the active account, then runs again`
-                : 'No other signed-in account. Add one in Accounts & Usage.'
+                : 'No other signed-in account. Add one in Accounts & Privacy.'
             }
             onClick={() => other && activate.mutate(other.id, { onSuccess: () => controls.resume.mutate() })}
           >

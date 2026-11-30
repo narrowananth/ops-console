@@ -1,7 +1,7 @@
 # Privacy: what the console keeps on this Mac, and deleting it
 
 **Status:** built
-**Design:** a third tab, Privacy, on Accounts & Usage (`frontend/src/privacy/privacy-pane.tsx`), after Accounts and Usage.
+**Design:** a third tab, Privacy, on Accounts & Privacy (`frontend/src/privacy/privacy-pane.tsx`), after Accounts and Usage.
 **Open:** nothing was run against a long-lived install: the cleanups ran on test data and a copy of a real database, not on the operator's own data folder. Unverified: how long `du` takes on a data folder with far more files than the one measured (3.3 GB of worktrees took 1.7 s), and how long the database rebuild holds the daemon for a database over 200 MB.
 
 ## Problem

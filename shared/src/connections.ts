@@ -223,7 +223,7 @@ export const keychainHandoverSchema = z.object({ refused: z.boolean(), reason: z
 
 export type KeychainHandover = z.infer<typeof keychainHandoverSchema>;
 
-/** What Accounts & Usage says when the handover was refused; the reason follows it. */
+/** What Accounts & Privacy says when the handover was refused; the reason follows it. */
 export const KEYCHAIN_HANDOVER_MESSAGE = 'Handover refused: previous app failed its check';
 
 /** What the Keychain wait banner says. */

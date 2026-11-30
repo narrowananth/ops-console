@@ -6,7 +6,7 @@ import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
-import { Page, PageColumn } from './page';
+import { Page } from './page';
 import { ReturnButton } from './return-button';
 import { Sidebar } from './sidebar';
 import { UpdateNotice } from './updates';
@@ -161,15 +161,14 @@ export function Shell() {
               path="/agents"
               element={
                 <Page
-                  title="Accounts & Usage"
-                  sub="Claude accounts, what they spent, notifications and defaults for every session"
-                  width="narrow"
+                  title="Accounts & Privacy"
+                  sub="Claude accounts, what they spent, notifications, what this Mac keeps and defaults for every session"
                 >
-                  <PageColumn>
+                  <div className="w-full min-w-0 self-start px-8 py-7">
                     <Loading>
                       <AgentsTab />
                     </Loading>
-                  </PageColumn>
+                  </div>
                 </Page>
               }
             />

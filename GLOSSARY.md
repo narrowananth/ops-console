@@ -531,7 +531,7 @@ The first start of a new version taking the Keychain items from the previous ver
 login password once per item.
 
 **Handover refusal**:
-The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Usage,
+The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Privacy,
 under On this machine, until the next start.
 
 **Brew entry command**:

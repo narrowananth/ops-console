@@ -49,7 +49,9 @@ async function agents(page: Page) {
 
 const stored = (page: Page, key: string) => page.evaluate((one) => localStorage.getItem(one), key);
 
-test('the desktop alerts are set in Notifications on Accounts & Usage, and each asks the browser', async ({ page }) => {
+test('the desktop alerts are set in Notifications on Accounts & Privacy, and each asks the browser', async ({
+  page,
+}) => {
   await allowAlerts(page);
   await agents(page);
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
@@ -102,7 +104,7 @@ test('the Agent runs page has no Alerts card, and its pill reads the status and 
   await expect(page.getByRole('switch', { name: 'Alert when a run needs me' })).toHaveCount(0);
   const pill = page.getByRole('link', { name: 'Alerts off' });
   await expect(pill).toHaveAttribute('href', '/agents#notifications');
-  await expect(pill).toHaveAttribute('title', 'Set in Accounts & Usage › Notifications');
+  await expect(pill).toHaveAttribute('title', 'Set in Accounts & Privacy › Notifications');
 
   await page.evaluate((key) => localStorage.setItem(key, 'true'), ENDS);
   await page.reload();

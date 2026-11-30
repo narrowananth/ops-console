@@ -189,7 +189,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         409,
         ErrorCode.InvalidState,
         disabled && !this.rows().some((one) => one.signedIn && one.enabled)
-          ? 'every Claude account is disabled; enable one in Accounts & Usage'
+          ? 'every Claude account is disabled; enable one in Accounts & Privacy'
           : 'no Claude account is signed in; add one in Settings › Agents',
       );
     }

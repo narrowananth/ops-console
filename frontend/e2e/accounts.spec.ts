@@ -72,7 +72,7 @@ async function accounts(page: Page) {
 test('Add by sign-in link shows the link and signs in with the pasted code', async ({ page }) => {
   const sent = await accounts(page);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page.getByRole('navigation').getByRole('link', { name: 'Accounts & Usage' }).click();
+  await page.getByRole('navigation').getByRole('link', { name: 'Accounts & Privacy' }).click();
 
   await expect(page.getByRole('button', { name: '+ Add in this browser' })).toBeVisible();
   await page.getByRole('button', { name: '+ Add by sign-in link' }).click();

@@ -94,7 +94,7 @@ export const PAGES = [
   { group: 'Connect', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
   { group: 'Connect', path: '/connections', label: 'Connections', icon: ICONS.connections },
   { group: 'Connect', path: '/repos', label: 'Repos', icon: ICONS.repos },
-  { group: 'Claude', path: '/agents', label: 'Accounts & Usage', icon: ICONS.agents },
+  { group: 'Claude', path: '/agents', label: 'Accounts & Privacy', icon: ICONS.agents },
   { group: 'Claude', path: '/agent-runs', label: 'Agent runs', icon: ICONS.runs },
   { group: 'Claude', path: '/playbooks', label: 'Playbooks', icon: ICONS.playbooks },
   { group: 'Claude', path: '/skills', label: 'Skills', icon: ICONS.skills },
@@ -269,7 +269,7 @@ export function Sidebar() {
 const footButton =
   'inline-flex h-8.5 flex-1 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';
 
-/** The account Sessions run on now, with its 5-hour and weekly usage; opens Accounts & Usage. */
+/** The account Sessions run on now, with its 5-hour and weekly usage; opens Accounts & Privacy. */
 function ActiveAccount() {
   const accounts = useAgentAccounts().data?.data ?? [];
   const hub = useCliProxy().data?.data;
@@ -279,7 +279,7 @@ function ActiveAccount() {
       <NavLink
         to="/agents"
         aria-label="Claude account hub"
-        title="CLIProxy signs the agent in to Claude and tracks the quota. Opens Accounts & Usage."
+        title="CLIProxy signs the agent in to Claude and tracks the quota. Opens Accounts & Privacy."
         className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
       >
         <span className="font-mono font-semibold">CLIProxy</span>
@@ -296,7 +296,7 @@ function ActiveAccount() {
     <NavLink
       to="/agents"
       aria-label="Active Claude account"
-      title="The Claude account the agent runs under, and how much of its usage is used. Opens Accounts & Usage."
+      title="The Claude account the agent runs under, and how much of its usage is used. Opens Accounts & Privacy."
       className="block rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
     >
       <div className="mb-1 flex items-center justify-between gap-2">

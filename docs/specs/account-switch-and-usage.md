@@ -1,7 +1,7 @@
 # Account switch and usage
 
 **Status:** shipped
-**Design:** The accounts list follows the Agents & accounts screen in `design/ops-console.html`; the page is named Accounts & Usage. The Enable switch on each row and the Usage tab depart from it: the design has neither.
+**Design:** The accounts list follows the Agents & accounts screen in `design/ops-console.html`; the page is named Accounts & Privacy. The Enable switch on each row and the Usage tab depart from it: the design has neither.
 
 ## Problem
 
@@ -14,14 +14,14 @@ Enable and Disable
 1. Each Claude account has an Enable switch. A new account is enabled. A disabled account stays signed in and keeps its usage bars; the console never starts or moves a run onto it.
 2. Use on a disabled account is refused with `invalid_state`, and the row's Use button is disabled with the hint "Enable this account first". Smart pick, Smart rank, Auto-switch and the retry after a rate-limit rejection skip a disabled account. A disabled account's smart note reads "disabled, skipped".
 3. Disabling the active account hands the active role to the account Auto-switch would pick, else any other enabled signed-in account, with switch reason `disabled`, or to no account when none is enabled and signed in. The page asks first and names the account the runs move to. A run going on the account finishes on it. A Session whose transcript is on it moves to the new account on its next run, as for any switch.
-4. Disabling the last enabled account is allowed. A new run then fails with `invalid_state`: "every Claude account is disabled; enable one in Accounts & Usage".
+4. Disabling the last enabled account is allowed. A new run then fails with `invalid_state`: "every Claude account is disabled; enable one in Accounts & Privacy".
 5. Enabling an account never moves a run. While no account is active, enabling a signed-in account makes it active, so runs can start again; otherwise Smart usage or the operator's Use picks it later.
 6. A signed-out account's switch is dimmed, with "Sign in first" on hover. With CLIProxy on, every switch is dimmed with "CLIProxy picks the account", and the daemon refuses a change with `invalid_state`.
 7. The switch survives a reload and a restart, and a change shows in every open tab through `account.updated`.
 
 Usage dashboard
 
-8. Accounts & Usage has two tabs, Accounts and Usage. The URL carries `?tab=usage`, `&account=<id>` (or `none` for runs with no account) for one account and `&range=today|7d|30d|90d`. The default is all accounts, 7 days, and leaves `range` out of the address; an unknown range reads as 7 days and an unknown account as all accounts.
+8. Accounts & Privacy has two tabs, Accounts and Usage. The URL carries `?tab=usage`, `&account=<id>` (or `none` for runs with no account) for one account and `&range=today|7d|30d|90d`. The default is all accounts, 7 days, and leaves `range` out of the address; an unknown range reads as 7 days and an unknown account as all accounts.
 9. Every run records the account it ended on, with its tokens, cost and subagents. A run that moved accounts after a rate-limit rejection counts for the second one. With CLIProxy on, a run counts for the CLIProxy bucket (account id `cliproxy`). Runs kept before the console recorded an account have no account and count as "Not attributed", so the All accounts total matches the "today" usage line of the run tray. A removed account's runs stay and count as "Removed account".
 10. The console keeps 90 days of run steps, subagents, usage and health checks, and no more. Rows past 90 days are deleted oldest first, 250 rows at a time, each batch in its own short transaction with a pause between batches, so no request waits behind a bulk delete. Pruning runs once, a minute after the daemon starts, and then once a day, never when a run starts. A run's detail on the Agent runs page keeps its steps for the same 90 days.
 11. All accounts shows: four figures, Tokens (with input, output and cache), Estimated cost, Agent runs and Subagents; Cost per day stacked by account; a By account table with a share bar, where each row has share, tokens, cost, runs and subagents, and a total row; By work, what the runs were for (Your messages (chat), Monitor Verify, Monitor Fix, Comment pass, Reply check, Agent Review, Open pull request), with its runs, cost per run, tokens per run and subagents per run; By subagent type, with "Main agent" as its own row, its agents, failures, average time and cost per agent; and Top spenders, the 25 costliest runs, each opening to its main agent and subagents with their status and time. A run kept before purposes were recorded counts under its Session's kind, for example "Agent review (earlier runs)".
@@ -130,7 +130,7 @@ Server to client; carries the account with `enabled`. Fires when the switch chan
 
 ## UI
 
-Accounts & Usage has the tabs Accounts and Usage.
+Accounts & Privacy has the tabs Accounts and Usage.
 
 - **Accounts**: each row has an Enabled or Disabled label and a switch under its buttons. A disabled row dims its bars, shows a DISABLED pill, and its note reads "Disabled: skipped by Use, Smart pick and failover. Runs going on it finish." Disabling the active account asks first, naming the account the runs move to. A signed-out account's switch and CLIProxy's switches are dimmed with the reason. A disabled row's Use button is disabled.
 - **Usage**: an account picker (All accounts, one chip per account in A to Z order, each with its colour, and a CLIProxy chip while runs through it exist, and a Not attributed chip while runs with no account exist), a range control (Today, 7 days, 30 days, 90 days), four figures, the daily trend, By account, By work, By subagent type and Top spenders. One account swaps By account for its bars and ENABLED or DISABLED pill, stacks the trend by work, and titles the last block Runs on this account. States: loading skeleton, empty range, read error, every account disabled, CLIProxy note.

@@ -132,7 +132,7 @@ Two kinds join the union. `session.output` and `GET /sessions/:id/messages` carr
   then the summary. A streaming message ends with `Working…`; a failed run with `✘ The run failed.` The
   prompt is the last line: `>` and an input that grows with what is typed. Enter sends; Shift+Enter adds a line. The prompt keeps the cursor: a click anywhere in the terminal moves it there, and it comes
   back when a run ends. While a run is going, the input reads "The agent is working…".
-- **Model, Effort and Access** sit as chips at the right of the tab row; their lists open downward. A change shows at once. A new terminal shows them too, starting from the defaults in Accounts & Usage, and its Session starts with what they show. A pending Approval shows under that bar.
+- **Model, Effort and Access** sit as chips at the right of the tab row; their lists open downward. A change shows at once. A new terminal shows them too, starting from the defaults in Accounts & Privacy, and its Session starts with what they show. A pending Approval shows under that bar.
 - **Loading**: "Reading Dev tools…". **No Connections**: "No Connections yet." with an "Add one in Connections" link. **Error**: the message in the terminal in the accent colour.
 - **Departure from the design**: the Comparison block and Copy JSON are new; the design has per-Connection tables
   only. The chips and a pending Approval sit above the terminal, in the light theme, rather than inside it.

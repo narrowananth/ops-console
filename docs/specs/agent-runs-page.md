@@ -44,7 +44,7 @@ one browser tab, so no other view can show it.
    it never offers to skip the hook. A network error says the command could not reach a host and offers Retry; it
    names no host. A write error says the Run sandbox closes the Keychain folder and the git control files, and a
    read-only run cannot change its working folder. A usage limit or a signed-out run offers Switch account and Retry
-   and a link to Accounts & Usage.
+   and a link to Accounts & Privacy.
 9. The time split gives every millisecond of the main agent's run to one phase: thinking (the gaps between calls),
    reading, editing, commands and tools, subagents (the main agent is blocked on a subagent call), waiting on the
    operator, and waiting on the usage limit. The total equals the elapsed time in the run's header, read from one clock.
@@ -67,7 +67,7 @@ one browser tab, so no other view can show it.
     back clears it. Queue with no run going sends the message. A Session whose run is paused or stopped shows Play
     beside Send in its chat; Play carries the run on from the conversation, as it does on the page.
 14. Desktop alerts, off until the operator turns each on: when a run needs them, and when a run ends. The switches are
-    in Accounts & Usage, Notifications. The Alerts pill in the page bar and in the tray shows on, off or blocked and
+    in Accounts & Privacy, Notifications. The Alerts pill in the page bar and in the tray shows on, off or blocked and
     links there. The browser asks permission once. An alert shows only while the console is open in a tab that is not in
     front, and not for what was there when the page loaded.
 15. The Running tray shows the same runs in a popup. Its header gives the counts, the Alerts pill, Play all and Stop all

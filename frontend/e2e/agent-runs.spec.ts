@@ -534,7 +534,7 @@ const LIMIT_DETAIL = {
     kind: 'rate_limited',
     what_happened: 'The Claude account hit its usage limit.',
     likely_cause: 'The account used up its usage window. Longer runs and larger models use it fastest.',
-    what_to_do: 'Switch to another account in Accounts & Usage, or Retry after the limit resets.',
+    what_to_do: 'Switch to another account in Accounts & Privacy, or Retry after the limit resets.',
     raw: 'rate_limit_error: usage limit reached for this account',
     blocked_host: null,
     resets_at: RESETS,

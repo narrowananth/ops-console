@@ -72,7 +72,7 @@ Server to client when an item breaks or recovers: `area`, `target`, `id`, `name`
 
 ## UI
 
-The check strip and problem banner at the top of Connections and Integrations, the history stripe, the failing and Recovered pills on each row, the red sidebar count, and the third alert switch in Notifications on Accounts & Usage.
+The check strip and problem banner at the top of Connections and Integrations, the history stripe, the failing and Recovered pills on each row, the red sidebar count, and the third alert switch in Notifications on Accounts & Privacy.
 
 ## Rejected
 

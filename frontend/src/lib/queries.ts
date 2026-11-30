@@ -801,7 +801,7 @@ export function useOpenLoginItemsSettings() {
   });
 }
 
-/** Read again each time Accounts & Usage opens: the daemon tests the sandbox then. */
+/** Read again each time Accounts & Privacy opens: the daemon tests the sandbox then. */
 export function useRunSandbox() {
   return useQuery({
     queryKey: queryKeys.runSandbox,

@@ -102,7 +102,7 @@ The call waited 60 seconds for the Keychain and gave up. An answer that comes la
 
 The call waited 90 seconds for the Keychain handover to move its item. The handover keeps running in the background. Wait for it, then retry.
 
-### Accounts & Usage says the handover was refused
+### Accounts & Privacy says the handover was refused
 
 `Handover refused: previous app failed its check`
 
@@ -114,7 +114,7 @@ The On this machine section gives a reason, such as `it is not an app bundle` or
 
 `Agent runs fail rather than run without the sandbox.`
 
-`/usr/bin/sandbox-exec` failed or took more than 5 seconds, and Accounts & Usage gives its last line as the reason, under On this machine. Agent runs fail until it works, and no setting turns the sandbox off. Include the reason in an issue, as described under [When it is not here](#when-it-is-not-here).
+`/usr/bin/sandbox-exec` failed or took more than 5 seconds, and Accounts & Privacy gives its last line as the reason, under On this machine. Agent runs fail until it works, and no setting turns the sandbox off. Include the reason in an issue, as described under [When it is not here](#when-it-is-not-here).
 
 ## Permissions
 
@@ -122,7 +122,7 @@ The On this machine section gives a reason, such as `it is not an app bundle` or
 
 `An Anonymous Session's agent cannot read protected folders until you turn this on in System Settings.`
 
-On Accounts & Usage, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
+On Accounts & Privacy, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
 
 ## When it is not here
 

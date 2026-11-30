@@ -8,7 +8,7 @@ Follow [Install and update](/docs/install/), then run `ops-console open`. The co
 
 ## 2. Add a Claude account
 
-The agent runs on a Claude account. Open Accounts & Usage and add one: sign in in this browser, or by link if the Mac has no browser tab to spare. See [Claude accounts and CLIProxy](/docs/claude-accounts/). If you use CLIProxy, point the console at it instead.
+The agent runs on a Claude account. Open Accounts & Privacy and add one: sign in in this browser, or by link if the Mac has no browser tab to spare. See [Claude accounts and CLIProxy](/docs/claude-accounts/). If you use CLIProxy, point the console at it instead.
 
 ## 3. Import a Repo
 
