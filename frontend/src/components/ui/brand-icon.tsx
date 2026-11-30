@@ -1,6 +1,5 @@
 import { ConnectionType, ConnectorId, GitHost } from '@ops-console/shared';
 import { BRANDS, type Brand, type BrandSlug } from './brands';
-import { TerminalIcon } from './icons';
 
 export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {
   [ConnectionType.Postgres]: 'postgresql',
@@ -133,18 +132,6 @@ export function RepoIcon({ host, size = 'md' }: { host: GitHost; size?: keyof ty
       <svg viewBox="0 0 24 24" className="size-full" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
         <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" strokeLinejoin="round" />
       </svg>
-    </span>
-  );
-}
-
-/** A program with no mark of its own: the terminal icon on a neutral tile, the size of a brand tile. */
-export function TerminalTile({ size = 'md' }: { size?: keyof typeof SIZES }) {
-  return (
-    <span
-      title="Command line program"
-      className={`inline-flex flex-none items-center justify-center bg-neutral-200 text-neutral-700 ${SIZES[size]}`}
-    >
-      <TerminalIcon />
     </span>
   );
 }

@@ -1,6 +1,6 @@
 import { FoundSource, type KubeContextProd, type LocalTool, type LocalToolId } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
-import { BrandIcon, TerminalTile } from '../components/ui/brand-icon';
+import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
 import { ProdTag } from '../devtools/connection-row';
@@ -14,7 +14,7 @@ import {
 import { GroupHeader } from './group-header';
 
 /** Each program's own mark; a program with none gets the plain terminal tile. */
-const TOOL_BRAND: Record<LocalToolId, BrandSlug | null> = {
+const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   docker: 'docker',
   kubectl: 'kubernetes',
   helm: 'helm',
@@ -29,14 +29,13 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug | null> = {
   glab: 'gitlab',
   bkt: 'bitbucket',
   slashdocs: 'slashdocs',
-  uvx: null,
-  npx: null,
-  brew: null,
+  uvx: 'uv',
+  npx: 'nodejs',
+  brew: 'homebrew',
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {
-  const brand = TOOL_BRAND[tool.id];
-  return brand ? <BrandIcon brand={brand} size="sm" /> : <TerminalTile size="sm" />;
+  return <BrandIcon brand={TOOL_BRAND[tool.id]} size="sm" />;
 }
 
 function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disabled: boolean; onInstall: () => void }) {

@@ -284,9 +284,11 @@ test('Used by Connectors lists the programs with their version and who uses them
   // Homebrew can install the GitHub MCP server.
   await expect(tile('GitHub MCP server')).toContainText('Not installed');
   await expect(tile('GitHub MCP server').getByRole('button', { name: 'Install GitHub MCP server' })).toBeEnabled();
-  // A mark for the services that have one, the plain terminal tile for the rest.
+  // Each program carries its own product's mark.
   await expect(tile('Datadog pup').getByTitle('Datadog')).toBeVisible();
-  await expect(tile('Node (npx)').getByTitle('Command line program')).toBeVisible();
+  await expect(tile('Node (npx)').getByTitle('Node.js')).toBeVisible();
+  await expect(tile('uv (uvx)').getByTitle('uv')).toBeVisible();
+  await expect(tile('Homebrew').getByTitle('Homebrew')).toBeVisible();
   // The eight tools stay a section of their own.
   await expect(
     section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),

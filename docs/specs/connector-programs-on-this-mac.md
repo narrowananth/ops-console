@@ -25,7 +25,7 @@ On this Mac lists eight tools: Docker, kubectl, Helm, Terraform, OpenTofu, AWS, 
 
 - **One list, with a `kind`.** The scan, Sync, the in-memory cache and the install queue are the Local tools'; a second endpoint would copy them. The agent's note and the classifier filter on `kind`.
 - **The tiles of the nine have no accessible name of their own.** Browser tests, and screen readers, find a Connector's card by a name such as `GitHub` as a substring, and a tile named `GitHub CLI` would match it too.
-- **No new brand artwork.** `pup`, `gh`, `github-mcp-server`, `glab`, `bkt` and `slashdocs` use their service's mark. `uvx`, `npx` and `brew` use the plain terminal icon.
+- **Each tile carries its product's own mark.** `pup`, `gh`, `github-mcp-server`, `glab`, `bkt` and `slashdocs` use their service's mark; `uvx` uses uv's, `npx` Node.js's and `brew` Homebrew's, all three from Simple Icons (CC0) like the others.
 
 ## Not required
 
