@@ -260,14 +260,17 @@ function programs(have: Record<string, Tool>): Tool[] {
 
 const WITH_PROGRAMS = [...FIRST, ...programs({ pup: { version: '2.3.5' }, gh: { version: '2.101.0' }, glab: {} })];
 
-test('Connector programs sit under the tools with their version and who uses them, and a missing one says how to get it', async ({
+/** The "Used by Connectors" section, which sits after On this Mac. */
+const programsSection = (page: Page) => page.getByRole('region', { name: 'Used by Connectors' });
+
+test('Used by Connectors lists the programs with their version and who uses them, and a missing one says how to get it', async ({
   page,
 }) => {
   const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
-  const group = section.getByRole('list', { name: 'Programs Connectors use' });
+  const group = programsSection(page).getByRole('list', { name: 'Programs Connectors use' });
   const tile = (name: string) => group.getByRole('listitem').filter({ hasText: name });
 
-  await expect(section.getByText('Used by Connectors')).toBeVisible();
+  await expect(programsSection(page).getByRole('heading', { name: 'Used by Connectors' })).toBeVisible();
   await expect(group.getByRole('listitem')).toHaveCount(9);
   await expect(tile('Datadog pup')).toContainText('2.3.5');
   await expect(tile('Datadog pup')).toContainText('Used by Datadog');
@@ -284,15 +287,16 @@ test('Connector programs sit under the tools with their version and who uses the
   // A mark for the services that have one, the plain terminal tile for the rest.
   await expect(tile('Datadog pup').getByTitle('Datadog')).toBeVisible();
   await expect(tile('Node (npx)').getByTitle('Command line program')).toBeVisible();
-  // The eight tools stay a list of their own.
+  // The eight tools stay a section of their own.
   await expect(
     section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
   ).toHaveCount(8);
+  await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toHaveCount(0);
 });
 
 test('no Connector program takes a name a Connector card is found by', async ({ page }) => {
-  const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
-  await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toBeVisible();
+  await openIntegrations(page, () => WITH_PROGRAMS);
+  await expect(programsSection(page).getByRole('list', { name: 'Programs Connectors use' })).toBeVisible();
   // A name matches as a substring, so a tile called "GitHub CLI" would be found as the GitHub card. (Terraform is left out:
   // the Terraform tool already carries that name, which the specs that look up its card scope around.)
   for (const name of [
@@ -310,37 +314,62 @@ test('no Connector program takes a name a Connector card is found by', async ({ 
   }
 });
 
-test('Install N missing counts and sends only what Homebrew can install, tools and programs together', async ({
-  page,
-}) => {
-  const answer = WITH_PROGRAMS;
+test('each section counts and installs only its own missing programs', async ({ page }) => {
   await page.route('**/api/machine/local-tools/install', (route) =>
-    route.fulfill({ status: 202, json: { data: answer } }),
+    route.fulfill({ status: 202, json: { data: WITH_PROGRAMS } }),
   );
-  const { section } = await openIntegrations(page, () => answer);
+  const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
 
-  // terraform and tofu, then the GitHub MCP server and uv; not pup, bkt, slashdocs, Node or Homebrew.
-  const request = posted(page, '/install');
-  await section.getByRole('button', { name: 'Install 4 missing' }).click();
-  expect((await request).postDataJSON()).toEqual({ ids: ['terraform', 'tofu', 'github-mcp-server', 'uvx'] });
+  // On this Mac: terraform and tofu. Used by Connectors: the GitHub MCP server and uv, not pup, bkt, slashdocs, Node or
+  // Homebrew, which the console cannot install.
+  const tools = posted(page, '/install');
+  await section.getByRole('button', { name: 'Install 2 missing' }).click();
+  expect((await tools).postDataJSON()).toEqual({ ids: ['terraform', 'tofu'] });
+  const programs = posted(page, '/install');
+  await programsSection(page).getByRole('button', { name: 'Install 2 missing' }).click();
+  expect((await programs).postDataJSON()).toEqual({ ids: ['github-mcp-server', 'uvx'] });
 });
 
 test('Install on a program sends that program', async ({ page }) => {
   await page.route('**/api/machine/local-tools/install', (route) =>
     route.fulfill({ status: 202, json: { data: WITH_PROGRAMS } }),
   );
-  const { section } = await openIntegrations(page, () => WITH_PROGRAMS);
+  await openIntegrations(page, () => WITH_PROGRAMS);
   const request = posted(page, '/install');
-  await section.getByRole('button', { name: 'Install uv (uvx)' }).click();
+  await programsSection(page).getByRole('button', { name: 'Install uv (uvx)' }).click();
   expect((await request).postDataJSON()).toEqual({ ids: ['uvx'] });
 });
 
-test('a daemon from before Connector programs shows the eight tools and no second group', async ({ page }) => {
+test('a daemon from before Connector programs shows the eight tools and no second section', async ({ page }) => {
   const { section } = await openIntegrations(page, () => FIRST);
   // The eight tiles by name: kubectl's context chips are list items of the same list.
   await expect(
     section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
   ).toHaveCount(8);
-  await expect(section.getByText('Used by Connectors')).toHaveCount(0);
-  await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toHaveCount(0);
+  await expect(programsSection(page)).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: /^Used by/ }),
+  ).toHaveCount(0);
+});
+
+test('the side tab has On this Mac with the eight tools and Used by Connectors with the nine, each showing its own section', async ({
+  page,
+}) => {
+  await openIntegrations(page, () => WITH_PROGRAMS);
+  const categories = page.getByRole('navigation', { name: 'Categories' });
+  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toContainText('8');
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toContainText('9');
+
+  await categories.getByRole('button', { name: /^Used by Connectors/ }).click();
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveAttribute('aria-current', 'true');
+  await expect(programsSection(page)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toHaveCount(0);
+
+  await categories.getByRole('button', { name: /^On this Mac/ }).click();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await expect(programsSection(page)).toHaveCount(0);
+
+  await categories.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await expect(programsSection(page)).toBeVisible();
 });

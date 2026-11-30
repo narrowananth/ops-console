@@ -200,33 +200,57 @@ function DockerFound({ tools }: { tools: LocalTool[] }) {
   );
 }
 
-/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
-export function LocalTools() {
+/** Reads, syncs and installs the programs of one group, so the two sections on the page act alike. */
+function useProgramGroup(kind: LocalTool['kind']) {
   const tools = useLocalTools();
   const refresh = useRefreshLocalTools();
   const install = useInstallLocalTools();
-  const mark = useMarkKubeContext();
-  const list = tools.data ?? [];
-  const localTools = list.filter((tool) => tool.kind === 'tool');
-  const programs = list.filter((tool) => tool.kind === 'connector');
+  const all = tools.data ?? [];
+  const group = all.filter((tool) => tool.kind === kind);
   // Only what the console can install: pup, bkt, slashdocs, Node and Homebrew say where to get them instead.
-  const missing = list.filter((tool) => !tool.found && tool.installable);
-  const busy = install.isPending || list.some((tool) => tool.installing);
+  const missing = group.filter((tool) => !tool.found && tool.installable);
+  const busy = install.isPending || all.some((tool) => tool.installing);
+  return { tools, refresh, install, all, group, missing, busy };
+}
+
+function SectionButtons({ state }: { state: ReturnType<typeof useProgramGroup> }) {
+  const { refresh, install, missing, busy } = state;
+  return (
+    <>
+      <Button className="px-3 py-1 text-xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+        {refresh.isPending && <Spinner />}
+        Sync
+      </Button>
+      {missing.length > 0 && !busy && (
+        <Button className="px-3 py-1 text-xs" onClick={() => install.mutate({ ids: missing.map((tool) => tool.id) })}>
+          Install {missing.length} missing
+        </Button>
+      )}
+    </>
+  );
+}
+
+function SectionMessages({ state }: { state: ReturnType<typeof useProgramGroup> }) {
+  const { refresh, install } = state;
+  return (
+    <>
+      {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
+      {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
+    </>
+  );
+}
+
+/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
+export function LocalTools() {
+  const state = useProgramGroup('tool');
+  const mark = useMarkKubeContext();
+  const { tools, install, group, busy } = state;
   return (
     <section aria-label="On this Mac">
       <GroupHeader title="On this Mac" sub="Programs already on your Mac. Nothing to sign in to.">
-        <Button className="px-3 py-1 text-xs" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-          {refresh.isPending && <Spinner />}
-          Sync
-        </Button>
-        {missing.length > 0 && !busy && (
-          <Button className="px-3 py-1 text-xs" onClick={() => install.mutate({ ids: missing.map((tool) => tool.id) })}>
-            Install {missing.length} missing
-          </Button>
-        )}
+        <SectionButtons state={state} />
       </GroupHeader>
-      {refresh.isError && <p className="m-0 pb-2 text-xs text-warn">Could not sync: {refresh.error.message}</p>}
-      {install.isError && <p className="m-0 pb-2 text-xs text-warn">Could not install: {install.error.message}</p>}
+      <SectionMessages state={state} />
       {mark.isError && <p className="m-0 pb-2 text-xs text-warn">Could not mark the context: {mark.error.message}</p>}
       {tools.isPending ? (
         <p className="m-0 text-[13px] text-neutral-700">Reading…</p>
@@ -238,7 +262,7 @@ export function LocalTools() {
             aria-label="On this Mac"
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
-            {localTools.map((tool) => (
+            {group.map((tool) => (
               <ToolTile
                 key={tool.id}
                 tool={tool}
@@ -249,30 +273,38 @@ export function LocalTools() {
             ))}
           </ul>
           <DockerFound tools={tools.data} />
-          {programs.length > 0 && (
-            <div className="mt-6 flex flex-col gap-3">
-              <p className="m-0 text-xs text-neutral-700">
-                <strong className="text-[13px] text-text">Used by Connectors</strong>
-                <span className="ml-2">Programs a Connector runs, or installs with.</span>
-              </p>
-              <ul
-                aria-label="Programs Connectors use"
-                className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
-              >
-                {programs.map((tool) => (
-                  <ToolTile
-                    key={tool.id}
-                    tool={tool}
-                    busy={busy}
-                    onInstall={() => install.mutate({ ids: [tool.id] })}
-                    onMark={mark.mutate}
-                  />
-                ))}
-              </ul>
-            </div>
-          )}
         </>
       )}
+    </section>
+  );
+}
+
+/** Used by Connectors: the programs a Connector runs, or installs with, with the Connectors that use each. */
+export function ConnectorPrograms() {
+  const state = useProgramGroup('connector');
+  const { tools, install, group, busy } = state;
+  // A daemon from before Connector programs lists none: there is nothing to show.
+  if (!tools.isSuccess || group.length === 0) return null;
+  return (
+    <section aria-label="Used by Connectors">
+      <GroupHeader title="Used by Connectors" sub="Programs a Connector runs, or installs with.">
+        <SectionButtons state={state} />
+      </GroupHeader>
+      <SectionMessages state={state} />
+      <ul
+        aria-label="Programs Connectors use"
+        className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
+      >
+        {group.map((tool) => (
+          <ToolTile
+            key={tool.id}
+            tool={tool}
+            busy={busy}
+            onInstall={() => install.mutate({ ids: [tool.id] })}
+            onMark={() => undefined}
+          />
+        ))}
+      </ul>
     </section>
   );
 }

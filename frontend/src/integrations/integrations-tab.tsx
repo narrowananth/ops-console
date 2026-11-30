@@ -17,7 +17,7 @@ import { ascending } from '../lib/sort';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
 import { GroupHeader } from './group-header';
 import { groupOf, SERVICE_GROUPS } from './groups';
-import { LocalTools } from './local-tools';
+import { ConnectorPrograms, LocalTools } from './local-tools';
 import { McpDetail, RowAction, ServerRow } from './mcp-server';
 
 type Open = { kind: 'connector'; id: ConnectorId } | { kind: 'mcp'; name: string } | null;
@@ -31,6 +31,7 @@ function parseOpen(value: string | null): Open {
 
 const ATTENTION = 'attention';
 const MAC = 'mac';
+const PROGRAMS = 'programs';
 const MCP = 'mcp';
 
 const needsAuthOrFailed = (status: HealthStatus) => status === HealthStatus.Auth || status === HealthStatus.Fail;
@@ -117,7 +118,15 @@ export function IntegrationsTab() {
     ),
   })).filter((group) => group.connectors.length > 0);
   const attention = connectorList.filter(connectorNeeds).length + shown.filter(serverNeeds).length;
-  const visible = [ATTENTION, ...services.map((group) => group.id), MAC, ...(shown.length > 0 ? [MCP] : [])];
+  const macTools = (tools.data ?? []).filter((tool) => tool.kind === 'tool').length;
+  const connectorPrograms = (tools.data ?? []).filter((tool) => tool.kind === 'connector').length;
+  const visible = [
+    ATTENTION,
+    ...services.map((group) => group.id),
+    MAC,
+    ...(connectorPrograms > 0 ? [PROGRAMS] : []),
+    ...(shown.length > 0 ? [MCP] : []),
+  ];
   const picked = address.group !== null && visible.includes(address.group) ? address.group : null;
   const pick = (next: string | null) => setAddress({ group: next });
   const showing = (id: string) => picked === null || picked === id;
@@ -183,10 +192,18 @@ export function IntegrationsTab() {
             <div className={categoryLabel}>Programs</div>
             <Category
               label="On this Mac"
-              count={tools.data?.length ?? null}
+              count={tools.data ? macTools : null}
               active={picked === MAC}
               onPick={() => pick(MAC)}
             />
+            {connectorPrograms > 0 && (
+              <Category
+                label="Used by Connectors"
+                count={connectorPrograms}
+                active={picked === PROGRAMS}
+                onPick={() => pick(PROGRAMS)}
+              />
+            )}
             {shown.length > 0 && (
               <Category
                 label="Other MCP servers"
@@ -220,6 +237,7 @@ export function IntegrationsTab() {
                     </section>
                   ))}
                 {showing(MAC) && <LocalTools />}
+                {showing(PROGRAMS) && <ConnectorPrograms />}
                 {shown.length > 0 && showing(MCP) && (
                   <section aria-label="Other MCP servers">
                     <GroupHeader title="Other MCP servers" sub="Servers you added yourself" />
