@@ -3,10 +3,19 @@ import { access, constants } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
-import { ErrorCode, LOCAL_TOOL_IDS, type LocalTool, type LocalToolId, type LocalToolItem } from '@ops-console/shared';
+import {
+  CONNECTOR_NAMES,
+  ConnectorId,
+  ErrorCode,
+  LOCAL_TOOL_IDS,
+  type LocalTool,
+  type LocalToolId,
+  type LocalToolItem,
+  PROGRAM_IDS,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { LocalToolsNote } from '../agent/local-tools-note';
-import { ApiError } from '../common/errors';
+import { ApiError, validationFailed } from '../common/errors';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
@@ -133,10 +142,22 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-type Probe = { versionArgs: string[]; name: string; command?: string; limitMs?: number };
+type Probe = {
+  versionArgs: string[];
+  name: string;
+  command?: string;
+  limitMs?: number;
+  /** The Connectors that run or install with it; none for a Local tool. */
+  usedBy?: ConnectorId[];
+  /** Where to get it, for a program Homebrew cannot install from here. */
+  hint?: string;
+};
 
-/** What `brew` installs for each tool: fixed, so no text from a request reaches a command. Homebrew's own list has no Terraform. */
-const BREW: Record<LocalToolId, string[]> = {
+/**
+ * What `brew` installs for each program: fixed, so no text from a request reaches a command. Homebrew's own list has no
+ * Terraform. A program with no entry cannot be installed from the console; its probe says where to get it.
+ */
+const BREW: Partial<Record<LocalToolId, string[]>> = {
   docker: ['install', 'docker', 'colima'],
   kubectl: ['install', 'kubernetes-cli'],
   helm: ['install', 'helm'],
@@ -145,6 +166,10 @@ const BREW: Record<LocalToolId, string[]> = {
   aws: ['install', 'awscli'],
   gcloud: ['install', '--cask', 'gcloud-cli'],
   az: ['install', 'azure-cli'],
+  gh: ['install', 'gh'],
+  'github-mcp-server': ['install', 'github-mcp-server'],
+  glab: ['install', 'glab'],
+  uvx: ['install', 'uv'],
 };
 
 const PROBES: Record<LocalToolId, Probe> = {
@@ -156,7 +181,62 @@ const PROBES: Record<LocalToolId, Probe> = {
   aws: { name: 'AWS CLI', versionArgs: ['--version'] },
   gcloud: { name: 'Google Cloud CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
   az: { name: 'Azure CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
+  pup: {
+    name: 'Datadog pup',
+    versionArgs: ['--version'],
+    usedBy: [ConnectorId.Datadog],
+    hint: 'Get it from github.com/datadog-labs/pup',
+  },
+  gh: { name: 'GitHub CLI', versionArgs: ['--version'], usedBy: [ConnectorId.Github] },
+  'github-mcp-server': { name: 'GitHub MCP server', versionArgs: ['--version'], usedBy: [ConnectorId.Github] },
+  glab: { name: 'GitLab CLI', versionArgs: ['--version'], usedBy: [ConnectorId.Gitlab] },
+  bkt: {
+    name: 'Bitbucket CLI',
+    versionArgs: ['--version'],
+    usedBy: [ConnectorId.Bitbucket],
+    hint: 'Get it from github.com/avivsinai/bitbucket-cli',
+  },
+  slashdocs: {
+    name: 'slashdocs CLI',
+    versionArgs: ['version'],
+    usedBy: [ConnectorId.Slashdocs],
+    hint: 'Install the slashdocs CLI',
+  },
+  uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.CloudWatchLogs] },
+  npx: {
+    name: 'Node (npx)',
+    versionArgs: ['--version'],
+    usedBy: [ConnectorId.Render, ConnectorId.Terraform],
+    hint: 'It comes with Node.js',
+  },
+  brew: {
+    name: 'Homebrew',
+    versionArgs: ['--version'],
+    usedBy: [ConnectorId.Github, ConnectorId.Gitlab],
+    hint: 'Install Homebrew from brew.sh',
+  },
 };
+
+const isTool = (id: LocalToolId) => (LOCAL_TOOL_IDS as readonly string[]).includes(id);
+
+/** A program's row before anything is known about it. */
+function blank(id: LocalToolId, found: boolean): LocalTool {
+  const probe = PROBES[id];
+  const installable = BREW[id] !== undefined;
+  return {
+    id,
+    name: probe.name,
+    found,
+    version: null,
+    detail: null,
+    installing: false,
+    items: [],
+    kind: isTool(id) ? 'tool' : 'connector',
+    used_by: (probe.usedBy ?? []).map((connector) => CONNECTOR_NAMES[connector]),
+    installable,
+    hint: installable ? null : (probe.hint ?? null),
+  };
+}
 
 /** The message of a failed check, one line, so a row says why without a stack. */
 const reason = (error: unknown) =>
@@ -171,8 +251,10 @@ export class LocalToolsScanner {
 
   /** Installs one tool with Homebrew, found on the login PATH; rejects with Homebrew's reason. */
   async install(id: LocalToolId): Promise<void> {
+    const formula = BREW[id];
+    if (formula === undefined) throw new Error(`${PROBES[id].name} has no Homebrew command`);
     const searchPath = await this.host.loginPath();
-    await this.host.brew(BREW[id], { ...process.env, PATH: searchPath });
+    await this.host.brew(formula, { ...process.env, PATH: searchPath });
   }
 
   /** The context `kubectl` uses now, asked of kubectl itself; null when kubectl is missing, fails or times out. */
@@ -195,23 +277,15 @@ export class LocalToolsScanner {
   async scan(): Promise<LocalTool[]> {
     const searchPath = await this.host.loginPath();
     const env = { ...process.env, PATH: searchPath };
-    return Promise.all(LOCAL_TOOL_IDS.map((id) => this.one(id, searchPath, env)));
+    return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env)));
   }
 
   private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);
-    if (!bin) return { id, name: probe.name, found: false, version: null, detail: null, installing: false, items: [] };
-    const tool: LocalTool = {
-      id,
-      name: probe.name,
-      found: true,
-      version: null,
-      detail: null,
-      installing: false,
-      items: [],
-    };
+    if (!bin) return blank(id, false);
+    const tool = blank(id, true);
     try {
       tool.version = version(await this.host.exec(bin, probe.versionArgs, env, limit));
     } catch (error) {
@@ -329,6 +403,11 @@ export class LocalToolsService implements OnApplicationBootstrap {
    * operator's click is the approval; the commands are fixed per tool.
    */
   async install(ids: LocalToolId[]): Promise<LocalTool[]> {
+    const unsupported = ids.find((id) => BREW[id] === undefined);
+    if (unsupported !== undefined) {
+      const { name, hint } = PROBES[unsupported];
+      throw validationFailed(`${name} cannot be installed from the console. ${hint ?? ''}`.trim());
+    }
     if (this.installRunning) throw new ApiError(409, ErrorCode.InvalidState, 'an install is already running');
     const current = await this.list();
     const todo = [...new Set(ids)].filter((id) => !current.find((tool) => tool.id === id)?.found);
@@ -381,7 +460,8 @@ export class LocalToolsService implements OnApplicationBootstrap {
 
 /** The line a run's system prompt carries about the Mac's tools; empty when none is installed. */
 export function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
-  const found = tools.filter((tool) => tool.found);
+  // The programs a Connector uses are not tools the agent runs here: it is told only about the Local tools.
+  const found = tools.filter((tool) => tool.found && tool.kind === 'tool');
   if (found.length === 0) return '';
   const describe = (tool: LocalTool) => {
     const facts = [tool.version, tool.detail];

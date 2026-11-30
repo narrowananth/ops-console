@@ -1,6 +1,6 @@
 import { FoundSource, type KubeContextProd, type LocalTool, type LocalToolId } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
-import { BrandIcon } from '../components/ui/brand-icon';
+import { BrandIcon, TerminalTile } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
 import { ProdTag } from '../devtools/connection-row';
@@ -13,8 +13,8 @@ import {
 } from '../lib/queries';
 import { GroupHeader } from './group-header';
 
-/** Each tool's own mark. */
-const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
+/** Each program's own mark; a program with none gets the plain terminal tile. */
+const TOOL_BRAND: Record<LocalToolId, BrandSlug | null> = {
   docker: 'docker',
   kubectl: 'kubernetes',
   helm: 'helm',
@@ -23,10 +23,20 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   aws: 'aws',
   gcloud: 'googlecloud',
   az: 'azure',
+  pup: 'datadog',
+  gh: 'github',
+  'github-mcp-server': 'github',
+  glab: 'gitlab',
+  bkt: 'bitbucket',
+  slashdocs: 'slashdocs',
+  uvx: null,
+  npx: null,
+  brew: null,
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {
-  return <BrandIcon brand={TOOL_BRAND[tool.id]} size="sm" />;
+  const brand = TOOL_BRAND[tool.id];
+  return brand ? <BrandIcon brand={brand} size="sm" /> : <TerminalTile size="sm" />;
 }
 
 function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disabled: boolean; onInstall: () => void }) {
@@ -105,7 +115,11 @@ function Status({
         <span className={`text-xs ${failed ? 'text-warn' : 'text-neutral-700'}`}>
           {failed ? tool.detail : 'Not installed'}
         </span>
-        <InstallButton tool={tool} disabled={busy} onInstall={onInstall} />
+        {tool.installable ? (
+          <InstallButton tool={tool} disabled={busy} onInstall={onInstall} />
+        ) : (
+          tool.hint && <span className="basis-full text-xs text-neutral-700">{tool.hint}</span>
+        )}
       </>
     );
   }
@@ -152,7 +166,9 @@ function ToolTile({
 }) {
   return (
     <li
-      aria-label={tool.name}
+      // A Connector program has no name of its own for assistive tools: its card on this page is found by a name such as
+      // GitHub, which "GitHub CLI" would match as well.
+      aria-label={tool.kind === 'tool' ? tool.name : undefined}
       className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-card px-3 py-2.5"
     >
       <div className="flex items-center gap-2.5">
@@ -162,6 +178,7 @@ function ToolTile({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Status tool={tool} busy={busy} onInstall={onInstall} onMark={onMark} />
       </div>
+      {tool.used_by.length > 0 && <p className="m-0 text-xs text-neutral-700">Used by {tool.used_by.join(', ')}</p>}
     </li>
   );
 }
@@ -190,7 +207,10 @@ export function LocalTools() {
   const install = useInstallLocalTools();
   const mark = useMarkKubeContext();
   const list = tools.data ?? [];
-  const missing = list.filter((tool) => !tool.found);
+  const localTools = list.filter((tool) => tool.kind === 'tool');
+  const programs = list.filter((tool) => tool.kind === 'connector');
+  // Only what the console can install: pup, bkt, slashdocs, Node and Homebrew say where to get them instead.
+  const missing = list.filter((tool) => !tool.found && tool.installable);
   const busy = install.isPending || list.some((tool) => tool.installing);
   return (
     <section aria-label="On this Mac">
@@ -218,7 +238,7 @@ export function LocalTools() {
             aria-label="On this Mac"
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
-            {tools.data.map((tool) => (
+            {localTools.map((tool) => (
               <ToolTile
                 key={tool.id}
                 tool={tool}
@@ -229,6 +249,28 @@ export function LocalTools() {
             ))}
           </ul>
           <DockerFound tools={tools.data} />
+          {programs.length > 0 && (
+            <div className="mt-6 flex flex-col gap-3">
+              <p className="m-0 text-xs text-neutral-700">
+                <strong className="text-[13px] text-text">Used by Connectors</strong>
+                <span className="ml-2">Programs a Connector runs, or installs with.</span>
+              </p>
+              <ul
+                aria-label="Programs Connectors use"
+                className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
+              >
+                {programs.map((tool) => (
+                  <ToolTile
+                    key={tool.id}
+                    tool={tool}
+                    busy={busy}
+                    onInstall={() => install.mutate({ ids: [tool.id] })}
+                    onMark={mark.mutate}
+                  />
+                ))}
+              </ul>
+            </div>
+          )}
         </>
       )}
     </section>
