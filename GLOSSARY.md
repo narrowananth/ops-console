@@ -48,6 +48,11 @@ Why a run or subagent failed, read from its exact error: usage limit, signed out
 transport error, permission error, sandbox, tool error, interrupted, or unknown. A failed run's card and tray row, and a
 failed subagent's row, show it with the first line of the error.
 
+**Usage read**:
+Asking Anthropic, through Claude Code under a Claude account's folder, for the account's current 5-hour and
+weekly usage. The console reads every signed-in account on a timer and after a sign-in; Refresh asks on the
+operator's click, at most once per account every 30 seconds. A failed read stays on the account with its reason.
+
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
 the alert when one breaks or recovers.

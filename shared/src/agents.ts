@@ -758,6 +758,14 @@ export const approvalDecisionSchema = z.object({
   trust_session: z.boolean().optional(),
 });
 
+/** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
+export const usageErrorSchema = z.object({
+  message: z.string(),
+  reason: z.enum(['auth', 'other']),
+});
+
+export type UsageError = z.infer<typeof usageErrorSchema>;
+
 export const claudeAccountSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -773,6 +781,8 @@ export const claudeAccountSchema = z.object({
   weekly_pct: z.number().nullable(),
   weekly_resets_at: z.string().nullable(),
   usage_seen_at: z.string().nullable(),
+  /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
+  usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
   is_active: z.boolean(),
@@ -816,6 +826,19 @@ export const accountListSchema = z.object({
     smart_pick: smartPickSchema.nullable(),
   }),
 });
+
+/**
+ * `POST /agent-accounts/usage-reads` and `POST /agent-accounts/:id/usage-reads`: the accounts asked about, when the
+ * newest of them was last read (`null` before any read), and whether the read was held back because each one had been
+ * read in the last 30 seconds, so these are the numbers already kept.
+ */
+export const usageReadSchema = z.object({
+  accounts: z.array(claudeAccountSchema),
+  read_at: z.string().nullable(),
+  throttled: z.boolean(),
+});
+
+export type UsageRead = z.infer<typeof usageReadSchema>;
 
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string() });
 

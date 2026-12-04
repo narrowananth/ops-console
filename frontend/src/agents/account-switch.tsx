@@ -65,7 +65,6 @@ export function AccountSwitch({
   const reason = proxied ? 'CLIProxy picks the account' : !account.signed_in ? 'Sign in first' : undefined;
   return (
     <div className="flex items-center justify-end gap-2">
-      <span className="text-xs text-neutral-700">{account.enabled ? 'Enabled' : 'Disabled'}</span>
       <Toggle
         label={`Enabled ${account.label}`}
         checked={account.enabled}

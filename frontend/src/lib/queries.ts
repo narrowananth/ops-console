@@ -136,6 +136,7 @@ import {
   type UpdateMcpServer,
   type UpdateWhen,
   updateStateSchema,
+  usageReadSchema,
 } from '@ops-console/shared';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -413,6 +414,24 @@ export function useAddAccount() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => apiSend('POST', '/agent-accounts', undefined, z.object({ data: addedAccountSchema })),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
+/**
+ * Refresh: reads one account's usage from Anthropic, or every signed-in account's with no id. The numbers arrive over
+ * `/ws`; the answer says when they were read, and a read inside the last 30 seconds returns the last one.
+ */
+export function useReadUsage() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id?: string) =>
+      apiSend(
+        'POST',
+        id === undefined ? '/agent-accounts/usage-reads' : `/agent-accounts/${id}/usage-reads`,
+        undefined,
+        z.object({ data: usageReadSchema }),
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
