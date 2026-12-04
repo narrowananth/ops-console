@@ -51,6 +51,44 @@ function entryOf(line: string): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
 
+/** The entry an entry follows: its parent, or across a compaction the one before the summary. */
+function parentOf(entry: Record<string, unknown> | null | undefined): unknown {
+  return entry?.parentUuid ?? entry?.logicalParentUuid;
+}
+
+/**
+ * The lines before the entry `uuid` that lead to it, in file order: lines of no entry (titles, file snapshots) and the
+ * entries on its chain of parents. A branch an edit left behind is dropped, so it cannot become the conversation's end.
+ */
+function linesLeadingTo(lines: string[], uuid: string): string[] {
+  const entries = lines.map(entryOf);
+  const at = entries.findIndex((entry) => entry?.uuid === uuid);
+  if (at < 0) throw new Error(`entry ${uuid} is not in the transcript`);
+  const byId = new Map(
+    entries.slice(0, at).flatMap((entry) => (typeof entry?.uuid === 'string' ? [[entry.uuid, entry] as const] : [])),
+  );
+  const chain = new Set<string>();
+  for (let parent = parentOf(entries[at]); typeof parent === 'string' && !chain.has(parent); ) {
+    chain.add(parent);
+    parent = parentOf(byId.get(parent));
+  }
+  return lines.slice(0, at).filter((_, index) => {
+    const id = entries[index]?.uuid;
+    return typeof id !== 'string' || chain.has(id);
+  });
+}
+
+/** Writes `lines` as a transcript under a new SDK session id in `folder`, each entry moved to it, and gives the id. */
+async function writeCopy(folder: string, lines: string[]): Promise<string> {
+  const id = crypto.randomUUID();
+  const moved = lines.map((line) => {
+    const entry = entryOf(line);
+    return entry && 'sessionId' in entry ? JSON.stringify({ ...entry, sessionId: id }) : line;
+  });
+  await writeFile(path.join(folder, `${id}.jsonl`), `${moved.join('\n')}\n`);
+  return id;
+}
+
 /**
  * Claude Code keeps a Session's transcript at `<config dir>/projects/<project key>/<sdk session id>.jsonl`.
  * The console stores no messages; it reads and moves these files.
@@ -239,13 +277,22 @@ export class Transcripts {
     const folder = path.join(configDir, 'projects', projectKey);
     const lines = (await readFile(path.join(folder, `${sdkSessionId}.jsonl`), 'utf8')).split('\n').filter(Boolean);
     const cut = next === undefined ? lines.length : lines.findIndex((line) => entryOf(line)?.uuid === next.id);
-    const forked = crypto.randomUUID();
-    const kept = lines.slice(0, cut < 0 ? lines.length : cut).map((line) => {
-      const entry = entryOf(line);
-      return entry && 'sessionId' in entry ? JSON.stringify({ ...entry, sessionId: forked }) : line;
-    });
-    await writeFile(path.join(folder, `${forked}.jsonl`), `${kept.join('\n')}\n`);
-    return forked;
+    return writeCopy(folder, lines.slice(0, cut < 0 ? lines.length : cut));
+  }
+
+  /**
+   * Writes a new transcript holding the conversation before the entry `uuid`, under a new SDK session id, next to the
+   * source, and gives the id. Branches an earlier edit left in the file are not carried. Null when nothing comes before
+   * the entry: the next run starts the conversation anew.
+   */
+  async cutBefore(sdkSessionId: string, workingDir: string, configDir: string, uuid: string): Promise<string | null> {
+    const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+    if (projectKey === null) return null;
+    const folder = path.join(configDir, 'projects', projectKey);
+    const lines = (await readFile(path.join(folder, `${sdkSessionId}.jsonl`), 'utf8')).split('\n').filter(Boolean);
+    const kept = linesLeadingTo(lines, uuid);
+    if (!kept.some((line) => typeof entryOf(line)?.uuid === 'string')) return null;
+    return writeCopy(folder, kept);
   }
 
   /** Copies the transcript, and its folder of subagent files when there is one, into another config dir. */

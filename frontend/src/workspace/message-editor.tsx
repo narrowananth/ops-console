@@ -46,6 +46,8 @@ type Props = {
   onSubmit: () => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
+  /** The × on an attached file's chip: the file leaves the message. */
+  onRemoveFile?: (name: string) => void;
   /** The Connections and Repos a typed `#name` or `&name` is drawn as a chip for. */
   known?: KnownNames;
   /** Sees each key first; true means it was handled (the menus' arrows and Enter) and the editor leaves it. */
@@ -53,6 +55,8 @@ type Props = {
 };
 
 const MENTION_ATTR = 'data-mention';
+/** The × inside an attached file's chip. */
+const REMOVE_ATTR = 'data-remove-file';
 /** What copy writes besides plain text, so a paste inside the console brings the chips back. */
 const CLIPBOARD_TYPE = 'application/x-ops-console-composer';
 
@@ -74,6 +78,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     onCopyText,
     onSubmit,
     onOpenFile,
+    onRemoveFile,
     onKey,
     known,
   },
@@ -84,6 +89,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   const reported = useRef<string | null>(null);
   const tokenRef = useRef(onToken);
   tokenRef.current = onToken;
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
   const namesRef = useRef(known);
   namesRef.current = known;
   // Where the cursor last was in the box: a file picker takes the focus, and the file still goes there.
@@ -103,14 +110,15 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     tokenRef.current?.(found?.token ?? null);
   }, []);
 
+  // Every change to the box goes out through here, typed or put in by the page, so the stored draft is what shows.
   const emit = useCallback(() => {
     const node = root.current;
     if (!node) return;
     const next = serialize(node);
     emitted.current = next;
-    onChange(next);
+    changeRef.current(next);
     report();
-  }, [onChange, report]);
+  }, [report]);
 
   // The value changed from outside (sent, restored, taken back): draw it again.
   useLayoutEffect(() => {
@@ -158,7 +166,9 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       },
       replaceToken: (raw) => {
         const node = root.current;
-        if (node) replaceTokenIn(node, raw);
+        if (!node) return;
+        replaceTokenIn(node, raw);
+        emit();
       },
       insertText: (text) => {
         root.current?.focus();
@@ -177,6 +187,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         insertHtml(chip(fileToken(name)).outerHTML);
         document.execCommand('insertText', false, ' ');
         revealCaret(node);
+        emit();
       },
       insertMessage: (text) => {
         const node = root.current;
@@ -189,9 +200,10 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : endOf(node),
           );
         insertChips(node, text, namesRef.current);
+        emit();
       },
     }),
-    [],
+    [emit],
   );
 
   return (
@@ -217,10 +229,16 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         contentEditable
         suppressContentEditableWarning
         onInput={emit}
+        onMouseDown={(event) => {
+          // The × keeps the cursor where it was.
+          if (event.target instanceof Element && event.target.closest(`[${REMOVE_ATTR}]`)) event.preventDefault();
+        }}
         onClick={(event) => {
           const target = event.target instanceof Element ? event.target.closest(`[${MENTION_ATTR}]`) : null;
           const name = attachedName(target?.getAttribute(MENTION_ATTR) ?? '');
-          if (name !== null) onOpenFile?.(name);
+          if (name === null) return;
+          if (event.target instanceof Element && event.target.closest(`[${REMOVE_ATTR}]`)) onRemoveFile?.(name);
+          else onOpenFile?.(name);
         }}
         onCopy={(event) => copy(event, false, onCopyText)}
         onCut={(event) => copy(event, true, onCopyText)}
@@ -237,6 +255,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           const own = event.clipboardData.getData(CLIPBOARD_TYPE);
           if (own) {
             insertChips(event.currentTarget, own, namesRef.current);
+            emit();
             return;
           }
           // Text too long to draw in the box attaches as a file the operator can still open and read.
@@ -374,7 +393,8 @@ function chip(raw: string): HTMLElement {
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
-  if (kind === 'attachment') element.setAttribute('role', 'button');
+  // A group, not a button: the × inside it is a button of its own.
+  if (kind === 'attachment') element.setAttribute('role', 'group');
   if (kind === 'skill' || kind === 'connection' || kind === 'repo') {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -395,6 +415,18 @@ function chip(raw: string): HTMLElement {
     mark.setAttribute('data-badge', badge || 'FILE');
     mark.setAttribute('aria-hidden', 'true');
     element.append(mark, name);
+  }
+  if (kind === 'attachment') {
+    const remove = Object.assign(document.createElement('button'), {
+      type: 'button',
+      textContent: '×',
+      title: `Remove ${label}`,
+      className:
+        '-mr-0.5 flex size-4 flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 leading-none text-neutral-700 hover:bg-neutral-300 hover:text-text',
+    });
+    remove.setAttribute(REMOVE_ATTR, '');
+    remove.setAttribute('aria-label', `Remove ${label}`);
+    element.append(remove);
   }
   return element;
 }

@@ -40,6 +40,7 @@ import {
   connectorListSchema,
   connectorSchema,
   type DeleteSessions,
+  deletedPromptSchema,
   deletedSessionsSchema,
   diskAccessSchema,
   editedMessageSchema,
@@ -1307,6 +1308,27 @@ type PendingSend = { users: number; at: number; message: Message };
 const pendingSends = new Map<string, PendingSend[]>();
 const PENDING_SEND_MS = 20_000;
 
+/**
+ * An edit whose run has not written its prompt yet: while the transcript still holds the old prompt, or nothing at its
+ * place, a read shows the edited prompt there and not the old one with its reply.
+ */
+type PendingEdit = { replaced: string; index: number; at: number; message: Message };
+const pendingEdits = new Map<string, PendingEdit>();
+
+function withPendingEdit(sessionId: string, list: Message[]): Message[] {
+  const pending = pendingEdits.get(sessionId);
+  if (pending === undefined) return list;
+  const waiting =
+    Date.now() - pending.at < PENDING_SEND_MS &&
+    (list.some((message) => message.id === pending.replaced) || list.length <= pending.index);
+  if (!waiting) {
+    pendingEdits.delete(sessionId);
+    return list;
+  }
+  const last = list.at(-1);
+  return [...list.slice(0, pending.index), pending.message, ...(last?.status === 'streaming' ? [last] : [])];
+}
+
 /** The server's transcript with the sends it does not hold yet, before the run's in-flight message. */
 function withPendingSends(sessionId: string, list: Message[]): Message[] {
   const users = list.filter((message) => message.role === 'user').length;
@@ -1326,7 +1348,7 @@ export function useMessages(sessionId: string) {
     queryKey: queryKeys.messages(sessionId),
     queryFn: () =>
       apiGet(`/sessions/${sessionId}/messages`, z.object({ data: z.array(messageSchema) })).then((b) =>
-        withPendingSends(sessionId, b.data),
+        withPendingSends(sessionId, withPendingEdit(sessionId, b.data)),
       ),
   });
 }
@@ -1415,35 +1437,60 @@ export function useSendMessage(sessionId: string) {
   });
 }
 
-/** Edits the Session's last message and runs it again; the files the agent edited since it go back first. */
+/**
+ * Edits the Session's last message and runs it again, with its files and skill; the files the agent edited since it go
+ * back first. The edited prompt shows at once in place of the old one and its reply, and holds until the transcript has
+ * it; a refused edit puts both back.
+ */
 export function useEditMessage(sessionId: string) {
   const client = useQueryClient();
   const key = queryKeys.messages(sessionId);
   return useMutation({
-    mutationFn: ({ messageId, text }: { messageId: string; text: string }) =>
+    mutationFn: ({ messageId, text, skill }: { messageId: string; text: string; skill?: SkillRef }) =>
       apiSend(
         'POST',
         `/sessions/${sessionId}/messages/${messageId}/edit`,
-        { text },
+        { text, ...(skill ? { skill } : {}) },
         z.object({ data: editedMessageSchema }),
       ).then((body) => body.data),
-    // The edited text shows at once and what the agent answered to the old one goes; a refused edit puts both back.
-    onMutate: async ({ messageId, text }) => {
+    onMutate: async ({ messageId, text, skill }) => {
       await client.cancelQueries({ queryKey: key });
       const before = client.getQueryData<Message[]>(key);
       const at = before?.findIndex((message) => message.id === messageId) ?? -1;
-      if (before !== undefined && at >= 0) {
-        client.setQueryData<Message[]>(key, [
-          ...before.slice(0, at),
-          { ...(before[at] as Message), parts: [{ kind: 'text', text }] },
-        ]);
-      }
+      if (before === undefined || at < 0) return { before };
+      const pending: PendingEdit = {
+        replaced: messageId,
+        index: at,
+        at: Date.now(),
+        message: { ...(before[at] as Message), parts: [{ kind: 'text', text }], skill: skill ?? null },
+      };
+      pendingEdits.set(sessionId, pending);
+      client.setQueryData<Message[]>(key, [...before.slice(0, at), pending.message]);
       return { before };
     },
     onError: (_error, _input, context) => {
+      pendingEdits.delete(sessionId);
       if (context?.before) client.setQueryData<Message[]>(key, context.before);
     },
     onSuccess: () => void client.invalidateQueries({ queryKey: key }),
+  });
+}
+
+/** Deletes the Session's last prompt and the reply after it, putting back the files the agent edited since; no run starts. */
+export function useDeletePrompt(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string) =>
+      apiSend(
+        'DELETE',
+        `/sessions/${sessionId}/messages/${messageId}`,
+        undefined,
+        z.object({ data: deletedPromptSchema }),
+      ).then((body) => body.data),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
   });
 }
 

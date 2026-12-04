@@ -360,6 +360,10 @@ test('every message the operator sent copies; the last one edits, reverts the fi
     created_at: NOW,
   });
   const edits: { url: string; body: unknown }[] = [];
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
   );
@@ -378,8 +382,9 @@ test('every message the operator sent copies; the last one edits, reverts the fi
       },
     }),
   );
-  await page.route('**/api/sessions/s1/messages/*/edit', (route) => {
+  await page.route('**/api/sessions/s1/messages/*/edit', async (route) => {
     edits.push({ url: route.request().url(), body: route.request().postDataJSON() });
+    await answered;
     return route.fulfill({
       status: 202,
       json: {
@@ -404,10 +409,16 @@ test('every message the operator sent copies; the last one edits, reverts the fi
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Edit' }).click();
   const box = mine.last().getByRole('textbox', { name: 'Edit message' });
-  await expect(box).toHaveValue('explain the engage platform integration');
+  await expect(box).toHaveText('explain the engage platform integration');
   await box.fill('explain the engage webhook only');
   await mine.last().getByRole('button', { name: 'Revert and rerun' }).click();
 
+  // The box closes at the click and the edited prompt takes the old one's place, before the daemon answers.
+  await expect(box).toHaveCount(0);
+  await expect(mine.last()).toContainText('explain the engage webhook only');
+  await expect(page.getByText('It posts orders to Engage.')).toHaveCount(0);
+  await expect.poll(() => edits.length).toBe(1);
+  answer();
   expect(edits).toEqual([
     {
       url: expect.stringMatching(/\/api\/sessions\/s1\/messages\/u2\/edit$/),
@@ -416,6 +427,131 @@ test('every message the operator sent copies; the last one edits, reverts the fi
   ]);
   await expect(page.getByRole('status')).toHaveText(/Put back 1 file \(\+4 −2\): src\/engage\.ts/);
   await expect(box).toHaveCount(0);
+});
+
+test('the edit box is the message box: the prompt’s files as chips, the $ menu, and a draft that outlives a page switch', async ({
+  page,
+}) => {
+  const edits: { text: string; skill?: unknown }[] = [];
+  await repoRoutes(page, [repo('r1', 'apis', 1)], [session('s1', 'r1', 'engage platform')]);
+  await page.route(/\/api\/skill-menu\?.*/, (route) =>
+    route.fulfill({
+      json: {
+        data: { items: [{ kind: 'builtin', name: 'pr', description: 'Use when writing a PR body.', pack: null }] },
+      },
+    }),
+  );
+  await page.route('**/api/sessions/s1/messages', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: 'u1',
+            role: 'user',
+            status: 'done',
+            created_at: NOW,
+            parts: [
+              {
+                kind: 'text',
+                text: '[📎 shot.png] why is this red?\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s1/a.png (image/png, 3 KB)',
+              },
+            ],
+          },
+          { id: 'a1', role: 'agent', status: 'done', created_at: NOW, parts: [{ kind: 'text', text: 'A bad token.' }] },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/sessions/s1/messages/u1/edit', (route) => {
+    edits.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 202,
+      json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, revert_error: null } },
+    });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const mine = page.getByRole('listitem', { name: 'Your message' });
+  await mine.hover();
+  await mine.getByRole('button', { name: 'Edit from here' }).click();
+  const box = mine.getByRole('textbox', { name: 'Edit message' });
+  // The file sits in the words as a chip; the list of paths the agent read is not text to edit.
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  await expect(box).not.toContainText('Attached files');
+  await box.press('End');
+  await box.pressSequentially(' $p');
+  await expect(page.getByRole('listbox')).toContainText('pr');
+  await box.press('Escape');
+  for (let n = 0; n < 3; n++) await box.press('Backspace');
+  await box.pressSequentially(' in dark mode');
+
+  // Away to another page and back: the edit is open with what was typed.
+  await page.getByRole('navigation', { name: 'Ops Console' }).getByRole('link', { name: 'Pull requests' }).click();
+  await page.goBack();
+  await expect(box).toBeVisible();
+  await expect(box).toContainText('why is this red? in dark mode');
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+
+  await mine.getByRole('button', { name: 'Revert and rerun' }).click();
+  await expect
+    .poll(() => edits)
+    .toEqual([
+      {
+        text: '[📎 shot.png] why is this red? in dark mode\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s1/a.png (image/png, 3 KB)',
+      },
+    ]);
+  // A rerun forgets the edit: a reload shows the prompt, not the box.
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Edit message' })).toHaveCount(0);
+});
+
+test('Delete takes the stopped last prompt and its reply away after asking, and says what was put back', async ({
+  page,
+}) => {
+  let deleted: string | null = null;
+  const said = (id: string, role: string, text: string) => ({
+    id,
+    role,
+    status: 'done',
+    parts: [{ kind: 'text', text }],
+    created_at: NOW,
+  });
+  await repoRoutes(page, [repo('r1', 'apis', 1)], [session('s1', 'r1', 'engage platform')]);
+  await page.route('**/api/sessions/s1/messages', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          said('u1', 'user', 'hello'),
+          said('a1', 'agent', 'Hello again!'),
+          ...(deleted ? [] : [said('u2', 'user', 'rewrite the engage client'), said('a2', 'agent', 'Stopped.')]),
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/sessions/s1/messages/u2', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deleted = 'u2';
+    return route.fulfill({
+      json: { data: { reverted: { files: ['src/engage.ts'], insertions: 3, deletions: 9 }, revert_error: null } },
+    });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const mine = page.getByRole('listitem', { name: 'Your message' });
+  await expect(mine).toHaveCount(2);
+  await expect(mine.first().getByRole('button', { name: 'Delete prompt' })).toHaveCount(0);
+  await mine.last().hover();
+  await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this prompt?' });
+  await expect(dialog).toContainText(
+    "Deletes this prompt and the agent's reply after it. Files the agent edited since are put back.",
+  );
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+
+  await expect(mine).toHaveCount(1);
+  await expect(page.getByText('Stopped.')).toHaveCount(0);
+  expect(deleted).toBe('u2');
+  await expect(page.getByRole('status')).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);
 });
 
 test('files picked, pasted or dropped on the message box upload, sit in the text as chips and go with the message', async ({
@@ -481,20 +617,83 @@ test('files picked, pasted or dropped on the message box upload, sit in the text
   await page.reload();
   await expect(chip('app.log')).toBeVisible();
 
-  // Backspace takes the chip out of the text, and its file out of the message.
+  // Backspace takes the chip out of the text; its file stays in the message, in the row above the box, until its ×.
   await box.click();
   await box.press('End');
   await box.press('Backspace');
   await box.press('Backspace');
   await expect(chip('order.json')).toHaveCount(0);
+  await expect(row.locator('[data-file="order.json"]')).toBeVisible();
+  await page.reload();
+  await expect(row.locator('[data-file="order.json"]')).toBeVisible();
+  await row.getByRole('button', { name: 'Remove order.json' }).click();
+  await expect(row).toHaveCount(0);
+  // The × on a chip in the text takes that one file out, and leaves the others.
+  await box.getByRole('button', { name: 'Remove shot.png' }).click();
+  await expect(chip('shot.png')).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(chip('app.log')).toBeVisible();
+  await box.click();
+  await box.press('End');
   await box.pressSequentially('why does this fail?');
   await box.press('Enter');
   await expect
     .poll(() => sent?.text)
     .toBe(
-      '[📎 app.log] [📎 shot.png] why does this fail?\n\nAttached files (open each with the Read tool):\n- app.log: /data/attachments/s1/1.bin (text/plain, 2 KB)\n- shot.png: /data/attachments/s1/2.bin (image/png, 2 KB)',
+      '[📎 app.log] why does this fail?\n\nAttached files (open each with the Read tool):\n- app.log: /data/attachments/s1/1.bin (text/plain, 2 KB)',
     );
   await expect(row).toHaveCount(0);
+});
+
+test('a file still uploading when the operator leaves the page is in the message on return', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let sent: { text: string } | null = null;
+  await repoRoutes(page, [repo('r1', 'apis', 1)], [session('s1', 'r1', 'engage platform')]);
+  await page.route(/\/api\/sessions\/s1\/attachments/, async (route) => {
+    await held;
+    return route.fulfill({
+      status: 201,
+      json: { data: { name: 'shot.png', path: '/data/attachments/s1/1.png', size: 2048, type: 'image/png' } },
+    });
+  });
+  await page.route('**/api/sessions/s1/messages', (route) => {
+    if (route.request().method() === 'POST') {
+      sent = route.request().postDataJSON();
+      return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message', exact: true });
+  await box.evaluate((element) => {
+    const data = new DataTransfer();
+    data.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+
+  // The upload ends while another page is open.
+  await page.getByRole('navigation', { name: 'Ops Console' }).getByRole('link', { name: 'Pull requests' }).click();
+  const uploaded = page.waitForResponse(/\/api\/sessions\/s1\/attachments/);
+  release();
+  await uploaded;
+  await page.goBack();
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  // And it is kept: a reload still has it.
+  await page.reload();
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  await box.click();
+  await box.press('End');
+  await box.pressSequentially('see');
+  await box.press('Enter');
+  await expect
+    .poll(() => sent?.text)
+    .toBe(
+      '[📎 shot.png] see\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s1/1.png (image/png, 2 KB)',
+    );
 });
 
 const TYPE_OF: Record<string, string> = {
@@ -1787,6 +1986,30 @@ test('a copied message pastes into another Session with its words, skill and fil
   expect(seen.sent?.text).toBe(
     '$pr [📎 shot.png] fix this\n\nAttached files (open each with the Read tool):\n- shot.png: /data/attachments/s2/1.png (image/png, 2 KB)',
   );
+});
+
+test('a copied message pasted twice brings a file of its own for each chip, and each × takes one', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const seen = await copyFixture(page);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('listitem', { name: 'Your message' }).getByRole('button', { name: 'Copy message' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(box).toBeEnabled();
+  await pasteText(page, copied);
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  await pasteText(page, copied);
+  await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
+  expect(seen.uploads).toEqual(['shot.png', 'shot (2).png']);
+
+  await box.getByRole('button', { name: 'Remove shot.png' }).click();
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toHaveCount(0);
+  await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
 });
 
 test('a copied message whose file is gone pastes its words and says which file did not come', async ({

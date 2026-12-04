@@ -26,6 +26,7 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
+  type DeletedPrompt,
   type EditedMessage,
   Effort,
   ErrorCode,
@@ -691,29 +692,74 @@ export class AgentRuntime implements OnModuleDestroy {
   /**
    * Edits the Session's last message and runs it again (Behavior 8a): the files the agent changed with its edit tools
    * since that message go back as they were, and the conversation goes on from just before it. Only the last
-   * message can be edited, and only while no run is going.
+   * message can be edited, and only while no run is going. A skill picked in the edit box runs as a sent one does;
+   * with none, a leading `/name` names it again (Behavior 21).
    */
-  async edit(sessionId: string, messageId: string, text: string): Promise<EditedMessage> {
+  async edit(sessionId: string, messageId: string, text: string, picked?: SkillRef): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
+    // A picked skill that is gone is refused before any file goes back.
+    if (picked) this.skillMenu.resolve(session, text, picked);
+    const { before, reverted, revert_error } = await this.rewindToPrompt(session, messageId, 'edited');
+    // The first message has nothing before it: the conversation starts over.
+    const run = this.beginMessage(
+      session,
+      text,
+      picked,
+      typeof before === 'string' ? { resumeAt: before } : { fresh: true },
+    );
+    return { message_id: run.messageId, reverted, revert_error };
+  }
+
+  /**
+   * Deletes the Session's last prompt and the agent's reply after it, while no run is going: the files the agent
+   * changed since go back as an edit puts them, and the Session goes on from a copy of its transcript cut just before
+   * the prompt. No run starts.
+   */
+  async deletePrompt(sessionId: string, messageId: string): Promise<DeletedPrompt> {
+    const session = this.sessions.get(sessionId);
+    const { sdkSessionId, workingDir, configDir, reverted, revert_error } = await this.rewindToPrompt(
+      session,
+      messageId,
+      'deleted',
+    );
+    const cut = await this.transcripts.cutBefore(sdkSessionId, workingDir, configDir, messageId);
+    // The failure belonged to the run of the deleted prompt.
+    this.sessions.setFailure(sessionId, null);
+    this.sessions.write(sessionId, {
+      sdkSessionId: cut,
+      ...(session.state === SessionState.Failed ? { state: SessionState.Idle } : {}),
+    });
+    return { reverted, revert_error };
+  }
+
+  /**
+   * Puts back the files the agent changed with its edit tools since the Session's last prompt, once it is sure
+   * `messageId` is that prompt and no run is going.
+   */
+  private async rewindToPrompt(session: SessionRow, messageId: string, verb: 'edited' | 'deleted') {
     const kind = this.kinds.get(session.kind);
     if (!kind?.acceptsMessages) {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
-    if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
-    const notLast = new ApiError(409, ErrorCode.InvalidState, 'only the last message can be edited');
-    if (session.sdkSessionId === null || session.accountId === null) throw notLast;
-    const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+    if (this.runs.get(session.id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
+    const { sdkSessionId, accountId } = session;
+    if (sdkSessionId === null || accountId === null) throw notLast;
+    const configDir = this.accounts.configDir(this.accounts.get(accountId));
     const workingDir = kind.workingDir(session);
-    const entries = await this.transcripts.read(session.sdkSessionId, workingDir, configDir);
-    const last = toMessages(entries, undefined, kind.serverLabel).findLast((message) => message.role === 'user');
-    if (last?.id !== messageId) throw notLast;
+    const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
+    const prompts = toMessages(entries, undefined, kind.serverLabel).filter((message) => message.role === 'user');
+    if (!prompts.some((message) => message.id === messageId)) {
+      throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
+    }
+    if (prompts.at(-1)?.id !== messageId) throw notLast;
     const at = entries.findIndex((entry) => asRecord(entry).uuid === messageId);
     const before = at > 0 ? asRecord(entries[at - 1]).uuid : undefined;
 
     const rewind = await this.config.sdk
       .rewindFiles(messageId, {
         cwd: workingDir,
-        resume: session.sdkSessionId,
+        resume: sdkSessionId,
         env: claudeEnv(configDir),
         enableFileCheckpointing: true,
       })
@@ -732,17 +778,11 @@ export class AgentRuntime implements OnModuleDestroy {
             deletions: rewind.deletions ?? 0,
           }
         : null;
-
-    // The first message has nothing before it: the conversation starts over. An edited message names its skill again
-    // by its leading `/name` (Behavior 21).
-    const run = this.beginMessage(
-      session,
-      text,
-      undefined,
-      typeof before === 'string' ? { resumeAt: before } : { fresh: true },
-    );
     return {
-      message_id: run.messageId,
+      sdkSessionId,
+      workingDir,
+      configDir,
+      before,
       reverted,
       revert_error: reverted ? null : (rewind.error ?? 'Claude Code could not put the files back'),
     };

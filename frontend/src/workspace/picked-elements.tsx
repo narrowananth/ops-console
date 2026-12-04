@@ -27,12 +27,17 @@ function cropFile(base64: string, name: string): File {
   return new File([bytes], `${name}.jpg`, { type: 'image/jpeg' });
 }
 
+export const pickedListSchema = z.array(pickedSchema);
+
+/** Where a Session's composer keeps its picked elements. */
+export const draftPicksKey = (sessionId: string) => `workspace.element-picks.${sessionId}`;
+
 /**
- * The elements picked in the Browser panel for the message being written. Each crop is attached as an image, and the
- * pick's text goes into the message when it is sent. Kept with the Session through a reload until removed or sent.
+ * The elements picked in the Browser panel for a message being written, kept under `list`. Each crop is attached as
+ * an image, and the pick's text goes into the message when it is sent. Kept through a reload until removed or sent.
  */
-export function useElementPicks(sessionId: string, attachments: ReturnType<typeof useAttachments>) {
-  const [picks, setPicks] = useStored(`workspace.element-picks.${sessionId}`, z.array(pickedSchema), []);
+export function useElementPicks(list: string, attachments: ReturnType<typeof useAttachments>) {
+  const [picks, setPicks] = useStored(list, pickedListSchema, []);
   return {
     picks,
     /** The picks as a message carries them. */

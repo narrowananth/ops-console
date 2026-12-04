@@ -336,8 +336,20 @@ The Sessions page's list of Sessions, flat and grouped Needs you, Running and Id
 that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
 
 **Draft**:
-Text in a Session's composer that was not sent. The console keeps it per Session, across a reload, and the Sessions inbox
-marks the row of a Session other than the open one with a Draft badge until the text is sent or cleared.
+Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
+per Session, across a reload, and the Sessions inbox marks the row of a Session other than the open one with a Draft
+badge until the text is sent or cleared. A file stays in it until its × removes it or the message is sent. An Edit draft
+is not a Draft.
+
+**Edit draft**:
+The edit of a Session's last prompt, in the composer's own message box drawn in place of the prompt: its text, files,
+skill and picked elements. The console keeps it per Session and message, across a page switch and a reload, until
+Cancel or Revert and rerun. It marks no row.
+
+**Delete prompt**:
+The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
+conversation, the files the agent edited since are put back, and the next message goes on from the conversation before
+it. No run starts.
 
 **Session**:
 One conversation between the operator and the agent, named for its first task. It runs in one Repo on one branch, in a
