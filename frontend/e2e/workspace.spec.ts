@@ -542,7 +542,7 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
   await expect(mine.first().getByRole('button', { name: 'Delete prompt' })).toHaveCount(0);
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Delete this prompt?' });
+  const dialog = page.getByRole('alertdialog', { name: 'Delete this prompt?' });
   await expect(dialog).toContainText(
     "Deletes this prompt and the agent's reply after it. Files the agent edited since are put back.",
   );
