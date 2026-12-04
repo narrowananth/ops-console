@@ -1,12 +1,14 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
-import { type RunPurpose, type Subagent, SubagentStatus } from '@ops-console/shared';
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { RunOutcome, type RunPurpose, type Subagent, SubagentStatus } from '@ops-console/shared';
+import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { redact } from '../action-log/redact';
-import { runAgents, runSteps, runUsage } from '../db/schema';
+import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
+import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
 import type { Run } from './runs';
+import { addToHistory, rollupOf } from './usage-history';
 
 /** Steps rows kept to say how long a command usually takes. */
 const HISTORY_ROWS = 3000;
@@ -16,6 +18,12 @@ const HISTORY_TTL_MS = 2 * 60_000;
 
 /** Step writes wait this long to share one transaction. */
 const FLUSH_EVERY_MS = 250;
+
+/** Why a step was closed by the run's end, not by a failure of its own. */
+const CUT_OFF = ['stopped', 'no result', 'the console restarted'];
+
+/** The Run outcome's title for a Session already gone when its run ended. */
+const DELETED_SESSION = 'Deleted Session';
 
 type StepRow = typeof runSteps.$inferSelect;
 export type AgentRow = typeof runAgents.$inferSelect;
@@ -88,12 +96,16 @@ export class RunStepsLog implements OnModuleDestroy {
     );
   }
 
-  /** A subagent ends (`task_notification`). */
-  agentEnded(run: Run, agent: Subagent): void {
+  /** A subagent ends (`task_notification`); `error` is what the SDK said of one that failed. */
+  agentEnded(run: Run, agent: Subagent, error: string | null = null): void {
     this.store.write((tx) =>
       tx
         .update(runAgents)
-        .set({ status: agent.status, finishedAt: agent.finished_at ?? new Date().toISOString() })
+        .set({
+          status: agent.status,
+          finishedAt: agent.finished_at ?? new Date().toISOString(),
+          error: error === null || error === '' ? null : keptError(error),
+        })
         .where(
           and(
             eq(runAgents.sessionId, run.sessionId),
@@ -252,6 +264,18 @@ export class RunStepsLog implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Runs ended: each run's Run outcome, and its usage, agents and the run itself added to the Usage history, in one
+   * transaction. A run that used nothing gets a usage row of nothing, so it counts. A run ends once: a second end of the
+   * same run changes nothing.
+   */
+  endRuns(ends: RunEnd[]): void {
+    this.flush();
+    this.store.write((tx) => {
+      for (const end of ends) endRun(tx, end);
+    });
+  }
+
   /** The steps of the given runs, oldest first. */
   stepsOf(runs: RunKey[]): StepRow[] {
     const keys = keysOf(runs);
@@ -299,6 +323,83 @@ export class RunStepsLog implements OnModuleDestroy {
   usageRowsSince(since: string): UsageRow[] {
     return this.store.db.select().from(runUsage).where(gte(runUsage.finishedAt, since)).all().map(usageRowOf);
   }
+}
+
+/** How a run ended, as the console saw it. */
+export type RunEnd = {
+  sessionId: string;
+  runStartedAt: string;
+  endedAt: string;
+  outcome: RunOutcome;
+  /** The account the run ended on, for a run that saved no usage. */
+  accountId: string | null;
+  /** What the run was for; null when only its usage row knows. */
+  purpose: RunPurpose | null;
+  /** The exact error it ended on; null when there was none or the console did not see it. */
+  error: RunError | null;
+};
+
+function endRun(tx: Tx, end: RunEnd): void {
+  const ofRun = <T extends typeof runUsage | typeof runAgents | typeof runSteps>(table: T) =>
+    and(eq(table.sessionId, end.sessionId), eq(table.runStartedAt, end.runStartedAt));
+  const session = tx
+    .select({ title: sessions.title, kind: sessions.kind, resetsAt: sessions.runLimitResetsAt })
+    .from(sessions)
+    .where(eq(sessions.id, end.sessionId))
+    .get();
+  const usage =
+    tx.select().from(runUsage).where(ofRun(runUsage)).get() ??
+    tx
+      .insert(runUsage)
+      .values({
+        id: crypto.randomUUID(),
+        sessionId: end.sessionId,
+        runStartedAt: end.runStartedAt,
+        finishedAt: end.endedAt,
+        accountId: end.accountId,
+        purpose: end.purpose,
+        costUsd: 0,
+        tokens: 0,
+      })
+      .returning()
+      .get();
+  const step = tx
+    .select({ tool: runSteps.tool, error: runSteps.error, agentId: runSteps.agentId })
+    .from(runSteps)
+    .where(
+      and(ofRun(runSteps), eq(runSteps.ok, false), or(isNull(runSteps.error), notInArray(runSteps.error, CUT_OFF))),
+    )
+    .orderBy(desc(runSteps.startedAt))
+    .limit(1)
+    .get();
+  const failure = failureOf({ outcome: end.outcome, error: end.error, step: step ?? null });
+  const kind = session?.kind ?? 'unknown';
+  const kept = tx
+    .insert(runOutcomes)
+    .values({
+      id: crypto.randomUUID(),
+      sessionId: end.sessionId,
+      sessionTitle: session?.title ?? DELETED_SESSION,
+      sessionKind: kind,
+      runStartedAt: end.runStartedAt,
+      endedAt: end.endedAt,
+      accountId: usage.accountId,
+      purpose: end.purpose ?? usage.purpose ?? '',
+      outcome: end.outcome,
+      failureClass: failure?.failureClass ?? null,
+      message: failure?.message ?? null,
+      code: failure?.code ?? null,
+      retryable: failure?.retryable ?? null,
+      resetsAt: end.outcome === RunOutcome.RateLimited ? (session?.resetsAt ?? null) : null,
+      failedTool: failure?.failedTool ?? null,
+      failedAgentId: failure?.failedAgentId ?? null,
+    })
+    .onConflictDoNothing()
+    .returning({ id: runOutcomes.id })
+    .get();
+  if (!kept) return;
+  const agents = tx.select().from(runAgents).where(ofRun(runAgents)).all();
+  addToHistory(tx, rollupOf({ usage: usageRowOf(usage), agents, kind, outcome: end.outcome }));
 }
 
 /** A run: the Session and the start that ties its steps and usage to it. */

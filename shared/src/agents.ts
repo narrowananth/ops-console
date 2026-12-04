@@ -832,8 +832,10 @@ export enum UsageRange {
   Today = 'today',
   Week = '7d',
   Month = '30d',
-  /** The longest range: usage is kept 90 days. */
+  /** The longest range of what is kept 90 days: By work, By subagent type, Top spenders and failures. */
   Quarter = '90d',
+  /** Every day of the Usage history, which is kept forever. */
+  All = 'all',
 }
 
 /** The account id usage is kept under for runs that went through CLIProxy, which picks the Claude account itself. */
@@ -944,6 +946,72 @@ export const accountUsageSchema = z.object({
 });
 
 export type AccountUsageReport = z.infer<typeof accountUsageSchema>;
+
+/** Why a run or a subagent failed, sorted from its exact error. */
+export enum FailureClass {
+  UsageLimit = 'usage_limit',
+  SignedOut = 'signed_out',
+  /** The model's API answered with an error: overloaded, a server error, a request it refused. */
+  ProviderError = 'provider_error',
+  /** The connection broke: a reset, a timeout, a host that did not resolve. */
+  TransportError = 'transport_error',
+  /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
+  PermissionError = 'permission_error',
+  /** The Run sandbox refused or could not start. */
+  Sandbox = 'sandbox',
+  /** A tool call failed and the run ended on it. */
+  ToolError = 'tool_error',
+  /** The console restarted mid-run. */
+  Interrupted = 'interrupted',
+  Unknown = 'unknown',
+}
+
+/**
+ * `GET /agent-runs/failures`: failures are kept 90 days, so `all` is refused. `account` is an account id, `cliproxy`, or
+ * `none` for runs that have no account.
+ */
+export const runFailuresQuerySchema = pageQuerySchema.extend({
+  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+  account: z.string().min(1).optional(),
+  class: z.enum(FailureClass).optional(),
+});
+
+export type RunFailuresQuery = z.infer<typeof runFailuresQuerySchema>;
+
+/** A run that ended failed, or a subagent that failed inside a run, with why. */
+export const runFailureSchema = z.object({
+  id: z.string(),
+  source: z.enum(['run', 'subagent']),
+  session_id: z.string(),
+  /** Copied when the run ended, so it stays after the Session is deleted. */
+  session_title: z.string(),
+  session_exists: z.boolean(),
+  run_started_at: z.string(),
+  /** When the run or the subagent ended. */
+  at: z.string(),
+  /** The account the run ended on, `cliproxy` through CLIProxy; null when no account can be named. */
+  account_id: z.string().nullable(),
+  /** `RunPurpose`; null for a subagent of a run that has not ended. */
+  purpose: z.string().nullable(),
+  /** How the run ended; null for a subagent. */
+  outcome: z.enum(RunOutcome).nullable(),
+  failure_class: z.enum(FailureClass),
+  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  message: z.string().nullable(),
+  /** The SDK's error code or result subtype, or the console's own error code. */
+  code: z.string().nullable(),
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: z.boolean().nullable(),
+  /** When the account's usage window resets, for a usage limit. */
+  resets_at: z.string().nullable(),
+  /** The tool of the last failed step. */
+  failed_tool: z.string().nullable(),
+  /** The subagent that failed, or that made the failed step; null for the main agent. */
+  agent_id: z.string().nullable(),
+  agent_type: z.string().nullable(),
+});
+
+export type RunFailure = z.infer<typeof runFailureSchema>;
 
 /** The most characters one paste into a Skill or Playbook field may hold; a longer paste is refused with an error. */
 export const EDITOR_PASTE_LIMIT = 5000;

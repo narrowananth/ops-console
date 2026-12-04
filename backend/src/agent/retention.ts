@@ -9,7 +9,10 @@ import { STORE, type Store } from '../db/store';
 import { skillRunsDir } from './skill-plugin';
 import { Transcripts } from './transcripts';
 
-/** How long the console keeps the steps, subagents and costs of finished runs. */
+/**
+ * How long the console keeps the run detail: the steps, subagents, usage and Run outcome of each run. The Usage history
+ * (`usage_daily`, `run_daily`) is kept forever and is never pruned.
+ */
 export const KEEP_DAYS = 90;
 const DAY_MS = 86_400_000;
 
@@ -36,6 +39,7 @@ export const RETAINED: Retained[] = [
   { table: 'run_steps', column: 'started_at' },
   { table: 'run_agents', column: 'started_at' },
   { table: 'run_usage', column: 'finished_at' },
+  { table: 'run_outcomes', column: 'ended_at' },
   { table: 'health_checks', column: 'checked_at' },
 ];
 
