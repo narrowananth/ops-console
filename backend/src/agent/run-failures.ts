@@ -108,7 +108,9 @@ export class RunFailures {
     ].filter(
       (failure) =>
         (account === undefined || failure.account_id === account) &&
-        (query.class === undefined || failure.failure_class === query.class),
+        (query.class === undefined || query.class.includes(failure.failure_class)) &&
+        (query.source === undefined || failure.source === query.source) &&
+        (query.agent_type === undefined || failure.agent_type === query.agent_type),
     );
     const after = afterCursor(query.cursor);
     const sorted = failures

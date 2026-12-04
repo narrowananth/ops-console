@@ -1,5 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { type AgentRun, ErrorCode, type RunDetail, RunHealth, type RunLimit, RunOutcome } from '@ops-console/shared';
+import {
+  type AgentRun,
+  ErrorCode,
+  type RunDetail,
+  RunHealth,
+  type RunLimit,
+  RunOutcome,
+  type RunReason,
+} from '@ops-console/shared';
 import { ApiError } from '../common/errors';
 import {
   activityOf,
@@ -12,6 +20,7 @@ import {
   type StepFacts,
   splitTime,
 } from './run-insight';
+import { RunReasons } from './run-reasons';
 import { factsOf, type RunKey, RunStepsLog, type UsageRow } from './run-steps';
 import { costAndTokens, runUsageOf, totalOf } from './run-usage';
 import { RunRegistry } from './runs';
@@ -30,6 +39,7 @@ export class RunInsights {
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(RunStepsLog) private readonly log: RunStepsLog,
+    @Inject(RunReasons) private readonly reasons: RunReasons,
   ) {}
 
   /** Every run going, then every run that ended unfinished and was not dismissed. */
@@ -41,10 +51,18 @@ export class RunInsights {
       this.log.usageOf(runs).map((entry) => [runKey(entry.sessionId, entry.runStartedAt), entry]),
     );
     const history = historyOf(this.log.history());
+    const reasons = this.reasons.reasons(rows);
     const now = Date.now();
     return rows.map((row) => {
       const key = runKey(row.id, row.runStartedAt ?? '');
-      return this.build(row, (stepsByRun.get(key) ?? []).map(factsOf), usageByRun.get(key) ?? null, history, now);
+      return this.build(
+        row,
+        (stepsByRun.get(key) ?? []).map(factsOf),
+        usageByRun.get(key) ?? null,
+        history,
+        now,
+        reasons.get(row.id) ?? null,
+      );
     });
   }
 
@@ -56,7 +74,7 @@ export class RunInsights {
     const usage = this.log.usageOf([keyOf(row)])[0] ?? null;
     const history = historyOf(this.log.history().filter((step) => !facts.some((own) => own.id === step.id)));
     const now = Date.now();
-    const run = this.build(row, facts, usage, history, now);
+    const run = this.build(row, facts, usage, history, now, this.reasons.reasons([row]).get(row.id) ?? null);
     return {
       run,
       steps: facts.slice(-MAX_STEPS).map((step) => ({
@@ -91,6 +109,7 @@ export class RunInsights {
             subagents: run.subagents,
             resetsAt: row.runLimitResetsAt,
           }),
+      facts: this.reasons.facts(row, usage, run.running),
     };
   }
 
@@ -107,6 +126,7 @@ export class RunInsights {
     usage: UsageRow | null,
     history: ReturnType<typeof historyOf>,
     now: number,
+    whyFailed: RunReason | null,
   ): AgentRun {
     const run = this.runs.get(row.id);
     const running = run !== undefined;
@@ -158,6 +178,7 @@ export class RunInsights {
               now,
               limitSince: row.runLimitSince === null ? null : Date.parse(row.runLimitSince),
             }),
+      reason: running ? null : whyFailed,
     };
   }
 }

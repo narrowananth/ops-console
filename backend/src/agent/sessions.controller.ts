@@ -24,7 +24,9 @@ import {
   type Page,
   type RunDetail,
   type RunFailure,
+  type RunInsightsReport,
   runFailuresQuerySchema,
+  runInsightsQuerySchema,
   type Session,
   SessionKind,
   sendMessageSchema,
@@ -37,6 +39,7 @@ import { parseInput, validationFailed } from '../common/errors';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
+import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
@@ -70,6 +73,7 @@ export class AgentRunsController {
     @Inject(RunRegistry) private readonly registry: RunRegistry,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(RunFailures) private readonly failures: RunFailures,
+    @Inject(RunAnalytics) private readonly analytics: RunAnalytics,
   ) {}
 
   @Get()
@@ -87,6 +91,12 @@ export class AgentRunsController {
   @Get('failures')
   failed(@Query() query: unknown): Page<RunFailure> {
     return this.failures.list(parseInput(runFailuresQuerySchema, query, 'query'));
+  }
+
+  /** What the runs that ended in a range add up to: outcomes, time, cost, and by account, model, Repo, tool and subagent type. */
+  @Get('insights')
+  insightsOf(@Query() query: unknown): { data: RunInsightsReport } {
+    return { data: this.analytics.read(parseInput(runInsightsQuerySchema, query, 'query')) };
   }
 
   /** One run with its steps, where the time went, and why it is slow or failed. */
