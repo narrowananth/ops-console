@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SkillCopy } from '@ops-console/shared';
+import { DEFAULT_SKILLS } from '../playbooks/default-skills';
 
 /** The plugin a run loads its Skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
 export const SKILL_PLUGIN = 'ops-console-skills';
@@ -44,6 +45,27 @@ export async function writeSkillPlugin(
     const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.instructions}\n`;
     await writeFile(path.join(dir, 'SKILL.md'), text, { mode: 0o600 });
   }
+}
+
+/**
+ * Where a Session's run keeps its own copy of the default skills. The folder is named by the Session so that a spare
+ * Claude Code process started ahead of the message (`warm`) and the run it serves load the same path.
+ */
+export const defaultSkillsFolder = (sessionId: string): string => path.join(skillRunsDir(), `defaults-${sessionId}`);
+
+/** The names the SDK's `skills` option takes for the default skills. */
+export const defaultSkillNames = (): string[] => DEFAULT_SKILLS.map((skill) => `${DEFAULT_SKILL_PLUGIN}:${skill.name}`);
+
+/**
+ * Writes the default skills afresh: a run can write anywhere, so what an earlier run left in the folder never reaches
+ * the next one.
+ */
+export async function writeDefaultSkills(folder: string): Promise<void> {
+  await rm(folder, { recursive: true, force: true });
+  await writeSkillPlugin(folder, DEFAULT_SKILLS, {
+    name: DEFAULT_SKILL_PLUGIN,
+    description: 'The skills the console gives every run for documents and diagrams',
+  });
 }
 
 /** Cleanup never hides why a run failed: a folder that cannot be removed stays in the temp folder. */

@@ -230,6 +230,11 @@ describe('runs', () => {
 
     expect((await converse(daemon, second, 'two')).state).toBe('idle');
     hold.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${first}`)).body.data.state,
+      (state) => state === 'idle',
+      'the first run to end',
+    );
     expect((await converse(daemon, first, 'three')).state).toBe('idle');
   });
 

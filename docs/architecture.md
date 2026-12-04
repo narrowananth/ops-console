@@ -258,7 +258,7 @@ daemon writes the Skills to a folder in the temp folder as a local Claude Code p
 their names and descriptions and loads the text through the `Skill` tool when a step needs it, which the Action Log records
 as kind `skill`. The folder is removed when the run ends. A run whose folder cannot be written fails with the reason.
 
-Every run except a pull request action's also loads the Default skills, `docs` and `diagrams`: text in `playbooks/default-skills.ts`, written at daemon start as a plugin in the data folder (`default-skills`, rewritten each start) and added to the run's `plugins`. A Playbook run's `skills` list names them beside the Playbook's own. They are in no pack, so Discover and the `$` menu do not list them. The system prompt tells every run to use a skill for documents and diagrams, the Repo's or folder's own first.
+Every run except a pull request action's also loads the Default skills, `docs` and `diagrams`: text in `playbooks/default-skills.ts`, written for each run as a plugin of its own in the temp folder (`defaults-<session id>`, rewritten when the run starts, removed when it ends) and added to the run's `plugins`, so a run that rewrites them leaves nothing for the next. A Playbook run's `skills` list names them beside the Playbook's own. They are in no pack, so Discover and the `$` menu do not list them. The system prompt tells every run to use a skill for documents and diagrams, the Playbook's or the Repo's first.
 
 Skills come in three kinds: Built-in (a Skill pack's text in the console, installed by the operator), Custom (the operator's) and Project (a
 `SKILL.md` folder in the Session's Repo). A Session's `$` menu lists them, read when it opens: a Repo Session shows all three, an Anonymous
