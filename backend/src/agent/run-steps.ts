@@ -20,7 +20,7 @@ const HISTORY_TTL_MS = 2 * 60_000;
 const FLUSH_EVERY_MS = 250;
 
 /** Why a step was closed by the run's end, not by a failure of its own. */
-const CUT_OFF = ['stopped', 'no result', 'the console restarted'];
+export const CUT_OFF = ['stopped', 'no result', 'the console restarted'];
 
 /** The Run outcome's title for a Session already gone when its run ended. */
 const DELETED_SESSION = 'Deleted Session';

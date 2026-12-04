@@ -4,7 +4,7 @@ import { and, gte, inArray, lte, sql } from 'drizzle-orm';
 import { repos, runDaily, runOutcomes, runSteps, sessions, usageDaily } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { rangeDays } from './account-usage';
-import { RunStepsLog } from './run-steps';
+import { CUT_OFF, RunStepsLog } from './run-steps';
 import { costAndTokens } from './run-usage';
 import { localDay, MAIN_AGENT, midnightOf } from './usage-history';
 
@@ -150,11 +150,14 @@ export class RunAnalytics {
         started: runOutcomes.runStartedAt,
         ended: runOutcomes.endedAt,
         failureClass: runOutcomes.failureClass,
+        outcome: runOutcomes.outcome,
       })
       .from(runOutcomes)
       .where(gte(runOutcomes.endedAt, since))
       .all();
+    // A restart stamps an interrupted run with the restart time, so its length says nothing about the run.
     const took = outcomes
+      .filter((row) => row.outcome !== RunOutcome.Interrupted)
       .map((row) => Date.parse(row.ended) - Date.parse(row.started))
       .filter((ms) => Number.isFinite(ms) && ms >= 0)
       .sort((a, b) => a - b);
@@ -187,7 +190,10 @@ export class RunAnalytics {
         .select({
           tool: runSteps.tool,
           calls: sql<number>`count(*)`,
-          failed: sql<number>`sum(case when ${runSteps.ok} = 0 and coalesce(${runSteps.error}, '') not in ('stopped', 'no result') then 1 else 0 end)`,
+          failed: sql<number>`sum(case when ${runSteps.ok} = 0 and coalesce(${runSteps.error}, '') not in (${sql.join(
+            CUT_OFF.map((reason) => sql`${reason}`),
+            sql`, `,
+          )}) then 1 else 0 end)`,
           runMs: sql<number>`sum(case when ${runSteps.finishedAt} is not null then max(0, (julianday(${runSteps.finishedAt}) - julianday(${runSteps.startedAt})) * 86400000 - ${runSteps.waitedMs}) else 0 end)`,
           waitedCalls: sql<number>`sum(case when ${runSteps.waitedMs} > 0 then 1 else 0 end)`,
           waitedMs: sql<number>`sum(${runSteps.waitedMs})`,

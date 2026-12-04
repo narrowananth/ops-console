@@ -183,6 +183,30 @@ describe('GET /agent-runs/insights', () => {
     ]);
   });
 
+  it('leaves a run a restart cut off out of the run time, and its open tool call out of the failed calls', async () => {
+    const first = await start();
+    const { dataDir } = first;
+    let release: (() => void) | undefined;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = first.createSession();
+    first.sdk.script({ tool: 'Read', input: { file_path: 'a.ts' }, hold });
+    await api(first).post(`/sessions/${id}/messages`, { text: 'work' });
+    await until(
+      async () => (await api(first).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'working',
+      'the run to start',
+    );
+    await running.pop()?.stop();
+    release?.();
+
+    const again = running[running.push(await startAgentDaemon({ dataDir })) - 1] as AgentDaemon;
+    const body = (await api(again).get('/agent-runs/insights?range=today')).body.data;
+    expect(body.totals).toMatchObject({ runs: 1, failed: 1, timed_runs: 0, median_ms: null, p90_ms: null });
+    expect(body.by_tool).toEqual([expect.objectContaining({ tool: 'Read', calls: 1, failed: 0 })]);
+  });
+
   it('counts a Session deleted since as a deleted Session, and refuses all time', async () => {
     const daemon = await start();
     const id = await runOnce(daemon, { text: 'hi' });
