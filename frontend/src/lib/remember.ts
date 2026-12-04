@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import type { z } from 'zod';
 
@@ -7,6 +7,8 @@ const PREFIX = 'ops-console:';
 /** A typed draft would write to the disk at every key; `typing` writes from `useStored` wait this long for the next one. */
 const WRITE_DELAY_MS = 300;
 const queued = new Map<string, () => void>();
+/** Values set on this page that storage does not hold: a typed draft waiting for its write, or one storage refused. */
+const held = new Map<string, unknown>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 /** Writes every stored value still waiting. Reads call it first, and the page does when it hides or closes. */
@@ -23,7 +25,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flushStored();
 });
 
-const watchers = new Set<() => void>();
+/** Called with the key of each write. */
+const watchers = new Set<(key: string) => void>();
 
 /** A stored value, or `fallback` when there is none or it no longer parses (an older build, a hand edit). */
 export function readStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
@@ -52,14 +55,48 @@ function parseStored<T>(raw: string | null, schema: z.ZodType<T>, fallback: T): 
 /** Stores `value`; the fallback itself is not stored, so a cleared draft or a default choice leaves no key behind. */
 export function writeStored<T>(key: string, value: T, fallback: T): void {
   queued.delete(key);
+  held.delete(key);
   try {
     const json = JSON.stringify(value);
     if (json === JSON.stringify(fallback)) localStorage.removeItem(PREFIX + key);
     else localStorage.setItem(PREFIX + key, json);
   } catch {
     // Storage full or blocked: the choice still holds until the page goes.
+    held.set(key, value);
   }
-  for (const watcher of watchers) watcher();
+  for (const watcher of watchers) watcher(key);
+}
+
+/** The value last set under `key` on this page, written or not; else the stored one. */
+function latestStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
+  // Only `setStored` and `writeStored` hold a value, both under the type its key is read with.
+  return held.has(key) ? (held.get(key) as T) : parseStored(rawStored(key), schema, fallback);
+}
+
+type Update<T> = T | ((now: T) => T);
+
+/**
+ * Sets the value under `key` from the latest one, outside any component, so a change that lands after its page closed
+ * (an upload that finishes) is kept. `typing` writes after a pause in changes; the value holds meanwhile.
+ */
+export function setStored<T>(
+  key: string,
+  schema: z.ZodType<T>,
+  fallback: T,
+  next: Update<T>,
+  mode: 'now' | 'typing' = 'now',
+): T {
+  const value = typeof next === 'function' ? (next as (now: T) => T)(latestStored(key, schema, fallback)) : next;
+  if (mode === 'now') {
+    writeStored(key, value, fallback);
+    return value;
+  }
+  held.set(key, value);
+  queued.set(key, () => writeStored(key, value, fallback));
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(flushStored, WRITE_DELAY_MS);
+  for (const watcher of watchers) watcher(key);
+  return value;
 }
 
 /**
@@ -76,11 +113,11 @@ export function useStoredValue<T>(key: string, schema: z.ZodType<T>, fallback: T
   return useMemo(() => parseStored(raw, schema, fallback), [raw]);
 }
 
-type Update<T> = T | ((now: T) => T);
-
 /**
  * A choice the operator made on a page, kept in the browser until they change it: through page switches, reloads and
- * reopening the console. A key that changes (a draft per thread) reads the value stored under the new key.
+ * reopening the console. A key that changes (a draft per thread) reads the value stored under the new key. The setter
+ * works from the latest value and writes at once, even after the page closed, and every reader of the key follows a
+ * write.
  */
 export function useStored<T>(
   key: string,
@@ -92,18 +129,23 @@ export function useStored<T>(
   const [kept, setKept] = useState(() => ({ key, value: readStored(key, schema, fallback) }));
   const value = kept.key === key ? kept.value : readStored(key, schema, fallback);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the schema and fallback are fixed per key.
+  useEffect(() => {
+    const follow = (changed: string) => {
+      if (changed !== key) return;
+      const fresh = latestStored(key, schema, fallback);
+      setKept((now) =>
+        now.key === key && JSON.stringify(now.value) === JSON.stringify(fresh) ? now : { key, value: fresh },
+      );
+    };
+    watchers.add(follow);
+    return () => void watchers.delete(follow);
+  }, [key]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the schema and fallback are fixed per key.
   const set = useCallback(
-    (next: Update<T>) =>
-      setKept((now) => {
-        const current = now.key === key ? now.value : readStored(key, schema, fallback);
-        const value = typeof next === 'function' ? (next as (now: T) => T)(current) : next;
-        if (mode === 'typing') {
-          queued.set(key, () => writeStored(key, value, fallback));
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(flushStored, WRITE_DELAY_MS);
-        } else writeStored(key, value, fallback);
-        return { key, value };
-      }),
+    (next: Update<T>) => {
+      const value = setStored(key, schema, fallback, next, mode);
+      setKept({ key, value });
+    },
     [key, mode],
   );
   return [value, set];
