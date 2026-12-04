@@ -1,6 +1,7 @@
 import type { WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   type AccessMode,
+  type AgentRun,
   type Part,
   type PrAction,
   RunPurpose,
@@ -89,8 +90,14 @@ export type Run = {
   messageUsage: Map<string, { agentId: string | null; model: string; tokens: TokenCounts }>;
   /** When the run began to wait on the usage limit (ISO); null until it does. */
   limitSince: string | null;
+  /** Set while Claude Code waits to send a failed API request again; null once a reply streams. */
+  retry: AgentRun['retry'];
+  /** The step part that says so, updated in place at each try; null before the first. */
+  retryPart: number | null;
   /** The conversation resumes from this transcript entry, dropping what came after it; null for all of it. */
   resumeAt: string | null;
+  /** Sets `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`: Claude Code resumes the subagents of the turn the last run cut off. */
+  resumeTurn: boolean;
   /** The folders the agent's file tools may write in; set when the run starts. */
   editRoots: string[];
   /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */

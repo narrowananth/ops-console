@@ -501,6 +501,7 @@ const STATUS: Record<SubagentStatus, { mark: string; word: string; tone: string 
   [SubagentStatus.Done]: { mark: '✓', word: 'done', tone: 'text-ok' },
   [SubagentStatus.Failed]: { mark: '✕', word: 'failed', tone: 'text-accent-700' },
   [SubagentStatus.Stopped]: { mark: '■', word: 'stopped', tone: 'text-warn' },
+  [SubagentStatus.Interrupted]: { mark: '⏸', word: 'interrupted', tone: 'text-warn' },
 };
 
 function StatusMark({ status }: { status: SubagentStatus | null }) {

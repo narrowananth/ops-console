@@ -1,0 +1,117 @@
+# Runs survive limits
+
+**Status:** shipped
+**Design:** Running tray in `design/ops-console-sidebar.html`; no new screen.
+
+## Problem
+
+With several Claude accounts, a heavy run still dies on the second limit it meets. It moves to another account once
+and then fails, even with a fifth account free. When the operator picks an account with Use, a run cut off by a limit
+resumes on it without checking it, and Smart usage moves away from it at the next usage read. When a run ends
+unfinished, every subagent still working is marked failed or stopped, and Play or Retry tells the agent to carry on
+with no word about them. The agent starts that work again from scratch.
+
+## Behavior
+
+1. A run rejected for a limit moves to another signed-in, enabled account it has not tried, and on, until one takes
+   it. The active account comes first while it has room; then the best-ranked (the Smart rank with Smart usage on,
+   lowest 5-hour usage otherwise); then the accounts with no usage read yet. An account used up (5-hour usage at the
+   threshold, or no weekly quota left) is skipped. Each move makes the account active with reason `rate_limited`.
+2. Only when every account is used up, or Auto-switch is off, does the run end `rate_limited`. With Auto-switch on it
+   waits on the account that frees up first, and the tray shows that reset.
+3. Two runs at once each keep their own list of accounts tried.
+4. With Smart usage off, an account with no weekly quota left is skipped, and an active one counts as used up.
+5. Use of an account that is not the Smart pick makes it the Held account. Smart usage and Auto-switch leave it active
+   on each usage read and rate-limit event while it has room. Once it is used up, or a run on it hits a limit, the hold
+   ends and the usual pick follows.
+6. Use of the Smart pick ends the hold. So does a change to the Smart usage, Auto-switch or threshold setting: turning
+   Smart usage on moves to the Smart pick at once.
+7. A run that ends stopped, paused, rate-limited, signed out or failed, or that a restart cut off, marks each subagent
+   still working `interrupted`. A run that finished marks them `done`, as before.
+8. Play and Retry keep the interrupted subagents in the Session's list and send a prompt that, after the usual Play or
+   Retry line, names each with its id, type, description and the last step it took. It tells the agent to resume each
+   with `SendMessage`, the id as `to`, so it carries on from its own transcript, and to check that a step that changes
+   something did not already take effect before repeating it.
+9. A resumed subagent's `task_started` comes with the same task id: it goes back to working, then done or failed.
+10. A dismissed run leaves its interrupted subagents behind: a later Play or Retry names none.
+11. A resume on another account after a limit or a failed sign-in sends the same kind of prompt ("Your last turn was cut
+    short and now goes on under another Claude account. Carry on from where you stopped.") in place of the operator's
+    message again.
+12. A Session resumes on its own at most 3 times in 5 minutes. The run that would go past that ends instead, its error
+    saying the console moved it 3 times in 5 minutes and that Retry carries on.
+13. Play after a stop or pause, and Retry after a restart, set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` for the run.
+    A run that ended on a refused request (limit, sign-in, failure) and the resume after a limit do not.
+14. While Claude Code waits to send a failed request again (`api_retry`), the run carries `retry` and the tray's line
+    reads `Retrying n/m in Xs`; the Session's streaming message has one step saying the same. A reply streaming
+    clears it.
+15. Must not regress: one resume on the next account when that one works, the run on a disabled account, CLIProxy
+    (no switching), and a Session with no subagents.
+
+## Settled
+
+- **Held account in settings**: the `agent_account_hold` key, an account id or null. It applies only while it is the
+  active account.
+- **Order of tries**: active first, so concurrent runs follow the account the operator or another run picked.
+- **Resume prompt over re-sending the message**: the transcript already holds the operator's message; sending it again
+  starts the work over. The resume after a limit also drops the `resumeSessionAt` of an edited message, so it goes on
+  from the attempt that was cut.
+- **Interrupted, not stopped**: stopped and failed stay for subagents that ended that way themselves.
+- **The cap counts every automatic resume**: a run whose accounts all read as having room but refuse it reaches the
+  fourth account it tries, then stops.
+- **Env var after a stop only**: following t3code, a turn that ended on a failed request is not re-run by Claude Code.
+
+## Not required
+
+- **Per-subagent checkpoints**: a subagent resumes from its own transcript through the agent; the console keeps no
+  state of its own.
+- **Resume when the agent ignores the prompt**: the agent decides; the subagent stays interrupted in the list.
+- **The Held account in the UI**: the Accounts page does not mark it.
+- **A ticking countdown**: `Retrying n/m in Xs` counts from when the tray last read the run.
+
+## Safety
+
+No change. A resumed subagent runs under the Session's Access mode, Approvals and Run sandbox. Moving through accounts
+uses only accounts the operator signed in and left enabled.
+
+## Database
+
+No schema change. The Held account is a `settings` row:
+
+```sql
+-- key 'agent_account_hold', value a JSON string (account id) or null
+INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
+```
+
+## API
+
+`GET /agent-runs` adds `retry`: `{ attempt, max_retries, retry_at }` or null. `subagents[].status` gains
+`interrupted`. `GET /settings` lists `agent_account_hold`.
+
+## UI
+
+- **Running tray**: an interrupted subagent's chip is amber, and its hover says Play or Retry has the agent resume it.
+  A running run's line reads `Retrying n/m in Xs` while Claude Code retries.
+- **Subagent row and Session panel**: the state word `Interrupted` in amber with the same hover; the row's sub-label
+  counts `N interrupted`.
+
+## Rejected
+
+- **Retrying each subagent from the console**: the SDK has no call to resume one subagent from outside the agent.
+- **Only the env var**: undocumented, and it may yield to the prompt; the prompt is the mechanism that always runs.
+- **No cap**: an account list whose usage reads wrong would send one run round every account.
+
+## Glossary
+
+- **Held account**: added.
+- **Auto-switch**, **Smart usage**, **Subagent**: changed.
+
+## Seams
+
+- **Daemon + SQLite, accounts** (`backend/test/agent-accounts.test.ts`): 1 to 6, 11, 12, 15.
+- **Daemon + SQLite, runs** (`backend/test/agent-sessions.test.ts`): 7 to 10, 13, 14.
+- **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7 and 14.
+
+## Out of scope
+
+- Showing the Held account on the Accounts page.
+- Live subagent text in the Session.

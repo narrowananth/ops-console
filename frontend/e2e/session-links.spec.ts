@@ -227,7 +227,7 @@ test('the sidebar tray lists every agent run going, says which wait on the opera
   await expect(page).toHaveURL(/\/sessions\?session=s1$/);
 });
 
-test('the tray shows how long a run took, nests its subagents, and pauses, stops, plays and retries runs', async ({
+test('the tray shows how long a run took, nests its subagents, says when it retries, and pauses, stops, plays and retries runs', async ({
   page,
 }) => {
   await routeWorkspace(page);
@@ -247,12 +247,20 @@ test('the tray shows how long a run took, nests its subagents, and pauses, stops
         data: [
           run(
             's1',
-            { subagents: [subagent('t1', null, 'working'), subagent('t2', 't1', 'done')] },
+            {
+              subagents: [subagent('t1', null, 'working'), subagent('t2', 't1', 'done')],
+              retry: { attempt: 2, max_retries: 10, retry_at: new Date(Date.now() + 60_000).toISOString() },
+            },
             { state: 'working', title: 'Add a retry' },
           ),
           run(
             's3',
-            { running: false, outcome: 'rate_limited', finished_at: '2026-11-02T09:04:05.000Z' },
+            {
+              running: false,
+              outcome: 'rate_limited',
+              finished_at: '2026-11-02T09:04:05.000Z',
+              subagents: [subagent('t3', null, 'interrupted')],
+            },
             { title: 'Hit the limit' },
           ),
           run(
@@ -286,6 +294,7 @@ test('the tray shows how long a run took, nests its subagents, and pauses, stops
   await tray.click();
   const runs = page.getByRole('dialog', { name: 'Agent runs' }).getByRole('listitem');
   const main = runs.filter({ hasText: 'Add a retry' }).first();
+  await expect(main).toContainText(/Retrying 2\/10 in \d+s/);
   await expect(page.getByText('Task t1')).toBeHidden();
   await main.getByRole('button', { name: 'Show details of Add a retry' }).click();
   await expect(main).toContainText('2 subagents (1 working)');
@@ -295,6 +304,11 @@ test('the tray shows how long a run took, nests its subagents, and pauses, stops
   const limited = runs.filter({ hasText: 'Hit the limit' });
   await expect(limited).toContainText('limit reached');
   await expect(limited).toContainText('4m 05s');
+  await limited.getByRole('button', { name: 'Show details of Hit the limit' }).click();
+  await expect(limited.getByText('interrupted', { exact: true })).toHaveAttribute(
+    'title',
+    'Cut off when the run ended. Play or Retry has the agent resume it where it stopped.',
+  );
   await main.getByRole('button', { name: /^Pause/ }).click();
   await main.getByRole('button', { name: 'Stop the run where it is' }).click();
   await limited.getByRole('button', { name: /^Retry/ }).click();

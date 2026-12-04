@@ -10,6 +10,7 @@ import type {
   HookJSONOutput,
   Options,
   PermissionMode,
+  SDKAPIRetryMessage,
   SDKAssistantMessage,
   SDKMessage,
   SDKTaskNotificationMessage,
@@ -115,6 +116,7 @@ import {
   spawnSessionsInputSchema,
 } from './pull-request-tool';
 import { saidIn } from './run-failure';
+import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RunStepsLog } from './run-steps';
@@ -138,12 +140,13 @@ import {
   NEW_SESSION_TITLE,
   type SessionRow,
   SessionsService,
+  subagentsOf,
   trustedClis,
 } from './sessions.service';
 import { isSignInCall, SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL, signInDenials } from './sign-in-guard';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { removeSkillPlugin, skillNames, skillRunsDir, writeSkillPlugin } from './skill-plugin';
-import { CONSOLE_SUBAGENTS } from './subagents';
+import { CONSOLE_SUBAGENTS, type CutSubagent, carryOnText, SWITCHED_TEXT } from './subagents';
 import {
   askSummary,
   CLASSED_SERVERS,
@@ -327,6 +330,10 @@ export type RunOptions = {
   prompt?: string;
   /** The agent started this turn, not the operator: the kick-off message of a Session `spawn_sessions` made. */
   spawned?: boolean;
+  /** Subagents the last run cut off: the Session keeps them listed for the agent to resume. */
+  carry?: Subagent[];
+  /** Claude Code runs the Agent calls of the turn the last run cut off again, each resuming its subagent. */
+  resumeTurn?: boolean;
 };
 
 type RunResult =
@@ -342,6 +349,16 @@ const PLAY_TEXT = 'Carry on from where you stopped.';
 const JOINED_TEXT =
   "You are now in the Repo, in its own folder. Carry on with what the operator asked. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once, with no Approval. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.";
 const RETRY_TEXT = 'Your last run ended before it finished. Try again and carry on from where it stopped.';
+
+/** Automatic resumes after a limit or a failed sign-in, per Session: at most this many within the window. */
+const AUTO_RESUMES = 3;
+const AUTO_RESUME_WINDOW_MS = 5 * 60_000;
+
+/**
+ * The runs Play and Retry carry on whose turn was cut mid-way, not ended by a failed request: Claude Code may resume
+ * such a turn's subagents itself. Undocumented, so the prompt names them as well.
+ */
+const RESUMES_TURN = new Set([RunOutcome.Stopped, RunOutcome.Paused, RunOutcome.Interrupted]);
 
 /** How a run that ended with `result` reads in the tray. */
 function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
@@ -422,6 +439,8 @@ export class AgentRuntime implements OnModuleDestroy {
   private readonly slots: RunSlots;
   /** Every run's `execute`, until it ends, so a shutdown can wait for them. */
   private readonly executing = new Set<Promise<void>>();
+  /** When each Session's run last resumed on its own after a limit or a failed sign-in (epoch ms), for the cap. */
+  private readonly autoResumes = new Map<string, number[]>();
   private closing = false;
 
   /**
@@ -597,7 +616,17 @@ export class AgentRuntime implements OnModuleDestroy {
         .where(inArray(sessions.state, [SessionState.Working, SessionState.WaitingInput, SessionState.WaitingApproval]))
         .returning()
         .all();
-      for (const row of rows) emitSessionUpdated(emit, row);
+      for (const row of rows) {
+        // Its working subagents were cut off with it, for Retry to resume.
+        const subagents = subagentsOf(row).map((one) =>
+          one.status === SubagentStatus.Working
+            ? { ...one, status: SubagentStatus.Interrupted, finished_at: row.runFinishedAt }
+            : one,
+        );
+        const runSubagents = subagents.length > 0 ? JSON.stringify(subagents) : null;
+        tx.update(sessions).set({ runSubagents }).where(eq(sessions.id, row.id)).run();
+        emitSessionUpdated(emit, { ...row, runSubagents });
+      }
       return rows;
     });
     this.steps.closeAllOpen('the console restarted');
@@ -833,7 +862,7 @@ export class AgentRuntime implements OnModuleDestroy {
       runStartedAt: run.createdAt,
       runFinishedAt: null,
       runOutcome: null,
-      runSubagents: null,
+      runSubagents: options.carry?.length ? JSON.stringify(options.carry) : null,
       runLimitSince: null,
       runLimitResetsAt: null,
     });
@@ -885,11 +914,14 @@ export class AgentRuntime implements OnModuleDestroy {
       sendQueuedAfter: false,
       joinedRepo: false,
       spawnCallIds: [],
-      subagents: new Map(),
+      subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
       taskOfToolUse: new Map(),
       messageUsage: new Map(),
       limitSince: null,
+      retry: null,
+      retryPart: null,
       resumeAt: options.resumeAt ?? null,
+      resumeTurn: options.resumeTurn ?? false,
       deny: [...(options.deny ?? []), ...(session.prAction === null ? [] : HOST_WRITE_DENIALS)],
       // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
       projectSettings: options.projectSettings ?? session.prAction === null,
@@ -984,10 +1016,54 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: crypto.randomUUID() };
     }
     const retry = session.runOutcome !== RunOutcome.Paused && session.runOutcome !== RunOutcome.Stopped;
-    const text = retry ? RETRY_TEXT : PLAY_TEXT;
+    // A dismissed run leaves its cut subagents behind.
+    const carry =
+      session.runOutcome === null
+        ? []
+        : subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
+    const text = carryOnText(retry ? RETRY_TEXT : PLAY_TEXT, this.cutOf(sessionId, carry));
     // A run that began with a skill goes on with it (Behavior 21).
     const had = this.skillOfRun(session);
-    return this.send(sessionId, text, had ?? undefined);
+    const resumeTurn = session.runOutcome !== null && RESUMES_TURN.has(session.runOutcome);
+    return this.send(sessionId, text, had ?? undefined, { carry, resumeTurn });
+  }
+
+  /** The cut-off subagents as the prompt names them, each with the last step it took. */
+  private cutOf(sessionId: string, subagents: Subagent[]): CutSubagent[] {
+    if (subagents.length === 0) return [];
+    const last = this.steps.lastSteps(
+      sessionId,
+      subagents.map((one) => one.id),
+    );
+    return subagents.map((one) => {
+      const step = last.get(one.id);
+      return { id: one.id, type: one.type, description: one.description, lastStep: step ? activityOf(step) : null };
+    });
+  }
+
+  /** Ends the run's working subagents as interrupted and returns every interrupted one, for the resume's prompt. */
+  private interruptSubagents(run: Run): CutSubagent[] {
+    const finishedAt = new Date().toISOString();
+    for (const task of run.subagents.values()) {
+      if (task.status !== SubagentStatus.Working) continue;
+      task.status = SubagentStatus.Interrupted;
+      task.finished_at = finishedAt;
+      this.steps.agentEnded(run, task);
+    }
+    this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
+    return this.cutOf(
+      run.sessionId,
+      [...run.subagents.values()].filter((one) => one.status === SubagentStatus.Interrupted),
+    );
+  }
+
+  /** Counts an automatic resume of the Session's run; false once it had `AUTO_RESUMES` within the window. */
+  private mayResume(sessionId: string): boolean {
+    const now = Date.now();
+    const recent = (this.autoResumes.get(sessionId) ?? []).filter((at) => now - at < AUTO_RESUME_WINDOW_MS);
+    const allowed = recent.length < AUTO_RESUMES;
+    this.autoResumes.set(sessionId, allowed ? [...recent, now] : recent);
+    return allowed;
   }
 
   /** The skill the Session's last run was sent with, if any. */
@@ -1095,21 +1171,34 @@ export class AgentRuntime implements OnModuleDestroy {
     let result: RunResult;
     try {
       let account = this.accounts.get(run.accountId);
-      result = await this.runOnce(run, text, account);
-      // A run rejected for a limit resumes once, on the account Auto-switch picks (Behavior 26). One whose sign-in no
-      // longer works resumes once on the next signed-in account (Behavior 26a).
-      // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-      const next = this.cliProxy.enabled()
-        ? null
-        : result === ErrorCode.RateLimited
-          ? this.accounts.switchAfterRejection(account.id)
-          : result === ErrorCode.Unauthorized
-            ? this.accounts.signInFailed(account.id)
-            : null;
-      if (next) {
+      // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
+      const tried = new Set<string>();
+      let prompt = text;
+      for (;;) {
+        tried.add(account.id);
+        result = await this.runOnce(run, prompt, account);
+        // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
+        // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
+        // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
+        const next = this.cliProxy.enabled()
+          ? null
+          : result === ErrorCode.RateLimited
+            ? this.accounts.switchAfterRejection(tried)
+            : result === ErrorCode.Unauthorized
+              ? this.accounts.signInFailed(account.id)
+              : null;
+        if (result === ErrorCode.RateLimited && next === null) this.noteEarliestReset(run);
+        if (next === null || tried.has(next.id)) break;
+        if (!this.mayResume(run.sessionId)) {
+          run.failure = `The console moved this run to another Claude account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
+          break;
+        }
         account = next;
         run.accountId = next.id;
-        result = await this.runOnce(run, text, account);
+        // The next try goes on from the transcript as the cut one left it, and ended on a failed request.
+        run.resumeAt = null;
+        run.resumeTurn = false;
+        prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
       }
     } catch (error) {
       if (run.stopped || this.closing) return this.finish(run, 'stopped');
@@ -1421,6 +1510,7 @@ export class AgentRuntime implements OnModuleDestroy {
         ...(await this.cliProxy.env()),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
+        ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
       },
       includePartialMessages: true,
       abortController: run.abort,
@@ -1589,6 +1679,14 @@ export class AgentRuntime implements OnModuleDestroy {
     });
   }
 
+  /** Every account is used up: the run waits on whichever has room first. */
+  private noteEarliestReset(run: Run): void {
+    const earliest = this.accounts.earliestReset();
+    if (earliest === null) return;
+    const own = this.sessions.get(run.sessionId).runLimitResetsAt;
+    if (own === null || earliest < own) this.sessions.write(run.sessionId, { runLimitResetsAt: earliest });
+  }
+
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */
   private stream(run: Run, message: SDKMessage): void {
     if (message.type === 'system' && message.subtype === 'init') {
@@ -1602,6 +1700,14 @@ export class AgentRuntime implements OnModuleDestroy {
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
       this.trackSubagent(run, message);
       return;
+    }
+    if (message.type === 'system' && message.subtype === 'api_retry') {
+      this.noteRetry(run, message);
+      return;
+    }
+    if (run.retry !== null && (message.type === 'stream_event' || message.type === 'assistant')) {
+      run.retry = null;
+      run.retryPart = null;
     }
     if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
       const event = message.event;
@@ -1636,21 +1742,46 @@ export class AgentRuntime implements OnModuleDestroy {
     }
   }
 
-  /** Keeps the run's subagents for the tray: one per `task_started` that names a subagent, ended by its notification. */
+  /** Claude Code waits to send a failed request again: one step says which try comes next, and in how long. */
+  private noteRetry(run: Run, message: SDKAPIRetryMessage): void {
+    run.retry = {
+      attempt: message.attempt,
+      max_retries: message.max_retries,
+      retry_at: new Date(Date.now() + message.retry_delay_ms).toISOString(),
+    };
+    const part: Part = {
+      kind: 'step',
+      text: `Retrying ${message.attempt}/${message.max_retries} in ${Math.ceil(message.retry_delay_ms / 1000)}s`,
+    };
+    if (run.retryPart === null) run.retryPart = run.parts.push(part) - 1;
+    else run.parts[run.retryPart] = part;
+    this.output(run, run.retryPart);
+  }
+
+  /**
+   * Keeps the run's subagents for the tray: one per `task_started` that names a subagent, ended by its notification.
+   * A subagent the agent resumed by its id starts again under the same task id.
+   */
   private trackSubagent(run: Run, message: SDKTaskStartedMessage | SDKTaskNotificationMessage): void {
     if (message.subtype === 'task_started') {
-      if (message.subagent_type === undefined && message.spawn_depth === undefined) return;
+      const known = run.subagents.get(message.task_id);
+      if (!known && message.subagent_type === undefined && message.spawn_depth === undefined) return;
       if (message.tool_use_id) run.taskOfToolUse.set(message.tool_use_id, message.task_id);
-      run.subagents.set(message.task_id, {
-        id: message.task_id,
-        parent_id: message.parent_task_id ?? null,
-        description: message.description,
-        type: message.subagent_type ?? null,
-        model: null,
-        status: SubagentStatus.Working,
-        started_at: new Date().toISOString(),
-        finished_at: null,
-      });
+      if (known) {
+        known.status = SubagentStatus.Working;
+        known.finished_at = null;
+      } else {
+        run.subagents.set(message.task_id, {
+          id: message.task_id,
+          parent_id: message.parent_task_id ?? null,
+          description: message.description,
+          type: message.subagent_type ?? null,
+          model: null,
+          status: SubagentStatus.Working,
+          started_at: new Date().toISOString(),
+          finished_at: null,
+        });
+      }
       this.steps.agentStarted(run, run.subagents.get(message.task_id) as Subagent);
     } else {
       const task = run.subagents.get(message.task_id);
@@ -1723,8 +1854,8 @@ export class AgentRuntime implements OnModuleDestroy {
     // A run the operator stopped ends `idle`, like one that finished; the job that started it still sees it fail.
     const failed = result !== 'done' && result !== 'stopped';
     const finishedAt = new Date().toISOString();
-    // Subagents still going when the run ends ended with it.
-    const ending = failed ? SubagentStatus.Failed : result === 'stopped' ? SubagentStatus.Stopped : SubagentStatus.Done;
+    // Subagents still going end with a run that finished; any other end cuts them off, for Play or Retry to resume.
+    const ending = result === 'done' ? SubagentStatus.Done : SubagentStatus.Interrupted;
     const subagents: Subagent[] = [...run.subagents.values()].map((task) =>
       task.status === SubagentStatus.Working ? { ...task, status: ending, finished_at: finishedAt } : task,
     );

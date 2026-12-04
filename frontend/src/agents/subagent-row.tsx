@@ -6,9 +6,15 @@ import { isRunning, SUBAGENT_WORD, SubagentAvatar, SubagentStatusLine, WithSubag
 
 const SHOWN_AVATARS = 3;
 
-/** `2 working`, `1 done`, or both; one that failed or stopped is counted by that word. */
+/** `2 working`, `1 done`, or both; one that failed, stopped or was interrupted is counted by that word. */
 function subLabel(subagents: Subagent[]): string {
-  return [SubagentStatus.Working, SubagentStatus.Done, SubagentStatus.Failed, SubagentStatus.Stopped]
+  return [
+    SubagentStatus.Working,
+    SubagentStatus.Done,
+    SubagentStatus.Failed,
+    SubagentStatus.Stopped,
+    SubagentStatus.Interrupted,
+  ]
     .map((status) => ({ status, count: subagents.filter((one) => one.status === status).length }))
     .filter(({ count }) => count > 0)
     .map(

@@ -168,6 +168,7 @@ export class RunInsights {
       tokens: usage ? costAndTokens(usage).tokens : null,
       usage: usage ? runUsageOf(usage) : null,
       limit: limitOf(row),
+      retry: run?.retry ?? null,
       split:
         row.runStartedAt === null
           ? []

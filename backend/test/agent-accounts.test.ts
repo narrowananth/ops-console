@@ -44,6 +44,19 @@ async function reportUsage(daemon: AgentDaemon, fiveHour: number, weekly: number
   await converse(daemon, daemon.createSession(), 'usage');
 }
 
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+/** Sets what Anthropic reports for each config dir, then reads it, as the 5-minute poll does. */
+async function pollUsage(daemon: AgentDaemon, usage: [string, number, number][]) {
+  for (const [configDir, fiveHour, weekly] of usage) {
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: fiveHour, resetsAt: hoursFromNow(2) },
+      weekly: { pct: weekly, resetsAt: hoursFromNow(48) },
+    });
+  }
+  await daemon.app.get(AccountsService).pollUsage();
+}
+
 const switched = (events: WsEvent[]) =>
   events.flatMap((event) => (event.event === 'account.switched' ? [event.data] : []));
 
@@ -383,8 +396,6 @@ describe('adding and checking an account', () => {
 });
 
 describe('usage read from Anthropic', () => {
-  const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
-
   it('shows an idle account its 5-hour and weekly usage, then updates it on the next poll', async () => {
     const daemon = await start();
     const [primary] = (await accounts(daemon)).data;
@@ -571,7 +582,7 @@ describe('switching accounts', () => {
 });
 
 describe('Auto-switch', () => {
-  it('moves to the Smart pick when the active account reaches the threshold', async () => {
+  it('holds a manual Use against the Smart pick until it reaches the threshold, then moves to the Smart pick', async () => {
     const daemon = await start();
     const { events, close } = await listen(daemon);
     const personal = await addSignedIn(daemon, 'personal');
@@ -579,6 +590,15 @@ describe('Auto-switch', () => {
     await api(daemon).post(`/agent-accounts/${personal.id}/activate`);
     await reportUsage(daemon, 10, 20);
     await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    await pollUsage(daemon, [
+      [daemon.home, 50, 50],
+      [personal.configDir, 10, 20],
+    ]);
+    expect((await accounts(daemon)).meta).toMatchObject({
+      active_account_id: primary?.id,
+      smart_pick: { account_id: personal.id },
+    });
 
     await reportUsage(daemon, 96, 50);
     expect((await accounts(daemon)).meta.active_account_id).toBe(personal.id);
@@ -700,14 +720,119 @@ describe('a run rejected for its limit', () => {
 
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
-    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { rejected: true });
     const session = await converse(daemon, id, 'second');
 
     expect(session).toMatchObject({ state: 'idle', account_id: personal.id });
     expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: personal.id, reason: 'rate_limited' });
     const [rejected, resumed] = daemon.sdk.calls.slice(-2);
-    expect(resumed).toMatchObject({ prompt: 'second', configDir: personal.configDir, sessionId: rejected?.sessionId });
+    expect(rejected?.prompt).toBe('second');
+    expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: rejected?.sessionId });
+    expect(resumed?.prompt).toMatch(/^Your last turn was cut short and now goes on under another Claude account\./);
+    expect(resumed?.prompt).toContain('- `t1` (general-purpose): Run the tests');
+    expect(resumed?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBeUndefined();
+    expect(session.subagents).toEqual([expect.objectContaining({ id: 't1', status: 'interrupted' })]);
     close();
+  });
+
+  it('moves on to a fifth account after four are used up: known ones skipped, unread ones tried last', async () => {
+    const daemon = await start();
+    const { events, close } = await listen(daemon);
+    const used = await addSignedIn(daemon, 'used');
+    const fresh = await addSignedIn(daemon, 'fresh');
+    const busier = await addSignedIn(daemon, 'busier');
+    const unread = await addSignedIn(daemon, 'unread');
+    // `fresh` and `busier` read as having room, but Anthropic refuses them: their usage was read before it ran out.
+    await pollUsage(daemon, [
+      [used.configDir, 97, 40],
+      [fresh.configDir, 10, 20],
+      [busier.configDir, 30, 40],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ rejected: true });
+    const session = await converse(daemon, id, 'go');
+
+    expect(session).toMatchObject({ state: 'idle', account_id: unread.id });
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([
+      daemon.home,
+      fresh.configDir,
+      busier.configDir,
+      unread.configDir,
+    ]);
+    expect(switched(events).slice(-3)).toEqual([
+      expect.objectContaining({ from: primary?.id, to: fresh.id, reason: 'rate_limited' }),
+      expect.objectContaining({ from: fresh.id, to: busier.id, reason: 'rate_limited' }),
+      expect.objectContaining({ from: busier.id, to: unread.id, reason: 'rate_limited' }),
+    ]);
+    close();
+  });
+
+  it('stops after 3 automatic resumes in 5 minutes, saying so', async () => {
+    const daemon = await start();
+    const others = [];
+    for (const label of ['one', 'two', 'three', 'four']) others.push(await addSignedIn(daemon, label));
+    await pollUsage(
+      daemon,
+      others.map((account, at): [string, number, number] => [account.configDir, 10 + at, 20]),
+    );
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    for (let at = 0; at < 4; at++) daemon.sdk.script({ rejected: true });
+    const session = await converse(daemon, id, 'go');
+
+    expect(daemon.sdk.calls).toHaveLength(4);
+    expect(session).toMatchObject({ state: 'failed', last_error: expect.stringContaining('3 times in 5 minutes') });
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run.outcome).toBe('rate_limited');
+  });
+
+  it('skips an account with no weekly quota left when Smart usage is off', async () => {
+    const daemon = await start();
+    const weekly = await addSignedIn(daemon, 'weekly');
+    const busy = await addSignedIn(daemon, 'busy');
+    await pollUsage(daemon, [
+      [weekly.configDir, 5, 100],
+      [busy.configDir, 60, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    const setting = { active_account_id: primary?.id, auto_switch: true, threshold: 95, smart_usage: false };
+    await api(daemon).patch('/settings', { agent_accounts: setting });
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect(await converse(daemon, id, 'go')).toMatchObject({ state: 'idle', account_id: busy.id });
+  });
+
+  it('ends rate_limited when every account is used up, waiting on the one that resets first', async () => {
+    const daemon = await start();
+    const soon = await addSignedIn(daemon, 'soon');
+    const later = await addSignedIn(daemon, 'later');
+    daemon.usage.set(soon.configDir, {
+      fiveHour: { pct: 99, resetsAt: hoursFromNow(1) },
+      weekly: { pct: 50, resetsAt: hoursFromNow(48) },
+    });
+    daemon.usage.set(later.configDir, {
+      fiveHour: { pct: 10, resetsAt: hoursFromNow(2) },
+      weekly: { pct: 100, resetsAt: hoursFromNow(30) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls).toHaveLength(1);
+    const soonResets = (await accounts(daemon)).data.find((account) => account.id === soon.id)?.five_hour_resets_at;
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run).toMatchObject({ outcome: 'rate_limited', limit: { resets_at: soonResets } });
   });
 
   it('fails with rate_limited when Auto-switch has no account to move to', async () => {
@@ -742,7 +867,10 @@ describe('a run whose account cannot sign in', () => {
     expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: personal.id, reason: 'sign_in_failed' });
     const list = await accounts(daemon);
     expect(list.data.find((account: { id: string }) => account.id === primary?.id)).toMatchObject({ signed_in: false });
-    expect(daemon.sdk.calls.at(-1)).toMatchObject({ prompt: 'go', configDir: personal.configDir });
+    expect(daemon.sdk.calls.at(-1)).toMatchObject({
+      prompt: expect.stringContaining('now goes on under another Claude account'),
+      configDir: personal.configDir,
+    });
     close();
   });
 
