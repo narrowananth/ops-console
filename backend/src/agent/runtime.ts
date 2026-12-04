@@ -1125,7 +1125,7 @@ export class AgentRuntime implements OnModuleDestroy {
             : result === ErrorCode.Unauthorized
               ? this.accounts.signInFailed(account.id)
               : null;
-        if (result === ErrorCode.RateLimited && next === null) this.noteEarliestReset(run);
+        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) this.noteEarliestReset(run);
         if (next === null || tried.has(next.id)) break;
         if (!this.mayResume(run.sessionId)) {
           run.failure = `The console moved this run to another Claude account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
@@ -1685,6 +1685,7 @@ export class AgentRuntime implements OnModuleDestroy {
       if (message.tool_use_id) run.taskOfToolUse.set(message.tool_use_id, message.task_id);
       if (known) {
         known.status = SubagentStatus.Working;
+        known.started_at = new Date().toISOString();
         known.finished_at = null;
       } else {
         run.subagents.set(message.task_id, {

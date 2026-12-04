@@ -116,12 +116,12 @@ export class RunStepsLog implements OnModuleDestroy {
     );
   }
 
-  /** The daemon restarted: no subagent is going any more. */
+  /** The daemon restarted: every subagent still going was cut off with its run. */
   closeAllOpenAgents(): void {
     this.store.write((tx) =>
       tx
         .update(runAgents)
-        .set({ status: SubagentStatus.Stopped, finishedAt: new Date().toISOString() })
+        .set({ status: SubagentStatus.Interrupted, finishedAt: new Date().toISOString() })
         .where(isNull(runAgents.finishedAt))
         .run(),
     );
