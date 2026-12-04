@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
+import { runAgents } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -901,9 +903,11 @@ describe('the Running tray', () => {
 
     resumed.open();
     await stateOf(daemon, id, 'idle');
-    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([
-      expect.objectContaining({ id: 't1', status: 'done', finished_at: expect.any(String) }),
-    ]);
+    const [again] = (await api(daemon).get(`/sessions/${id}`)).body.data.subagents;
+    expect(again).toMatchObject({ id: 't1', status: 'done', finished_at: expect.any(String) });
+    // Its time counts from the resume, not from the run that cut it off.
+    const cutAt = kept.subagents.find((one: { id: string }) => one.id === 't1').finished_at;
+    expect(again.started_at >= cutAt).toBe(true);
     expect(await tray(daemon)).toEqual([]);
   });
 
@@ -1018,6 +1022,8 @@ describe('the Running tray', () => {
         subagents: [expect.objectContaining({ id: 't1', status: 'interrupted' })],
       }),
     ]);
+    const agents = again.app.get<Store>(STORE).db.select().from(runAgents).all();
+    expect(agents).toEqual([expect.objectContaining({ taskId: 't1', status: 'interrupted' })]);
   });
 
   it('refuses Play while a run is going and Dismiss on it', async () => {
