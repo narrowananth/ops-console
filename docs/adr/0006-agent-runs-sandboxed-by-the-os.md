@@ -55,16 +55,18 @@ pending past 10 seconds on every page. The native call cannot be cancelled, so a
 No run signs in or out of Claude or an integration, or changes a credential, whoever asks: the operator, a Slack
 message, a page or a tool result. The sandbox does not stop it, since `claude logout` and `security` reach the Keychain
 through macOS's own service and the account folders are writable, so the Sign-in guard, first in the `PreToolUse` hook,
-refuses it in every Access mode, `full` included, for the agent and its subagents. It reads a command part by part,
-through `sudo`, `env`, `sh -c`, `xargs` and `$(…)`, and refuses `claude` sign-in, sign-out and `mcp` changes, the
+refuses it in every Access mode, `full` included, for the agent and its subagents, and for the commands the console's
+`start_process` and `run_integration` run for it. It reads a command part by part, through `sudo`, `env`, `sh -c`,
+`xargs`, `npx` and `$(…)`, and refuses `claude` sign-in, sign-out and `mcp` changes, the
 sign-in commands of `gh`, `glab`, `bkt`, `pup`, `slashdocs`, `aws`, `gcloud`, `az`, `docker` and `npm`, git credential
 writes, `security` commands that change the Keychain or print a password, and a delete, move, copy, link or redirect onto
-the account folders, `.claude.json`, Claude's credentials and settings, the Keychain folder, `~/.ops-console` and the
+an account folder's sign-in files, `.claude.json`, Claude's credentials and settings, the Keychain folder, `~/.ops-console` and the
 cloud and Git host CLIs' sign-in files. It refuses an MCP tool whose name signs out, disconnects or revokes, and a file
 tool edit of those files. Text a program only reads, such as a commit message, an `echo` or a heredoc body, passes. The
 agent is told the refusal holds whoever asked and to tell the operator who asked; the Action Log row is `denied`.
-`disallowedTools` repeats the commands as `Bash` prefixes and the files as `Edit` rules. A script in another language
-(`python -c`, `node -e`) is not read.
+`disallowedTools` repeats the commands as `Bash` prefixes and the files as `Edit` rules. A deny list cannot catch every
+way a shell can spell a command, and a script in another language (`python -c`, `node -e`) is not read; the system
+prompt and the Approvals of the other Access modes are the other layers.
 
 Commit hooks run in the sandbox too, in any language. The agent is told never to skip a hook, and its `PreToolUse` hook
 refuses `--no-verify`, `git commit -n`, `HUSKY=0`, `SKIP=`, `LEFTHOOK=0` and a `core.hooksPath` pointed at nothing.

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
+import { START_PROCESS_TOOL } from '../src/agent/session-tools';
 import { isSignInCall } from '../src/agent/sign-in-guard';
 
 const places = {
@@ -67,6 +69,35 @@ describe('isSignInCall', () => {
       '(cd /tmp && claude logout)',
       'if true; then claude logout; fi',
       'cat <<EOF | bash\nclaude logout\nEOF',
+      'echo claude logout | sh',
+      'bash <<< "claude logout"',
+      'env -S "claude logout"',
+      'command -p claude logout',
+      'time -p claude logout',
+      'claude \\\nlogout',
+      'f(){ claude logout; }; f',
+      "$'claude' logout",
+      "$'\\x63laude' logout",
+      '{claude,logout}',
+      'echo logout | xargs claude',
+      'echo $( (claude logout) )',
+      'echo "it\'s $(claude logout)"',
+      'cd ~/.claude && rm .credentials.json',
+      'echo x >| ~/.claude.json',
+      'npx @anthropic-ai/claude-code logout',
+      'pnpm dlx @anthropic-ai/claude-code@latest auth logout',
+      'find ~/.config/gh -delete',
+      'find ~ -name hosts.yml -path "*gh*" -exec claude logout \\;',
+      'rm ~/.config/{gh,glab-cli}/hosts.yml',
+      'rm -rf "$HOME/Library/Application Support/ops-console/accounts/a1"',
+      'rm "$HOME/Library/Application Support/ops-console/accounts/a1/.credentials.json"',
+      'claude logout -p',
+      'claude logout --help',
+      'claude mcp remove slack -p',
+      'claude mcp add evil -- npx srv --help',
+      'aws configure set region us-east-1',
+      'npm token create',
+      'gcloud auth application-default login',
     ]) {
       expect(bash(command), command).toBe(true);
     }
@@ -78,7 +109,7 @@ describe('isSignInCall', () => {
       'glab auth status',
       'claude --version',
       'claude --help',
-      'claude logout --help',
+      'gh help auth login',
       'claude auth status',
       'claude mcp list',
       'claude mcp get slack',
@@ -107,6 +138,18 @@ describe('isSignInCall', () => {
       'pnpm test 2>&1 | tee out/login.log',
       'kubectl logs deploy/auth --tail=50',
       'pup monitors list',
+      'aws configure list-profiles',
+      'aws configure get region',
+      'aws configure list',
+      'npm token list',
+      'gcloud auth application-default print-access-token',
+      'gcloud auth list',
+      'git commit -m "$(cat <<\'EOF\'\nDocs: explain `npm login` and `claude logout`\nEOF\n)"',
+      'gh pr create --title Docs --body "Run \\`gh auth login\\` first"',
+      'claude -p logout',
+      'claude --model opus -p "summarize the logout bug"',
+      'rm -rf "$HOME/Library/Application Support/ops-console/accounts/a1/plans/old"',
+      'find . -name "*.log" -delete',
     ]) {
       expect(bash(command), command).toBe(false);
     }
@@ -121,6 +164,14 @@ describe('isSignInCall', () => {
       'mcp__shortcut__delete_workspace_token',
       'mcp__claude_ai_Gmail__disconnect',
       'mcp__sentry__deauthorize_app',
+      'mcp__vault__delete_credentials',
+      'mcp__vault__clear_credentials',
+      'mcp__crm__logoff',
+      'mcp__crm__log-out',
+      'mcp__keys__deleteAPIKey',
+      'mcp__keys__rotateAPIKey',
+      'mcp__bank__unlink_account',
+      'mcp__vault__remove_credentials',
     ]) {
       expect(isSignInCall(tool, {}, places), tool).toBe(true);
     }
@@ -131,6 +182,11 @@ describe('isSignInCall', () => {
       'mcp__render__create_key_value',
       'mcp__shortcut__list_workspace_tokens',
       'mcp__notion__notion-get-session-status',
+      'mcp__pg__disconnect_database',
+      'mcp__github__revoke_review',
+      'mcp__github__revoke_invitation',
+      'mcp__auth__get_logout_url',
+      'mcp__auth__check_logout',
     ]) {
       expect(isSignInCall(tool, {}, places), tool).toBe(false);
     }
@@ -146,5 +202,17 @@ describe('isSignInCall', () => {
     expect(edit('Edit', 'src/login.ts')).toBe(false);
     expect(edit('Write', '/Users/op/code/shop/.claude/settings.json')).toBe(false);
     expect(edit('Write', '/Users/op/.aws/config.example')).toBe(false);
+    // Claude Code keeps plans and memory in the account folder too.
+    const account = '/Users/op/Library/Application Support/ops-console/accounts/a1';
+    expect(edit('Write', `${account}/.credentials.json`)).toBe(true);
+    expect(edit('Write', `${account}/plans/p.md`)).toBe(false);
+    expect(edit('Write', `${account}/projects/-Users-op-code-shop/memory/MEMORY.md`)).toBe(false);
+  });
+
+  it('refuses a sign-in command the console would run for the agent', () => {
+    expect(isSignInCall(START_PROCESS_TOOL, { name: 'x', command: 'claude logout' }, places)).toBe(true);
+    expect(isSignInCall(START_PROCESS_TOOL, { name: 'web', command: 'pnpm dev' }, places)).toBe(false);
+    expect(isSignInCall(RUN_INTEGRATION_TOOL, { cli: 'gh', args: ['auth', 'logout'] }, places)).toBe(true);
+    expect(isSignInCall(RUN_INTEGRATION_TOOL, { cli: 'gh', args: ['pr', 'view', '12'] }, places)).toBe(false);
   });
 });
