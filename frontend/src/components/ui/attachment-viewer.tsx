@@ -139,6 +139,8 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
       ref={dialog}
       aria-label={viewed.name}
       onCancel={(event) => {
+        // React bubbles `cancel` up the tree, so Escape in a Viewer opened inside this one must not close this one.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
