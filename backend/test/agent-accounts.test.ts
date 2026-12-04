@@ -444,12 +444,16 @@ describe('usage read from Anthropic', () => {
     );
 
     daemon.usage.set(configDir, new Error('usage request failed (429)'));
+    // The boot read is past; the timer's read is held for 30 seconds after any read of the account.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 60_000);
     await daemon.app.get(AccountsService).pollUsage(true);
     await daemon.app.get(AccountsService).pollUsage(true);
     expect(asked()).toBe(before + 1);
     // A poll made on a sign-in, not by the timer, does not wait.
     await daemon.app.get(AccountsService).pollUsage();
     expect(asked()).toBe(before + 2);
+    vi.useRealTimers();
   });
 
   it('auto-switches when the polled usage of the active account reaches the threshold', async () => {
@@ -1101,5 +1105,57 @@ describe('Refresh: reading usage on demand', () => {
     daemon.usage.set(configDir, reading(13));
     const good = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
     expect(good.body.data.accounts[0]).toMatchObject({ five_hour_pct: 13, usage_error: null });
+  });
+  it('keeps the timer to one read per account every 30 seconds too', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = dirOf(daemon, primary?.id);
+    daemon.usage.set(configDir, reading(10));
+    daemon.usage.asked.length = 0;
+    passWindow();
+
+    await daemon.app.get(AccountsService).pollUsage(true);
+    await daemon.app.get(AccountsService).pollUsage(true);
+    expect(daemon.usage.asked).toHaveLength(1);
+    passWindow();
+    await daemon.app.get(AccountsService).pollUsage(true);
+    expect(daemon.usage.asked).toHaveLength(2);
+  });
+
+  it('forgets an old failure when the account signs in again, and reads it after the read going', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const other = await addSignedIn(daemon, 'other');
+    const configDir = dirOf(daemon, primary?.id);
+    passWindow();
+    daemon.usage.set(configDir, new Error('Request failed with status 401: OAuth token has expired'));
+    await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({
+      usage_error: { reason: 'auth' },
+    });
+
+    daemon.usage.set(configDir, reading(33));
+    daemon.usage.set(other.configDir, reading(20));
+    daemon.usage.asked.length = 0;
+    passWindow();
+    const release = daemon.usage.hold();
+    const going = daemon.app.get(AccountsService).pollUsage(true);
+    await until(
+      async () => daemon.usage.asked.length,
+      (count) => count === 1,
+    );
+
+    await api(daemon).post(`/agent-accounts/${primary?.id}/checks`);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({ usage_error: null });
+
+    release();
+    await going;
+    // The timer left the account out while its failure held it back; the sign-in's read is not dropped.
+    await until(
+      async () => (await accounts(daemon)).data.find((row) => row.id === primary?.id)?.five_hour_pct,
+      (pct) => pct === 33,
+    );
+    expect(daemon.usage.asked.filter((dir) => dir === configDir)).toHaveLength(1);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({ usage_error: null });
   });
 });

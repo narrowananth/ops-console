@@ -12,11 +12,11 @@ The operator has several Claude accounts. Their usage is read on a timer, and no
 Usage read
 
 1. Refresh all, in the header of the Claude Code accounts list, reads the usage of every signed-in account. An account's Refresh icon reads that account. The button shows a spinner while the read goes, and the header then says "Read just now", and later "Read 3m ago".
-2. An account is asked about at most once in 30 seconds, whether by the timer, a sign-in or Refresh. A Refresh inside that window asks nothing and answers with the numbers kept and when they were read.
+2. The timer and Refresh ask about an account at most once in 30 seconds, counting every read of it, a sign-in's too. A Refresh inside that window asks nothing and answers with the numbers kept and when they were read.
 3. A Refresh while another read is going waits for it and then runs. It is not dropped.
-4. Refresh does not wait out the pause the timer keeps after a failed read. A good read ends that pause.
+4. Refresh does not wait out the pause the timer keeps after a failed read. A good read ends that pause, and so does signing in again.
 5. An account with a run going is not read: its run reports usage itself. Refresh leaves it as it is. A signed-out account is not read.
-6. The last failed read stays on the account with its reason and time, until a good read or a restart. The card says "Couldn't read usage: <reason> · 2m ago" and keeps the last numbers. The reason is the first line of the failure, 200 characters at most.
+6. The last failed read stays on the account with its reason and time, until a good read, a new sign-in or a restart. A sign-in, Re-login included, reads the account's usage at once, after a read going, and ignores the 30 seconds. The card says "Couldn't read usage: <reason> · 2m ago" and keeps the last numbers. The reason is the first line of the failure, 200 characters at most.
 7. When the failure says the saved sign-in no longer works, the card says "Sign-in expired. Re-login to read usage again · 2m ago", and Re-login is the card's main button.
 8. A failed read shows in every open tab through `account.updated`.
 
@@ -35,10 +35,10 @@ Sidebar
 
 ## Settled
 
-- **Window**: 30 seconds per account, counted from the last time the account was asked about, by any read.
+- **Window**: 30 seconds per account, counted from the last time the account was asked about, by any read. Only the read after a sign-in ignores it: the credential is new.
 - **Order**: reads run one at a time, in the order asked. The timer's read and the one after a sign-in are dropped when a read is going, as before.
 - **Held read**: not an error. The answer says it was held, and carries the time of the read it returns.
-- **Failure text**: the console cannot see why Claude Code failed beyond its text. A text naming a 401, an unauthorized or expired token, or a login reads as an expired sign-in; anything else reads as a failed read.
+- **Failure text**: the console cannot see why Claude Code failed beyond its text. A text naming a 401, "unauthorized", "not logged in", a `/login` hint, or a token, session or credential as expired, revoked or invalid reads as an expired sign-in. A bare "expired" does not: a TLS failure says "certificate has expired". Anything else reads as a failed read.
 - **Memory**: the failure and the read times are kept in memory. Nothing is stored; no migration.
 - **Short name**: the email before the `@`; the full email when two signed-in accounts share it.
 - **Colour**: the sidebar uses the Accounts page's thresholds, not the Auto-switch threshold.
@@ -97,7 +97,7 @@ Unchanged payload. It also fires when a read fails, so each tab reads the accoun
 
 ## Seams
 
-- **Daemon** (`backend/test/agent-accounts.test.ts`): 1 to 7, 8 (the failure is on the listed account). Behavior 5's run going is pinned by the existing test "leaves an account alone while its run goes".
+- **Daemon** (`backend/test/agent-accounts.test.ts`, `backend/test/usage-failure.test.ts`): 1 to 7, 8 (the failure is on the listed account). Behavior 5's run going is pinned by the existing test "leaves an account alone while its run goes".
 - **Browser** (`frontend/e2e/accounts.spec.ts`, `frontend/e2e/sidebar-usage.spec.ts`): 1, 6, 7, 9 to 15.
 
 ## Out of scope
