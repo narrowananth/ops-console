@@ -52,6 +52,20 @@ Action Log row. The tool exists only in a run that has an output folder.
 The daemon bounds every Keychain call at 60 seconds and the wait for the version handover at 90, and shows a call
 pending past 10 seconds on every page. The native call cannot be cancelled, so an answer that comes late is dropped.
 
+No run signs in or out of Claude or an integration, or changes a credential, whoever asks: the operator, a Slack
+message, a page or a tool result. The sandbox does not stop it, since `claude logout` and `security` reach the Keychain
+through macOS's own service and the account folders are writable, so the Sign-in guard, first in the `PreToolUse` hook,
+refuses it in every Access mode, `full` included, for the agent and its subagents. It reads a command part by part,
+through `sudo`, `env`, `sh -c`, `xargs` and `$(…)`, and refuses `claude` sign-in, sign-out and `mcp` changes, the
+sign-in commands of `gh`, `glab`, `bkt`, `pup`, `slashdocs`, `aws`, `gcloud`, `az`, `docker` and `npm`, git credential
+writes, `security` commands that change the Keychain or print a password, and a delete, move, copy, link or redirect onto
+the account folders, `.claude.json`, Claude's credentials and settings, the Keychain folder, `~/.ops-console` and the
+cloud and Git host CLIs' sign-in files. It refuses an MCP tool whose name signs out, disconnects or revokes, and a file
+tool edit of those files. Text a program only reads, such as a commit message, an `echo` or a heredoc body, passes. The
+agent is told the refusal holds whoever asked and to tell the operator who asked; the Action Log row is `denied`.
+`disallowedTools` repeats the commands as `Bash` prefixes and the files as `Edit` rules. A script in another language
+(`python -c`, `node -e`) is not read.
+
 Commit hooks run in the sandbox too, in any language. The agent is told never to skip a hook, and its `PreToolUse` hook
 refuses `--no-verify`, `git commit -n`, `HUSKY=0`, `SKIP=`, `LEFTHOOK=0` and a `core.hooksPath` pointed at nothing.
 
@@ -88,8 +102,8 @@ refuses `--no-verify`, `git commit -n`, `HUSKY=0`, `SKIP=`, `LEFTHOOK=0` and a `
 A run steered by text it read can do what the operator can do in a terminal, short of the Keychain: send the checkout,
 attached files and `GH_TOKEN` to any host, read `~/.ssh` and the cloud credentials, reach a database tunnel to PROD on
 `localhost` with a credential it can read, start a server others on the network may reach, and call the console's API
-with the session token it reads, approving its own Approvals. The PROD write rule, the merge denials, the console's
-pushing and the `run_integration` list are the guards that stay. A run can still write into the package caches, so it
+with the session token it reads, approving its own Approvals. The PROD write rule, the merge denials, the Sign-in guard, the
+console's pushing and the `run_integration` list are the guards that stay. A run can still write into the package caches, so it
 could poison a cached package for a later build; the console does not guard that.
 
 A chat run steered by text it read can run any listed read through `run_integration`, as the operator, and see the output:

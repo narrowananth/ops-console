@@ -337,7 +337,8 @@ A Session's run is a Claude Agent SDK `query()` in the working directory its kin
 resuming the stored SDK session. Each Claude account has its own `CLAUDE_CONFIG_DIR` under the data
 folder; the console never uses the operator's own Claude Code login. A `PreToolUse` hook writes the
 Action Log row before every Bash and MCP call and holds a PROD write for an Approval in every
-access mode. Every run's shell commands run in the Run sandbox (ADR 0006): the SDK's `sandbox` option, built per run
+access mode. Before any of that it runs the Sign-in guard (`sign-in-guard.ts`), which refuses a sign-in, sign-out or
+credential change in every access mode and closes its Action Log row `denied`. Every run's shell commands run in the Run sandbox (ADR 0006): the SDK's `sandbox` option, built per run
 from its working folder and the run's kind, which fails the run when it is unavailable. The sandbox closes only the login
 Keychain folder, `~/.ops-console` and the git control files, and a read-only run's working folder; commands write anywhere,
 and its `network` block opens every host, `localhost` and every Unix socket. A command can read `runtime.json` and call the

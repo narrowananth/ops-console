@@ -81,6 +81,12 @@ git control files the daemon's `git` reads, and open to everything else: writes 
 and Unix sockets. A read-only run may not change its working folder. It applies in every Access mode, and a run fails
 when the sandbox is unavailable. The agent's file tools are held to the same closed paths; the console checks them.
 
+**Sign-in guard**:
+The console's refusal of any agent call that signs in or out of Claude or an integration, or changes or deletes a
+credential: a `claude login` or `logout`, a CLI's `auth login`, a `security` Keychain change, a sign-out MCP tool, an edit
+of a sign-in file. It holds in every Access mode, whoever asked, and the call's Action Log row is denied.
+_Avoid_: login block, auth filter
+
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
 in the transcript on the turn that wrote it and opens in the console, never launched on this Mac. The agent saves a copy, or a
