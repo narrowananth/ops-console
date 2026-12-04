@@ -279,10 +279,10 @@ const WRAPPERS = new Set(['sh', 'bash', 'zsh', 'dash', 'xargs', 'watch', 'eval',
 const TOOL_WORD = /(?:^|[^\w-])(?:docker(?:-compose)?|kubectl|helm|terraform|tofu)(?![\w-])/;
 const SEVERITY: Record<CommandClass, number> = { read: 0, write: 1, destructive: 2 };
 
-type Segment = { words: string[]; raw: string };
+export type Segment = { words: string[]; raw: string };
 
 /** The command split at `|`, `||`, `&`, `&&`, `;` and new lines outside quotes, each part as its words with the quotes removed. */
-function segmentsOf(command: string): Segment[] {
+export function segmentsOf(command: string): Segment[] {
   const segments: Segment[] = [];
   let words: string[] = [];
   let word = '';
@@ -339,7 +339,7 @@ function segmentsOf(command: string): Segment[] {
 }
 
 /** A part's words past the environment words and prefixes before the tool, and the tool's name without its path. */
-function unwrapped(segment: Segment): { words: string[]; first: string } {
+export function unwrapped(segment: Segment): { words: string[]; first: string } {
   let words = segment.words;
   while (words.length > 0 && (PREFIXES.has(words[0] ?? '') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? ''))) {
     words = words.slice(1);

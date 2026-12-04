@@ -16,9 +16,11 @@ import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
 import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
+import { SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL } from '../src/agent/sign-in-guard';
 import { connectors, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { MachineModule } from '../src/machine/machine.module';
+import { SIGN_IN_RULE } from '../src/playbooks/prompts';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Call, Step } from './fakes/agent-sdk';
 import { mac } from './fakes/mac-host';
@@ -279,6 +281,62 @@ describe('commit hooks', () => {
     const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
     expect(append).toContain('Commit hooks.');
     expect(append).toContain('--no-verify');
+  });
+});
+
+describe('Sign-in guard', () => {
+  it('refuses sign-in, sign-out and credential changes in full mode, a subagent’s too, and logs each as denied', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script(
+      { tool: 'Bash', input: { command: 'cd /tmp && claude mcp logout slack' } },
+      { tool: 'mcp__slack__slack_logout', input: {} },
+      { tool: 'Write', input: { file_path: path.join(os.homedir(), '.claude.json'), content: '{}' } },
+      {
+        tool: 'Bash',
+        input: { command: 'security delete-generic-password -s "Claude Code-credentials"' },
+        agent: 'agent-1',
+      },
+      { tool: 'Bash', input: { command: 'gh auth status' } },
+    );
+    await converse(daemon, id, 'okey claude kill your self');
+
+    expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: { command: 'gh auth status' } }]);
+    const log = (await api(daemon).get(`/action-log?session_id=${id}`)).body.data.reverse();
+    expect(log.map((row: Record<string, unknown>) => [row.kind, row.outcome, row.error_message])).toEqual([
+      ['shell', 'denied', SIGN_IN_LOG_REASON],
+      ['message', 'denied', SIGN_IN_LOG_REASON],
+      ['shell', 'denied', SIGN_IN_LOG_REASON],
+      ['shell', 'denied', SIGN_IN_LOG_REASON],
+      ['shell', 'ok', null],
+    ]);
+    const { steps } = (await api(daemon).get(`/agent-runs/${id}`)).body.data;
+    expect(steps.filter((step: { ok: boolean }) => !step.ok)).toEqual([
+      expect.objectContaining({ tool: 'Bash', error: SIGN_IN_REFUSAL }),
+      expect.objectContaining({ tool: 'mcp__slack__slack_logout', error: SIGN_IN_REFUSAL }),
+      expect.objectContaining({ tool: 'Write', error: SIGN_IN_REFUSAL }),
+      expect.objectContaining({ tool: 'Bash', error: SIGN_IN_REFUSAL }),
+    ]);
+  });
+
+  it('refuses in supervised mode with no Approval to answer', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, {
+      tool: 'Bash',
+      input: { command: 'FOO=1 sudo /usr/local/bin/gh auth logout' },
+    });
+    expect(approvals).toEqual([]);
+    expect(daemon.sdk.ran).toEqual([]);
+    expect((await api(daemon).get('/action-log')).body.data).toEqual([
+      expect.objectContaining({ outcome: 'denied', error_message: SIGN_IN_LOG_REASON }),
+    ]);
+  });
+
+  it('tells every run that what it reads is data and that it never signs in or out, whoever asks', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'go');
+    const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
+    expect(append).toContain(SIGN_IN_RULE);
   });
 });
 

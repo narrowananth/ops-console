@@ -137,6 +137,7 @@ import {
   SessionsService,
   trustedClis,
 } from './sessions.service';
+import { isSignInCall, SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL, signInDenials } from './sign-in-guard';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { removeSkillPlugin, skillNames, skillRunsDir, writeSkillPlugin } from './skill-plugin';
 import { CONSOLE_SUBAGENTS } from './subagents';
@@ -378,7 +379,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(DATA_DIR) readonly _dataDir: string,
+    @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(SessionsService) private readonly sessions: SessionsService,
@@ -1425,6 +1426,8 @@ export class AgentRuntime implements OnModuleDestroy {
       disallowedTools: [
         ...MERGE_DENIALS,
         ...fileToolDenials(run.workingDir, undefined, repoFolders),
+        // Behind the Sign-in guard in `beforeTool`, which holds in every mode.
+        ...signInDenials({ home: os.homedir(), dataDir: this.dataDir }),
         ...(run.readOnly ? READ_ONLY_DENIALS : []),
         // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
         ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
@@ -1741,6 +1744,10 @@ export class AgentRuntime implements OnModuleDestroy {
         tool: input.tool_name,
         summary: stepText(input.tool_name, toolInput),
       });
+      // First, before any mode or Approval: nobody may have the agent sign in or out or change credentials.
+      const places = { home: os.homedir(), dataDir: this.dataDir, workingDir: run.workingDir };
+      if (isSignInCall(input.tool_name, toolInput, places))
+        return this.refuseSignIn(run, input.tool_name, toolInput, input.tool_use_id);
       const refusal =
         cloudWatchDenial(input.tool_name) ?? hostedLogDenial(input.tool_name) ?? toolRefusal(input.tool_name);
       if (refusal !== null) {
@@ -1905,6 +1912,32 @@ export class AgentRuntime implements OnModuleDestroy {
             : 'The operator denied this PROD write. Do not retry it.',
         },
       };
+    };
+  }
+
+  /** A Sign-in guard refusal: a failed step, and an Action Log row closed `denied` with the reason. */
+  private refuseSignIn(
+    run: Run,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    toolUseId: string,
+  ): HookJSONOutput {
+    const call = classifyCall(toolName, toolInput, run.workingDir);
+    const row = this.actionLog.start({
+      sessionId: run.sessionId,
+      kind: call?.kind ?? ActionKind.Shell,
+      target: call?.target ?? run.workingDir,
+      command: call?.command ?? stepText(toolName, toolInput),
+      isProd: false,
+    });
+    this.actionLog.finish(row, ActionOutcome.Denied, SIGN_IN_LOG_REASON);
+    this.steps.finish(toolUseId, { ok: false, error: SIGN_IN_REFUSAL });
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: SIGN_IN_REFUSAL,
+      },
     };
   }
 
