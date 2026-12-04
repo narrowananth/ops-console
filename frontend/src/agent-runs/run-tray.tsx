@@ -53,6 +53,7 @@ const SUBAGENT_TONE: Record<SubagentStatus, string> = {
   [SubagentStatus.Done]: 'bg-neutral-200 text-neutral-700',
   [SubagentStatus.Failed]: 'bg-accent-100 text-accent-700',
   [SubagentStatus.Stopped]: 'bg-accent-100 text-accent-700',
+  [SubagentStatus.Interrupted]: 'bg-warn/12 text-warn',
 };
 
 const needsYou = (run: AgentRun) => run.running && run.health === RunHealth.NeedsYou;

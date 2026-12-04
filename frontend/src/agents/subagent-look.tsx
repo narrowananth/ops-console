@@ -11,6 +11,7 @@ export const SUBAGENT_WORD: Record<SubagentStatus, string> = {
   [SubagentStatus.Done]: 'Done',
   [SubagentStatus.Failed]: 'Failed',
   [SubagentStatus.Stopped]: 'Stopped',
+  [SubagentStatus.Interrupted]: 'Interrupted',
 };
 
 /** `claude-sonnet-5-5` as `Sonnet 5.5`; an id of another shape shows as it is. */

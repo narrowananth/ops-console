@@ -69,6 +69,8 @@ export enum SubagentStatus {
   Done = 'done',
   Failed = 'failed',
   Stopped = 'stopped',
+  /** Cut off when its run ended unfinished; the next Play or Retry tells the agent to resume it from its own transcript. */
+  Interrupted = 'interrupted',
 }
 
 /** What the Agent runs page says about a run: whether to look at it. */
@@ -372,6 +374,11 @@ export const agentRunSchema = z.object({
   usage: runUsageSchema.nullable(),
   /** The usage limit the run waits on or ended on; null otherwise. */
   limit: runLimitSchema.nullable(),
+  /** Set while Claude Code waits to send a failed API request again: which try is next, of how many, and when. */
+  retry: z
+    .object({ attempt: z.number().int(), max_retries: z.number().int(), retry_at: z.string() })
+    .nullable()
+    .default(null),
   /** Milliseconds per phase over the run, in `RunPhase` order. */
   split: z.array(z.object({ phase: z.enum(RunPhase), ms: z.number().int() })),
 });

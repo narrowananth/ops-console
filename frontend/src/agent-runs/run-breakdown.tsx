@@ -79,6 +79,7 @@ const STATUS_TONE: Record<SubagentStatus | 'main', string> = {
   [SubagentStatus.Done]: 'bg-ok/12 text-ok',
   [SubagentStatus.Failed]: 'bg-accent-100 text-accent-700',
   [SubagentStatus.Stopped]: 'bg-neutral-200 text-neutral-700',
+  [SubagentStatus.Interrupted]: 'bg-warn/12 text-warn',
 };
 
 /** The icon before a lane or row: a check, a cross, or a ring that turns. */
@@ -88,6 +89,7 @@ export function StatusIcon({ status, running = false }: { status: Lane['status']
   if (status === SubagentStatus.Failed)
     return <span className="flex-none text-[11px] font-bold text-accent-700">✗</span>;
   if (status === SubagentStatus.Stopped) return <span className="flex-none text-[10px] text-neutral-700">■</span>;
+  if (status === SubagentStatus.Interrupted) return <span className="flex-none text-[11px] text-warn">⏸</span>;
   return null;
 }
 

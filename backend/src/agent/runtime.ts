@@ -827,6 +827,8 @@ export class AgentRuntime implements OnModuleDestroy {
       taskOfToolUse: new Map(),
       messageUsage: new Map(),
       limitSince: null,
+      retry: null,
+      retryPart: null,
       resumeAt: options.resumeAt ?? null,
       deny: [...(options.deny ?? []), ...(session.prAction === null ? [] : HOST_WRITE_DENIALS)],
       // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
@@ -1033,21 +1035,25 @@ export class AgentRuntime implements OnModuleDestroy {
     let result: RunResult;
     try {
       let account = this.accounts.get(run.accountId);
-      result = await this.runOnce(run, text, account);
-      // A run rejected for a limit resumes once, on the account Auto-switch picks (Behavior 26). One whose sign-in no
-      // longer works resumes once on the next signed-in account (Behavior 26a).
-      // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-      const next = this.cliProxy.enabled()
-        ? null
-        : result === ErrorCode.RateLimited
-          ? this.accounts.switchAfterRejection(account.id)
-          : result === ErrorCode.Unauthorized
-            ? this.accounts.signInFailed(account.id)
-            : null;
-      if (next) {
+      // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
+      const tried = new Set<string>();
+      for (;;) {
+        tried.add(account.id);
+        result = await this.runOnce(run, text, account);
+        // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
+        // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
+        // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
+        const next = this.cliProxy.enabled()
+          ? null
+          : result === ErrorCode.RateLimited
+            ? this.accounts.switchAfterRejection(tried)
+            : result === ErrorCode.Unauthorized
+              ? this.accounts.signInFailed(account.id)
+              : null;
+        if (result === ErrorCode.RateLimited && next === null) this.noteEarliestReset(run);
+        if (next === null || tried.has(next.id)) break;
         account = next;
         run.accountId = next.id;
-        result = await this.runOnce(run, text, account);
       }
     } catch (error) {
       if (run.stopped || this.closing) return this.finish(run, 'stopped');
@@ -1503,6 +1509,14 @@ export class AgentRuntime implements OnModuleDestroy {
       runLimitSince: run.limitSince,
       ...(resets === null ? {} : { runLimitResetsAt: resets }),
     });
+  }
+
+  /** Every account is used up: the run waits on whichever has room first. */
+  private noteEarliestReset(run: Run): void {
+    const earliest = this.accounts.earliestReset();
+    if (earliest === null) return;
+    const own = this.sessions.get(run.sessionId).runLimitResetsAt;
+    if (own === null || earliest < own) this.sessions.write(run.sessionId, { runLimitResetsAt: earliest });
   }
 
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */

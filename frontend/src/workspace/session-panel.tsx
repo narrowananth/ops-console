@@ -42,6 +42,7 @@ const STATUS_DOT: Record<SubagentStatus, string> = {
   [SubagentStatus.Done]: 'bg-ok',
   [SubagentStatus.Failed]: 'bg-diff-del-text',
   [SubagentStatus.Stopped]: 'bg-neutral-500',
+  [SubagentStatus.Interrupted]: 'bg-warn',
 };
 
 /** The subagents a run waits on: the ones still working, newest last. */

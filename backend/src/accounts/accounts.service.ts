@@ -25,10 +25,14 @@ import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { CliProxyService } from './cliproxy.service';
-import { type AccountUsage, effectivePct, formatNumber, smartRank } from './smart-rank';
+import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedUp } from './smart-rank';
 import { USAGE_SOURCE, type UsageReading, type UsageSource } from './usage-source';
 
 export const AGENT_ACCOUNTS = 'agent_accounts';
+
+/** The Held account: the operator's Use, which Smart usage and Auto-switch leave alone until it is used up. */
+export const HELD_ACCOUNT = 'agent_account_hold';
+const heldSchema = z.string().min(1).nullable();
 
 /** Until the account signs in; then its label is the email Claude reports. */
 const NEW_ACCOUNT_LABEL = 'New account';
@@ -154,8 +158,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       key: AGENT_ACCOUNTS,
       schema: agentAccountsSettingSchema,
       default: { active_account_id: null, auto_switch: true, threshold: 95, smart_usage: true },
-      onChange: () => this.autoSwitch(),
+      // The operator turned Smart usage or Auto-switch on or off, or moved the threshold: that choice replaces the hold.
+      onChange: () => {
+        this.hold(null);
+        this.autoSwitch();
+      },
     });
+    registry.register({ key: HELD_ACCOUNT, schema: heldSchema, default: null });
   }
 
   onApplicationBootstrap(): void {
@@ -496,15 +505,19 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.cliProxy.enabled() ? CLIPROXY_ACCOUNT_ID : accountId;
   }
 
-  /** The operator's Use: `smart` when the account is the Smart pick, `manual` otherwise. */
+  /**
+   * The operator's Use: `smart` when the account is the Smart pick, `manual` otherwise. A manual Use makes it the Held
+   * account; Use of the Smart pick hands the choice back to Smart usage.
+   */
   activate(id: string): ClaudeAccount {
     const account = this.get(id);
     if (!account.signedIn) throw new ApiError(409, ErrorCode.InvalidState, 'the account is not signed in');
     if (!account.enabled) throw new ApiError(409, ErrorCode.InvalidState, 'the account is disabled; enable it first');
-    const pick = this.list().meta.smart_pick;
-    if (id !== this.setting().active_account_id) {
-      this.switchTo(id, pick?.account_id === id ? SwitchReason.Smart : SwitchReason.Manual);
-    }
+    const smart = this.list().meta.smart_pick?.account_id === id;
+    const held = smart ? null : id;
+    if (id !== this.setting().active_account_id)
+      this.switchTo(id, smart ? SwitchReason.Smart : SwitchReason.Manual, held);
+    else this.hold(held);
     return this.one(id);
   }
 
@@ -611,17 +624,32 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * After a run under `accountId` was rejected for a limit: the account to resume on, switching to it with reason
-   * `rate_limited`, or `null` when Auto-switch is off or has no candidate.
+   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch is off or every account
+   * the run has not `tried` (the rejected one among them) is used up. The active account comes first while it has room,
+   * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet. Moving
+   * makes the account active with reason `rate_limited`.
    */
-  switchAfterRejection(accountId: string): AccountRow | null {
+  switchAfterRejection(tried: ReadonlySet<string>): AccountRow | null {
     const setting = this.setting();
     if (!setting.auto_switch) return null;
-    if (setting.active_account_id !== accountId) return this.active();
-    const next = this.candidate(accountId);
+    const { ranked, unread } = this.order(tried);
+    const open = [...ranked, ...unread];
+    const active = setting.active_account_id;
+    const next = active !== null && open.includes(active) ? active : (open[0] ?? null);
     if (next === null) return null;
-    this.switchTo(next, SwitchReason.RateLimited);
+    if (next !== active) this.switchTo(next, SwitchReason.RateLimited);
     return this.get(next);
+  }
+
+  /** When the first used-up account has room again, for a run that found none; null when Auto-switch is off or no reset is known. */
+  earliestReset(): string | null {
+    const setting = this.setting();
+    if (!setting.auto_switch) return null;
+    const now = new Date();
+    const resets = this.rows()
+      .filter((row) => row.signedIn && row.enabled)
+      .flatMap((row) => freeAt(usageOf(row), setting.threshold, now) ?? []);
+    return resets.sort()[0] ?? null;
   }
 
   /**
@@ -688,44 +716,76 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     await rm(this.configDir(account), { recursive: true, force: true });
   }
 
-  /** Smart usage moves to the Smart pick on its own; otherwise Auto-switch moves off an account at its threshold. */
+  /**
+   * Smart usage moves to the Smart pick on its own; otherwise Auto-switch moves off an account once it is used up. The
+   * Held account stays until it is used up; then the hold ends and the usual pick follows.
+   */
   private autoSwitch(): void {
     // CLIProxy picks the account itself.
     if (this.cliProxy.enabled()) return;
     const setting = this.setting();
+    const active = this.activeRow();
+    const now = new Date();
+    if (active && this.held() === active.id) {
+      if (!usedUp(usageOf(active), setting.threshold, now)) return;
+      this.hold(null);
+    }
     const pick = setting.smart_usage ? this.list().meta.smart_pick : null;
     if (pick && pick.account_id !== setting.active_account_id) {
       this.switchTo(pick.account_id, SwitchReason.Smart);
       return;
     }
-    if (!setting.auto_switch) return;
-    const active = this.activeRow();
-    if (!active) return;
-    const used = effectivePct(active.fiveHourPct, active.fiveHourResetsAt, new Date());
-    if (used === null || used < setting.threshold) return;
+    if (!setting.auto_switch || !active || !usedUp(usageOf(active), setting.threshold, now)) return;
     const next = this.candidate(active.id);
     if (next !== null) this.switchTo(next, SwitchReason.Auto);
   }
 
-  /** The Smart pick when Smart usage is on, otherwise the signed-in account with the lowest known 5-hour usage. */
+  /** The best account to move to that is not `excludeId`, among those with known usage; null when none has room. */
   private candidate(excludeId: string): string | null {
-    const setting = this.setting();
-    const now = new Date();
-    const others = this.rows().filter((row) => row.id !== excludeId);
-    if (setting.smart_usage) return smartRank(others.map(usageOf), setting.threshold, now).ranked[0]?.id ?? null;
-    const lowest = others
-      .filter((row) => row.signedIn && row.enabled)
-      .map((row) => ({ id: row.id, used: effectivePct(row.fiveHourPct, row.fiveHourResetsAt, now) }))
-      .filter((row): row is { id: string; used: number } => row.used !== null && row.used < setting.threshold)
-      .sort((a, b) => a.used - b.used)[0];
-    return lowest?.id ?? null;
+    return this.order(new Set([excludeId])).ranked[0] ?? null;
   }
 
-  private switchTo(to: string, reason: SwitchReason): void {
+  /**
+   * The signed-in, enabled accounts not in `exclude` and not used up. `ranked` holds those with usage read, best first:
+   * the Smart rank when Smart usage is on, otherwise lowest 5-hour usage first. `unread` holds the rest.
+   */
+  private order(exclude: ReadonlySet<string>): { ranked: string[]; unread: string[] } {
+    const setting = this.setting();
+    const now = new Date();
+    const open = this.rows().filter(
+      (row) => !exclude.has(row.id) && row.signedIn && row.enabled && !usedUp(usageOf(row), setting.threshold, now),
+    );
+    const read = (row: AccountRow) => row.fiveHourPct !== null && (!setting.smart_usage || row.weeklyPct !== null);
+    const ranked = setting.smart_usage
+      ? smartRank(open.map(usageOf), setting.threshold, now).ranked.map((one) => one.id)
+      : open
+          .filter(read)
+          .map((row) => ({ id: row.id, used: effectivePct(row.fiveHourPct, row.fiveHourResetsAt, now) ?? 0 }))
+          .sort((a, b) => a.used - b.used)
+          .map((one) => one.id);
+    return { ranked, unread: open.filter((row) => !read(row)).map((row) => row.id) };
+  }
+
+  private held(): string | null {
+    return this.settings.get(HELD_ACCOUNT, heldSchema);
+  }
+
+  /** Sets or ends the Held account. */
+  private hold(id: string | null): void {
+    if (this.held() === id) return;
+    this.store.write((tx: Tx, emit) => {
+      this.settings.set(tx, HELD_ACCOUNT, id);
+      emit('settings.updated', { keys: [HELD_ACCOUNT] });
+    });
+  }
+
+  /** Makes `to` the active account; `held` is the Held account after it, so any other move ends the hold. */
+  private switchTo(to: string, reason: SwitchReason, held: string | null = null): void {
     const setting = this.setting();
     const from = this.activeRow();
     this.store.write((tx: Tx, emit) => {
       this.settings.set(tx, AGENT_ACCOUNTS, { ...setting, active_account_id: to });
+      this.settings.set(tx, HELD_ACCOUNT, held);
       // The first sign-in has no account to move from.
       if (from) {
         emit('account.switched', {
@@ -735,7 +795,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           five_hour_pct: effectivePct(from.fiveHourPct, from.fiveHourResetsAt, new Date()),
         });
       }
-      emit('settings.updated', { keys: [AGENT_ACCOUNTS] });
+      emit('settings.updated', { keys: [AGENT_ACCOUNTS, HELD_ACCOUNT] });
     });
   }
 
