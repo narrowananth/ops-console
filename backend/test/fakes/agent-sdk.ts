@@ -70,7 +70,9 @@ export type Step =
   /** A subagent ends, as `task_notification` says. */
   | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped' } }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
-  | { aiTitle: string };
+  | { aiTitle: string }
+  /** A request failed and Claude Code sends it again after a wait, as its `api_retry` message says. */
+  | { apiRetry: { attempt: number; max: number; delayMs: number } };
 
 export type Call = { prompt: string; options: Options; configDir: string; sessionId: string };
 
@@ -252,6 +254,18 @@ export class FakeAgentSdk implements AgentSdk {
           status: step.taskEnds.status,
           output_file: '',
           summary: '',
+          uuid: crypto.randomUUID(),
+          session_id: sessionId,
+        });
+      } else if ('apiRetry' in step) {
+        yield sdk({
+          type: 'system',
+          subtype: 'api_retry',
+          attempt: step.apiRetry.attempt,
+          max_retries: step.apiRetry.max,
+          retry_delay_ms: step.apiRetry.delayMs,
+          error_status: 529,
+          error: 'server_error',
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });

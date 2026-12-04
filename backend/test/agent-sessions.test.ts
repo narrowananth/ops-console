@@ -709,15 +709,21 @@ describe('the Running tray', () => {
     await stateOf(daemon, id, 'idle');
   });
 
-  it('keeps a stopped run, ends its subagents with it, and lets Play and Dismiss follow', async () => {
+  it('keeps a stopped run with its subagents interrupted, and Play has the agent resume each by its id', async () => {
     const daemon = await start();
     const id = daemon.createSession();
-    daemon.sdk.script({ task: { id: 't1', description: 'Search the repo' } }, { wait: gate().promise });
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Search the repo', type: 'explorer' } },
+      { tool: 'Grep', input: { pattern: 'router' }, agent: 't1' },
+      { task: { id: 't2', description: 'Read the docs' } },
+      { taskEnds: { id: 't2', status: 'completed' } },
+      { wait: gate().promise },
+    );
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'look around' });
     await until(
       () => tray(daemon),
-      (runs) => runs[0]?.subagents.length === 1,
-      'the subagent',
+      (runs) => runs[0]?.subagents.length === 2,
+      'the subagents',
     );
     await api(daemon).post(`/sessions/${id}/stop`, {});
     await stateOf(daemon, id, 'idle');
@@ -725,13 +731,74 @@ describe('the Running tray', () => {
     const [kept] = await tray(daemon);
     expect(kept).toMatchObject({ running: false, outcome: 'stopped' });
     expect(kept.finished_at).toBeTruthy();
-    expect(kept.subagents).toEqual([expect.objectContaining({ id: 't1', status: 'stopped' })]);
+    expect(kept.subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+      expect.objectContaining({ id: 't2', status: 'done' }),
+    ]);
 
+    // The agent resumes `t1` by its id: Claude Code starts it again under the same task id.
+    const resumed = gate();
+    daemon.sdk.script(
+      { wait: resumed.promise },
+      { task: { id: 't1', description: 'Search the repo', type: 'explorer' } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+    );
+    const before = daemon.sdk.calls.length;
     const played = await api(daemon).post(`/sessions/${id}/resume`, {});
     expect(played.status).toBe(202);
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count > before,
+      'the Play run',
+    );
+    const call = daemon.sdk.calls.at(-1);
+    expect(call?.prompt).toMatch(/^Carry on from where you stopped\.\n\n/);
+    expect(call?.prompt).toMatch(/- `t1` \(explorer\): Search the repo\. Last step: \S+/);
+    expect(call?.prompt).not.toContain('t2');
+    expect(call?.prompt).toContain('SendMessage, its id as `to`');
+    expect(call?.prompt).toContain('check whether it already took effect');
+    expect(call?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe('1');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+    ]);
+
+    resumed.open();
     await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.calls.at(-1)?.prompt).toBe('Carry on from where you stopped.');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'done', finished_at: expect.any(String) }),
+    ]);
     expect(await tray(daemon)).toEqual([]);
+  });
+
+  it('says on the run that Claude Code retries a failed request, until a reply streams', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const first = gate();
+    const second = gate();
+    daemon.sdk.script(
+      { apiRetry: { attempt: 2, max: 10, delayMs: 4_000 } },
+      { wait: first.promise },
+      { text: 'Back.' },
+      { wait: second.promise },
+    );
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [retrying] = await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.retry !== null && runs[0]?.retry !== undefined,
+      'the retry',
+    );
+    expect(retrying.retry).toMatchObject({ attempt: 2, max_retries: 10, retry_at: expect.any(String) });
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data;
+    expect(messages.at(-1).parts).toContainEqual({ kind: 'step', text: 'Retrying 2/10 in 4s' });
+
+    first.open();
+    await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.retry === null,
+      'the retry to clear',
+    );
+    second.open();
+    await stateOf(daemon, id, 'idle');
   });
 
   it('keeps a paused run for Play, and a run that hit its limit for Retry, until dismissed', async () => {
@@ -744,7 +811,7 @@ describe('the Running tray', () => {
     await stateOf(daemon, paused, 'idle');
 
     const limited = daemon.createSession();
-    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { rejected: true });
     await api(daemon).post(`/sessions/${limited}/messages`, { text: 'work' });
     await stateOf(daemon, limited, 'failed');
 
@@ -758,9 +825,16 @@ describe('the Running tray', () => {
       ].sort(),
     );
 
+    expect(runs.find((run: { session: { id: string } }) => run.session.id === limited).subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+    ]);
+
     await api(daemon).post(`/sessions/${limited}/resume`, {});
     await stateOf(daemon, limited, 'idle');
     expect(daemon.sdk.calls.at(-1)?.prompt).toContain('Try again');
+    expect(daemon.sdk.calls.at(-1)?.prompt).toContain('- `t1`');
+    // The run ended on a refused request: Claude Code is not asked to run its turn again.
+    expect(daemon.sdk.calls.at(-1)?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBeUndefined();
 
     expect((await api(daemon).delete(`/agent-runs/${paused}`)).status).toBe(204);
     expect(await tray(daemon)).toEqual([]);
@@ -770,13 +844,23 @@ describe('the Running tray', () => {
     const dataDir = (await start()).dataDir;
     const first = running[0] as AgentDaemon;
     const id = first.createSession();
-    first.sdk.script({ wait: gate().promise });
+    first.sdk.script({ task: { id: 't1', description: 'Search the repo' } }, { wait: gate().promise });
     await api(first).post(`/sessions/${id}/messages`, { text: 'work' });
-    await stateOf(first, id, 'working');
+    await until(
+      () => tray(first),
+      (runs) => runs[0]?.subagents.length === 1,
+      'the subagent',
+    );
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
-    expect(await tray(again)).toEqual([expect.objectContaining({ running: false, outcome: 'interrupted' })]);
+    expect(await tray(again)).toEqual([
+      expect.objectContaining({
+        running: false,
+        outcome: 'interrupted',
+        subagents: [expect.objectContaining({ id: 't1', status: 'interrupted' })],
+      }),
+    ]);
   });
 
   it('refuses Play while a run is going and Dismiss on it', async () => {

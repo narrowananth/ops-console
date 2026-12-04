@@ -127,6 +127,18 @@ export class RunStepsLog implements OnModuleDestroy {
     );
   }
 
+  /** The last tool call each of `agentIds` made in the Session, over all its runs. */
+  lastSteps(sessionId: string, agentIds: string[]): Map<string, StepFacts> {
+    this.flush();
+    const rows = this.store.db
+      .select()
+      .from(runSteps)
+      .where(and(eq(runSteps.sessionId, sessionId), inArray(runSteps.agentId, agentIds)))
+      .orderBy(runSteps.startedAt)
+      .all();
+    return new Map(rows.map((row) => [row.agentId ?? '', factsOf(row)]));
+  }
+
   /** The subagents of every run that began since `since`, for account usage. */
   agentsSince(since: string): AgentRow[] {
     return this.store.db.select().from(runAgents).where(gte(runAgents.startedAt, since)).all();
