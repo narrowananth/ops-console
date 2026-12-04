@@ -44,7 +44,7 @@ import { CliProxyHub } from './cliproxy-hub';
 import { MachineSection } from './machine-section';
 import { ACCESS_MODES, EFFORTS, MODELS } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
-import { ago, UsageBar } from './usage-bar';
+import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
 const ICON_BUTTON = 'size-7 text-neutral-700 hover:text-text';
 
@@ -143,14 +143,14 @@ function AccountRow({
               tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
               pct={account.five_hour_pct}
               resetsAt={account.five_hour_resets_at}
-              accentAt={90}
+              accentAt={FIVE_HOUR_HOT}
             />
             <UsageBar
               label="Weekly"
               tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
               pct={account.weekly_pct}
               resetsAt={account.weekly_resets_at}
-              accentAt={80}
+              accentAt={WEEKLY_HOT}
             />
           </>
         )}

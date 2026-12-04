@@ -1,18 +1,9 @@
-import {
-  type ClaudeAccount,
-  CliProxyStatus,
-  HealthArea,
-  HealthStatus,
-  isFailing,
-  RunHealth,
-} from '@ops-console/shared';
+import { HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
-  useAgentAccounts,
   useAgentRuns,
   useAlertSummary,
-  useCliProxy,
   useConnections,
   useConnectors,
   useHealthWatch,
@@ -22,6 +13,7 @@ import {
 } from '../lib/queries';
 import { lastAddress } from './last-address';
 import { RunningTasks } from './running-tasks';
+import { SidebarUsage } from './sidebar-usage';
 import { useUi } from './ui-store';
 import { UpdateCard, VersionLine } from './updates';
 
@@ -157,7 +149,7 @@ const BADGE = {
   count: 'text-neutral-700',
 };
 
-/** The left sidebar: every view, the active Claude account's usage, the theme and collapse buttons. */
+/** The left sidebar: every view, the Claude accounts' usage, the theme and collapse buttons. */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed, toggleCollapsed } = useUi();
   const badges = useBadges();
@@ -221,7 +213,7 @@ export function Sidebar() {
       <div className="flex flex-none flex-col gap-3 p-3.5">
         <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateCard />}
-        {!collapsed && <ActiveAccount />}
+        <SidebarUsage collapsed={collapsed} />
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button
             type="button"
@@ -268,57 +260,3 @@ export function Sidebar() {
 
 const footButton =
   'inline-flex h-8.5 flex-1 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';
-
-/** The account Sessions run on now, with its 5-hour and weekly usage; opens Accounts & Privacy. */
-function ActiveAccount() {
-  const accounts = useAgentAccounts().data?.data ?? [];
-  const hub = useCliProxy().data?.data;
-  if (hub?.enabled) {
-    const connected = hub.status === CliProxyStatus.Connected;
-    return (
-      <NavLink
-        to="/agents"
-        aria-label="Claude account hub"
-        title="CLIProxy signs the agent in to Claude and tracks the quota. Opens Accounts & Privacy."
-        className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
-      >
-        <span className="font-mono font-semibold">CLIProxy</span>
-        <span className={`flex items-center gap-1.5 ${connected ? 'text-ok' : 'text-accent-700'}`}>
-          <span aria-hidden className={`size-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-accent'}`} />
-          {connected ? 'connected' : hub.status.replace('_', ' ')}
-        </span>
-      </NavLink>
-    );
-  }
-  const active = accounts.find((account) => account.is_active) ?? accounts.find((account) => account.signed_in);
-  if (!active) return null;
-  return (
-    <NavLink
-      to="/agents"
-      aria-label="Active Claude account"
-      title="The Claude account the agent runs under, and how much of its usage is used. Opens Accounts & Privacy."
-      className="block rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
-    >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-xs font-semibold">{active.email ?? active.label}</span>
-        <span className="rounded-full bg-ok/12 px-2 py-px text-[9.5px] font-extrabold tracking-[0.06em] text-ok">
-          ACTIVE
-        </span>
-      </div>
-      <Usage label="5-hour" pct={active.five_hour_pct} />
-      <Usage label="Weekly" pct={active.weekly_pct} />
-    </NavLink>
-  );
-}
-
-function Usage({ label, pct }: { label: string; pct: ClaudeAccount['five_hour_pct'] }) {
-  return (
-    <div className="mt-1.5 grid grid-cols-[52px_1fr_34px] items-center gap-2 text-[11px] text-neutral-700">
-      <span>{label}</span>
-      <span className="h-1.5 overflow-hidden rounded-full bg-neutral-300">
-        <span className="block h-full rounded-full bg-text" style={{ width: `${pct ?? 0}%` }} />
-      </span>
-      <span className="text-right font-mono">{pct === null ? '–' : `${Math.round(pct)}%`}</span>
-    </div>
-  );
-}
