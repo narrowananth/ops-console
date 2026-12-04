@@ -16,7 +16,8 @@ import {
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { BrandIcon } from '../components/ui/brand-icon';
-import { Button } from '../components/ui/button';
+import { Button, Spinner } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
@@ -30,6 +31,7 @@ import {
   useCliProxy,
   useLogout,
   usePatchSettings,
+  useReadUsage,
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
@@ -43,6 +45,25 @@ import { MachineSection } from './machine-section';
 import { ACCESS_MODES, EFFORTS, MODELS } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, UsageBar } from './usage-bar';
+
+const ICON_BUTTON = 'size-7 text-neutral-700 hover:text-text';
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      {children}
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <Icon>
+      <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+      <path d="M21 3v5h-5" />
+    </Icon>
+  );
+}
 
 function AccountRow({
   account,
@@ -66,7 +87,9 @@ function AccountRow({
   const cancel = useCancelLogin();
   const logout = useLogout();
   const remove = useRemoveAccount();
-  const error = login.error ?? cancel.error ?? logout.error ?? remove.error;
+  const refresh = useReadUsage();
+  const [removing, setRemoving] = useState(false);
+  const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error;
   const startLogin = () => login.mutate({ id: account.id });
   const current = account.is_active && account.signed_in;
   return (
@@ -136,6 +159,18 @@ function AccountRow({
             {error.message}
           </div>
         )}
+        {account.signed_in && account.usage_error && (
+          <div className="text-xs text-accent-700">
+            {account.usage_error.reason === 'auth' ? (
+              <>
+                <strong>Sign-in expired.</strong> Re-login to read usage again
+              </>
+            ) : (
+              `Couldn't read usage: ${account.usage_error.message}`
+            )}{' '}
+            · {ago(account.usage_error.at)}
+          </div>
+        )}
         {account.signed_in && (
           <div className="text-xs text-neutral-700">
             {account.enabled
@@ -177,21 +212,8 @@ function AccountRow({
             </Button>
           ) : (
             <>
-              {!current && (
-                <Button
-                  className="px-3 py-1.25 text-xs"
-                  title={
-                    account.enabled
-                      ? 'Make this the active account. The agent runs under it from now on.'
-                      : 'Enable this account first'
-                  }
-                  disabled={!account.enabled}
-                  onClick={onUse}
-                >
-                  Use
-                </Button>
-              )}
               <Button
+                variant={account.usage_error?.reason === 'auth' ? 'primary' : 'secondary'}
                 className="px-3 py-1.25 text-xs"
                 title="Sign in to this account again, in your browser"
                 disabled={login.isPending}
@@ -209,33 +231,69 @@ function AccountRow({
               </Button>
             </>
           )}
-          {!account.signing_in && (
+        </div>
+        {!account.signing_in && (
+          <div className="flex items-center gap-1.5">
+            {account.signed_in && !current && (
+              <Button
+                icon
+                className={ICON_BUTTON}
+                aria-label={`Use ${account.label}`}
+                title={
+                  account.enabled
+                    ? 'Make this the active account. The agent runs under it from now on.'
+                    : 'Enable this account first'
+                }
+                disabled={!account.enabled}
+                onClick={onUse}
+              >
+                <Icon>
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="m8 12 3 3 5-6" />
+                </Icon>
+              </Button>
+            )}
+            {account.signed_in && (
+              <Button
+                icon
+                className={ICON_BUTTON}
+                aria-label={`Refresh ${account.label}`}
+                title="Read this account's usage from Anthropic now"
+                disabled={refresh.isPending}
+                onClick={() => refresh.mutate(account.id)}
+              >
+                {refresh.isPending ? <Spinner /> : <RefreshIcon />}
+              </Button>
+            )}
+            <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
             <Button
               icon
-              className="size-7 text-neutral-700 hover:text-accent-700"
+              className={`${ICON_BUTTON} hover:text-accent-700`}
               aria-label={`Remove ${account.label}`}
               title="Remove this account from the console. You can add it again later."
               disabled={remove.isPending}
-              onClick={() => remove.mutate(account.id)}
+              onClick={() => setRemoving(true)}
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden
-              >
+              <Icon>
                 <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6" />
-              </svg>
+              </Icon>
             </Button>
-          )}
-        </div>
-        {!account.signing_in && (
-          <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
+          </div>
         )}
       </div>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${account.label}?`}
+          action="Remove"
+          pending={remove.isPending}
+          error={remove.isError ? remove.error.message : null}
+          onCancel={() => setRemoving(false)}
+          onConfirm={() => remove.mutate(account.id, { onSuccess: () => setRemoving(false) })}
+        >
+          The account leaves the console and is signed out. Sessions on it move to another account. You can add it again
+          later.
+        </ConfirmDialog>
+      )}
     </li>
   );
 }
@@ -273,6 +331,36 @@ function AddAccount({ primary = false, onLink }: { primary?: boolean; onLink: (i
         onClick={() => start(SignInVia.Browser)}
       >
         + Add in this browser
+      </Button>
+    </div>
+  );
+}
+
+/** Reads every signed-in account's usage from Anthropic, then says when. */
+function RefreshAll() {
+  const read = useReadUsage();
+  const readAt = read.data?.data.read_at;
+  return (
+    <div className="flex items-center gap-2">
+      {read.isError ? (
+        <span role="alert" className="text-xs text-accent-700">
+          {read.error.message}
+        </span>
+      ) : (
+        readAt &&
+        !read.isPending && (
+          <span role="status" className="text-xs text-neutral-700">
+            Read {ago(readAt)}
+          </span>
+        )
+      )}
+      <Button
+        disabled={read.isPending}
+        title="Read every signed-in account's usage from Anthropic now"
+        onClick={() => read.mutate(undefined)}
+      >
+        {read.isPending ? <Spinner /> : <RefreshIcon />}
+        Refresh all
       </Button>
     </div>
   );
@@ -601,7 +689,12 @@ function AccountsPane() {
         <Section
           title="Claude Code accounts"
           sub="The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows."
-          aside={<AddAccount primary={!ready} onLink={setLinkFor} />}
+          aside={
+            <div className="flex items-center gap-4">
+              {ready && <RefreshAll />}
+              <AddAccount primary={!ready} onLink={setLinkFor} />
+            </div>
+          }
         >
           {list.length === 0 ? (
             <div className="px-5 py-8 text-center text-xs text-neutral-700">
