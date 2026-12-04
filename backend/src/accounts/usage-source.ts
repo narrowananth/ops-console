@@ -18,9 +18,22 @@ export interface UsageSource {
 
 const TIMEOUT_MS = 20_000;
 
-/** Claude Code's failure text when the saved sign-in no longer works. */
-const AUTH_FAILURE =
-  /\b401\b|unauthori[sz]ed|not (logged|signed) in|log ?in|sign ?in|expired|invalid (api key|token|credential)/i;
+/**
+ * Claude Code's failure text when the saved sign-in no longer works: a 401, "unauthorized", "not logged in", a
+ * `/login` hint, or a token, session or credential named as expired, revoked or invalid. A bare "expired" is not
+ * enough: a TLS or proxy failure says "certificate has expired" and needs no sign-in.
+ */
+const AUTH_FAILURE = new RegExp(
+  [
+    String.raw`\b401\b`,
+    String.raw`\bunauthori[sz]ed\b`,
+    String.raw`\bnot (?:logged|signed) in\b`,
+    String.raw`/login\b`,
+    String.raw`\binvalid (?:api key|token|credentials?)\b`,
+    String.raw`\b(?:oauth|token|session|credentials?|login|sign-?in)\b.{0,40}\b(?:expired|revoked|invalid)\b`,
+  ].join('|'),
+  'i',
+);
 
 /** Why a read failed, as the Accounts page shows it: the first line of the failure, and whether signing in again fixes it. */
 export function usageFailure(error: unknown): UsageError {
