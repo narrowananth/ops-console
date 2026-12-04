@@ -126,7 +126,7 @@ Check reply and Address comments start a Round in a PR Session instead; Reply in
 A named instruction document the console keeps and the operator attaches to Playbooks: a name, a description of when to
 use it, and Markdown instructions. It is a Built-in skill or a Custom Skill. The agent sees the name and description of each Skill its Playbook holds and loads the
 instructions when a step needs them. Text only, no scripts or files. Not the skills in `.agents/skills/`, which are for
-this repo's developers, and not a Project skill.
+this repo's developers, and not a Project skill or a Default skill.
 _Avoid_: plugin, add-on, prompt
 
 **Built-in skill**:
@@ -142,6 +142,11 @@ A Skill the operator wrote. It is available to every Session.
 **Project skill**:
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
 reads it and never keeps it, and it cannot be attached to a Playbook.
+
+**Default skill**:
+A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
+only, with no install: the Skills page and the `$` menu do not list it, and a Playbook can neither attach nor drop it. A skill
+the Repo or folder provides for the same output comes first.
 
 **Skill message**:
 A Session message that starts with `$` (or `/`) and a skill's name, followed by a free note that is the task. It runs that skill and
