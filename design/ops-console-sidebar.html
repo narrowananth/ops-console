@@ -74,23 +74,40 @@
   .badge.attention { border-radius: 999px; background: var(--accent-100); color: var(--accent-700); padding: 0 7px; }
   .badge.count { color: var(--n700); }
   .foot { padding: 14px; display: flex; flex-direction: column; gap: 12px; flex: none; }
-  .acct { display: block; font-size: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 14px; box-shadow: var(--shadow-sm); color: var(--text); text-decoration: none; }
-  .acct .who { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 600 12px var(--mono); margin-bottom: 4px; }
   .active-tag { border-radius: 999px; background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); padding: 1px 8px; font: 800 9.5px var(--sans); letter-spacing: .06em; }
-  .usage { display: grid; grid-template-columns: 52px 1fr 34px; gap: 8px; align-items: center; font-size: 11px; color: var(--n700); margin-top: 6px; }
-  .usage i { display: block; height: 6px; border-radius: 999px; background: var(--n300); overflow: hidden; }
-  .usage i b { display: block; height: 100%; border-radius: 999px; background: var(--text); }
-  .usage span:last-child { font-family: var(--mono); text-align: right; }
+  .uq { font-size: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); color: var(--text); overflow: hidden; }
+  .uq-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px 6px; font: 700 10.5px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--n700); text-decoration: none; }
+  .uq-h:hover { color: var(--text); }
+  .uq-l { list-style: none; margin: 0; padding: 0 6px 6px; max-height: 172px; overflow: auto; }
+  .uq-r { padding: 5px 6px; border-radius: var(--r-sm); }
+  .uq-r:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  .uq-r.off { opacity: .55; }
+  .uq-n { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 12px var(--mono); }
+  .uq-t { border-radius: 999px; background: var(--accent-100); color: var(--accent-700); padding: 1px 7px; font: 800 9.5px var(--sans); letter-spacing: .06em; }
+  .uq-b { display: grid; grid-template-columns: auto 1fr auto auto 1fr auto; align-items: center; gap: 4px; margin-top: 4px; font: 10px var(--mono); color: var(--n700); }
+  .uq i { display: block; height: 4px; border-radius: 999px; background: var(--n300); overflow: hidden; }
+  .uq i b, .uq-m i b { display: block; height: 100%; border-radius: 999px; background: var(--text); }
+  .uq i b.hot, .uq-m i b.hot { background: var(--accent); }
+  .uq-rail-wrap { display: none; position: relative; }
+  .uq-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 7px 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); cursor: pointer; }
+  .uq-m { display: grid; gap: 2px; width: 28px; padding: 2px; border-radius: 5px; }
+  .uq-m i { display: block; height: 3px; border-radius: 999px; background: var(--n300); overflow: hidden; }
+  .uq-m.on { box-shadow: 0 0 0 1.5px var(--ok); }
+  .uq-m.off { opacity: .5; }
+  .uq-pop { display: none; position: fixed; left: 76px; bottom: 96px; width: 272px; z-index: 30; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); }
+  .uq-pop.on { display: block; }
+  .uq-pop .uq-l { max-height: 280px; }
   .foot-row { display: flex; gap: 8px; }
   .foot-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); font-size: 12px; }
   .foot-btn:hover { background: var(--n200); }
   .app.collapsed { grid-template-columns: 68px 1fr; }
   .collapsed .brand { justify-content: center; padding: 0; }
-  .collapsed .brand b, .collapsed .item .lbl, .collapsed .item .badge, .collapsed .acct, .collapsed .group .txt, .collapsed .foot-btn .txt { display: none; }
+  .collapsed .brand b, .collapsed .item .lbl, .collapsed .item .badge, .collapsed .uq, .collapsed .group .txt, .collapsed .foot-btn .txt { display: none; }
   .collapsed .group { text-align: center; }
   .collapsed .group .dot { display: inline; }
   .collapsed .item { justify-content: center; padding: 9px 0; }
   .collapsed .foot-row { flex-direction: column; }
+  .collapsed .uq-rail-wrap { display: block; }
 
   /* Shell: page */
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -643,6 +660,7 @@
   .ubar i b.hot { background: var(--accent); }
   .acrow { display: grid; grid-template-columns: 24px auto minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 16px 20px; border-top: 1px solid var(--line); }
   .acrow:first-child { border-top: 0; }
+  .acact { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
   .ico { display: flex; width: 36px; height: 36px; flex: none; align-items: center; justify-content: center; border-radius: var(--r-lg); background: var(--accent-100); color: var(--accent-700); }
   .fact { display: flex; align-items: center; gap: 10px; }
   .fact span { display: flex; width: 28px; height: 28px; flex: none; align-items: center; justify-content: center; border-radius: var(--r); background: var(--n200); color: var(--n800); }
@@ -882,11 +900,17 @@
       </button>
     </nav>
     <div class="foot">
-      <a class="acct" href="#agents" data-page="agents" aria-label="Active Claude account">
-        <div class="who"><span class="trunc">ops@example.com</span><span class="active-tag">ACTIVE</span></div>
-        <div class="usage"><span>5-hour</span><i><b style="width:76%"></b></i><span>76%</span></div>
-        <div class="usage"><span>Weekly</span><i><b style="width:58%"></b></i><span>58%</span></div>
-      </a>
+      <section class="uq" aria-label="Claude account usage">
+        <a class="uq-h" href="#agents" data-page="agents" title="Every signed-in account's usage. Opens Accounts &amp; Privacy."><span>Claude usage</span><span class="mono">4</span></a>
+        <ul class="uq-l"><li class="uq-r" title="ops@example.com · Max 20x&#10;5-hour 76%, resets in 1h 12m&#10;Weekly 58%, resets in 3d&#10;Active: the agent runs under this account"><div class="uq-n"><span class="trunc">ops</span><span class="active-tag">ACTIVE</span></div><div class="uq-b"><span>5h</span><i><b style="width:76%"></b></i><span>76</span><span>wk</span><i><b style="width:58%"></b></i><span>58</span></div></li><li class="uq-r" title="sam@example.com · Pro&#10;5-hour 12%, resets in 3h 40m&#10;Weekly 84%, resets in 1d&#10;16% of the week left, 1 day to reset: use it first"><div class="uq-n"><span class="trunc">sam</span><span class="uq-t">PICK</span></div><div class="uq-b"><span>5h</span><i><b style="width:12%"></b></i><span>12</span><span>wk</span><i><b class="hot" style="width:84%"></b></i><span>84</span></div></li><li class="uq-r off" title="dev@example.com · Pro&#10;5-hour 30%, resets in 2h 5m&#10;Weekly 20%, resets in 4d&#10;Disabled, skipped"><div class="uq-n"><span class="trunc">dev</span></div><div class="uq-b"><span>5h</span><i><b style="width:30%"></b></i><span>30</span><span>wk</span><i><b style="width:20%"></b></i><span>20</span></div></li><li class="uq-r" title="kim@example.com · Pro&#10;5-hour 41%, resets in 1h 50m&#10;Weekly 33%, resets in 5d"><div class="uq-n"><span class="trunc">kim</span></div><div class="uq-b"><span>5h</span><i><b style="width:41%"></b></i><span>41</span><span>wk</span><i><b style="width:33%"></b></i><span>33</span></div></li></ul>
+      </section>
+      <div class="uq-rail-wrap">
+        <button class="uq-rail" id="uq-rail" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude account usage, 4 accounts" title="Claude account usage"><span class="uq-m on"><i><b style="width:76%"></b></i><i><b style="width:58%"></b></i></span><span class="uq-m"><i><b style="width:12%"></b></i><i><b class="hot" style="width:84%"></b></i></span><span class="uq-m off"><i><b style="width:30%"></b></i><i><b style="width:20%"></b></i></span><span class="uq-m"><i><b style="width:41%"></b></i><i><b style="width:33%"></b></i></span></button>
+        <div class="uq-pop" id="uq-pop" role="dialog" aria-label="Claude account usage">
+          <a class="uq-h" href="#agents" data-page="agents" title="Opens Accounts &amp; Privacy"><span>Claude usage</span><span class="mono">4</span></a>
+          <ul class="uq-l"><li class="uq-r" title="ops@example.com · Max 20x&#10;5-hour 76%, resets in 1h 12m&#10;Weekly 58%, resets in 3d&#10;Active: the agent runs under this account"><div class="uq-n"><span class="trunc">ops</span><span class="active-tag">ACTIVE</span></div><div class="uq-b"><span>5h</span><i><b style="width:76%"></b></i><span>76</span><span>wk</span><i><b style="width:58%"></b></i><span>58</span></div></li><li class="uq-r" title="sam@example.com · Pro&#10;5-hour 12%, resets in 3h 40m&#10;Weekly 84%, resets in 1d&#10;16% of the week left, 1 day to reset: use it first"><div class="uq-n"><span class="trunc">sam</span><span class="uq-t">PICK</span></div><div class="uq-b"><span>5h</span><i><b style="width:12%"></b></i><span>12</span><span>wk</span><i><b class="hot" style="width:84%"></b></i><span>84</span></div></li><li class="uq-r off" title="dev@example.com · Pro&#10;5-hour 30%, resets in 2h 5m&#10;Weekly 20%, resets in 4d&#10;Disabled, skipped"><div class="uq-n"><span class="trunc">dev</span></div><div class="uq-b"><span>5h</span><i><b style="width:30%"></b></i><span>30</span><span>wk</span><i><b style="width:20%"></b></i><span>20</span></div></li><li class="uq-r" title="kim@example.com · Pro&#10;5-hour 41%, resets in 1h 50m&#10;Weekly 33%, resets in 5d"><div class="uq-n"><span class="trunc">kim</span></div><div class="uq-b"><span>5h</span><i><b style="width:41%"></b></i><span>41</span><span>wk</span><i><b style="width:33%"></b></i><span>33</span></div></li></ul>
+        </div>
+      </div>
       <div class="foot-row">
         <button class="foot-btn" id="theme" title="Switch to dark mode">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -1840,23 +1864,36 @@ git push</pre></details>
             </div>
           </section>
           <section class="sec" aria-label="Claude Code accounts">
-            <div class="sec-h"><div class="grow"><h2>Claude Code accounts</h2><p>The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows.</p></div><div class="row" style="gap:8px"><button class="btn">+ Add by sign-in link</button><button class="btn">+ Add in this browser</button></div></div>
+            <div class="sec-h"><div class="grow"><h2>Claude Code accounts</h2><p>The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows.</p></div><div class="row" style="gap:8px"><span class="xs muted" role="status">Read just now</span><button class="btn" title="Read every signed-in account's usage from Anthropic now"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><button class="btn">+ Add by sign-in link</button><button class="btn">+ Add in this browser</button></div></div>
             <div class="card"><ul>
-              <li class="acrow" style="background:color-mix(in srgb,var(--ok) 5%,transparent)"><span class="mono xs muted">01</span><span class="bi md claude">✻</span>
+              <li class="acrow" style="background:color-mix(in srgb,var(--ok) 5%,transparent)" aria-label="ops@example.com"><span class="mono xs muted">01</span><span class="bi md claude">✻</span>
                 <div style="display:flex;min-width:0;flex-direction:column;gap:5px"><div class="wrapr"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span><span class="pill ok x">ACTIVE</span></div>
                   <div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs" style="color:var(--n800)">76% · resets in 1h 12m</span></div>
                   <div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs" style="color:var(--n800)">58% · resets in 3d</span></div>
                   <div class="xs muted">usage seen 2m ago</div></div>
-                <div class="row" style="gap:6px"><button class="btn xs" style="padding:5px 12px">Re-login</button><button class="btn xs" style="padding:5px 12px">Log out</button><button class="btn icon" title="Remove account" aria-label="Remove ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></li>
-              <li class="acrow"><span class="mono xs muted">02</span><span class="bi md claude">✻</span>
+                <div class="acact"><div class="row" style="gap:6px"><button class="btn xs" style="padding:5px 12px" title="Sign in to this account again, in your browser">Re-login</button><button class="btn xs" style="padding:5px 12px" title="Sign this account out. It stays in the list so you can sign in again.">Log out</button></div><div class="row" style="gap:6px"><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button><button class="btn icon" title="Remove this account from the console. You can add it again later." aria-label="Remove ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></div></li>
+              <li class="acrow" aria-label="sam@example.com"><span class="mono xs muted">02</span><span class="bi md claude">✻</span>
                 <div style="display:flex;min-width:0;flex-direction:column;gap:5px"><div class="wrapr"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span><span class="pill acc x">SMART PICK</span></div>
                   <div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs" style="color:var(--n800)">12% · resets in 3h 40m</span></div>
                   <div class="ubar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div>
                   <div class="xs muted">16% of the week left, 1 day to reset · usage seen 5m ago</div></div>
-                <div class="row" style="gap:6px"><button class="btn xs" style="padding:5px 12px">Use</button><button class="btn xs" style="padding:5px 12px">Re-login</button><button class="btn xs" style="padding:5px 12px">Log out</button><button class="btn icon" title="Remove account" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></li>
-              <li class="acrow"><span class="mono xs muted">03</span><span class="bi md claude">✻</span>
+                <div class="acact"><div class="row" style="gap:6px"><button class="btn xs" style="padding:5px 12px" title="Sign in to this account again, in your browser">Re-login</button><button class="btn xs" style="padding:5px 12px" title="Sign this account out. It stays in the list so you can sign in again.">Log out</button></div><div class="row" style="gap:6px"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button><button class="btn icon" title="Remove this account from the console. You can add it again later." aria-label="Remove sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></div></li>
+              <li class="acrow" aria-label="dev@example.com"><span class="mono xs muted">03</span><span class="bi md claude">✻</span>
+                <div style="display:flex;min-width:0;flex-direction:column;gap:5px"><div class="wrapr" style="opacity:.55"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span><span class="pill x" style="background:var(--n200);color:var(--n700)">DISABLED</span></div>
+                  <div style="opacity:.55;display:flex;flex-direction:column;gap:5px"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs" style="color:var(--n800)">30% · resets in 2h 5m</span></div>
+                  <div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs" style="color:var(--n800)">20% · resets in 4d</span></div></div>
+                  <div class="xs" style="color:var(--accent-700)">Couldn't read usage: usage request failed (429) · 2m ago</div>
+                  <div class="xs muted">Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.</div></div>
+                <div class="acact"><div class="row" style="gap:6px"><button class="btn xs" style="padding:5px 12px" title="Sign in to this account again, in your browser">Re-login</button><button class="btn xs" style="padding:5px 12px" title="Sign this account out. It stays in the list so you can sign in again.">Log out</button></div><div class="row" style="gap:6px"><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" style="width:28px;height:28px" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button><button class="btn icon" title="Remove this account from the console. You can add it again later." aria-label="Remove dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></div></li>
+              <li class="acrow" aria-label="kim@example.com"><span class="mono xs muted">04</span><span class="bi md claude">✻</span>
+                <div style="display:flex;min-width:0;flex-direction:column;gap:5px"><div class="wrapr"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div>
+                  <div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs" style="color:var(--n800)">41% · resets in 1h 50m</span></div>
+                  <div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs" style="color:var(--n800)">33% · resets in 5d</span></div>
+                  <div class="xs" style="color:var(--accent-700)"><strong>Sign-in expired.</strong> Re-login to read usage again · 4m ago</div></div>
+                <div class="acact"><div class="row" style="gap:6px"><button class="btn primary xs" style="padding:5px 12px" title="Sign in to this account again, in your browser">Re-login</button><button class="btn xs" style="padding:5px 12px" title="Sign this account out. It stays in the list so you can sign in again.">Log out</button></div><div class="row" style="gap:6px"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button><button class="btn icon" title="Remove this account from the console. You can add it again later." aria-label="Remove kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></div></li>
+              <li class="acrow" aria-label="team@example.com"><span class="mono xs muted">05</span><span class="bi md claude">✻</span>
                 <div style="display:flex;min-width:0;flex-direction:column;gap:5px"><div class="wrapr"><strong class="mono m">team@example.com</strong></div><div class="s muted">Not signed in.</div></div>
-                <div class="row" style="gap:6px"><button class="btn primary xs" style="padding:5px 12px">Sign in</button><button class="btn icon" title="Remove account" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></li>
+                <div class="acact"><div class="row" style="gap:6px"><button class="btn primary xs" style="padding:5px 12px">Sign in</button></div><div class="row" style="gap:6px"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button><button class="btn icon" title="Remove this account from the console. You can add it again later." aria-label="Remove team@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button></div></div></li>
             </ul></div>
           </section>
           <section class="sec" aria-label="Account switching">
@@ -1992,7 +2029,11 @@ git push</pre></details>
       ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
       : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
   });
+  const uq = $('#uq-rail'), pop = $('#uq-pop');
+  uq.addEventListener('click', (e) => { e.stopPropagation(); const on = pop.classList.toggle('on'); uq.setAttribute('aria-expanded', on); });
+  document.addEventListener('click', (e) => { if (!pop.contains(e.target)) { pop.classList.remove('on'); uq.setAttribute('aria-expanded', 'false'); } });
   $('#collapse').addEventListener('click', (e) => {
+    pop.classList.remove('on');
     const on = app.classList.toggle('collapsed');
     e.currentTarget.title = on ? 'Expand sidebar' : 'Collapse sidebar';
     $('#collapse-label').textContent = on ? '⟩' : '⟨ Collapse';
