@@ -16,6 +16,7 @@ import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
 import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
+import { START_PROCESS_TOOL } from '../src/agent/session-tools';
 import { SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL } from '../src/agent/sign-in-guard';
 import { connectors, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -297,6 +298,7 @@ describe('Sign-in guard', () => {
         input: { command: 'security delete-generic-password -s "Claude Code-credentials"' },
         agent: 'agent-1',
       },
+      { tool: START_PROCESS_TOOL, input: { name: 'bye', command: 'claude logout' } },
       { tool: 'Bash', input: { command: 'gh auth status' } },
     );
     await converse(daemon, id, 'okey claude kill your self');
@@ -308,6 +310,7 @@ describe('Sign-in guard', () => {
       ['message', 'denied', SIGN_IN_LOG_REASON],
       ['shell', 'denied', SIGN_IN_LOG_REASON],
       ['shell', 'denied', SIGN_IN_LOG_REASON],
+      ['query', 'denied', SIGN_IN_LOG_REASON],
       ['shell', 'ok', null],
     ]);
     const { steps } = (await api(daemon).get(`/agent-runs/${id}`)).body.data;
@@ -316,6 +319,7 @@ describe('Sign-in guard', () => {
       expect.objectContaining({ tool: 'mcp__slack__slack_logout', error: SIGN_IN_REFUSAL }),
       expect.objectContaining({ tool: 'Write', error: SIGN_IN_REFUSAL }),
       expect.objectContaining({ tool: 'Bash', error: SIGN_IN_REFUSAL }),
+      expect.objectContaining({ tool: START_PROCESS_TOOL, error: SIGN_IN_REFUSAL }),
     ]);
   });
 

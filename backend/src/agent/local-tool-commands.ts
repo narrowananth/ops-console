@@ -339,7 +339,7 @@ export function segmentsOf(command: string): Segment[] {
 }
 
 /** A part's words past the environment words and prefixes before the tool, and the tool's name without its path. */
-export function unwrapped(segment: Segment): { words: string[]; first: string } {
+function unwrapped(segment: Segment): { words: string[]; first: string } {
   let words = segment.words;
   while (words.length > 0 && (PREFIXES.has(words[0] ?? '') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? ''))) {
     words = words.slice(1);
