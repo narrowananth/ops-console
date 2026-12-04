@@ -38,6 +38,14 @@ export abstract class FakeMcpHost {
   readonly clients = new Map<string, { redirectUris: string[] }>();
   /** The operator declines on the consent screen. */
   deny = false;
+  /** The server lets no client register, as a server that takes only its partner apps. */
+  noRegistration = false;
+  /** Each refresh hands out a new refresh token and the one used stops working, as Atlassian's does. */
+  rotateRefreshTokens = false;
+  /** How many times a refresh token was spent. */
+  refreshes = 0;
+  /** A token that lists tools is refused on every tool call, as a sign-in the service revoked behind a cached session. */
+  refuseToolCalls = false;
   /** Every MCP request is refused with 401, or its connection is cut. */
   protected refuse: 'unauthorized' | 'unreachable' | null = null;
   /** Every tool but a spare one is unknown. */
@@ -118,7 +126,7 @@ export abstract class FakeMcpHost {
           issuer: this.origin,
           authorization_endpoint: `${this.origin}/oauth/authorize`,
           token_endpoint: `${this.origin}/oauth/token`,
-          registration_endpoint: `${this.origin}/oauth/register`,
+          ...(this.noRegistration ? {} : { registration_endpoint: `${this.origin}/oauth/register` }),
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
@@ -126,7 +134,7 @@ export abstract class FakeMcpHost {
         });
         return;
       }
-      if (url.pathname === '/oauth/register') return this.register(body, response);
+      if (url.pathname === '/oauth/register' && !this.noRegistration) return this.register(body, response);
       if (url.pathname === '/oauth/authorize') return this.authorize(url, response);
       if (url.pathname === '/oauth/token') return this.token(new URLSearchParams(body), response);
     }
@@ -140,7 +148,8 @@ export abstract class FakeMcpHost {
     }
     const header = request.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
-    if (this.refuse === 'unauthorized' || token === undefined || !this.accepted.has(token)) {
+    const calling = this.refuseToolCalls && body.includes('"tools/call"');
+    if (this.refuse === 'unauthorized' || calling || token === undefined || !this.accepted.has(token)) {
       response.writeHead(401, {
         'content-type': 'application/json',
         'www-authenticate': `Bearer resource_metadata="${this.origin}/.well-known/oauth-protected-resource"`,
@@ -239,8 +248,15 @@ export abstract class FakeMcpHost {
       reply(response, 400, { error: 'invalid_grant' });
       return;
     }
+    this.refreshes += 1;
     this.accepted.add(access);
-    reply(response, 200, { access_token: access, token_type: 'Bearer', refresh_token: refresh, expires_in: 3600 });
+    let next = refresh;
+    if (this.rotateRefreshTokens) {
+      this.refreshTokens.delete(refresh);
+      next = `refresh-${randomBytes(6).toString('hex')}`;
+      this.refreshTokens.add(next);
+    }
+    reply(response, 200, { access_token: access, token_type: 'Bearer', refresh_token: next, expires_in: 3600 });
   }
 }
 

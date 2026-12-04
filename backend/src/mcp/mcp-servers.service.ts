@@ -127,7 +127,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   private readonly stopping = new AbortController();
   /** The last Signed-in check of each server. */
   private readonly checks = new Map<string, SignedInCheck>();
-  /** Signed-in checks under way, by server. */
+  /** Signed-in checks under way, by server and the accounts they read. */
   private readonly checking = new Map<string, Promise<void>>();
   /** A per-account server's sign-in in each Claude account, by server and account id, as the last check read it. */
   private readonly accountReads = new Map<string, Map<string, boolean>>();
@@ -510,7 +510,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     for (const server of await this.servers(true)) {
       if (!server.registered || !server.enabled || server.sign_in === null) continue;
       const last = this.checks.get(server.name);
-      if (last && Date.now() - Date.parse(last.checked_at) < SIGNED_IN_TTL_MS) continue;
+      const reads = this.accountReads.get(server.name);
+      const unread =
+        server.sign_in.holder === SignInHolder.PerAccount &&
+        this.accounts.all().some((account) => account.signedIn && !reads?.has(account.id));
+      if (!unread && last && Date.now() - Date.parse(last.checked_at) < SIGNED_IN_TTL_MS) continue;
       void this.checkSignedIn(server.name, 'every')
         .then(() => this.answered(server.name))
         .catch((error) => this.logger.warn(`checking the sign-in of ${server.name} failed: ${String(error)}`));
@@ -529,10 +533,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
    * signed-in account (`every`), and is never more than reachable.
    */
   private checkSignedIn(name: string, accounts: 'active' | 'every'): Promise<void> {
-    const running = this.checking.get(name);
+    const key = `${name}\n${accounts}`;
+    const running = this.checking.get(key);
     if (running) return running;
-    const run = this.runSignedInCheck(name, accounts).finally(() => this.checking.delete(name));
-    this.checking.set(name, run);
+    const run = this.runSignedInCheck(name, accounts).finally(() => this.checking.delete(key));
+    this.checking.set(key, run);
     return run;
   }
 
