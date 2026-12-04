@@ -1,5 +1,6 @@
 import {
   CONNECTOR_NAMES,
+  CONNECTOR_SERVERS,
   type ConnectBody,
   type Connector,
   ConnectorId,
@@ -15,8 +16,10 @@ import {
   useConnectConnector,
   useConnectConnectorWith,
   useDisconnectConnector,
+  useMcpServers,
 } from '../lib/queries';
-import { type StatusLook, statusGlyph } from '../mcp/status';
+import { SignInSection } from '../mcp/sign-in-section';
+import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { LogFolderStep, savedFolder } from './log-folder';
 import { CloudWatchStep, savedCloudWatch } from './log-groups';
@@ -53,7 +56,7 @@ function connectorStatus(connector: Connector): StatusLook {
       className: 'text-neutral-700',
       tip: NOT_SET_UP[connector.id] ?? 'Not set up yet. Connect signs you in and adds its MCP Server when it has one.',
     };
-  return statusGlyph[connector.status];
+  return checkedLook(connector.status, connector.check);
 }
 
 /** What Disconnect says for a Connector that reads logs. */
@@ -113,6 +116,9 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
   const connectWith = useConnectConnectorWith();
   const disconnect = useDisconnectConnector();
   const cancel = useCancelConnectorSignIn();
+  const servers = useMcpServers();
+  // The hosted server the Connector signs in to, with who holds that sign-in.
+  const hosted = servers.data?.data.find((item) => item.name === CONNECTOR_SERVERS[connector.id]?.name);
   const [confirming, setConfirming] = useState(false);
   const saved = typeof connector.config.server === 'string' ? connector.config.server : '';
   const [server, setServer] = useState(saved);
@@ -190,6 +196,7 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           </div>
         )}
       </div>
+      {connected && hosted && <SignInSection server={hosted} />}
       {connected &&
         (confirming ? (
           <div className="mx-5 mb-4 flex flex-col gap-2.5 rounded-lg bg-accent-100 px-4 py-3.5">
@@ -250,7 +257,8 @@ const profileSuffix = (connector: Connector) => {
 function lineSuffix(connector: Connector): string {
   if (connector.id === ConnectorId.OtelLogs) return folderSuffix(connector);
   if (connector.id === ConnectorId.CloudWatchLogs) return profileSuffix(connector);
-  return connector.account_label ? ` · ${connector.account_label}` : '';
+  const checked = connector.check ? ` · ${checkedFor(connector.check)}` : '';
+  return `${connector.account_label ? ` · ${connector.account_label}` : ''}${checked}`;
 }
 
 /** A Connector in the Integrations list. Off reads "not connected": a Connector is never disabled. */

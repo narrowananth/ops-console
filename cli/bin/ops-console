@@ -27,5 +27,10 @@ case ${1:-} in
     shift
     exec "$root/node/bin/node" "$root/app/google-mcp.js" "$@"
     ;;
+  # The Hosted bridge: a hosted MCP server's tools with the console's own sign-in, which it asks the daemon for.
+  hosted-mcp)
+    shift
+    exec "$root/node/bin/node" "$root/app/hosted-mcp.js" "$@"
+    ;;
 esac
 exec "$root/node/bin/node" "$root/cli/ops-console.js" "$@"

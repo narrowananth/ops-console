@@ -626,6 +626,27 @@ export function useAuthenticateMcpServer() {
   );
 }
 
+/** Use for every account: the console signs in to the server once, for every Claude account. */
+export function useShareMcpServer() {
+  return useMcpMutation((name: string) =>
+    apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/share`, undefined, z.undefined()),
+  );
+}
+
+/** Sign in for the other accounts: Claude Code's sign-in in each Claude account that has none. */
+export function useSignInOtherAccounts() {
+  return useMcpMutation((name: string) =>
+    apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/sign-ins`, undefined, z.undefined()),
+  );
+}
+
+/** The Integrations page opened: the server runs the Signed-in checks that are due; `connection.checked` follows. */
+export function useSignedInChecks() {
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/mcp-servers/signed-in-checks', undefined, z.undefined()),
+  });
+}
+
 export function useRemoveMcpServer() {
   return useMcpMutation((name: string) =>
     apiSend('DELETE', `/mcp-servers/${encodeURIComponent(name)}/credentials`, undefined, mcpServerResponse),

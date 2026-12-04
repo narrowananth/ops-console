@@ -8,10 +8,10 @@ import {
   isFailing,
   type McpServer,
 } from '@ops-console/shared';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Empty } from '../components/ui/empty';
 import { HealthBar, useAreaHealth } from '../health/health-parts';
-import { useConnectors, useLocalTools, useMcpServers } from '../lib/queries';
+import { useConnectors, useLocalTools, useMcpServers, useSignedInChecks } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
@@ -80,6 +80,9 @@ export function IntegrationsTab() {
   const connectors = useConnectors();
   const servers = useMcpServers();
   const tools = useLocalTools();
+  // Opening the page checks the hosted sign-ins whose last check is over two minutes old.
+  const { mutate: checkSignIns } = useSignedInChecks();
+  useEffect(() => checkSignIns(), [checkSignIns]);
   // The open Connector or MCP Server lives in the address: `connector:<id>` or `mcp:<name>`; the picked category in `group`.
   const [address, setAddress] = useAddress('open', 'group');
   const open = parseOpen(address.open);

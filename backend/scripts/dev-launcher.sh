@@ -1,5 +1,6 @@
 #!/bin/sh
-# Stands in for the installed `ops-console` command in development: `mcp-exec` and `google-mcp` run from source.
+# Stands in for the installed `ops-console` command in development: `mcp-exec`, `google-mcp` and `hosted-mcp` run from
+# source.
 # It runs on the dev app's Node when `pnpm dev` built one, as the installed launcher runs on the app's, so the
 # Keychain items the daemon holds open for it without asking.
 dir=$(dirname "$0")
@@ -10,7 +11,7 @@ export OPS_CONSOLE_KEYCHAIN_SERVICE=ops-console-dev
 # Claude starts it from the session's folder, so tsx is told where the backend's tsconfig is (Nest's decorators).
 entry=main.ts
 case ${1:-} in
-  mcp-exec | google-mcp)
+  mcp-exec | google-mcp | hosted-mcp)
     entry=$1.ts
     shift
     ;;

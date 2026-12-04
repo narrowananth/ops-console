@@ -32,15 +32,18 @@ export interface ConnectorTools {
   datadogLogin(site: string, signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
   /** Whether this `pup` can serve an MCP Server (`pup mcp serve`). */
   datadogHasMcp(): Promise<boolean>;
-  /** The signed-in login, or `null` when `gh` is signed out. */
-  githubUser(): Promise<string | null>;
+  /** The signed-in login, or `null` when `gh` is signed out; with `token`, the login that token signs in as. */
+  githubUser(token?: string): Promise<string | null>;
   githubLogin(signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
   /** The token of the `gh` sign-in, or `null` when `gh` is signed out. */
   githubToken(): Promise<string | null>;
   gitlabUser(host: string): Promise<string | null>;
   gitlabLogin(host: string, signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
-  /** The Bitbucket Cloud nickname `bkt` is signed in as, or `null` when it is signed out. */
-  bitbucketUser(): Promise<string | null>;
+  /**
+   * The Bitbucket Cloud nickname `bkt` is signed in as, or `null` when it is signed out. Kept 10 minutes, since each
+   * read may wait on macOS; `fresh` asks `bkt` again.
+   */
+  bitbucketUser(options?: { fresh?: boolean }): Promise<string | null>;
   bitbucketLogin(signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
   /** Who the `slashdocs` CLI is signed in as, or `null` when it is signed out or has no server. */
   slashdocsUser(): Promise<{ email: string; name: string | null } | null>;
@@ -121,9 +124,13 @@ export class CliConnectorTools implements ConnectorTools {
     }
   }
 
-  async githubUser(): Promise<string | null> {
+  async githubUser(token?: string): Promise<string | null> {
     try {
-      const { stdout } = await run(this.bins.gh, ['api', 'user', '--jq', '.login']);
+      const { stdout } = await run(
+        this.bins.gh,
+        ['api', 'user', '--jq', '.login'],
+        token === undefined ? {} : { env: { ...process.env, GH_TOKEN: token } },
+      );
       return stdout.trim() || null;
     } catch (error) {
       if (typeof (error as { code?: unknown }).code === 'number') return null;
@@ -215,8 +222,8 @@ export class CliConnectorTools implements ConnectorTools {
   /** The nickname `bkt` signed in as, with when it was read; a sign-in or a signed-out read drops it. */
   private bitbucketKept: { nickname: string; at: number } | null = null;
 
-  async bitbucketUser(): Promise<string | null> {
-    if (this.bitbucketKept && Date.now() - this.bitbucketKept.at < BITBUCKET_USER_KEPT_MS) {
+  async bitbucketUser(options: { fresh?: boolean } = {}): Promise<string | null> {
+    if (!options.fresh && this.bitbucketKept && Date.now() - this.bitbucketKept.at < BITBUCKET_USER_KEPT_MS) {
       return this.bitbucketKept.nickname;
     }
     this.bitbucketKept = null;

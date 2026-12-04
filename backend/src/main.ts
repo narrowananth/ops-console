@@ -165,6 +165,7 @@ const daemon = await startDaemon({
     McpServersModule.forRoot({
       probe: new SdkProbe(),
       launcher: env.OPS_CONSOLE_LAUNCHER ?? path.join(homedir(), '.ops-console', 'current', 'bin', 'ops-console'),
+      hosted: {},
     }),
   ],
 }).catch(() => process.exit(1));

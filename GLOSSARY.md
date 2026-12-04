@@ -255,7 +255,14 @@ _Avoid_: log provider, backend
 One Loki in a Grafana stack that the Loki logs Connector reads. The operator picks it when the stack has several.
 
 **Daemon sign-in**:
-A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud and the Google Connectors use one. Every other MCP sign-in belongs to Claude Code.
+A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud, the Google Connectors and every hosted MCP Server that lets the console register use one, so every Claude account and CLIProxy share it. Every other MCP sign-in belongs to Claude Code and is kept per Claude account.
+_Avoid_: console sign-in
+
+**Hosted bridge**:
+The stdio MCP Server the console registers in every Claude account in place of a hosted server it holds the Daemon sign-in for. It relays the server's tools, resources and prompts, and asks the daemon for each access token, so it holds no refresh token and the daemon is the only one that refreshes.
+
+**Signed-in check**:
+A check that the sign-in the agent uses still works. It reads signed in only after a read-only call that needs the sign-in worked; needs sign-in when the server refused it, with its reason; reachable, sign-in not checked when the server answered and no safe call checks it. It names the Claude account it ran for, or every account for a sign-in they share.
 
 **Log folder**:
 The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.
