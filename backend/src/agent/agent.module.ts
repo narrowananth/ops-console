@@ -22,7 +22,10 @@ import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
 import { ProdWriteRule } from './prod-write-rule';
 import { Retention } from './retention';
+import { RunAnalytics } from './run-analytics';
+import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
+import { RunReasons } from './run-reasons';
 import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
@@ -79,7 +82,10 @@ export class AgentModule {
         RunStepsLog,
         Retention,
         RunInsights,
+        RunReasons,
         AccountUsage,
+        RunFailures,
+        RunAnalytics,
         AgentRuntime,
         PlaybooksService,
         SkillsService,

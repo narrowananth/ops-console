@@ -112,6 +112,7 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
+import { saidIn } from './run-failure';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RunStepsLog } from './run-steps';
@@ -582,8 +583,8 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** A run does not survive a restart: its Session fails and its Approvals expire (Behavior 18). */
   private recover(): void {
-    this.store.write((tx, emit) => {
-      const interrupted = tx
+    const interrupted = this.store.write((tx, emit) => {
+      const rows = tx
         .update(sessions)
         .set({
           state: SessionState.Failed,
@@ -593,9 +594,27 @@ export class AgentRuntime implements OnModuleDestroy {
         .where(inArray(sessions.state, [SessionState.Working, SessionState.WaitingInput, SessionState.WaitingApproval]))
         .returning()
         .all();
-      for (const row of interrupted) emitSessionUpdated(emit, row);
+      for (const row of rows) emitSessionUpdated(emit, row);
+      return rows;
     });
     this.steps.closeAllOpen('the console restarted');
+    this.steps.endRuns(
+      interrupted.flatMap((row) =>
+        row.runStartedAt === null
+          ? []
+          : [
+              {
+                sessionId: row.id,
+                runStartedAt: row.runStartedAt,
+                endedAt: row.runFinishedAt ?? new Date().toISOString(),
+                outcome: RunOutcome.Interrupted,
+                accountId: row.accountId === null ? null : this.accounts.attributedTo(row.accountId),
+                purpose: null,
+                error: null,
+              },
+            ],
+      ),
+    );
     this.approvals.expirePending();
   }
 
@@ -1057,6 +1076,10 @@ export class AgentRuntime implements OnModuleDestroy {
       );
       if (error instanceof KeychainTimeout) run.failure = error.message;
       result = error instanceof KeychainTimeout ? ErrorCode.KeychainTimeout : ErrorCode.UpstreamFailed;
+      run.error = {
+        message: error instanceof Error ? error.message : String(error),
+        code: result === ErrorCode.KeychainTimeout ? result : null,
+      };
     }
     this.finish(run, result);
   }
@@ -1204,10 +1227,19 @@ export class AgentRuntime implements OnModuleDestroy {
           // Only a sandbox refusal is worth the operator's eyes; other result text stays in the transcript.
           const said = message.subtype === 'success' ? message.result : message.errors?.join('; ');
           if (failed && typeof said === 'string' && /sandbox/i.test(said)) run.failure = said;
+          // Every failure's words go to its Run outcome, with the code of the API error that came before them.
+          if (failed && typeof said === 'string' && said !== '') {
+            run.error = {
+              message: said,
+              code: run.error?.code ?? (message.subtype === 'success' ? null : message.subtype),
+            };
+          }
         } else {
           if (message.type === 'assistant') {
             this.noteUsage(run, message);
             if (message.error === 'rate_limit') this.noteLimit(run, undefined);
+            if (message.error)
+              run.error = { message: saidIn(message.message.content) || message.error, code: message.error };
           }
           rejected ||= message.type === 'assistant' && message.error === 'rate_limit';
           signInFailed ||= message.type === 'assistant' && message.error === 'authentication_failed';
@@ -1581,7 +1613,7 @@ export class AgentRuntime implements OnModuleDestroy {
             ? SubagentStatus.Failed
             : SubagentStatus.Stopped;
       task.finished_at = new Date().toISOString();
-      this.steps.agentEnded(run, task);
+      this.steps.agentEnded(run, task, message.status === 'failed' ? message.summary : null);
     }
     this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
   }
@@ -1650,6 +1682,17 @@ export class AgentRuntime implements OnModuleDestroy {
     for (const task of subagents)
       if (run.subagents.get(task.id)?.status === SubagentStatus.Working) this.steps.agentEnded(run, task);
     this.steps.closeOpen(run.sessionId, run.stopped ? 'stopped' : 'no result');
+    this.steps.endRuns([
+      {
+        sessionId: run.sessionId,
+        runStartedAt: run.createdAt,
+        endedAt: finishedAt,
+        outcome: outcomeOf(result, run.paused),
+        accountId: this.accounts.attributedTo(run.accountId),
+        purpose: run.purpose,
+        error: run.error ?? (run.failure === null ? null : { message: run.failure, code: null }),
+      },
+    ]);
     // The agent's first words in the message; its tool steps make a poor preview.
     const newest = run.parts.find((part): part is Extract<Part, { kind: 'text' }> => part.kind === 'text');
     this.store.write((tx, emit) => {

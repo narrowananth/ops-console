@@ -27,7 +27,26 @@ retry after a limit all skip it. It stays signed in, and a run already going on 
 **Account usage**:
 The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day,
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
-console can name (from before it was recorded) count as Not attributed.
+console can name (from before it was recorded) count as Not attributed. The four figures, cost per
+day and the By account table come from the Usage history and go back to the first day it holds. By
+work, By subagent type and Top spenders come from the run detail, kept 90 days.
+
+**Usage history**:
+The tokens, estimated cost, runs and subagents of ended runs, added up per day, account, work,
+model, subagent type and outcome as each run ends, with the cost priced then. It is kept forever:
+deleting Sessions, the daily clean-up and retention never touch it.
+_Avoid_: analytics, rollups
+
+**Run outcome**:
+How one run ended, kept 90 days after it ended, also when its Session is deleted: the Session's
+title and kind as they were, the account, and for a failed run its failure class and exact error,
+the error code, whether a Retry may work, when a usage limit resets, and the tool and subagent of its
+last failed step.
+
+**Failure class**:
+Why a run or subagent failed, read from its exact error: usage limit, signed out, provider error,
+transport error, permission error, sandbox, tool error, interrupted, or unknown. A failed run's card and tray row, and a
+failed subagent's row, show it with the first line of the error.
 
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
@@ -405,8 +424,18 @@ _Avoid_: notification panel, running tasks
 
 **Agent runs page**:
 The sidebar page for every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. It has the controls of the Running tray, plus the queued message and desktop alerts.
+is slow or ended. It has the controls of the Running tray, plus the queued message and desktop alerts. Three views sit
+under its summary: Runs, the default, then Insights and Failures.
 _Avoid_: dashboard, monitor
+
+**Insights**:
+The Agent runs page's view of what the runs that ended in a range add up to: how many, how they ended, how long they
+took, tokens and cost, and the same split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
+from the Usage history; run time, Repo and tool from the run detail, kept 90 days.
+
+**Failures table**:
+The Agent runs page's view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
+the Session that failed, or reads "Deleted Session" once it is gone, and shows its Failure class and exact error.
 
 **Run health**:
 What the Agent runs page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the

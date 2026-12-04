@@ -100,6 +100,8 @@ import {
   reviewSchema,
   routeViewSchema,
   runDetailSchema,
+  runFailureSchema,
+  runInsightsSchema,
   runSandboxSchema,
   type ScanWindow,
   type Session,
@@ -146,6 +148,9 @@ export const queryKeys = {
   settings: ['settings'] as const,
   accounts: ['agent-accounts'] as const,
   accountUsage: ['account-usage'] as const,
+  /** Not under `sessions`: a step does not refetch them; opening the view or its range does. */
+  runFailures: ['run-failures'] as const,
+  runInsights: ['run-insights'] as const,
   healthWatch: ['health-watch'] as const,
   cliProxy: ['cliproxy'] as const,
   approvals: ['approvals'] as const,
@@ -1039,6 +1044,52 @@ export function useRunDetail(sessionId: string | null) {
     queryFn: () => apiGet(`/agent-runs/${sessionId}`, z.object({ data: runDetailSchema })).then((b) => b.data),
     enabled: sessionId !== null,
     refetchInterval: (query) => (query.state.data?.run.running ? 5000 : false),
+  });
+}
+
+/** The filters of the Agent runs page's Failures table; an absent one lets everything through. */
+export type FailureFilters = {
+  range: string;
+  /** An account id, `cliproxy` or `none`. */
+  account: string | null;
+  /** Failure classes, comma separated. */
+  classes: string | null;
+  agentType: string | null;
+  source: string | null;
+};
+
+/** Runs that ended failed and subagents that failed, newest first, a page at a time. */
+export function useRunFailures(filters: FailureFilters) {
+  const query = new URLSearchParams({ range: filters.range, limit: '25' });
+  if (filters.account) query.set('account', filters.account);
+  if (filters.classes) query.set('class', filters.classes);
+  if (filters.agentType) query.set('agent_type', filters.agentType);
+  if (filters.source) query.set('source', filters.source);
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.runFailures, query.toString()],
+    queryFn: ({ pageParam }) =>
+      apiGet(
+        `/agent-runs/failures?${query}${pageParam === null ? '' : `&cursor=${encodeURIComponent(pageParam)}`}`,
+        z.object({ data: z.array(runFailureSchema), meta: z.object({ next_cursor: z.string().nullable() }) }),
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.meta.next_cursor,
+    retry: false,
+    // No event says a run failed; a failure shows within half a minute.
+    refetchInterval: 30_000,
+  });
+}
+
+/** What the runs that ended in a range add up to, and the same split by account, model, Repo, tool and subagent type. */
+export function useRunInsights(range: string) {
+  return useQuery({
+    queryKey: [...queryKeys.runInsights, range],
+    queryFn: () =>
+      apiGet(`/agent-runs/insights?${new URLSearchParams({ range })}`, z.object({ data: runInsightsSchema })).then(
+        (b) => b.data,
+      ),
+    retry: false,
+    refetchInterval: 30_000,
   });
 }
 

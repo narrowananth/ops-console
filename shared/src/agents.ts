@@ -50,6 +50,25 @@ export enum SessionState {
   Failed = 'failed',
 }
 
+/** Why a run or a subagent failed, sorted from its exact error. */
+export enum FailureClass {
+  UsageLimit = 'usage_limit',
+  SignedOut = 'signed_out',
+  /** The model's API answered with an error: overloaded, a server error, a request it refused. */
+  ProviderError = 'provider_error',
+  /** The connection broke: a reset, a timeout, a host that did not resolve. */
+  TransportError = 'transport_error',
+  /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
+  PermissionError = 'permission_error',
+  /** The Run sandbox refused or could not start. */
+  Sandbox = 'sandbox',
+  /** A tool call failed and the run ended on it. */
+  ToolError = 'tool_error',
+  /** The console restarted mid-run. */
+  Interrupted = 'interrupted',
+  Unknown = 'unknown',
+}
+
 /** How a Session's last run ended. A run that ended any way but `done` stays in the Running tray until dismissed. */
 export enum RunOutcome {
   Done = 'done',
@@ -347,6 +366,22 @@ export const runLimitSchema = z.object({
 
 export type RunLimit = z.infer<typeof runLimitSchema>;
 
+/** Why a run ended badly, as its Run outcome keeps it: the exact error with its Failure class. */
+export const runReasonSchema = z.object({
+  failure_class: z.enum(FailureClass),
+  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  message: z.string().nullable(),
+  code: z.string().nullable(),
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: z.boolean().nullable(),
+  resets_at: z.string().nullable(),
+  failed_tool: z.string().nullable(),
+  /** The type of the subagent whose step the run failed on; null for the main agent. */
+  agent_type: z.string().nullable(),
+});
+
+export type RunReason = z.infer<typeof runReasonSchema>;
+
 /** One entry of the Running tray: a Session's run going now, or one that ended without finishing. */
 export const agentRunSchema = z.object({
   session: sessionSchema,
@@ -374,6 +409,8 @@ export const agentRunSchema = z.object({
   limit: runLimitSchema.nullable(),
   /** Milliseconds per phase over the run, in `RunPhase` order. */
   split: z.array(z.object({ phase: z.enum(RunPhase), ms: z.number().int() })),
+  /** Why a run that ended failed, from its Run outcome; null for any other run and for one that ended before outcomes were kept. */
+  reason: runReasonSchema.nullable().default(null),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
@@ -435,6 +472,31 @@ export const runPhaseStepSchema = z.object({
 
 export type RunPhaseStep = z.infer<typeof runPhaseStepSchema>;
 
+/** What the console kept about one run besides its steps. */
+export const runFactsSchema = z.object({
+  /** The account the run ran on, `cliproxy` through CLIProxy; null when none can be named. The Session's own account may have changed since. */
+  account_id: z.string().nullable(),
+  /** `RunPurpose`; null for a run kept before purposes were recorded. */
+  purpose: z.string().nullable(),
+  /** Tokens and estimated cost per model the run's messages ran on, dearest first. */
+  models: z.array(z.object({ model: z.string(), tokens: z.number().int(), cost_usd: z.number() })),
+  /** The skill the run's message was sent with; null when it named none. */
+  skill: z.object({ kind: z.string(), name: z.string() }).nullable(),
+  /** Approvals the run asked for. */
+  approvals: z.number().int(),
+  /** Why each failed subagent of the run failed, from the error its summary kept. */
+  subagent_errors: z.array(
+    z.object({
+      agent_id: z.string(),
+      failure_class: z.enum(FailureClass),
+      message: z.string().nullable(),
+      retryable: z.boolean().nullable(),
+    }),
+  ),
+});
+
+export type RunFacts = z.infer<typeof runFactsSchema>;
+
 /** `GET /agent-runs/:id`: one run with its steps, where the time went and why it is slow or failed. */
 export const runDetailSchema = z.object({
   run: agentRunSchema,
@@ -442,6 +504,14 @@ export const runDetailSchema = z.object({
   stages: z.array(runPhaseStepSchema),
   slow: slowDiagnosisSchema.nullable(),
   failure: failureSchema.nullable(),
+  facts: runFactsSchema.default({
+    account_id: null,
+    purpose: null,
+    models: [],
+    skill: null,
+    approvals: 0,
+    subagent_errors: [],
+  }),
 });
 
 export type RunDetail = z.infer<typeof runDetailSchema>;
@@ -832,8 +902,10 @@ export enum UsageRange {
   Today = 'today',
   Week = '7d',
   Month = '30d',
-  /** The longest range: usage is kept 90 days. */
+  /** The longest range of what is kept 90 days: By work, By subagent type, Top spenders and failures. */
   Quarter = '90d',
+  /** Every day of the Usage history, which is kept forever. */
+  All = 'all',
 }
 
 /** The account id usage is kept under for runs that went through CLIProxy, which picks the Claude account itself. */
@@ -944,6 +1016,153 @@ export const accountUsageSchema = z.object({
 });
 
 export type AccountUsageReport = z.infer<typeof accountUsageSchema>;
+
+/**
+ * `GET /agent-runs/failures`: failures are kept 90 days, so `all` is refused. `account` is an account id, `cliproxy`, or
+ * `none` for runs that have no account.
+ */
+export const runFailuresQuerySchema = pageQuerySchema.extend({
+  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+  account: z.string().min(1).optional(),
+  /** One or several Failure classes, comma separated. */
+  class: z
+    .string()
+    .min(1)
+    .transform((value) => value.split(','))
+    .pipe(z.array(z.enum(FailureClass)).min(1))
+    .optional(),
+  /** Only failures of a subagent of this type, or of a run whose last failed step ran in one. */
+  agent_type: z.string().min(1).optional(),
+  /** Only failed runs, or only failed subagents. */
+  source: z.enum(['run', 'subagent']).optional(),
+});
+
+export type RunFailuresQuery = z.infer<typeof runFailuresQuerySchema>;
+
+/** A run that ended failed, or a subagent that failed inside a run, with why. */
+export const runFailureSchema = z.object({
+  id: z.string(),
+  source: z.enum(['run', 'subagent']),
+  session_id: z.string(),
+  /** Copied when the run ended, so it stays after the Session is deleted. */
+  session_title: z.string(),
+  session_exists: z.boolean(),
+  run_started_at: z.string(),
+  /** When the run or the subagent ended. */
+  at: z.string(),
+  /** The account the run ended on, `cliproxy` through CLIProxy; null when no account can be named. */
+  account_id: z.string().nullable(),
+  /** `RunPurpose`; null for a subagent of a run that has not ended. */
+  purpose: z.string().nullable(),
+  /** How the run ended; null for a subagent. */
+  outcome: z.enum(RunOutcome).nullable(),
+  failure_class: z.enum(FailureClass),
+  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  message: z.string().nullable(),
+  /** The SDK's error code or result subtype, or the console's own error code. */
+  code: z.string().nullable(),
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: z.boolean().nullable(),
+  /** When the account's usage window resets, for a usage limit. */
+  resets_at: z.string().nullable(),
+  /** The tool of the last failed step. */
+  failed_tool: z.string().nullable(),
+  /** The subagent that failed, or that made the failed step; null for the main agent. */
+  agent_id: z.string().nullable(),
+  agent_type: z.string().nullable(),
+});
+
+export type RunFailure = z.infer<typeof runFailureSchema>;
+
+/** `GET /agent-runs/insights`: the Run outcomes and Usage history of a range of the page; the run detail is kept 90 days. */
+export const runInsightsQuerySchema = z.object({
+  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+});
+
+export type RunInsightsQuery = z.infer<typeof runInsightsQuerySchema>;
+
+const accountOrNone = z.string().nullable();
+
+/** What the runs that ended in a range add up to, and the same split five ways. */
+export const runInsightsSchema = z.object({
+  range: z.enum(UsageRange),
+  from: z.string(),
+  to: z.string(),
+  totals: z.object({
+    runs: z.number().int(),
+    done: z.number().int(),
+    /** Failed, usage limit, signed out or interrupted. */
+    failed: z.number().int(),
+    /** Stopped or paused by the operator. */
+    stopped: z.number().int(),
+    /** Done over done plus failed; null when no run of either. A run the operator stopped counts in neither. */
+    success_rate: z.number().nullable(),
+    tokens: z.number(),
+    cost_usd: z.number(),
+    /** Runs whose time the console kept: the ones that ended with a Run outcome. */
+    timed_runs: z.number().int(),
+    median_ms: z.number().nullable(),
+    p90_ms: z.number().nullable(),
+  }),
+  /** One entry per local day, oldest first. */
+  days: z.array(
+    z.object({
+      date: z.string(),
+      done: z.number().int(),
+      failed: z.number().int(),
+      stopped: z.number().int(),
+      /** Runs counted before outcomes were kept. */
+      other: z.number().int(),
+    }),
+  ),
+  by_account: z.array(
+    z.object({
+      account_id: accountOrNone,
+      runs: z.number().int(),
+      failed: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+    }),
+  ),
+  /** `model` is `''` for the tokens of runs the SDK did not split by model. */
+  by_model: z.array(z.object({ model: z.string(), tokens: z.number(), cost_usd: z.number() })),
+  /** The run detail, so the last 90 days at most. `repo_id` is null for a Session with no Repo; `session_exists` false for a deleted Session. */
+  by_repo: z.array(
+    z.object({
+      repo_id: z.string().nullable(),
+      repo_name: z.string().nullable(),
+      session_exists: z.boolean(),
+      runs: z.number().int(),
+      failed: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+    }),
+  ),
+  by_tool: z.array(
+    z.object({
+      tool: z.string(),
+      calls: z.number().int(),
+      failed: z.number().int(),
+      /** Time the calls ran, without the time they waited on the operator. */
+      total_ms: z.number(),
+      /** Calls that waited on an Approval or an answer, and how long each waited on average; null when none did. */
+      waited_calls: z.number().int(),
+      avg_wait_ms: z.number().nullable(),
+    }),
+  ),
+  /** `type` is `?` for subagents whose type was not kept. */
+  by_subagent_type: z.array(
+    z.object({
+      type: z.string(),
+      agents: z.number().int(),
+      failed: z.number().int(),
+      avg_ms: z.number().nullable(),
+      cost_usd: z.number(),
+    }),
+  ),
+});
+
+export type RunInsightsReport = z.infer<typeof runInsightsSchema>;
 
 /** The most characters one paste into a Skill or Playbook field may hold; a longer paste is refused with an error. */
 export const EDITOR_PASTE_LIMIT = 5000;

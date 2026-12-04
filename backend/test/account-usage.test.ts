@@ -1,10 +1,14 @@
 import path from 'node:path';
 import { SubagentStatus, UsageRange } from '@ops-console/shared';
+import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { accountUsageOf, agentsOf, localDay, rangeDays } from '../src/agent/account-usage';
+import { accountUsageOf, rangeDays } from '../src/agent/account-usage';
 import type { UsageLine } from '../src/agent/pricing';
 import { sumTokens } from '../src/agent/pricing';
-import type { UsageRow } from '../src/agent/run-steps';
+import type { AgentRow, UsageRow } from '../src/agent/run-steps';
+import { agentsOf } from '../src/agent/run-usage';
+import { localDay, rollupOf } from '../src/agent/usage-history';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 
 const now = new Date(2026, 10, 6, 15, 0, 0);
@@ -48,14 +52,29 @@ const sessions = new Map([
   ['s3', { title: 'Old run', kind: 'repo' }],
 ]);
 
+/** The Usage history the rows' runs add, each written as its run ends. */
+const historyOf = (rows: UsageRow[], agents: AgentRow[] = []) => {
+  const rollups = rows.map((one) =>
+    rollupOf({
+      usage: one,
+      agents: agents.filter((task) => task.sessionId === one.sessionId && task.runStartedAt === one.runStartedAt),
+      kind: sessions.get(one.sessionId)?.kind ?? 'unknown',
+      outcome: 'done',
+    }),
+  );
+  return { usage: rollups.flatMap((rollup) => rollup.usage), runs: rollups.map((rollup) => rollup.run) };
+};
+
 describe('the ranges of account usage', () => {
-  it('counts the machine’s local days: today, 7, 30 and 90, and no longer', () => {
+  it('counts the machine’s local days: today, 7, 30 and 90, and All time from the first day of the history', () => {
     expect(localDay(now)).toBe('2026-11-06');
     expect(rangeDays(UsageRange.Today, now)).toEqual({ from: '2026-11-06', to: '2026-11-06' });
     expect(rangeDays(UsageRange.Week, now)).toEqual({ from: '2026-10-31', to: '2026-11-06' });
     expect(rangeDays(UsageRange.Month, now)).toEqual({ from: '2026-10-08', to: '2026-11-06' });
     expect(rangeDays(UsageRange.Quarter, now)).toEqual({ from: '2026-08-09', to: '2026-11-06' });
-    expect(Object.values(UsageRange)).toEqual(['today', '7d', '30d', '90d']);
+    expect(rangeDays(UsageRange.All, now, '2025-02-01')).toEqual({ from: '2025-02-01', to: '2026-11-06' });
+    expect(rangeDays(UsageRange.All, now, null)).toEqual({ from: '2026-11-06', to: '2026-11-06' });
+    expect(Object.values(UsageRange)).toEqual(['today', '7d', '30d', '90d', 'all']);
   });
 });
 
@@ -71,7 +90,14 @@ describe('what the rows add up to', () => {
     row('s1', 'a1', -9, [line(null, 10)]),
   ];
   const report = (query: { range?: UsageRange; account?: string } = {}) =>
-    accountUsageOf({ rows, sessions, accounts, query: { range: UsageRange.Week, ...query }, now });
+    accountUsageOf({
+      history: historyOf(rows),
+      rows,
+      sessions,
+      accounts,
+      query: { range: UsageRange.Week, ...query },
+      now,
+    });
 
   it('adds days, accounts and kinds up to the same totals', () => {
     const all = report();
@@ -91,13 +117,15 @@ describe('what the rows add up to', () => {
   });
 
   it('groups runs by what they were for, and a run from before purposes by its Session’s kind', () => {
+    const rows = [
+      row('s1', 'a1', 6, [line(null, 100), line('t1', 50)], 'fix'),
+      row('s1', 'a1', 6, [line(null, 100)], 'chat'),
+      row('s2', 'a2', 5, [line(null, 100)], null),
+      row('s3', null, 6, null),
+    ];
     const work = accountUsageOf({
-      rows: [
-        row('s1', 'a1', 6, [line(null, 100), line('t1', 50)], 'fix'),
-        row('s1', 'a1', 6, [line(null, 100)], 'chat'),
-        row('s2', 'a2', 5, [line(null, 100)], null),
-        row('s3', null, 6, null),
-      ],
+      history: historyOf(rows),
+      rows,
       sessions,
       accounts,
       query: { range: UsageRange.Week },
@@ -138,8 +166,10 @@ describe('what the rows add up to', () => {
   });
 
   it('keeps CLIProxy runs under their own bucket, after the accounts and before the removed ones', () => {
+    const both = [row('s1', 'a1', 6, [line(null, 100)]), row('s2', 'cliproxy', 6, [line(null, 100)])];
     const proxied = accountUsageOf({
-      rows: [row('s1', 'a1', 6, [line(null, 100)]), row('s2', 'cliproxy', 6, [line(null, 100)])],
+      history: historyOf(both),
+      rows: both,
       sessions,
       accounts,
       query: { range: UsageRange.Week },
@@ -152,6 +182,7 @@ describe('what the rows add up to', () => {
     ]);
     expect(
       accountUsageOf({
+        history: historyOf([row('s2', 'cliproxy', 6, [line(null, 100)])]),
         rows: [row('s2', 'cliproxy', 6, [line(null, 100)])],
         sessions,
         accounts,
@@ -206,14 +237,18 @@ describe('what the rows add up to', () => {
       status,
       startedAt: at(6, 9),
       finishedAt: seconds === null ? null : new Date(new Date(at(6, 9)).getTime() + seconds * 1000).toISOString(),
+      error: null,
     });
+    const started = [row('s1', 'a1', 6, [line(null, 100), line('t1', 50)])];
+    const tasks = [
+      task('t1', null, 'Explore', SubagentStatus.Done, 30),
+      task('t2', 't1', 'Explore', SubagentStatus.Failed, 90),
+      task('t3', null, 'general-purpose', SubagentStatus.Stopped, null),
+    ];
     const withAgents = accountUsageOf({
-      rows: [row('s1', 'a1', 6, [line(null, 100), line('t1', 50)])],
-      agents: [
-        task('t1', null, 'Explore', SubagentStatus.Done, 30),
-        task('t2', 't1', 'Explore', SubagentStatus.Failed, 90),
-        task('t3', null, 'general-purpose', SubagentStatus.Stopped, null),
-      ],
+      history: historyOf(started, tasks),
+      rows: started,
+      agents: tasks,
       sessions,
       accounts,
       query: { range: UsageRange.Week },
@@ -239,7 +274,14 @@ describe('what the rows add up to', () => {
   });
 
   it('is empty, with every day of the range at zero, when nothing ran', () => {
-    const empty = accountUsageOf({ rows: [], sessions, accounts, query: { range: UsageRange.Week }, now });
+    const empty = accountUsageOf({
+      history: historyOf([]),
+      rows: [],
+      sessions,
+      accounts,
+      query: { range: UsageRange.Week },
+      now,
+    });
     expect(empty.totals).toMatchObject({ runs: 0, cost_usd: 0, total_tokens: 0 });
     expect(empty.days).toHaveLength(7);
     expect(empty.accounts.map((one) => one.label)).toEqual(['ops@example.com', 'sam@example.com']);
@@ -284,6 +326,39 @@ describe('account usage from real runs', () => {
     expect(report.totals.total_tokens).toBe(today.tokens);
     expect(report.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 2]]);
     expect((await api(daemon).get('/agent-accounts/usage?range=year')).status).toBe(400);
+  });
+
+  it('reads the four figures, days and accounts of All time from the Usage history, and By work from the last 90 days', async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    daemon.sdk.script({ usage: { id: 'm1', input: 1000, output: 100 } }, { text: 'done' });
+    await converse(daemon, daemon.createSession(), 'go');
+    // A day older than the run detail keeps, from an account removed since.
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.run(
+        sql`insert into usage_daily (day, account_id, model, purpose, session_kind, agent_type, price_version, input, tokens, cost_usd)
+            values ('2025-03-01', 'gone', 'claude-sonnet-5-5', 'fix', 'repo', '', 1, 2000, 2000, 0.5)`,
+      );
+      tx.run(
+        sql`insert into run_daily (day, account_id, purpose, session_kind, outcome, runs, subagents)
+            values ('2025-03-01', 'gone', 'fix', 'repo', 'done', 3, 2)`,
+      );
+    });
+
+    const quarter = (await api(daemon).get('/agent-accounts/usage?range=90d')).body.data;
+    const all = (await api(daemon).get('/agent-accounts/usage?range=all')).body.data;
+    expect(quarter.totals).toMatchObject({ runs: 1, subagents: 0 });
+    expect(all.from).toBe('2025-03-01');
+    expect(all.totals).toMatchObject({ runs: 4, subagents: 2, total_tokens: quarter.totals.total_tokens + 2000 });
+    expect(all.totals.cost_usd).toBeCloseTo(quarter.totals.cost_usd + 0.5, 8);
+    expect(all.days[0]).toMatchObject({ date: '2025-03-01', runs: 3, cost_usd: 0.5 });
+    expect(all.accounts.find((one: { removed: boolean }) => one.removed)).toMatchObject({
+      label: 'Removed account',
+      runs: 3,
+      subagents: 2,
+      cost_usd: 0.5,
+    });
+    expect(all.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
   });
 
   it('keeps every subagent of a run, nested ones too, with how each ended; one still going when the run ends ends with it', async () => {

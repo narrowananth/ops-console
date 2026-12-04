@@ -1,6 +1,7 @@
 import {
   AccessMode,
   type AgentRun,
+  Effort,
   type Failure,
   FailureKind,
   Model,
@@ -8,6 +9,7 @@ import {
   RunHealth,
   RunOutcome,
   RunPhase,
+  RunPurpose,
   type Session,
   SessionKind,
 } from '@ops-console/shared';
@@ -219,6 +221,33 @@ export const MODEL_NAME: Record<Model, string> = {
   [Model.Sonnet]: 'Sonnet',
   [Model.Haiku]: 'Haiku',
   [Model.Fable]: 'Fable',
+};
+
+/** A model id as the lists name it: its family when the console knows it, else the id. */
+export function modelName(id: string): string {
+  const family = Object.entries(MODEL_NAME).find(([model]) => model === id)?.[1];
+  if (family) return family;
+  const loose = ['opus', 'sonnet', 'haiku', 'fable'].find((word) => id.toLowerCase().includes(word));
+  return loose ? loose.replace(/^./, (c) => c.toUpperCase()) : id;
+}
+
+export const EFFORT_NAME: Record<Effort, string> = {
+  [Effort.Low]: 'Low',
+  [Effort.Medium]: 'Medium',
+  [Effort.High]: 'High',
+  [Effort.XHigh]: 'Extra high',
+  [Effort.Max]: 'Max',
+  [Effort.Ultrathink]: 'Ultrathink',
+};
+
+export const PURPOSE_NAME: Record<RunPurpose, string> = {
+  [RunPurpose.Chat]: 'Your message',
+  [RunPurpose.Verify]: 'Monitor Verify',
+  [RunPurpose.Fix]: 'Monitor Fix',
+  [RunPurpose.CommentPass]: 'Comment pass',
+  [RunPurpose.ReplyCheck]: 'Reply check',
+  [RunPurpose.AgentReview]: 'Agent Review',
+  [RunPurpose.OpenPullRequest]: 'Open pull request',
 };
 
 export const KIND_NAME: Record<SessionKind, string> = {

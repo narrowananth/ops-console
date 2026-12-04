@@ -486,12 +486,25 @@ for (const width of [1440, 1024]) {
   });
 }
 
-test('an old range=all address falls back to 7 days', async ({ page }) => {
+test('an unknown range in the address falls back to 7 days', async ({ page }) => {
   const asked = await mock(page, () => ({ json: { data: REPORT } }));
-  await open(page, '&range=all');
+  await open(page, '&range=year');
   await expect.poll(() => asked).toEqual(['7d|null']);
   await expect(page.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: '90 days' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('All time asks for the whole history, and says what covers only the last 90 days', async ({ page }) => {
+  const asked = await mock(page, () => ({ json: { data: { ...REPORT, range: 'all' } } }));
+  await open(page);
+  await page.getByRole('button', { name: 'All time' }).click();
+  await expect(page).toHaveURL(/range=all/);
+  await expect.poll(() => asked.at(-1)).toBe('all|null');
+  for (const block of ['By work', 'By subagent type', 'Top spenders']) {
+    await expect(page.getByRole('region', { name: block })).toContainText('the last 90 days');
+  }
+  await expect(page.getByRole('region', { name: 'By account' })).not.toContainText('the last 90 days');
+  await expect(page.getByRole('region', { name: 'Cost per day' })).not.toContainText('the last 90 days');
 });
 
 test('Not attributed has its own chip when the all-accounts read has that bucket, and picking it shows it', async ({

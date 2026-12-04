@@ -1,4 +1,11 @@
-import { type AgentRun, RunHealth, RunOutcome, type Subagent, SubagentStatus } from '@ops-console/shared';
+import {
+  type AgentRun,
+  type RunFacts,
+  RunHealth,
+  RunOutcome,
+  type Subagent,
+  SubagentStatus,
+} from '@ops-console/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Elapsed } from '../components/ui/elapsed';
@@ -16,6 +23,7 @@ import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
 import { AlertsPill } from './alerts-pill';
+import { ReasonLine } from './failure-look';
 import { Pill, RunButtons } from './run-controls';
 import { RunAnalytics } from './run-detail';
 import {
@@ -74,11 +82,14 @@ function SubagentTree({
   all,
   parent,
   to,
+  errors,
   depth = 0,
 }: {
   all: Subagent[];
   parent: string | null;
   to: string;
+  /** Why each failed subagent failed. */
+  errors: RunFacts['subagent_errors'];
   depth?: number;
 }) {
   const known = new Set(all.map((one) => one.id));
@@ -91,6 +102,7 @@ function SubagentTree({
     <ul className="m-0 flex list-none flex-col p-0">
       {children.map((one) => {
         const working = one.status === SubagentStatus.Working;
+        const why = errors.find((error) => error.agent_id === one.id);
         return (
           <li key={one.id} className={depth > 0 ? 'ml-4 border-l-2 border-line pl-3' : ''}>
             <div className="flex items-center gap-2 py-1.5">
@@ -113,7 +125,16 @@ function SubagentTree({
                 ↗
               </Link>
             </div>
-            <SubagentTree all={all} parent={one.id} to={to} depth={depth + 1} />
+            {why && one.status === SubagentStatus.Failed && (
+              <ReasonLine
+                testId="subagent-reason"
+                className="mb-1.5"
+                failureClass={why.failure_class}
+                message={why.message}
+                retryable={why.retryable}
+              />
+            )}
+            <SubagentTree all={all} parent={one.id} to={to} errors={errors} depth={depth + 1} />
           </li>
         );
       })}
@@ -221,7 +242,7 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
             {run.subagents.length} {run.subagents.length === 1 ? 'subagent' : 'subagents'}
             {working > 0 ? ` (${working} working)` : ''}
           </p>
-          <SubagentTree all={run.subagents} parent={null} to={to} />
+          <SubagentTree all={run.subagents} parent={null} to={to} errors={detail.data?.facts.subagent_errors ?? []} />
         </div>
       )}
     </div>
@@ -287,6 +308,15 @@ function RunRow({
             {titleOf(session, place.what)}
           </Link>
           <span className="block truncate text-[11.5px] text-neutral-700">{sub}</span>
+          {!run.running && run.reason && (
+            <ReasonLine
+              className="mt-0.5"
+              failureClass={run.reason.failure_class}
+              message={run.reason.message}
+              retryable={run.reason.retryable}
+              resetsAt={run.reason.resets_at}
+            />
+          )}
         </div>
         <span className="flex flex-none flex-col items-end gap-0.5">
           <span title={look.tip} className={`rounded-full px-2 py-px font-mono text-[10.5px] ${chip.tone}`}>

@@ -4,6 +4,8 @@ import { Inject, Injectable, Module } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { costOf } from '../src/agent/pricing';
+import { localDay } from '../src/agent/usage-history';
 import { StartupRecovery } from '../src/common/recovery';
 import { applyMigrations } from '../src/db/migrate';
 import { openSqlite } from '../src/db/open';
@@ -467,6 +469,109 @@ describe('migration that ends the pull request jobs', () => {
       { id: 'a1' },
       { id: 'a2' },
     ]);
+    db.close();
+  });
+});
+
+describe('migration that keeps the run detail past its Session and starts the Usage history', () => {
+  it('keeps every run row, drops the cascade, and fills the Usage history from the runs still kept', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0059_usage_history');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+
+    const finished = '2026-11-05T12:00:00.000Z';
+    const main = {
+      agent_id: null,
+      model: 'claude-sonnet-5-5',
+      input: 1000,
+      output: 100,
+      cache_read: 50,
+      cache_write: 0,
+    };
+    const sub = {
+      agent_id: 't1',
+      agent_type: 'Explore',
+      model: 'claude-haiku-5-5',
+      input: 200,
+      output: 0,
+      cache_read: 0,
+      cache_write: 0,
+    };
+    insert(db, 'sessions', { id: 's1', kind: 'repo' });
+    insert(db, 'run_usage', {
+      id: 'u1',
+      session_id: 's1',
+      run_started_at: 'r1',
+      finished_at: finished,
+      account_id: 'a1',
+      purpose: 'chat',
+      cost_usd: 9,
+      tokens: 1350,
+      breakdown: JSON.stringify([main, sub]),
+    });
+    insert(db, 'run_usage', {
+      id: 'u2',
+      session_id: 's1',
+      run_started_at: 'r2',
+      finished_at: finished,
+      cost_usd: 0.25,
+      tokens: 500,
+    });
+    insert(db, 'run_agents', {
+      id: 'g1',
+      session_id: 's1',
+      run_started_at: 'r1',
+      task_id: 't1',
+      type: 'Explore',
+      status: 'failed',
+      started_at: '2026-11-05T11:00:00.000Z',
+      finished_at: '2026-11-05T11:00:30.000Z',
+    });
+    insert(db, 'run_steps', { id: 'st1', session_id: 's1', run_started_at: 'r1', started_at: finished });
+    const kept = Object.fromEntries(['run_usage', 'run_agents', 'run_steps'].map((table) => [table, dump(db, table)]));
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    expect(dump(db, 'run_usage')).toEqual(kept.run_usage);
+    expect(dump(db, 'run_steps')).toEqual(kept.run_steps);
+    expect(dump(db, 'run_agents')).toEqual((kept.run_agents as Row[]).map((row) => ({ ...row, error: null })));
+    const history = db
+      .prepare(
+        'SELECT day, sum(tokens) tokens, sum(cost_usd) cost, sum(agents_run) agents, sum(agents_failed) failed, sum(agent_ms) ms FROM usage_daily GROUP BY day',
+      )
+      .all();
+    expect(history).toEqual([
+      {
+        day: localDay(new Date(finished)),
+        tokens: 1350 + 500,
+        cost: expect.closeTo(costOf(main, main.model) + costOf(sub, sub.model) + 0.25, 10),
+        agents: 3,
+        failed: 1,
+        ms: 30_000,
+      },
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT agent_type, sum(agents_run) agents, sum(tokens) tokens FROM usage_daily WHERE agent_type <> '' GROUP BY 1",
+        )
+        .all(),
+    ).toEqual([{ agent_type: 'Explore', agents: 1, tokens: 200 }]);
+    expect(db.prepare('SELECT account_id, purpose, outcome, runs, subagents FROM run_daily ORDER BY 1').all()).toEqual([
+      { account_id: '', purpose: '', outcome: '', runs: 1, subagents: 0 },
+      { account_id: 'a1', purpose: 'chat', outcome: '', runs: 1, subagents: 1 },
+    ]);
+
+    // A deleted Session leaves its runs.
+    db.prepare("DELETE FROM sessions WHERE id = 's1'").run();
+    for (const table of ['run_usage', 'run_agents', 'run_steps'])
+      expect(dump(db, table), table).toHaveLength(table === 'run_usage' ? 2 : 1);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
     db.close();
   });
 });

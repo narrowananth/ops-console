@@ -14,6 +14,12 @@ export const PRICES: { prefix: string; price: Price }[] = [
   { prefix: 'claude-fable', price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
 ];
 
+/**
+ * The version of `PRICES`: add one with every price change. The Usage history keeps each row's cost at the prices it
+ * was written at, under this number, so a change never rewrites the past.
+ */
+export const PRICE_VERSION = 1;
+
 /** A model the table does not know is priced like the dearest family, so an estimate is never too low. */
 export const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 };
 
