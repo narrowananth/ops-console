@@ -260,13 +260,17 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(call?.prompt).toBe('Use the "ops-console-skills:caveman-commit" skill for this task.\n\nonly the tax fix');
     expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
     // The skill is added; the other skills the agent can find stay available.
-    expect(call?.options.plugins).toHaveLength(1);
+    expect(call?.options.plugins).toHaveLength(2);
     expect(call?.options).not.toHaveProperty('skills');
 
     await converse(daemon, session, 'a plain message');
     expect(lastCall(daemon)?.prompt).toBe('a plain message');
     expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
-    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:playbook-skill']);
+    expect(lastCall(daemon)?.options.skills).toEqual([
+      'ops-console-skills:playbook-skill',
+      'ops-console-defaults:docs',
+      'ops-console-defaults:diagrams',
+    ]);
   });
 
   it('takes a typed $name as it takes a typed /name', async () => {
@@ -311,7 +315,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     );
   });
 
-  it('runs a Project skill from the Repo with no plugin and no Playbook', async () => {
+  it('runs a Project skill from the Repo with no plugin of its own and no Playbook', async () => {
     const { daemon, http } = await start();
     await projectSkill('pr', 'Use when writing a PR body.');
     await withPlaybook(http);
@@ -319,7 +323,10 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     await converse(daemon, session, '/pr for the tax fix');
     const call = lastCall(daemon);
     expect(call?.prompt).toBe('Use the "pr" skill for this task.\n\nfor the tax fix');
-    expect(call?.options).not.toHaveProperty('plugins');
+    // The Repo's own skill loads through Claude Code; the only plugin is the default skills'.
+    expect(call?.options.plugins).toEqual([
+      expect.objectContaining({ path: path.join(daemon.dataDir, 'default-skills') }),
+    ]);
     expect(call?.options).not.toHaveProperty('skills');
     expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
   });

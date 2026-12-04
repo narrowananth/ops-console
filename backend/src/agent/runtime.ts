@@ -82,6 +82,7 @@ import {
 import { Attachments } from './attachments';
 import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
+import { DefaultSkillPlugin } from './default-skill-plugin';
 import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
@@ -398,6 +399,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
+    @Inject(DefaultSkillPlugin) private readonly defaultSkills: DefaultSkillPlugin,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -1274,6 +1276,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Skills sit in a folder of their own that the Run sandbox lets it read.
     const skillFolder = run.skills.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
+    // The default skills for documents and diagrams load in every run but a pull request action's.
+    const defaults = run.prAction === null ? this.defaultSkills : null;
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
@@ -1321,11 +1325,16 @@ export class AgentRuntime implements OnModuleDestroy {
       ...(scope.none ? { strictMcpConfig: true } : {}),
       // The operator's attached files sit outside the working folder; the agent reads them without asking.
       ...(extraDirs.length === 0 ? {} : { additionalDirectories: extraDirs }),
-      ...(skillFolder === null
+      ...(skillFolder === null && defaults === null
         ? {}
         : {
-            plugins: [{ type: 'local' as const, path: skillFolder, skipMcpDiscovery: true }],
-            ...(run.onlyHeldSkills ? { skills: skillNames(run.skills) } : {}),
+            plugins: [
+              ...(skillFolder === null ? [] : [{ type: 'local' as const, path: skillFolder, skipMcpDiscovery: true }]),
+              ...(defaults === null ? [] : [defaults.plugin()]),
+            ],
+            ...(skillFolder !== null && run.onlyHeldSkills
+              ? { skills: [...skillNames(run.skills), ...(defaults?.names() ?? [])] }
+              : {}),
           }),
       model: session.model,
       effort: SDK_EFFORT[session.effort],
