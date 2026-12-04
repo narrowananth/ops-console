@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { SubagentStatus, UsageRange } from '@ops-console/shared';
+import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { accountUsageOf, rangeDays } from '../src/agent/account-usage';
 import type { UsageLine } from '../src/agent/pricing';
@@ -7,6 +8,7 @@ import { sumTokens } from '../src/agent/pricing';
 import type { AgentRow, UsageRow } from '../src/agent/run-steps';
 import { agentsOf } from '../src/agent/run-usage';
 import { localDay, rollupOf } from '../src/agent/usage-history';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 
 const now = new Date(2026, 10, 6, 15, 0, 0);
@@ -324,6 +326,39 @@ describe('account usage from real runs', () => {
     expect(report.totals.total_tokens).toBe(today.tokens);
     expect(report.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 2]]);
     expect((await api(daemon).get('/agent-accounts/usage?range=year')).status).toBe(400);
+  });
+
+  it('reads the four figures, days and accounts of All time from the Usage history, and By work from the last 90 days', async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    daemon.sdk.script({ usage: { id: 'm1', input: 1000, output: 100 } }, { text: 'done' });
+    await converse(daemon, daemon.createSession(), 'go');
+    // A day older than the run detail keeps, from an account removed since.
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.run(
+        sql`insert into usage_daily (day, account_id, model, purpose, session_kind, agent_type, price_version, input, tokens, cost_usd)
+            values ('2025-03-01', 'gone', 'claude-sonnet-5-5', 'fix', 'repo', '', 1, 2000, 2000, 0.5)`,
+      );
+      tx.run(
+        sql`insert into run_daily (day, account_id, purpose, session_kind, outcome, runs, subagents)
+            values ('2025-03-01', 'gone', 'fix', 'repo', 'done', 3, 2)`,
+      );
+    });
+
+    const quarter = (await api(daemon).get('/agent-accounts/usage?range=90d')).body.data;
+    const all = (await api(daemon).get('/agent-accounts/usage?range=all')).body.data;
+    expect(quarter.totals).toMatchObject({ runs: 1, subagents: 0 });
+    expect(all.from).toBe('2025-03-01');
+    expect(all.totals).toMatchObject({ runs: 4, subagents: 2, total_tokens: quarter.totals.total_tokens + 2000 });
+    expect(all.totals.cost_usd).toBeCloseTo(quarter.totals.cost_usd + 0.5, 8);
+    expect(all.days[0]).toMatchObject({ date: '2025-03-01', runs: 3, cost_usd: 0.5 });
+    expect(all.accounts.find((one: { removed: boolean }) => one.removed)).toMatchObject({
+      label: 'Removed account',
+      runs: 3,
+      subagents: 2,
+      cost_usd: 0.5,
+    });
+    expect(all.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
   });
 
   it('keeps every subagent of a run, nested ones too, with how each ended; one still going when the run ends ends with it', async () => {

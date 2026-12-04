@@ -37,7 +37,7 @@ describe('keeping 90 days of runs', () => {
     expect(BATCH_ROWS).toBe(250);
   });
 
-  it('deletes what is past 90 days from every table and keeps the rest', async () => {
+  it('deletes the run detail past 90 days and keeps the rest, and never deletes the Usage history', async () => {
     const { daemon, store, retention } = await start();
     const id = daemon.createSession();
     const now = new Date();
@@ -64,14 +64,36 @@ describe('keeping 90 days of runs', () => {
               values (${name}, ${id}, ${when}, ${name}, 'x', 'done', ${when})`,
         );
       }
+      for (const [name, when] of [
+        ['o-old', at(93)],
+        ['o-new', at(1)],
+      ] as const) {
+        tx.run(
+          sql`insert into run_outcomes (id, session_id, session_title, session_kind, run_started_at, ended_at, purpose, outcome)
+              values (${name}, ${id}, 'Fix cart', 'repo', ${when}, ${when}, 'chat', 'done')`,
+        );
+      }
+      for (const day of ['2025-01-01', at(1).slice(0, 10)]) {
+        tx.run(
+          sql`insert into usage_daily (day, account_id, model, purpose, session_kind, agent_type, price_version, tokens, cost_usd)
+              values (${day}, '', 'claude-sonnet-5-5', 'chat', 'repo', '', 1, 10, 1)`,
+        );
+        tx.run(
+          sql`insert into run_daily (day, account_id, purpose, session_kind, outcome, runs, subagents)
+              values (${day}, '', 'chat', 'repo', 'done', 1, 0)`,
+        );
+      }
     });
 
     const deleted = await retention.run({ now, batch: 100, pauseMs: 0 });
 
-    expect(deleted).toBe(700 + 2 + 1);
+    expect(deleted).toBe(700 + 2 + 1 + 1);
     expect(count(store, 'run_steps')).toBe(20);
     expect(count(store, 'run_usage')).toBe(1);
     expect(count(store, 'run_agents')).toBe(1);
+    expect(count(store, 'run_outcomes')).toBe(1);
+    expect(count(store, 'usage_daily')).toBe(2);
+    expect(count(store, 'run_daily')).toBe(2);
     expect((await api(daemon).get('/agent-accounts/usage?range=90d')).status).toBe(200);
   });
 

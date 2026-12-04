@@ -23,6 +23,8 @@ import {
   type OutputFile,
   type Page,
   type RunDetail,
+  type RunFailure,
+  runFailuresQuerySchema,
   type Session,
   SessionKind,
   sendMessageSchema,
@@ -35,6 +37,7 @@ import { parseInput, validationFailed } from '../common/errors';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
+import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
@@ -66,6 +69,7 @@ export class AgentRunsController {
     @Inject(RunInsights) private readonly insights: RunInsights,
     @Inject(RunRegistry) private readonly registry: RunRegistry,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
+    @Inject(RunFailures) private readonly failures: RunFailures,
   ) {}
 
   @Get()
@@ -77,6 +81,12 @@ export class AgentRunsController {
   @Get('usage')
   usage(): { data: { cost_usd: number; tokens: number; runs: number } } {
     return { data: this.insights.usageToday() };
+  }
+
+  /** Runs that ended failed and subagents that failed, newest first, with why; kept 90 days, past their Session. */
+  @Get('failures')
+  failed(@Query() query: unknown): Page<RunFailure> {
+    return this.failures.list(parseInput(runFailuresQuerySchema, query, 'query'));
   }
 
   /** One run with its steps, where the time went, and why it is slow or failed. */

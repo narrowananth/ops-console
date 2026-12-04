@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   isCloneFolderName,
@@ -14,6 +14,7 @@ import {
   SessionState,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
+import { SessionsService } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
@@ -54,6 +55,8 @@ export class ReposService implements OnApplicationBootstrap {
     @Inject(GIT) private readonly git: Git,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    /** Deletes a removed Repo's Sessions the way one is deleted; absent where no agent runs. */
+    @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
   }
@@ -201,13 +204,15 @@ export class ReposService implements OnApplicationBootstrap {
         `A Session in ${row.name} is still running: keep the Sessions, or wait for it to end`,
       );
     }
+    const keep = inRepo.length > 0 && kept === RemovedRepoSessions.Keep;
+    // Each Session goes through its own removal, so its worktree and conversation go too; its run history stays.
+    if (!keep) for (const session of inRepo) this.sessions?.remove(session.id);
     this.store.write((tx) => {
       tx.update(services).set({ repoId: null }).where(eq(services.repoId, id)).run();
-      if (inRepo.length > 0 && kept === RemovedRepoSessions.Keep) {
+      if (keep) {
         tx.update(repos).set({ removedAt: new Date().toISOString() }).where(eq(repos.id, id)).run();
         return;
       }
-      tx.delete(sessions).where(eq(sessions.repoId, id)).run();
       tx.delete(repos).where(eq(repos.id, id)).run();
     });
   }

@@ -45,6 +45,8 @@ export type Step =
   | { signInExpired: true }
   /** Claude Code refuses to start because the Run sandbox is unavailable; the run ends with this error. */
   | { sandboxUnavailable: string }
+  /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
+  | { apiError: { code: string; text: string } }
   /** Holds the run until the promise settles. */
   | { wait: Promise<unknown> }
   /** The SDK throws, as when the Claude Code process dies. */
@@ -68,7 +70,7 @@ export type Step =
       };
     }
   /** A subagent ends, as `task_notification` says. */
-  | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped' } }
+  | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped'; summary?: string } }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
   | { aiTitle: string };
 
@@ -251,7 +253,7 @@ export class FakeAgentSdk implements AgentSdk {
           task_id: step.taskEnds.id,
           status: step.taskEnds.status,
           output_file: '',
-          summary: '',
+          summary: step.taskEnds.summary ?? '',
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });
@@ -316,6 +318,17 @@ export class FakeAgentSdk implements AgentSdk {
           type: 'result',
           subtype: 'success',
           is_error: true,
+          permission_denials: denials,
+          session_id: sessionId,
+        });
+        return;
+      } else if ('apiError' in step) {
+        yield await assistant([{ type: 'text', text: step.apiError.text }], { error: step.apiError.code });
+        yield sdk({
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          result: step.apiError.text,
           permission_denials: denials,
           session_id: sessionId,
         });
