@@ -533,6 +533,16 @@ describe('migration that keeps the run detail past its Session and starts the Us
       finished_at: '2026-11-05T11:00:30.000Z',
     });
     insert(db, 'run_steps', { id: 'st1', session_id: 's1', run_started_at: 'r1', started_at: finished });
+    // A run still going when the daemon stopped for the upgrade: the next start counts it, as interrupted.
+    insert(db, 'sessions', { id: 's2', kind: 'repo', state: 'working', run_started_at: 'r3' });
+    insert(db, 'run_usage', {
+      id: 'u3',
+      session_id: 's2',
+      run_started_at: 'r3',
+      finished_at: finished,
+      cost_usd: 4,
+      tokens: 70,
+    });
     const kept = Object.fromEntries(['run_usage', 'run_agents', 'run_steps'].map((table) => [table, dump(db, table)]));
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
@@ -570,7 +580,7 @@ describe('migration that keeps the run detail past its Session and starts the Us
     // A deleted Session leaves its runs.
     db.prepare("DELETE FROM sessions WHERE id = 's1'").run();
     for (const table of ['run_usage', 'run_agents', 'run_steps'])
-      expect(dump(db, table), table).toHaveLength(table === 'run_usage' ? 2 : 1);
+      expect(dump(db, table), table).toHaveLength(table === 'run_usage' ? 3 : 1);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     db.close();
   });

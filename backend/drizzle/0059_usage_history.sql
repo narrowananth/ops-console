@@ -111,7 +111,8 @@ ALTER TABLE `__new_run_usage` RENAME TO `run_usage`;--> statement-breakpoint
 CREATE INDEX `run_usage_finished_idx` ON `run_usage` (`finished_at`);--> statement-breakpoint
 CREATE INDEX `run_usage_account_idx` ON `run_usage` (`account_id`,`finished_at`);--> statement-breakpoint
 CREATE UNIQUE INDEX `run_usage_run` ON `run_usage` (`session_id`,`run_started_at`);--> statement-breakpoint
--- The Usage history starts from the run detail still kept (90 days at most), priced at price version 1.
+-- The Usage history starts from the run detail still kept (90 days at most), priced at price version 1. A run still
+-- going when the daemon stopped is left out: the next start ends it as interrupted and counts it then.
 WITH `prices`(`prefix`, `per_input`, `per_output`, `per_cache_read`, `per_cache_write`) AS (
 	VALUES ('claude-opus', 5, 25, 0.5, 6.25), ('claude-sonnet', 3, 15, 0.3, 3.75), ('claude-haiku', 1, 5, 0.1, 1.25), ('claude-fable', 15, 75, 1.5, 18.75)
 ),
@@ -123,7 +124,7 @@ WITH `prices`(`prefix`, `per_input`, `per_output`, `per_cache_read`, `per_cache_
 		coalesce(json_extract(l.`value`, '$.input'), 0) AS `input`, coalesce(json_extract(l.`value`, '$.output'), 0) AS `output`,
 		coalesce(json_extract(l.`value`, '$.cache_read'), 0) AS `cache_read`, coalesce(json_extract(l.`value`, '$.cache_write'), 0) AS `cache_write`
 	FROM `run_usage` u JOIN json_each(u.`breakdown`) l LEFT JOIN `sessions` s ON s.`id` = u.`session_id`
-	WHERE u.`breakdown` IS NOT NULL
+	WHERE u.`breakdown` IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `sessions` w WHERE w.`id` = u.`session_id` AND w.`run_started_at` = u.`run_started_at` AND w.`state` IN ('working', 'waiting_input', 'waiting_approval'))
 )
 INSERT INTO `usage_daily` (`day`, `account_id`, `model`, `purpose`, `session_kind`, `agent_type`, `price_version`, `input`, `output`, `cache_read`, `cache_write`, `tokens`, `cost_usd`)
 SELECT `day`, `account_id`, `model`, `purpose`, `session_kind`, `agent_type`, 1, sum(`input`), sum(`output`), sum(`cache_read`), sum(`cache_write`),
@@ -135,7 +136,7 @@ GROUP BY `day`, `account_id`, `model`, `purpose`, `session_kind`, `agent_type`;-
 INSERT INTO `usage_daily` (`day`, `account_id`, `model`, `purpose`, `session_kind`, `agent_type`, `price_version`, `tokens`, `cost_usd`)
 SELECT date(u.`finished_at`, 'localtime'), coalesce(u.`account_id`, ''), '', coalesce(u.`purpose`, ''), coalesce(s.`kind`, 'unknown'), '', 1, sum(u.`tokens`), sum(u.`cost_usd`)
 FROM `run_usage` u LEFT JOIN `sessions` s ON s.`id` = u.`session_id`
-WHERE u.`breakdown` IS NULL
+WHERE u.`breakdown` IS NULL AND NOT EXISTS (SELECT 1 FROM `sessions` w WHERE w.`id` = u.`session_id` AND w.`run_started_at` = u.`run_started_at` AND w.`state` IN ('working', 'waiting_input', 'waiting_approval'))
 GROUP BY 1, 2, 4, 5
 ON CONFLICT DO UPDATE SET `tokens` = `tokens` + excluded.`tokens`, `cost_usd` = `cost_usd` + excluded.`cost_usd`;--> statement-breakpoint
 -- Each run's main agent, the subagents it kept, and the ones only its usage lines name.
@@ -143,6 +144,7 @@ WITH `runs` AS (
 	SELECT u.`session_id`, u.`run_started_at`, u.`breakdown`, date(u.`finished_at`, 'localtime') AS `day`, coalesce(u.`account_id`, '') AS `account_id`,
 		coalesce(u.`purpose`, '') AS `purpose`, coalesce(s.`kind`, 'unknown') AS `session_kind`
 	FROM `run_usage` u LEFT JOIN `sessions` s ON s.`id` = u.`session_id`
+	WHERE NOT EXISTS (SELECT 1 FROM `sessions` w WHERE w.`id` = u.`session_id` AND w.`run_started_at` = u.`run_started_at` AND w.`state` IN ('working', 'waiting_input', 'waiting_approval'))
 ),
 `agents` AS (
 	SELECT `day`, `account_id`, `purpose`, `session_kind`, '' AS `agent_type`, 0 AS `failed`, 0 AS `ms`, 0 AS `timed` FROM `runs`
@@ -177,4 +179,5 @@ SELECT date(u.`finished_at`, 'localtime'), coalesce(u.`account_id`, ''), coalesc
 			))
 	)
 FROM `run_usage` u LEFT JOIN `sessions` s ON s.`id` = u.`session_id`
+WHERE NOT EXISTS (SELECT 1 FROM `sessions` w WHERE w.`id` = u.`session_id` AND w.`run_started_at` = u.`run_started_at` AND w.`state` IN ('working', 'waiting_input', 'waiting_approval'))
 GROUP BY 1, 2, 3, 4;

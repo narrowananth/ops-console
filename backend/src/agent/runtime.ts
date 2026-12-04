@@ -119,7 +119,7 @@ import { saidIn } from './run-failure';
 import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
-import { RunStepsLog } from './run-steps';
+import { RESTARTED, RunStepsLog } from './run-steps';
 import { isOperatorChat, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
@@ -629,8 +629,7 @@ export class AgentRuntime implements OnModuleDestroy {
       }
       return rows;
     });
-    this.steps.closeAllOpen('the console restarted');
-    this.steps.endRuns(
+    this.steps.endInterrupted(
       interrupted.flatMap((row) =>
         row.runStartedAt === null
           ? []
@@ -638,15 +637,12 @@ export class AgentRuntime implements OnModuleDestroy {
               {
                 sessionId: row.id,
                 runStartedAt: row.runStartedAt,
-                endedAt: row.runFinishedAt ?? new Date().toISOString(),
-                outcome: RunOutcome.Interrupted,
                 accountId: row.accountId === null ? null : this.accounts.attributedTo(row.accountId),
-                purpose: null,
-                error: null,
               },
             ],
       ),
     );
+    this.steps.closeAllOpen(RESTARTED);
     this.approvals.expirePending();
   }
 
@@ -1317,6 +1313,9 @@ export class AgentRuntime implements OnModuleDestroy {
     let rejected = false;
     let signInFailed = false;
     let failed = false;
+    // A retry on another account starts clean: the error that ends the run is this attempt's.
+    run.error = undefined;
+    let apiError: string | null = null;
     let reportedCost = 0;
     let reportedTokens = 0;
     // Where the wait before the first token went: the daemon's own set-up, Claude Code and its MCP servers, the model.
@@ -1362,15 +1361,17 @@ export class AgentRuntime implements OnModuleDestroy {
           if (failed && typeof said === 'string' && said !== '') {
             run.error = {
               message: said,
-              code: run.error?.code ?? (message.subtype === 'success' ? null : message.subtype),
+              code: apiError ?? (message.subtype === 'success' ? null : message.subtype),
             };
           }
         } else {
           if (message.type === 'assistant') {
             this.noteUsage(run, message);
             if (message.error === 'rate_limit') this.noteLimit(run, undefined);
-            if (message.error)
+            if (message.error) {
+              apiError = message.error;
               run.error = { message: saidIn(message.message.content) || message.error, code: message.error };
+            }
           }
           rejected ||= message.type === 'assistant' && message.error === 'rate_limit';
           signInFailed ||= message.type === 'assistant' && message.error === 'authentication_failed';
