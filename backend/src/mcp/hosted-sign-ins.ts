@@ -85,6 +85,14 @@ export class HostedSignIns {
     this.store.write((tx) => this.settings.set(tx, HOSTED_SIGN_INS, { refused: { ...value.refused, [name]: reason } }));
   }
 
+  /** Forgets a refusal: a server added again is asked again. */
+  unrefuse(name: string): void {
+    const value = this.settings.get(HOSTED_SIGN_INS, settingSchema);
+    if (!(name in value.refused)) return;
+    const { [name]: _gone, ...refused } = value.refused;
+    this.store.write((tx) => this.settings.set(tx, HOSTED_SIGN_INS, { refused }));
+  }
+
   of(name: string, url: string, label: string): KeychainSignIn {
     const kept = this.signIns.get(name);
     if (kept) return kept;

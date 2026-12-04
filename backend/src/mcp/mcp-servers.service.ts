@@ -871,6 +871,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       );
       await this.dropEnv(name);
       await this.hosted.forget(name);
+      this.hosted.unrefuse(name);
       this.checks.delete(name);
       this.accountReads.delete(name);
     } catch (error) {
