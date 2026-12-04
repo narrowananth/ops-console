@@ -89,35 +89,26 @@ export function SessionComposer({
     const typed = text;
     const sentPicks = elements.picks;
     const sentCarried = carried;
-    const sent = () => {
-      attachments.remove(message.attached);
-      elements.drop(sentPicks.map((pick) => pick.id));
-    };
+    const sentFiles = attachments.saved(message.attached);
+    const kept = skills;
+    // The files leave the Draft at the click. A promise, not the mutation's own callbacks, settles it: it runs after
+    // the operator moved to another Session, so a sent file never stays to go out again.
+    attachments.remove(message.attached);
     setText('');
     setCarried([]);
+    setSkills([]);
+    const sent = () => elements.drop(sentPicks.map((pick) => pick.id));
+    const refused = () => {
+      attachments.restore(sentFiles);
+      putBack(typed);
+      setSkills(kept);
+      setCarried(sentCarried);
+    };
     if (running) {
-      queue.queue.mutate(message.text, {
-        onSuccess: sent,
-        onError: () => {
-          putBack(typed);
-          setCarried(sentCarried);
-        },
-      });
+      queue.queue.mutateAsync(message.text).then(sent, refused);
       return;
     }
-    const kept = skills;
-    setSkills([]);
-    send.mutate(
-      { text: message.text, ...(message.skill ? { skill: message.skill } : {}) },
-      {
-        onSuccess: sent,
-        onError: () => {
-          putBack(typed);
-          setSkills(kept);
-          setCarried(sentCarried);
-        },
-      },
-    );
+    send.mutateAsync({ text: message.text, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
   };
 
   return (

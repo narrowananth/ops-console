@@ -169,7 +169,13 @@ export function MessageBox({
   const pasteMessage = (pasted: string): boolean => {
     const copied = copiedFor(pasted);
     const named = namesInText(pasted);
-    const placedAgain = (name: string) => attachments.find(name) !== undefined && !inText.has(name);
+    // The copy names this box's own file only when it lists the same saved file, as a copy from this box does.
+    const ownFile = (name: string) => {
+      const listed = copied?.files.find((file) => file.name === name);
+      const own = attachments.find(name);
+      return own !== undefined && (listed === undefined || listed.path === own.saved?.path);
+    };
+    const placedAgain = (name: string) => ownFile(name) && !inText.has(name);
     const wanted = named.filter((name) => !placedAgain(name));
     const loose = (copied?.files ?? []).filter((file) => !named.includes(file.name) && !placedAgain(file.name));
     // Words copied from the console come back as they were, chips included; text from anywhere else is the editor's.
@@ -190,9 +196,10 @@ export function MessageBox({
     for (const name of [...wanted, ...loose.map((file) => file.name)]) {
       const own = attachments.find(name);
       const file = listed.get(name);
-      const path = file?.path ?? own?.saved?.path;
+      const mine = own !== undefined && (file === undefined || file.path === own.saved?.path);
+      const path = mine ? own?.saved?.path : file?.path;
       try {
-        const blob = own?.file ?? (path ? await apiBlob(attachmentAddress(path)) : null);
+        const blob = (mine ? own?.file : null) ?? (path ? await apiBlob(attachmentAddress(path)) : null);
         if (!blob) throw new Error('nothing to fetch');
         fetched.push(new File([blob], name, { type: file?.type ?? blob.type }));
       } catch {

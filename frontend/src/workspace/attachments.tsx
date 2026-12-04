@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
-import { setStored, useStored, writeStored } from '../lib/remember';
+import { readStored, setStored, useStored, writeStored } from '../lib/remember';
 
 /** A file in the message being written: uploading, saved, or refused. Its name is unique in the message. */
 export type FileItem = {
@@ -42,6 +42,17 @@ let tickets = 0;
 function setLive(list: string, change: (now: LiveItem[]) => LiveItem[]): void {
   liveLists.set(list, change(liveLists.get(list) ?? NONE));
   for (const watcher of liveWatchers) watcher();
+}
+
+/** Takes the items `leave` picks out of a live list, freeing their previews. */
+function dropLive(list: string, leave: (item: LiveItem) => boolean): void {
+  setLive(list, (now) =>
+    now.filter((item) => {
+      if (!leave(item)) return true;
+      if (item.preview?.startsWith('blob:')) URL.revokeObjectURL(item.preview);
+      return false;
+    }),
+  );
 }
 
 const subscribeLive = (notify: () => void) => {
@@ -166,7 +177,11 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
 
   /** Uploads the files and gives back the name each goes under in the message. */
   const add = (files: File[]): string[] => {
-    const taken = new Set(items.map((item) => item.name));
+    // Read now, not from the render: a paste that fetched its files first adds after other files came.
+    const taken = new Set([
+      ...(liveLists.get(list) ?? NONE).map((item) => item.name),
+      ...readStored(list, keptSchema, []).map((item) => item.name),
+    ]);
     return files.map((file) => {
       const name = uniqueName(tokenName(file.name || 'pasted'), taken);
       taken.add(name);
@@ -188,18 +203,12 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
   /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */
   const restore = (files: Attachment[]) => {
     const names = files.map((file) => file.name);
-    setLive(list, (now) => now.filter((item) => !names.includes(item.name)));
+    dropLive(list, (item) => names.includes(item.name));
     setKept((now) => [...now.filter((item) => !names.includes(item.name)), ...files]);
   };
 
   const remove = (names: string[]) => {
-    setLive(list, (now) =>
-      now.filter((item) => {
-        if (!names.includes(item.name)) return true;
-        if (item.preview?.startsWith('blob:')) URL.revokeObjectURL(item.preview);
-        return false;
-      }),
-    );
+    dropLive(list, (item) => names.includes(item.name));
     setSnippets((now) => Object.fromEntries(Object.entries(now).filter(([name]) => !names.includes(name))));
     setKept((now) => now.filter((item) => !names.includes(item.name)));
   };
@@ -224,13 +233,13 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
 
 /** Drops a list's files, as Cancel on an edit does; the files the daemon saved stay in the Session's folder. */
 export function clearAttachments(list: string): void {
-  setLive(list, () => NONE);
+  dropLive(list, () => true);
   writeStored(list, [], []);
 }
 
 /** Puts saved files in a list, replacing what it held. */
 export function keepAttachments(list: string, files: Attachment[]): void {
-  setLive(list, () => NONE);
+  dropLive(list, () => true);
   writeStored(list, files, []);
 }
 
