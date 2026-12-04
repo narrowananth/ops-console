@@ -23,7 +23,7 @@ const FLUSH_EVERY_MS = 250;
 export const RESTARTED = 'the console restarted';
 
 /** Why a step was closed by the run's end, not by a failure of its own. */
-const CUT_OFF = ['stopped', 'no result', RESTARTED];
+export const CUT_OFF = ['stopped', 'no result', RESTARTED];
 
 /** The Run outcome's title for a Session already gone when its run ended. */
 const DELETED_SESSION = 'Deleted Session';
