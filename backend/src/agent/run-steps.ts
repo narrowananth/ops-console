@@ -303,7 +303,10 @@ export class RunStepsLog implements OnModuleDestroy {
           and(eq(table.sessionId, run.sessionId), eq(table.runStartedAt, run.runStartedAt), isNull(table.finishedAt));
         const endedAt = lastSaved(tx, run);
         tx.update(runSteps).set({ finishedAt: endedAt, ok: false, error: RESTARTED }).where(key(runSteps)).run();
-        tx.update(runAgents).set({ status: SubagentStatus.Stopped, finishedAt: endedAt }).where(key(runAgents)).run();
+        tx.update(runAgents)
+          .set({ status: SubagentStatus.Interrupted, finishedAt: endedAt })
+          .where(key(runAgents))
+          .run();
         endRun(tx, { ...run, endedAt, outcome: RunOutcome.Interrupted, purpose: null, error: null });
       }
     });

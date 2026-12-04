@@ -281,7 +281,7 @@ describe('a run the daemon’s restart cut off', () => {
     expect(outcome).toMatchObject({ outcome: 'interrupted', failureClass: FailureClass.Interrupted, endedAt: at(5) });
     expect(store.db.select().from(runSteps).where(eq(runSteps.id, 'open')).get()?.finishedAt).toBe(at(5));
     expect(store.db.select().from(runAgents).where(eq(runAgents.id, 'g1')).get()).toMatchObject({
-      status: 'stopped',
+      status: 'interrupted',
       finishedAt: at(5),
     });
     const report = (await api(daemon).get('/agent-accounts/usage?range=all')).body.data;
