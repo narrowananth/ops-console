@@ -22,6 +22,9 @@ export function modelName(id: string): string {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${found[2]}.${found[3]}`;
 }
 
+/** What an interrupted subagent's state says on hover. */
+export const INTERRUPTED_HINT = 'Cut off when the run ended. Play or Retry has the agent resume it where it stopped.';
+
 export const isRunning = (one: Subagent) => one.status === SubagentStatus.Working;
 
 /** A subagent's mark: a spark in a ring, with a blue dot while it runs. */
@@ -40,8 +43,12 @@ export function SubagentAvatar({ running, className = '' }: { running: boolean; 
 /** The state word, blue and turning while it runs, with its time when `withTime`. */
 export function SubagentStatusLine({ subagent, withTime = false }: { subagent: Subagent; withTime?: boolean }) {
   const running = isRunning(subagent);
+  const interrupted = subagent.status === SubagentStatus.Interrupted;
   return (
-    <span className={`flex items-center gap-1.5 ${running ? 'text-info' : 'text-neutral-700'}`}>
+    <span
+      title={interrupted ? INTERRUPTED_HINT : undefined}
+      className={`flex items-center gap-1.5 ${running ? 'text-info' : interrupted ? 'text-warn' : 'text-neutral-700'}`}
+    >
       {running && <Spinner />}
       {SUBAGENT_WORD[subagent.status]}
       {withTime && (

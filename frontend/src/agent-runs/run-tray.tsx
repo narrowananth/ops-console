@@ -1,6 +1,7 @@
 import { type AgentRun, RunHealth, RunOutcome, type Subagent, SubagentStatus } from '@ops-console/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { INTERRUPTED_HINT } from '../agents/subagent-look';
 import { Elapsed } from '../components/ui/elapsed';
 import {
   useAgentAccounts,
@@ -58,6 +59,12 @@ const SUBAGENT_TONE: Record<SubagentStatus, string> = {
 
 const needsYou = (run: AgentRun) => run.running && run.health === RunHealth.NeedsYou;
 
+/** Claude Code waits to send a failed request again: `Retrying 2/10 in 4s`. */
+function retryLine(retry: NonNullable<AgentRun['retry']>): string {
+  const seconds = Math.max(0, Math.ceil((Date.parse(retry.retry_at) - Date.now()) / 1000));
+  return `Retrying ${retry.attempt}/${retry.max_retries} in ${seconds}s`;
+}
+
 /** The agent's open step, with its subject set in code: `Running` and `pnpm test backend`. */
 function Activity({ text }: { text: string }) {
   const space = text.indexOf(' ');
@@ -100,7 +107,10 @@ function SubagentTree({
                 {one.type && <span className="block truncate text-[11px] text-neutral-700">{one.type}</span>}
               </div>
               <span className="flex flex-none flex-col items-end gap-0.5">
-                <span className={`rounded-full px-2 py-px font-mono text-[10.5px] ${SUBAGENT_TONE[one.status]}`}>
+                <span
+                  title={one.status === SubagentStatus.Interrupted ? INTERRUPTED_HINT : undefined}
+                  className={`rounded-full px-2 py-px font-mono text-[10.5px] ${SUBAGENT_TONE[one.status]}`}
+                >
                   {one.status === SubagentStatus.Done ? 'done' : one.status}
                 </span>
                 <Elapsed from={one.started_at} to={one.finished_at} running={working} took={!working} />
@@ -256,6 +266,8 @@ function RunRow({
   const sub = run.running ? (
     needsYou(run) ? (
       run.health_reason
+    ) : run.retry ? (
+      retryLine(run.retry)
     ) : run.activity ? (
       <Activity text={run.activity} />
     ) : (
