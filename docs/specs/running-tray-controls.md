@@ -19,7 +19,8 @@ and a queued message cannot be sent before the run ends.
 4. A run that ended unfinished stays in the tray: stopped, paused, limit reached, signed out, failed or interrupted
    by a restart. Its chip says which, and the failure reason shows under it when the console has one.
 5. A paused or stopped run has Play, which sends the agent "Carry on from where you stopped." A failed, limit-reached,
-   signed-out or interrupted run has Retry, which asks the agent to try again. A pull request run takes no message, so its
+   signed-out or interrupted run has Retry, which asks the agent to try again. Both name the subagents the run cut off,
+   for the agent to resume (`runs-survive-limits`). A pull request run takes no message, so its
    Retry runs the job that failed last on that pull request again, from its failed step.
 6. Dismiss takes an ended run out of the tray. A finished run leaves by itself. A new run in the Session replaces
    its entry.
@@ -33,9 +34,10 @@ and a queued message cannot be sent before the run ends.
 
 ## Not required
 
-- **True pause**: the agent SDK cannot suspend a run. Pause ends the turn and Play starts the next from the same
-  conversation.
-- **Subagents after a restart**: they are kept with the run, but a run the restart interrupted shows them ended.
+- **True pause**: the agent SDK cannot suspend a run. Pause ends the turn; Play starts the next from the same
+  conversation and has the agent resume each subagent the pause cut off from its own transcript.
+- **Subagents after a restart**: Claude Code ends them with the daemon. The tray shows them interrupted, for Retry to
+  resume.
 
 ## Safety
 

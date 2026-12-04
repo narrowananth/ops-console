@@ -770,6 +770,26 @@ describe('the Running tray', () => {
     expect(await tray(daemon)).toEqual([]);
   });
 
+  it('names no interrupted subagent once the run was dismissed', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ task: { id: 't1', description: 'Search the repo' } }, { wait: gate().promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'look around' });
+    await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.subagents.length === 1,
+      'the subagent',
+    );
+    await api(daemon).post(`/sessions/${id}/stop`, {});
+    await stateOf(daemon, id, 'idle');
+    expect((await api(daemon).delete(`/agent-runs/${id}`)).status).toBe(204);
+
+    await api(daemon).post(`/sessions/${id}/resume`, {});
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.calls.at(-1)?.prompt).not.toContain('t1');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([]);
+  });
+
   it('says on the run that Claude Code retries a failed request, until a reply streams', async () => {
     const daemon = await start();
     const id = daemon.createSession();

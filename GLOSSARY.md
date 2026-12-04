@@ -46,12 +46,20 @@ tracks the quota; Auto-switch and Smart usage pause.
 _Avoid_: proxy mode, account manager
 
 **Auto-switch**:
-With Smart usage off, moving the active Claude account when its 5-hour usage reaches the
-threshold, carrying each Session's conversation over.
+With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the
+threshold, or no weekly quota left), carrying each Session's conversation over. A run cut off by a
+limit moves on to the next account with room, then the next, until one takes it.
 
 **Smart usage**:
 Ranking Claude accounts by weekly quota left per day until the weekly reset, so quota that would go
-unused is used first, and moving to the top pick on its own while it is on.
+unused is used first, and moving to the top pick on its own while it is on. It leaves the Held
+account alone until that account is used up.
+
+**Held account**:
+The Claude account the operator picked with Use when it was not the Smart pick. Smart usage and
+Auto-switch keep it active until it is used up or a run on it hits a limit, then pick as usual. Use of
+the Smart pick, or a change to the Smart usage, Auto-switch or threshold setting, ends the hold.
+_Avoid_: pinned account, manual mode
 
 **Access mode**:
 What the agent may do in a Session without asking: supervised, accept edits, auto or full. A PROD
@@ -380,7 +388,7 @@ the starting Session's model, effort and Access mode. It cannot start others. It
 _Avoid_: child chat, subtask
 
 **Subagent**:
-An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. Not a Spawned Session, which is a Session of its own.
+An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript. Not a Spawned Session, which is a Session of its own.
 _Avoid_: child agent, worker
 
 **Session panel**:
