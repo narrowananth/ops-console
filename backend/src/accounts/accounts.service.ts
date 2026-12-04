@@ -10,6 +10,7 @@ import {
   SignInVia,
   type SmartPick,
   SwitchReason,
+  type UsageRead,
 } from '@ops-console/shared';
 import { asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { CliProxyService } from './cliproxy.service';
 import { type AccountUsage, effectivePct, formatNumber, smartRank } from './smart-rank';
-import { USAGE_SOURCE, type UsageReading, type UsageSource } from './usage-source';
+import { USAGE_SOURCE, type UsageReading, type UsageSource, usageFailure } from './usage-source';
 
 export const AGENT_ACCOUNTS = 'agent_accounts';
 
@@ -40,6 +41,8 @@ const NEW_ACCOUNT_LABEL = 'New account';
 export const USAGE_POLL_MS = 5 * 60_000;
 /** An account whose usage could not be read is left alone for twice as long each time, up to this. */
 const USAGE_BACKOFF_MAX_MS = 60 * 60_000;
+/** The operator's Refresh asks Anthropic about an account at most this often; inside the window it returns the last read. */
+export const USAGE_READ_GAP_MS = 30_000;
 /** Rate-limit events arrive with every message; Auto-switch looks at most this often for them. */
 const AUTO_SWITCH_EVERY_MS = 10_000;
 
@@ -131,7 +134,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** Sign-ins waiting on the operator, by account id. */
   private readonly logins = new Map<string, Login>();
   private usageTimer: NodeJS.Timeout | undefined;
-  private polling = false;
+  /** Usage reads waiting or going. Reads run one at a time, in the order asked. */
+  private reads = 0;
+  private readsTail: Promise<unknown> = Promise.resolve();
+  /** Per account, when its usage was last asked of Anthropic and why that failed, if it did. */
+  private readonly usageReadAt = new Map<string, number>();
+  private readonly usageErrors = new Map<string, ClaudeAccount['usage_error']>();
   /** Accounts whose last usage read failed: how many in a row, and when the timer may try again. */
   private readonly usageFailures = new Map<string, { count: number; retryAt: number }>();
   /** Per account, when a rate-limit event last ran Auto-switch, and the run waiting for the quiet time to pass. */
@@ -540,40 +548,83 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * Reads the usage of the signed-in accounts from Anthropic (Behavior 22a), one after another. An account with a run
-   * going is skipped: its run reports usage itself. One failing account keeps its last values, and the timer's poll
-   * (`scheduled`) leaves it alone for longer after each failure.
+   * The timer's read (`scheduled`) and the read after a sign-in. Both leave the read going alone, and the timer's also
+   * leaves an account alone for longer after each failure.
    */
   async pollUsage(scheduled = false): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
-    try {
-      const rows = this.rows().filter((row) => row.signedIn && row.configDir !== null);
-      for (const row of rows) {
-        if (this.runs.onAccount(row.id)) continue;
-        if (scheduled && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
-        try {
-          const reading = await this.usageSource.read(this.configDir(row));
-          if (!reading) continue;
-          // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
-          if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {
-            this.logger.warn(`"${row.label}" is signed in as ${reading.email}; checking it again`);
-            await this.check(row.id);
-            continue;
-          }
-          this.usageFailures.delete(row.id);
-          this.writeUsage(row.id, reading);
-        } catch (error) {
-          const count = (this.usageFailures.get(row.id)?.count ?? 0) + 1;
-          const wait = Math.min(USAGE_POLL_MS * 2 ** count, USAGE_BACKOFF_MAX_MS);
-          this.usageFailures.set(row.id, { count, retryAt: Date.now() + wait });
-          this.logger.debug(`usage of "${row.label}" not read: ${error instanceof Error ? error.message : error}`);
-        }
+    if (this.reads > 0) return;
+    await this.enqueueRead(() => this.readUsage(null, scheduled ? 'scheduled' : 'forced'));
+  }
+
+  /**
+   * The operator's Refresh: one account, or every signed-in one with `null`. Waits behind a read going, ignores the
+   * failure backoff, and leaves an account read in the last `USAGE_READ_GAP_MS` as it is.
+   */
+  async refreshUsage(id: string | null): Promise<UsageRead> {
+    if (id !== null) this.get(id);
+    const { asked, held } = await this.enqueueRead(() => this.readUsage(id, 'manual'));
+    const accounts = this.list().data.filter((account) => id === null || account.id === id);
+    const readAt = Math.max(0, ...accounts.map((account) => this.usageReadAt.get(account.id) ?? 0));
+    return {
+      accounts,
+      read_at: readAt > 0 ? new Date(readAt).toISOString() : null,
+      throttled: asked === 0 && held > 0,
+    };
+  }
+
+  private enqueueRead<T>(read: () => Promise<T>): Promise<T> {
+    this.reads++;
+    const run = this.readsTail.then(read).finally(() => this.reads--);
+    this.readsTail = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Reads the usage of the signed-in accounts from Anthropic (Behavior 22a), one after another. An account with a run
+   * going is skipped: its run reports usage itself. One failing account keeps its last values and its error.
+   */
+  private async readUsage(
+    only: string | null,
+    mode: 'scheduled' | 'forced' | 'manual',
+  ): Promise<{ asked: number; held: number }> {
+    let asked = 0;
+    let held = 0;
+    const rows = this.rows().filter(
+      (row) => row.signedIn && row.configDir !== null && (only === null || row.id === only),
+    );
+    for (const row of rows) {
+      if (this.runs.onAccount(row.id)) continue;
+      if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
+      if (mode === 'manual' && Date.now() - (this.usageReadAt.get(row.id) ?? 0) < USAGE_READ_GAP_MS) {
+        held++;
+        continue;
       }
-      this.autoSwitch();
-    } finally {
-      this.polling = false;
+      asked++;
+      this.usageReadAt.set(row.id, Date.now());
+      try {
+        const reading = await this.usageSource.read(this.configDir(row));
+        if (!reading) continue;
+        // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
+        if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {
+          this.logger.warn(`"${row.label}" is signed in as ${reading.email}; checking it again`);
+          await this.check(row.id);
+          continue;
+        }
+        this.usageFailures.delete(row.id);
+        this.usageErrors.delete(row.id);
+        this.writeUsage(row.id, reading);
+      } catch (error) {
+        const count = (this.usageFailures.get(row.id)?.count ?? 0) + 1;
+        const wait = Math.min(USAGE_POLL_MS * 2 ** count, USAGE_BACKOFF_MAX_MS);
+        this.usageFailures.set(row.id, { count, retryAt: Date.now() + wait });
+        const failure = usageFailure(error);
+        this.usageErrors.set(row.id, { ...failure, at: new Date().toISOString() });
+        this.emitCurrent(row.id);
+        this.logger.debug(`usage of "${row.label}" not read: ${failure.message}`);
+      }
     }
+    this.autoSwitch();
+    return { asked, held };
   }
 
   /**
@@ -772,6 +823,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       weekly_pct: effectivePct(row.weeklyPct, row.weeklyResetsAt, now),
       weekly_resets_at: row.weeklyResetsAt,
       usage_seen_at: row.usageSeenAt,
+      usage_error: this.usageErrors.get(row.id) ?? null,
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
     };

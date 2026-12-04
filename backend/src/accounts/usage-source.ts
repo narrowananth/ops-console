@@ -1,4 +1,5 @@
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { UsageError } from '@ops-console/shared';
 import { claudeEnv } from '../claude-cli/claude-cli';
 
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
@@ -17,6 +18,17 @@ export interface UsageSource {
 
 const TIMEOUT_MS = 20_000;
 
+/** Claude Code's failure text when the saved sign-in no longer works. */
+const AUTH_FAILURE =
+  /\b401\b|unauthori[sz]ed|not (logged|signed) in|log ?in|sign ?in|expired|invalid (api key|token|credential)/i;
+
+/** Why a read failed, as the Accounts page shows it: the first line of the failure, and whether signing in again fixes it. */
+export function usageFailure(error: unknown): UsageError {
+  const text = error instanceof Error ? error.message : String(error);
+  const message = text.split('\n')[0]?.trim().slice(0, 200) || 'Claude Code did not answer';
+  return { message, reason: AUTH_FAILURE.test(text) ? 'auth' : 'other' };
+}
+
 /**
  * The `/usage` numbers, asked of a Claude Code process under the account's config dir through the SDK's usage
  * request. The process starts with a prompt that never arrives, so nothing reaches the model and no quota is spent,
@@ -25,7 +37,11 @@ const TIMEOUT_MS = 20_000;
 export class SdkUsageSource implements UsageSource {
   async read(configDir: string): Promise<UsageReading | null> {
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort.abort();
+    }, TIMEOUT_MS);
     const idle = (async function* (): AsyncGenerator<SDKUserMessage> {
       await new Promise<void>((resolve) => abort.signal.addEventListener('abort', () => resolve(), { once: true }));
     })();
@@ -53,6 +69,9 @@ export class SdkUsageSource implements UsageSource {
           ? { pct: window.utilization, resetsAt: new Date(window.resets_at).toISOString() }
           : null;
       return { email: account?.email, fiveHour: windowOf(fiveHour), weekly: windowOf(weekly) };
+    } catch (error) {
+      if (timedOut) throw new Error(`Claude Code did not answer within ${TIMEOUT_MS / 1000} s`);
+      throw error;
     } finally {
       clearTimeout(timer);
       abort.abort();
