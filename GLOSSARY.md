@@ -89,7 +89,7 @@ _Avoid_: artifact, download
 
 **Viewer**:
 The popup over the page that opens an attached file, an Output file or a message's code block, rendered by type with a Source
-toggle, and never runs the file's script.
+toggle, zoomable where it shows an image, a diagram or a page, and never runs the file's script.
 
 **Code block**:
 Preformatted text the console draws in a box with a copy icon, however it got there: a fenced block in the agent's text, an

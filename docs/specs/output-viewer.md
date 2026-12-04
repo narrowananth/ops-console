@@ -35,7 +35,8 @@ opened at all.
    type never half-parses a cut file.
 10. A fenced block in an agent message with the language `json`, `jsonl`, `csv`, `tsv`, `markdown`, `md`, `mermaid`, `dot`,
     `html`, `svg` or `ops-result` shows an Expand button beside its Copy button. It opens the same Viewer on the block's
-    text, named by its language (`block.json`). Download saves the text with that extension.
+    text, named by its language (`block.json`). Download saves the text with that extension. A fenced block in a Markdown
+    file gets the same Expand.
 11. The Session panel lists every Output file of the Session, newest first, with name and size. A click opens the Viewer.
     The list matches the chips after a reload and in another tab, and is empty with no Output files.
 12. The agent is told the types the Viewer draws: write a table or rows as `.csv` or `.json`, a report as `.md`, a flow or
@@ -79,7 +80,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## UI
 
 - **Viewer**: the existing popup, with a Rendered / Source toggle in its header beside Copy and Download. A table, tree and
-  diagram fill the body; a wide table scrolls inside it. A diagram has zoom in, out and fit.
+  diagram fill the body; a wide table scrolls inside it. An image, SVG, diagram and HTML page zoom (`viewer-pinch-zoom`).
 - **File chip**: gets a small icon for the type, as the chips of attachments have.
 - **Code block**: an Expand button beside Copy for the languages in 10.
 - **Session panel**: an Output files section (Behavior 11).
@@ -95,7 +96,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## Glossary
 
 - **Viewer**: the popup over the page that opens an attached file, an Output file or a message's code block, rendered by
-  type with a Source toggle, and never runs the file's script.
+  type with a Source toggle, zoomable where it shows an image, a diagram or a page, and never runs the file's script.
 
 ## Seams
 
