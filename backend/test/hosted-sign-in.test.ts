@@ -214,6 +214,19 @@ describe('the Daemon sign-in', () => {
     expect(ctx.host.refreshes).toBe(before + 1);
   });
 
+  it('deletes the sign-in from the Keychain when the server is removed', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    expect(await ctx.keychain.get('mcp-sign-in:tracker')).not.toBeNull();
+    await api(ctx.daemon).delete('/mcp-servers/tracker/credentials');
+    await until(
+      () => ctx.keychain.get('mcp-sign-in:tracker'),
+      (item) => item === null,
+      'the sign-in gone',
+    );
+    expect(await ctx.keychain.get(secretsKey('tracker'))).toBeNull();
+  });
+
   it('refuses a token to a caller without the bridge key', async () => {
     const ctx = await start();
     await signInOnce(ctx);

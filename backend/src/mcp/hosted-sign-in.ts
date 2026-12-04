@@ -231,8 +231,15 @@ export class KeychainSignIn {
           }
           done = true;
           const given = url.searchParams.get('code');
-          if (url.searchParams.get('error') !== null || given === null) {
+          const error = url.searchParams.get('error');
+          if (error !== null || given === null) {
             reply(400, `${label} did not sign you in. You can close this tab.`);
+            // Any answer but the operator's own decline is the server turning the console's client away.
+            if (error !== null && error !== 'access_denied') {
+              return reject(
+                new RegistrationRefused(`${label} turned Ops Console's sign-in away: it signs in per Claude account`),
+              );
+            }
             return reject(new ApiError(409, ErrorCode.InvalidState, `${label} did not sign you in`));
           }
           reply(200, 'Signed in. You can close this tab and go back to Ops Console.');
