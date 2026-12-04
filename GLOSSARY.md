@@ -29,6 +29,11 @@ The tokens, estimated cost, runs and subagents the console recorded for each Cla
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
 console can name (from before it was recorded) count as Not attributed.
 
+**Usage read**:
+Asking Anthropic, through Claude Code under a Claude account's folder, for the account's current 5-hour and
+weekly usage. The console reads every signed-in account on a timer and after a sign-in; Refresh asks on the
+operator's click, at most once per account every 30 seconds. A failed read stays on the account with its reason.
+
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
 the alert when one breaks or recovers.
