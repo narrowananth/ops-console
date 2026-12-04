@@ -568,7 +568,7 @@ export const connectorSchema = z.object({
    */
   pick: z.enum(['data_source', 'account']).nullable(),
   /** The last Signed-in check of the sign-in the agent uses; `null` when none ran or none applies. */
-  check: signedInCheckSchema.nullable(),
+  check: signedInCheckSchema.nullable().default(null),
 });
 
 export type Connector = z.infer<typeof connectorSchema>;

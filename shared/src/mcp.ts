@@ -97,10 +97,10 @@ export const mcpServerSchema = z.object({
   registered: z.boolean(),
   /** Connector id. */
   used_by: z.string().nullable(),
-  /** An http or sse server signed in with OAuth; `null` for the rest. */
-  sign_in: mcpSignInSchema.nullable(),
+  /** An http or sse server signed in with OAuth; `null` for the rest, and from a daemon that predates it. */
+  sign_in: mcpSignInSchema.nullable().default(null),
   /** The last Signed-in check; `null` when none ran or none applies. */
-  check: signedInCheckSchema.nullable(),
+  check: signedInCheckSchema.nullable().default(null),
 });
 
 export type McpServer = z.infer<typeof mcpServerSchema>;
