@@ -7,6 +7,7 @@ import {
   UsageRange,
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { money, tokens } from '../agent-runs/run-look';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
@@ -87,6 +88,14 @@ function Swatch({ paint, className = 'size-2' }: { paint: Paint; className?: str
       style={paint.style}
     />
   );
+}
+
+/** The Agent runs page's Failures table for one subagent type; failures are kept 90 days, so All time reads as 90. */
+function failuresPath(type: string, range: UsageRange, account: string | null): string {
+  const query = new URLSearchParams({ view: 'failures', type, source: 'subagent' });
+  if (range !== UsageRange.Week) query.set('range', range === UsageRange.All ? UsageRange.Quarter : range);
+  if (account !== null) query.set('account', account);
+  return `/agent-runs?${query}`;
 }
 
 const rangeOf = (value: string | null): UsageRange => RANGES.find((one) => one.id === value)?.id ?? UsageRange.Week;
@@ -849,7 +858,19 @@ export function AccountUsageView({
                 detail: (
                   <>
                     {plural(type.agents, 'agent')} ·{' '}
-                    <span className={type.failed > 0 ? 'font-semibold text-accent-700' : ''}>{type.failed} failed</span>
+                    {type.failed > 0 && type.type !== null ? (
+                      <Link
+                        to={failuresPath(type.type, current, picked)}
+                        title={`List the ${type.type} subagents that failed, with why`}
+                        className="font-semibold text-accent-700"
+                      >
+                        {type.failed} failed
+                      </Link>
+                    ) : (
+                      <span className={type.failed > 0 ? 'font-semibold text-accent-700' : ''}>
+                        {type.failed} failed
+                      </span>
+                    )}
                     {type.avg_ms !== null && ` · avg ${duration(type.avg_ms)}`}
                     {` · ${money(type.agents === 0 ? 0 : type.cost_usd / type.agents)} per agent`}
                   </>
