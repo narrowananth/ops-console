@@ -1010,11 +1010,11 @@ test('the failures table links each row to its Session, filters, pages, and show
   await page.getByLabel('Class').selectOption('sandbox');
   await expect(page.getByText(/No failures match these filters in the last 7 days/)).toBeVisible();
   await page.getByLabel('Class').selectOption('all');
-  await page.getByLabel('Account').selectOption('none');
+  await page.getByLabel('Account', { exact: true }).selectOption('none');
   await expect(rows).toHaveCount(1);
   expect(requests.at(-1)?.searchParams.get('account')).toBe('none');
 
-  await page.getByLabel('Account').selectOption('');
+  await page.getByLabel('Account', { exact: true }).selectOption('');
   await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get('range')).toBe('30d');
 });
@@ -1092,7 +1092,7 @@ test('Insights adds up the range, breaks it down five ways, and a failed count o
   });
   await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
 
-  expect(insights[0]?.searchParams.get('range')).toBe('7d');
+  await expect.poll(() => insights[0]?.searchParams.get('range')).toBe('7d');
   const figure = (name: string) => page.getByRole('region', { name, exact: true });
   await expect(figure('Runs')).toContainText('51');
   await expect(figure('Success rate')).toContainText('88%');
