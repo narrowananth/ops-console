@@ -1988,6 +1988,30 @@ test('a copied message pastes into another Session with its words, skill and fil
   );
 });
 
+test('a copied message pasted twice brings a file of its own for each chip, and each × takes one', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const seen = await copyFixture(page);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('listitem', { name: 'Your message' }).getByRole('button', { name: 'Copy message' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+
+  await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
+  const box = page.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(box).toBeEnabled();
+  await pasteText(page, copied);
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
+  await pasteText(page, copied);
+  await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
+  expect(seen.uploads).toEqual(['shot.png', 'shot (2).png']);
+
+  await box.getByRole('button', { name: 'Remove shot.png' }).click();
+  await expect(box.locator('[data-mention="[📎 shot.png]"]')).toHaveCount(0);
+  await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
+});
+
 test('a copied message whose file is gone pastes its words and says which file did not come', async ({
   page,
   context,

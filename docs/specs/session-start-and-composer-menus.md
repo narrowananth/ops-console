@@ -69,7 +69,9 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
     archives, anything else. Each is a chip in a row above the text, in the order added: a picture or a video's first frame
     (an icon when the browser cannot read the video), else an icon for its kind, with the name, the size and an `x`. Several
     files go at once. A file that fails to upload says why in its chip and the others stay; an empty file is refused in its
-    chip. The row keeps the files through a reload until they are sent or removed.
+    chip. A chip in the text has an `x` too. A file stays through a reload, a page switch and an upload that ends while
+    another page is open, until its `x` removes it or the message is sent; a chip taken out of the text leaves its file in
+    the row ([edit-and-draft-files](edit-and-draft-files.md)).
 26. The agent gets each sent file as a line `- <name>: <path> (<type>, <size>)` under "Attached files", saved in the Session's
     `attachments/` folder that a run may read. Pictures are read from that path like every other file. The conversation shows
     the sent files as chips with their size under the text.
@@ -77,7 +79,8 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
     keeps beside it the files, the skill and the picked elements. The words copy as written, each file as its
     `[📎 name]` where it sat, with no list of paths. Pasted into any Session's box, the same words bring all of it back: each
     file is fetched from where it sat and attached to this Session, so it outlives the Session it came from (under another
-    name if this box already holds that name, and the words follow); the skill is picked again; the elements are carried.
+    name if this box already holds that name, and the words follow; a file the box holds whose chip is not in the text goes
+    back in as the same file); the skill is picked again; the elements are carried.
     A file that cannot be fetched is left out of the words, and a line above the box names it. The same holds for a paste
     of words that name `[📎 name]` files nothing carried, which are left out and named. Only the last copy is kept, and only
     for a paste of exactly its words.
