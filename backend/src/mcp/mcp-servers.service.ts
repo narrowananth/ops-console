@@ -271,6 +271,10 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   async authenticate(name: string): Promise<void> {
     await this.authenticatePrepare(name);
     const target = await this.canHold(name);
+    if (target && (await this.holdsWorking(name))) {
+      void this.checkOne(name).catch(() => {});
+      return;
+    }
     const signIn = target
       ? this.inBackground((signal) => this.holdOrFallBack(name, target, signal, () => this.signInAccounts(name)))
       : this.signInAccounts(name).then((accounts) => this.signIn(name, accounts));
@@ -371,6 +375,16 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.checks.delete(name);
     this.accountReads.delete(name);
     return this.checkOne(name);
+  }
+
+  /** Whether the server is on a Daemon sign-in the last reading does not say needs signing in again. */
+  private async holdsWorking(name: string): Promise<boolean> {
+    const server = (await this.servers(true)).find((item) => item.name === name);
+    return (
+      server?.sign_in?.holder === SignInHolder.Console &&
+      server.status !== HealthStatus.Auth &&
+      (await this.hosted.held(name))
+    );
   }
 
   /** Registers the Hosted bridge for `target` in every account, in the scope the server had. */
@@ -477,6 +491,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.authenticatePrepare(name);
     const accounts = async () => (options.added ? this.activeAccounts() : await this.signInAccounts(name));
     const target = await this.canHold(name);
+    // A Daemon sign-in that still works is not asked again, as a per-account one that reads signed in is not.
+    if (target && (await this.holdsWorking(name))) return this.checkOne(name);
     if (target) {
       return this.inBackground(
         (signal) => this.holdOrFallBack(name, target, signal, accounts, options.onUrl),
@@ -521,9 +537,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
-  /** The last Signed-in check of a server, as kept; `null` when none ran. */
+  /** The last Signed-in check of a server while it speaks for the account runs use; `null` otherwise. */
   checkOf(name: string): SignedInCheck | null {
-    return this.checks.get(name) ?? null;
+    const kept = this.checks.get(name);
+    const active = this.activeAccounts()[0]?.label ?? null;
+    return kept && (kept.account === null || kept.account === active) ? kept : null;
   }
 
   /**
@@ -584,7 +602,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
             { signal: this.stopping.signal },
           )
           .catch(() => null);
-        if (read && read.status !== 'failed') reads.set(account.id, read.status === 'connected');
+        // An account Claude Code could not start the server in cannot use it either.
+        reads.set(account.id, read?.status === 'connected');
       }
     }
     const state = (await this.views('kept')).find((view) => view.account.id === active.id)?.state(name);
