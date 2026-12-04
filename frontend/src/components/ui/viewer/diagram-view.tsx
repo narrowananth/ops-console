@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { copyLabel, useCopy, useCopyOf } from '../../../lib/clipboard';
+import { copyImage, copyLabel, useCopy, useCopyOf } from '../../../lib/clipboard';
 import { Button } from '../button';
 import { CodeBlock } from '../code-block';
 import { type DiagramKind, DrawingUnavailable, draw, pngOf } from './draw';
@@ -77,11 +77,7 @@ export function DiagramView({ kind, source, name }: { kind: DiagramKind; source:
               <Button className="px-2.5 py-1 text-xs" onClick={() => copySvg(svg)}>
                 {copyLabel(svgCopied, 'Copy as SVG')}
               </Button>
-              <Button
-                className="px-2.5 py-1 text-xs"
-                // Safari allows an async write only when the item is handed over as a promise.
-                onClick={() => copyPng(navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(svg) })]))}
-              >
+              <Button className="px-2.5 py-1 text-xs" onClick={() => copyPng(copyImage(pngOf(svg)))}>
                 {copyLabel(pngCopied, 'Copy as PNG')}
               </Button>
               {document.fullscreenEnabled && (

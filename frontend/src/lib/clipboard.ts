@@ -25,6 +25,11 @@ export async function copyText(text: string): Promise<void> {
   if (!copied) throw new Error('The browser would not copy');
 }
 
+/** Puts a PNG on the clipboard. It is a promise because Safari takes a write that waits for its image only that way. */
+export async function copyImage(png: Promise<Blob>): Promise<void> {
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+}
+
 export type CopyState = 'idle' | 'copied' | 'failed';
 
 export const COPY_FAILED = 'The browser would not copy. Select the text and press ⌘C instead.';

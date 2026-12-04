@@ -1,6 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import type { Size } from './pan-zoom';
-import { usePanZoom } from './pan-zoom';
+import { type Size, usePanZoom } from './pan-zoom';
 import { ZoomBar } from './zoom-bar';
 
 /** An SVG with no size of its own reports 0 by 0; it is drawn in this box, which Fit then scales down. */
