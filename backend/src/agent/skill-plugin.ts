@@ -9,21 +9,33 @@ export const SKILL_PLUGIN = 'ops-console-skills';
 /** Where a run's Skill folders live: the temp folder, which the operating system clears, outside the data folder. */
 export const skillRunsDir = (): string => path.join(tmpdir(), 'ops-console-skills');
 
+/** The plugin the default skills load from; its skills are `ops-console-defaults:docs` and so on. */
+export const DEFAULT_SKILL_PLUGIN = 'ops-console-defaults';
+
+/** The text of a skill the plugin writes. */
+type SkillText = Pick<SkillCopy, 'name' | 'description' | 'instructions'>;
+
 /** A Skill's name as the SDK and Claude Code write it, `<plugin>:<name>`, back to the name the operator gave it. */
 export const skillNameOf = (qualified: string): string => qualified.replace(/^[^:]+:/, '');
 
 /** The names the SDK's `skills` option takes for these Skills. */
 export const skillNames = (skills: SkillCopy[]): string[] => skills.map((skill) => `${SKILL_PLUGIN}:${skill.name}`);
 
+const RUN_PLUGIN = { name: SKILL_PLUGIN, description: "The Skills of this run's Playbook" };
+
 /**
  * Writes the Skills as a local Claude Code plugin: a manifest and one `SKILL.md` per Skill. JSON strings are valid YAML
  * scalars, so the description needs no escaping of its own.
  */
-export async function writeSkillPlugin(folder: string, skills: SkillCopy[]): Promise<void> {
+export async function writeSkillPlugin(
+  folder: string,
+  skills: SkillText[],
+  plugin: { name: string; description: string } = RUN_PLUGIN,
+): Promise<void> {
   await mkdir(path.join(folder, '.claude-plugin'), { recursive: true });
   await writeFile(
     path.join(folder, '.claude-plugin', 'plugin.json'),
-    JSON.stringify({ name: SKILL_PLUGIN, version: '1.0.0', description: "The Skills of this run's Playbook" }),
+    JSON.stringify({ name: plugin.name, version: '1.0.0', description: plugin.description }),
     { mode: 0o600 },
   );
   for (const skill of skills) {
