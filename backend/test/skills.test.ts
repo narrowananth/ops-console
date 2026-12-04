@@ -194,7 +194,7 @@ describe('Skills in a run', () => {
     await converse(daemon, daemon.createSession(), 'go');
     // Only the default skills' plugin, and no allowlist.
     expect(optionsOf(daemon)?.plugins).toEqual([
-      expect.objectContaining({ path: path.join(daemon.dataDir, 'default-skills') }),
+      expect.objectContaining({ path: expect.stringMatching(/defaults-[^/]+$/) }),
     ]);
     expect(optionsOf(daemon)).not.toHaveProperty('skills');
   });

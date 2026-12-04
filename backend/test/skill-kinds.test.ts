@@ -325,7 +325,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(call?.prompt).toBe('Use the "pr" skill for this task.\n\nfor the tax fix');
     // The Repo's own skill loads through Claude Code; the only plugin is the default skills'.
     expect(call?.options.plugins).toEqual([
-      expect.objectContaining({ path: path.join(daemon.dataDir, 'default-skills') }),
+      expect.objectContaining({ path: expect.stringMatching(/defaults-[^/]+$/) }),
     ]);
     expect(call?.options).not.toHaveProperty('skills');
     expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');

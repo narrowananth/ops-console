@@ -17,7 +17,6 @@ import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { ConnectionScopes } from './connection-scopes';
-import { DefaultSkillPlugin } from './default-skill-plugin';
 import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
@@ -75,7 +74,6 @@ export class AgentModule {
         SessionForks,
         Attachments,
         OutputFiles,
-        DefaultSkillPlugin,
         ActionLogService,
         ApprovalsService,
         AccountsService,

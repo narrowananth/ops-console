@@ -84,7 +84,6 @@ import {
 import { Attachments } from './attachments';
 import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
-import { DefaultSkillPlugin } from './default-skill-plugin';
 import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
@@ -145,7 +144,15 @@ import {
 } from './sessions.service';
 import { isSignInCall, SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL, signInDenials } from './sign-in-guard';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
-import { removeSkillPlugin, skillNames, skillRunsDir, writeSkillPlugin } from './skill-plugin';
+import {
+  defaultSkillNames,
+  defaultSkillsFolder,
+  removeSkillPlugin,
+  skillNames,
+  skillRunsDir,
+  writeDefaultSkills,
+  writeSkillPlugin,
+} from './skill-plugin';
 import { CONSOLE_SUBAGENTS, type CutSubagent, carryOnText, SWITCHED_TEXT } from './subagents';
 import {
   askSummary,
@@ -419,7 +426,6 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
-    @Inject(DefaultSkillPlugin) private readonly defaultSkills: DefaultSkillPlugin,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -561,7 +567,8 @@ export class AgentRuntime implements OnModuleDestroy {
       spare: null,
     });
     const account = this.accounts.get(draft.accountId);
-    const { options, key } = await this.buildOptions(draft, session, account);
+    const { options, defaultsFolder, key } = await this.buildOptions(draft, session, account);
+    if (defaultsFolder !== null) await writeDefaultSkills(defaultsFolder);
     const query = await this.config.sdk.startup(options);
     // A message sent while the process started took its own; the process is no use.
     if (this.runs.get(session.id) || this.closing) {
@@ -1287,7 +1294,8 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The code update runs beside the rest of the start-up; `beforeTool` holds the first tool until it ends.
     run.fetching = kind?.refresh && run.workingDir === kind.workingDir(session) ? kind.refresh(session) : null;
-    const { options, skillFolder, key } = await this.buildOptions(run, session, account);
+    const { options, skillFolder, defaultsFolder, key } = await this.buildOptions(run, session, account);
+    const folders = [skillFolder, defaultsFolder].filter((folder) => folder !== null);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
 
     // A spare process started by `warm` serves the run when it was started for the same options; otherwise it is dropped.
@@ -1301,11 +1309,12 @@ export class AgentRuntime implements OnModuleDestroy {
       spare?.close();
       return 'stopped';
     }
-    if (skillFolder !== null) {
+    if (folders.length > 0) {
       try {
-        await writeSkillPlugin(skillFolder, run.skills);
+        if (skillFolder !== null) await writeSkillPlugin(skillFolder, run.skills);
+        if (defaultsFolder !== null) await writeDefaultSkills(defaultsFolder);
       } catch (error) {
-        await removeSkillPlugin(skillFolder);
+        await Promise.all(folders.map(removeSkillPlugin));
         run.failure = `could not hand the Skills to the run: ${error instanceof Error ? error.message : String(error)}`;
         return ErrorCode.UpstreamFailed;
       }
@@ -1392,7 +1401,7 @@ export class AgentRuntime implements OnModuleDestroy {
         this.accounts.attributedTo(run.accountId),
         run.purpose,
       );
-      if (skillFolder !== null) await removeSkillPlugin(skillFolder);
+      await Promise.all(folders.map(removeSkillPlugin));
     }
     for (const row of run.toolRows.values()) {
       this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
@@ -1411,7 +1420,7 @@ export class AgentRuntime implements OnModuleDestroy {
     run: Run,
     session: SessionRow,
     account: AccountRow,
-  ): Promise<{ options: Options; skillFolder: string | null; key: string }> {
+  ): Promise<{ options: Options; skillFolder: string | null; defaultsFolder: string | null; key: string }> {
     const kind = this.kinds.get(session.kind);
     const configDir = this.accounts.configDir(account);
     let resume = session.sdkSessionId;
@@ -1439,8 +1448,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Skills sit in a folder of their own that the Run sandbox lets it read.
     const skillFolder = run.skills.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
-    // The default skills for documents and diagrams load in every run but a pull request action's.
-    const defaults = run.prAction === null ? this.defaultSkills : null;
+    // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
+    const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
@@ -1488,15 +1497,14 @@ export class AgentRuntime implements OnModuleDestroy {
       ...(scope.none ? { strictMcpConfig: true } : {}),
       // The operator's attached files sit outside the working folder; the agent reads them without asking.
       ...(extraDirs.length === 0 ? {} : { additionalDirectories: extraDirs }),
-      ...(skillFolder === null && defaults === null
+      ...(skillFolder === null && defaultsFolder === null
         ? {}
         : {
-            plugins: [
-              ...(skillFolder === null ? [] : [{ type: 'local' as const, path: skillFolder, skipMcpDiscovery: true }]),
-              ...(defaults === null ? [] : [defaults.plugin()]),
-            ],
+            plugins: [skillFolder, defaultsFolder]
+              .filter((folder) => folder !== null)
+              .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
             ...(skillFolder !== null && run.onlyHeldSkills
-              ? { skills: [...skillNames(run.skills), ...(defaults?.names() ?? [])] }
+              ? { skills: [...skillNames(run.skills), ...(defaultsFolder === null ? [] : defaultSkillNames())] }
               : {}),
           }),
       model: session.model,
@@ -1626,7 +1634,7 @@ export class AgentRuntime implements OnModuleDestroy {
       },
       canUseTool: this.permissionPrompt(run),
     };
-    return { options, skillFolder, key: optionsKey(options, tools) };
+    return { options, skillFolder, defaultsFolder, key: optionsKey(options, tools) };
   }
 
   /** Keeps what a model message used, once per message id; the subagent it came from is found by its Task call. */

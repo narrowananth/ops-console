@@ -2,8 +2,8 @@ import type { PackSkill } from '@ops-console/shared';
 
 /**
  * The skills every run but a pull request action's loads, for the work every Session does: documents and diagrams. A
- * skill the Repo, the folder or the Playbook provides for the same output comes first (`DOCUMENT_SKILLS_RULE`). Text
- * only, and not in the catalog: they need no install, and neither Discover nor the `$` menu lists them.
+ * skill the Playbook holds or the Repo or folder provides for the same output comes first (`DOCUMENT_SKILLS_RULE`).
+ * Text only, and not in the catalog: they need no install, and neither Discover nor the `$` menu lists them.
  */
 export const DEFAULT_SKILLS: PackSkill[] = [
   {
@@ -17,7 +17,7 @@ Use this for any document a reader will keep or act on: a report, spec, README, 
 ## Before you write
 
 1. Name the reader and what they will do with the page: decide, follow steps, review, or look something up later. If you cannot say it in one sentence, you are not ready to write.
-2. Look in the Repo or folder for a house style: a document of the same kind, a docs folder, a template, CONTRIBUTING or a style guide. Match its headings, tone and location. A skill the Repo provides for documents comes before this one.
+2. Look in the Repo or folder for a house style: a document of the same kind, a docs folder, a template, CONTRIBUTING or a style guide. Match its headings, tone and location. A skill the Playbook holds or the Repo provides for documents comes before this one.
 3. Collect the facts from the code, the logs and the task. Never invent a number, name, date, command or link. Write "unknown" for a gap and say what would settle it.
 
 ## Shape
@@ -46,7 +46,7 @@ Use this for any document a reader will keep or act on: a report, spec, README, 
 
 ## Where the file goes
 
-- A file for the operator goes in the output folder listed under Session folders, as \`.md\` unless they ask for another type. The console draws Markdown with headings, tables, lists and code blocks, and drops raw HTML and remote images. Data goes in \`.csv\` or \`.json\`.
+- A file for the operator goes in the output folder listed under Session folders, as \`.md\` unless they ask for another type. When no output folder is listed (a job or a read-only run), put the document in the reply, or where the task names it. Never write it into the Repo's working folder unless the task asks for a file in the Repo. The console draws Markdown with headings, tables, lists and code blocks, and drops raw HTML and remote images. Data goes in \`.csv\` or \`.json\`.
 - A document the Repo should keep (a README, a page under \`docs/\`, an ADR) is a change to the Repo: write it where the Repo keeps such files and commit it on the branch. Never push.
 - Name the file for what it is, in kebab case: \`checkout-timeout-report.md\`, not \`final-v2.md\`.
 - In the reply, give the file name and the conclusion in a sentence or two. Do not paste the document into the chat.
@@ -67,7 +67,7 @@ Use this for any document a reader will keep or act on: a report, spec, README, 
 
 Use this when the operator asks for a diagram (a flow, architecture, sequence, state machine, data model, dependency map, schedule) or when a document needs one. Draw one when the reader learns more from it than from a paragraph or a table. A list of things is a table, and a diagram of one box is a sentence.
 
-A diagram skill the Repo provides comes before this one: follow its style and tools.
+A diagram skill the Playbook holds or the Repo provides comes before this one: follow its style and tools.
 
 ## Pick the question, then the type
 
@@ -106,7 +106,7 @@ Stay with these. Skip the beta types (\`architecture-beta\`, \`block-beta\`, \`s
 
 ## Files
 
-- Mermaid first. Write \`<name>.mmd\` in the output folder listed under Session folders; the console draws it and offers a Source toggle. A small diagram that answers a question in chat goes in a fenced block with the language \`mermaid\`, which has an Expand button.
+- Mermaid first. Write \`<name>.mmd\` in the output folder listed under Session folders; the console draws it and offers a Source toggle. With no output folder listed (a job or a read-only run), give the diagram in the reply as a fenced block, and write no file into the Repo's working folder unless the task asks for one. A small diagram that answers a question in chat goes in a fenced block with the language \`mermaid\`, which has an Expand button.
 - In a \`.md\` file, a fenced \`mermaid\` block draws on GitHub and GitLab but shows as code in the console. Write the \`.mmd\` as well when the operator will read it in the console.
 - Use Graphviz \`.dot\` when layout matters more than grammar: many cross edges, clusters, a dependency graph too wide for Mermaid. Start from \`digraph G { rankdir=LR; node [shape=box]; }\`.
 - Use SVG when you must place things by hand or draw axes. Make it self-contained: a \`viewBox\`, a \`<title>\`, text as \`<text>\`, no script, no external images or fonts. Put a chart's numbers in a \`.csv\` beside it.
