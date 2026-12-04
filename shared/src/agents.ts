@@ -466,6 +466,10 @@ export const sessionPatchSchema = z
 
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
 
+/**
+ * A message the operator sends, or the edit of their last one: the text with its attached files listed in it
+ * (`withAttachments`), and the skill picked from the menu.
+ */
 export const sendMessageSchema = z.object({ text: z.string().trim().min(1), skill: skillRefSchema.optional() });
 
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
@@ -633,6 +637,10 @@ export const editedMessageSchema = z.object({
   revert_error: z.string().nullable(),
 });
 export type EditedMessage = z.infer<typeof editedMessageSchema>;
+
+/** What deleting the last prompt did to the files. No run starts, so there is no message id. */
+export const deletedPromptSchema = editedMessageSchema.omit({ message_id: true });
+export type DeletedPrompt = z.infer<typeof deletedPromptSchema>;
 
 export const actionLogRowSchema = z.object({
   id: z.string(),

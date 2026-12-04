@@ -538,6 +538,143 @@ describe('editing the last message', () => {
     await settled(daemon, id);
     expect(daemon.sdk.rewinds).toEqual([]);
   });
+
+  it('runs the edited text with the files it lists, as a send does', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'look at this');
+    const [first] = await said(daemon, id);
+    const saved = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=shot.png`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('png bytes'));
+    const text = withAttachments('[📎 shot.png] look at this', [saved.body.data]);
+
+    expect((await edit(daemon, id, first?.id ?? '', text)).status).toBe(202);
+    await settled(daemon, id);
+    expect(daemon.sdk.calls[1]?.prompt).toBe(text);
+    expect(daemon.sdk.calls[1]?.options.additionalDirectories).toContain(path.join(daemon.dataDir, 'attachments', id));
+    const [edited] = await said(daemon, id);
+    expect(splitAttachments(edited?.text ?? '')).toEqual({
+      text: '[📎 shot.png] look at this',
+      attachments: [{ name: 'shot.png', path: saved.body.data.path, type: 'image/png', sizeLabel: '9 B' }],
+    });
+  });
+});
+
+describe('deleting the last prompt', () => {
+  const said = async (daemon: AgentDaemon, id: string) =>
+    (
+      (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+        id: string;
+        role: string;
+        parts: { text?: string }[];
+      }[]
+    ).map((message) => ({
+      id: message.id,
+      role: message.role,
+      text: message.parts.map((part) => part.text ?? '').join(''),
+    }));
+  const lastPrompt = async (daemon: AgentDaemon, id: string) =>
+    (await said(daemon, id)).findLast((message) => message.role === 'user')?.id ?? '';
+  const remove = (daemon: AgentDaemon, id: string, messageId: string) =>
+    api(daemon).delete(`/sessions/${id}/messages/${messageId}`);
+  const sdkSessionOf = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id).sdkSessionId;
+
+  it('puts the files back, cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'first');
+    await converse(daemon, id, 'second');
+    // An edit leaves the old prompt in the file on a branch of its own; the cut must not bring it back.
+    daemon.sdk.script({ text: 'Changed src/a.ts.' });
+    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, { text: 'second, edited' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the edited run to end',
+    );
+    const prompt = await lastPrompt(daemon, id);
+    const source = sdkSessionOf(daemon, id);
+    daemon.sdk.rewindResult = {
+      canRewind: true,
+      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
+      insertions: 2,
+      deletions: 1,
+    };
+    const runs = daemon.sdk.calls.length;
+
+    const deleted = await remove(daemon, id, prompt);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data).toEqual({
+      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
+      revert_error: null,
+    });
+    expect(daemon.sdk.rewinds.at(-1)).toEqual({
+      userMessageId: prompt,
+      options: expect.objectContaining({ resume: source, enableFileCheckpointing: true }),
+    });
+    expect(daemon.sdk.calls).toHaveLength(runs);
+    expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: 'user', text: 'first' },
+      { role: 'agent', text: 'Done.' },
+    ]);
+    const cut = sdkSessionOf(daemon, id);
+    expect(cut).not.toBe(source);
+
+    await converse(daemon, id, 'third');
+    expect(daemon.sdk.calls.at(-1)?.options.resume).toBe(cut);
+    expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['first', 'Done.', 'third', 'Done.']);
+  });
+
+  it('turns a failed Session idle, and deleting its only prompt starts the next message anew', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ text: 'Starting.' }, { crash: 'process died' });
+    expect((await converse(daemon, id, 'only')).state).toBe('failed');
+
+    expect((await remove(daemon, id, await lastPrompt(daemon, id))).status).toBe(200);
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data).toMatchObject({ state: 'idle', last_error: null });
+    expect(await said(daemon, id)).toEqual([]);
+    expect(sdkSessionOf(daemon, id)).toBeNull();
+    await converse(daemon, id, 'again');
+    expect(daemon.sdk.calls.at(-1)?.options.resume).toBeUndefined();
+  });
+
+  it('is refused while a run goes, for an older prompt and for one the Session does not have', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'first');
+    const first = await lastPrompt(daemon, id);
+    await converse(daemon, id, 'second');
+
+    const old = await remove(daemon, id, first);
+    expect([old.status, old.body.error]).toEqual([
+      409,
+      expect.objectContaining({ code: 'invalid_state', message: 'only the last message can be deleted' }),
+    ]);
+    const unknown = await remove(daemon, id, 'no-such-prompt');
+    expect([unknown.status, unknown.body.error.code]).toEqual([404, 'not_found']);
+
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'third' });
+    const busy = await remove(daemon, id, await lastPrompt(daemon, id));
+    expect([busy.status, busy.body.error.code]).toEqual([409, 'session_busy']);
+    hold.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(daemon.sdk.rewinds).toEqual([]);
+    expect((await said(daemon, id)).filter(({ role }) => role === 'user').map(({ text }) => text)).toEqual([
+      'first',
+      'second',
+      'third',
+    ]);
+  });
 });
 
 describe('stopping a run', () => {

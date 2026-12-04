@@ -418,6 +418,36 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
   });
 
+  it('runs the exact skill picked in the edit box, and refuses one that is gone before any file goes back', async () => {
+    const { daemon, http } = await start();
+    await installCaveman(http);
+    await projectSkill('caveman-review', 'Project copy.');
+    const session = daemon.createSession();
+    await converse(daemon, session, 'first');
+    const last = async () =>
+      (await http.get(`/sessions/${session}/messages`)).body.data.findLast((m: { role: string }) => m.role === 'user');
+
+    const gone = await http.post(`/sessions/${session}/messages/${(await last()).id}/edit`, {
+      text: '$ghost first',
+      skill: { kind: 'custom', name: 'ghost' },
+    });
+    expect([gone.status, gone.body.error.code]).toEqual([404, 'skill_not_found']);
+    expect(daemon.sdk.rewinds).toEqual([]);
+
+    const edited = await http.post(`/sessions/${session}/messages/${(await last()).id}/edit`, {
+      text: '$caveman-review first',
+      skill: { kind: 'builtin', name: 'caveman-review' },
+    });
+    expect(edited.status).toBe(202);
+    await until(
+      async () => (await http.get(`/sessions/${session}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(lastCall(daemon)?.prompt).toBe('Use the "ops-console-skills:caveman-review" skill for this task.\n\nfirst');
+    expect((await last()).skill).toEqual({ kind: 'builtin', name: 'caveman-review' });
+  });
+
   it('goes on with the same skill when a stopped run is played again (Behavior 21)', async () => {
     const { daemon, http } = await start();
     await installCaveman(http);

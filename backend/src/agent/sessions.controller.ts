@@ -18,6 +18,7 @@ import {
   type AgentRun,
   type Attachment,
   accountUsageQuerySchema,
+  type DeletedPrompt,
   type EditedMessage,
   type Message,
   type OutputFile,
@@ -157,12 +158,24 @@ export class SessionsController {
     await this.attachments.remove(id);
   }
 
-  /** Edits the last message and runs it again (Behavior 8a). */
+  /** Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. */
   @Post(':id/messages/:message_id/edit')
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.edit(id, message_id, parseInput(sendMessageSchema, body, 'body').text) };
+    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
+    return { data: await this.runtime.edit(id, message_id, text, skill) };
+  }
+
+  /**
+   * Deletes the last prompt and the agent's reply after it, putting back the files the agent edited since; starts no
+   * run. 409 `session_busy` while a run goes, 409 `invalid_state` for an older prompt, 404 for an unknown one.
+   */
+  @Delete(':id/messages/:message_id')
+  @HttpCode(200)
+  async deletePrompt(@Param() params: unknown): Promise<{ data: DeletedPrompt }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    return { data: await this.runtime.deletePrompt(id, message_id) };
   }
 
   /** Fork from this response: a new Session holding the conversation up to the end of that agent response. */
