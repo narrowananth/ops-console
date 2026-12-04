@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
-import { CodeBlock } from '../code-block';
+import { FencedBlock } from '../fenced-block';
 import { type Block, type Inline, parseMarkdown } from './markdown';
 
 const HEADING_CLASS = [
@@ -78,8 +78,9 @@ function Blocks({ blocks, tight = false }: { blocks: Block[]; tight?: boolean })
       );
     if (block.t === 'code')
       return (
-        <CodeBlock
+        <FencedBlock
           key={key}
+          lang={block.lang}
           text={block.text}
           className="m-0 overflow-auto rounded-lg bg-neutral-900 p-3 font-mono text-xs text-neutral-100"
         />
