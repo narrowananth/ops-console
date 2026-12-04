@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -10,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   CheckTarget,
+  CONNECTOR_NAMES,
   CONNECTOR_SERVERS,
   type ConnectorId,
   type CreateMcpServer,
@@ -19,7 +21,11 @@ import {
   type McpOAuthClient,
   McpScope,
   type McpServer,
+  type McpSignIn,
   McpTransport,
+  type SignedInCheck,
+  SignedInResult,
+  SignInHolder,
   type UpdateMcpServer,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -29,12 +35,16 @@ import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
+import { HostedAuthError } from '../connectors/hosted-mcp';
 import { disabledMcpServers, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
 import { configFile, type RegisteredServer, readEntry, readProject, readRegistered, writeEntry } from './claude-config';
+import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
+import { RegistrationRefused } from './hosted-sign-in';
+import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
 import { launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 
@@ -58,12 +68,16 @@ export type McpConfig = {
   probe: Probe;
   /** The `ops-console` command a stdio server with env vars is registered through. */
   launcher: string;
+  /** The Daemon sign-in for hosted servers; left out, each one signs in per Claude account through Claude Code. */
+  hosted?: HostedConfig;
 };
 
 /** The active account's Probe is reused this long; a registration change asks again. */
 export const PROBE_TTL_MS = 5 * 60_000;
 /** Another account's kept Probe is read again after this long; it is first read when the account becomes active. */
 export const OTHER_PROBE_TTL_MS = 10 * 60_000;
+/** A Signed-in check is reused this long when the Integrations page opens; Connect, Reconnect and the health watch run a new one. */
+export const SIGNED_IN_TTL_MS = 2 * 60_000;
 /** A Remove or registration still queued this long after a stop is left for the next start. */
 const STOP_WAIT_MS = 5_000;
 
@@ -111,6 +125,12 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   private readonly logins = new Set<AbortController>();
   /** Ends the Probes under way when the daemon stops. */
   private readonly stopping = new AbortController();
+  /** The last Signed-in check of each server. */
+  private readonly checks = new Map<string, SignedInCheck>();
+  /** Signed-in checks under way, by server. */
+  private readonly checking = new Map<string, Promise<void>>();
+  /** A per-account server's sign-in in each Claude account, by server and account id, as the last check read it. */
+  private readonly accountReads = new Map<string, Map<string, boolean>>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -123,8 +143,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     @Inject(ConnectionServers) private readonly connectionServers: ConnectionServers,
     @Inject(KEYCHAIN_HANDOVER) private readonly handover: KeychainHandoverTracker,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(HostedSignIns) private readonly hosted: HostedSignIns,
     @Optional() @Inject(ReposService) private readonly repos?: ReposService,
-  ) {}
+  ) {
+    accounts.onAccountReady((id) =>
+      this.registerIn(id).catch((error) => this.logger.warn(`registering servers in a new account failed: ${error}`)),
+    );
+  }
 
   /** Starts the first Probe, so the list has a reading before Settings opens; it waits for the Keychain handover. */
   onApplicationBootstrap(): void {
@@ -239,12 +264,194 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return this.checkLater(name);
   }
 
-  /** Starts the browser sign-in in each account whose Probe reads `auth`. `connection.checked` reports the result. */
+  /**
+   * Starts the browser sign-in: the Daemon sign-in when the server lets the console register, else Claude Code's in
+   * each account whose Probe reads `auth`. `connection.checked` reports the result.
+   */
   async authenticate(name: string): Promise<void> {
     await this.authenticatePrepare(name);
-    void this.signIn(name, await this.signInAccounts(name)).catch((error) => {
+    const target = await this.canHold(name);
+    const signIn = target
+      ? this.inBackground((signal) => this.holdOrFallBack(name, target, signal, () => this.signInAccounts(name)))
+      : this.signInAccounts(name).then((accounts) => this.signIn(name, accounts));
+    void signIn.catch((error) => {
       this.logger.error(`checking ${name} after sign-in failed: ${String(error)}`);
     });
+  }
+
+  /**
+   * Use for every account: moves a per-account server to the Daemon sign-in. `invalid_state` when the console cannot
+   * hold its sign-in; otherwise the sign-in runs in the background and `connection.checked` reports it.
+   */
+  async share(name: string): Promise<void> {
+    this.require(await this.servers(true), name);
+    const target = await this.canHold(name);
+    if (!target) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        this.hosted.refusal(name) ?? `${labelOf(name)} cannot be signed in once for every account`,
+      );
+    }
+    void this.inBackground((signal) => this.holdOrFallBack(name, target, signal, async () => [])).catch((error) => {
+      this.logger.warn(`signing in to ${name} for every account failed: ${String(error)}`);
+    });
+  }
+
+  /**
+   * Sign in for the other accounts: Claude Code's sign-in in each signed-in account the last check did not read signed
+   * in, one after another. `connection.checked` reports each.
+   */
+  async signInOthers(name: string): Promise<void> {
+    const server = this.require(await this.servers(true), name);
+    if (server.sign_in?.holder !== SignInHolder.PerAccount) {
+      throw new ApiError(409, ErrorCode.InvalidState, `${name} has no per-account sign-in`);
+    }
+    const missing = this.accounts
+      .all()
+      .filter((account) => account.signedIn && server.sign_in?.accounts_missing.includes(account.label));
+    void this.signIn(name, missing).catch((error) => {
+      this.logger.warn(`signing in to ${name} in the other accounts failed: ${String(error)}`);
+    });
+  }
+
+  /** Runs `work` with a stop signal the daemon's shutdown also ends. */
+  private async inBackground<T>(work: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal): Promise<T> {
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    outer?.addEventListener('abort', stop, { once: true });
+    this.logins.add(abort);
+    try {
+      return await work(abort.signal);
+    } finally {
+      outer?.removeEventListener('abort', stop);
+      this.logins.delete(abort);
+    }
+  }
+
+  /**
+   * The http or sse address of a server the console may sign in to itself: OAuth with no pinned client, the
+   * Daemon sign-in configured, and no refusal kept. `null` for the rest.
+   */
+  private async canHold(name: string): Promise<{ transport: 'http' | 'sse'; url: string } | null> {
+    if (!this.hosted.enabled || this.hosted.refusal(name) !== null) return null;
+    const server = (await this.servers(true)).find((item) => item.name === name);
+    if (!server?.registered || server.sign_in === null) return null;
+    const entry = (await this.registrations(name))[0]?.entry;
+    if (entry?.oauth) return null;
+    return { transport: server.transport === McpTransport.Sse ? 'sse' : 'http', url: server.target };
+  }
+
+  /**
+   * The Daemon sign-in, then the Hosted bridge in every account in place of the server. A server that turns the
+   * console's client away is kept refused and signs in through Claude Code, in the accounts `fallBack` names; the
+   * server is left as it was until a sign-in finishes.
+   */
+  private async holdOrFallBack(
+    name: string,
+    target: { transport: 'http' | 'sse'; url: string },
+    signal: AbortSignal,
+    fallBack: () => Promise<Account[]>,
+    onUrl?: (url: string) => void,
+  ): Promise<McpServer> {
+    try {
+      await this.hosted.of(name, target.url, labelOf(name)).signIn(signal, (url) => {
+        onUrl?.(url);
+        void this.hosted.openPage(url).catch(() => {
+          // The Connector pane shows the page's link.
+        });
+      });
+    } catch (error) {
+      if (!(error instanceof RegistrationRefused)) throw error;
+      this.hosted.refuse(name, error.message);
+      return this.signIn(name, await fallBack(), signal);
+    }
+    if (signal.aborted) return this.get(name);
+    await this.registerBridge(name, target);
+    this.checks.delete(name);
+    this.accountReads.delete(name);
+    return this.checkOne(name);
+  }
+
+  /** Registers the Hosted bridge for `target` in every account, in the scope the server had. */
+  private async registerBridge(name: string, target: { transport: 'http' | 'sse'; url: string }): Promise<void> {
+    const previous = await this.registrations(name);
+    const held = await this.storedEnv(name);
+    const env = {
+      // The key the bridge proves itself with; a server already bridged keeps its own.
+      [BRIDGE_ENV.key]: held[BRIDGE_ENV.key] ?? randomBytes(32).toString('base64url'),
+      [BRIDGE_ENV.runtime]: path.join(this.dataDir, 'runtime.json'),
+    };
+    const scope = previous[0]?.entry.scope === McpScope.Local ? McpScope.Local : McpScope.User;
+    await this.register(
+      name,
+      scope,
+      McpTransport.Stdio,
+      bridgeTarget(name, target.transport, target.url),
+      env,
+      {},
+      previous.length > 0 ? previous : null,
+    );
+    this.dropRemoved(name);
+  }
+
+  /**
+   * An access token for a Hosted bridge: `key` must be the one the launcher handed it. The daemon is the one writer of
+   * the sign-in, so a bridge never refreshes; `refused` names the token the server just turned away.
+   */
+  async bridgeToken(name: string, key: string, refused?: string): Promise<string> {
+    const entry = (await this.registrations(name)).find((item) => this.bridgeOf(item.entry) !== null)?.entry;
+    const target = entry ? this.bridgeOf(entry) : null;
+    if (!target || !HostedSignIns.sameKey(key, (await this.storedEnv(name))[BRIDGE_ENV.key])) {
+      throw new ApiError(403, ErrorCode.Unauthorized, `${name} is not a bridge of this console`);
+    }
+    try {
+      return await this.hosted.of(name, target.url, labelOf(name)).accessToken(refused);
+    } catch (error) {
+      if (!(error instanceof HostedAuthError)) throw error;
+      // A run found the sign-in gone before any check did: the row says so at once.
+      this.keepCheck(name, { result: SignedInResult.NeedsSignIn, detail: error.message }, null);
+      void this.answered(name).catch(() => {});
+      throw new ApiError(409, ErrorCode.InvalidState, `${error.message}: sign in again in Ops Console`);
+    }
+  }
+
+  /** The hosted server a registered entry bridges to; `null` for any other entry. */
+  private bridgeOf(entry: RegisteredServer): { transport: 'http' | 'sse'; url: string } | null {
+    const unwrapped = unwrapLauncher(this.config.launcher, entry.command, entry.args);
+    return unwrapped && unwrapped.command === this.config.launcher ? bridgedServer(unwrapped.args) : null;
+  }
+
+  /**
+   * Copies every server another account registers into the account `id` when it lacks it: an account added after a
+   * server, or signed in again, gets the servers and the Hosted bridges at once. Claude Code's own sign-ins stay per
+   * account.
+   */
+  private async registerIn(id: string): Promise<void> {
+    const local = await this.localDir();
+    const all = this.accounts.all();
+    const account = all.find((item) => item.id === id);
+    if (!account) return;
+    const have = new Set(
+      (await readRegistered(account.configDir, local)).map((entry) => `${entry.scope}\n${entry.name}`),
+    );
+    const run = this.registering.then(async () => {
+      let copied = false;
+      for (const source of this.registrationOrder().filter((item) => item.id !== id)) {
+        for (const entry of await readRegistered(source.configDir, local)) {
+          const key = `${entry.scope}\n${entry.name}`;
+          if (have.has(key) || this.leaving.has(entry.name)) continue;
+          const written = await readEntry(source.configDir, local, entry.scope, entry.name);
+          if (written === null) continue;
+          await writeEntry(account.configDir, local, entry.scope, entry.name, written);
+          have.add(key);
+          copied = true;
+        }
+      }
+      if (copied) this.invalidate();
+    });
+    this.registering = run.catch(() => undefined);
+    await run;
   }
 
   /** A removed http or sse server is registered again from its row; a stdio one needs its env vars first. */
@@ -265,11 +472,18 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
    */
   async authenticateAndCheck(
     name: string,
-    options: { signal?: AbortSignal; added?: boolean } = {},
+    options: { signal?: AbortSignal; added?: boolean; onUrl?: (url: string) => void } = {},
   ): Promise<McpServer> {
     await this.authenticatePrepare(name);
-    const accounts = options.added ? this.activeAccounts() : await this.signInAccounts(name);
-    return this.signIn(name, accounts, options.signal);
+    const accounts = async () => (options.added ? this.activeAccounts() : await this.signInAccounts(name));
+    const target = await this.canHold(name);
+    if (target) {
+      return this.inBackground(
+        (signal) => this.holdOrFallBack(name, target, signal, accounts, options.onUrl),
+        options.signal,
+      );
+    }
+    return this.signIn(name, await accounts(), options.signal);
   }
 
   /** The active account, else the first signed in. */
@@ -284,7 +498,112 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const started = Date.now();
     const [account] = this.activeAccounts();
     if (account) await this.probeServer(account, await this.localDir(), name);
+    await this.checkSignedIn(name, 'active');
     return this.answered(name, started);
+  }
+
+  /**
+   * Runs the Signed-in check of every hosted server whose last one is older than `SIGNED_IN_TTL_MS`, in the
+   * background, reading each Claude account of a per-account server: the Integrations page asks for it when it opens.
+   */
+  async checkSignedInWhenDue(): Promise<void> {
+    for (const server of await this.servers(true)) {
+      if (!server.registered || !server.enabled || server.sign_in === null) continue;
+      const last = this.checks.get(server.name);
+      if (last && Date.now() - Date.parse(last.checked_at) < SIGNED_IN_TTL_MS) continue;
+      void this.checkSignedIn(server.name, 'every')
+        .then(() => this.answered(server.name))
+        .catch((error) => this.logger.warn(`checking the sign-in of ${server.name} failed: ${String(error)}`));
+    }
+  }
+
+  /** The last Signed-in check of a server, as kept; `null` when none ran. */
+  checkOf(name: string): SignedInCheck | null {
+    return this.checks.get(name) ?? null;
+  }
+
+  /**
+   * The Signed-in check of one server, one at a time per server. The Daemon sign-in makes a real identity call with
+   * the console's client, refreshing once when the server refuses the token. A per-account sign-in is Claude Code's and
+   * the console never holds its token, so its check reads the account a run uses from the Probe (`active`), or every
+   * signed-in account (`every`), and is never more than reachable.
+   */
+  private checkSignedIn(name: string, accounts: 'active' | 'every'): Promise<void> {
+    const running = this.checking.get(name);
+    if (running) return running;
+    const run = this.runSignedInCheck(name, accounts).finally(() => this.checking.delete(name));
+    this.checking.set(name, run);
+    return run;
+  }
+
+  private async runSignedInCheck(name: string, accounts: 'active' | 'every'): Promise<void> {
+    const entry = (await this.registrations(name))[0]?.entry;
+    if (!entry) return;
+    const label = labelOf(name);
+    const bridged = this.bridgeOf(entry);
+    if (bridged) {
+      const signIn = this.hosted.of(name, bridged.url, label);
+      let reading: IdentityReading;
+      try {
+        let token = await signIn.accessToken();
+        reading = await this.hosted.identity(bridged.url, token, label);
+        if (reading.result === SignedInResult.NeedsSignIn) {
+          token = await signIn.accessToken(token);
+          reading = await this.hosted.identity(bridged.url, token, label);
+        }
+      } catch (error) {
+        if (!(error instanceof HostedAuthError)) return;
+        reading = { result: SignedInResult.NeedsSignIn, detail: error.message };
+      }
+      this.keepCheck(name, reading, null);
+      return;
+    }
+    if (entry.transport === McpTransport.Stdio || Object.keys(entry.headers).length > 0) return;
+    const [active] = this.activeAccounts();
+    if (!active) return;
+    const local = await this.localDir();
+    const reads = this.accountReads.get(name) ?? new Map<string, boolean>();
+    this.accountReads.set(name, reads);
+    if (accounts === 'every') {
+      await this.probeServer(active, local, name);
+      for (const account of this.accounts.all().filter((item) => item.signedIn && item.id !== active.id)) {
+        const read = await this.probe
+          .one(
+            account.configDir,
+            {
+              name,
+              transport: entry.transport === McpTransport.Sse ? 'sse' : 'http',
+              url: entry.url ?? '',
+              headers: {},
+            },
+            { signal: this.stopping.signal },
+          )
+          .catch(() => null);
+        if (read && read.status !== 'failed') reads.set(account.id, read.status === 'connected');
+      }
+    }
+    const state = (await this.views('kept')).find((view) => view.account.id === active.id)?.state(name);
+    if (!state || (state.status !== HealthStatus.Ok && state.status !== HealthStatus.Auth)) return;
+    reads.set(active.id, state.status === HealthStatus.Ok);
+    this.keepCheck(
+      name,
+      state.status === HealthStatus.Ok
+        ? {
+            result: SignedInResult.NotChecked,
+            detail: `${label} answered. Claude Code keeps this sign-in for each account, so no call checks it`,
+          }
+        : { result: SignedInResult.NeedsSignIn, detail: `${label} needs signing in for ${active.label}` },
+      active.label,
+    );
+  }
+
+  private keepCheck(name: string, reading: IdentityReading, account: string | null): void {
+    this.checks.set(name, {
+      result: reading.result as SignedInResult,
+      detail: reading.detail,
+      account,
+      checked_at: new Date().toISOString(),
+    });
   }
 
   /**
@@ -431,6 +750,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         try {
           await this.claude.mcpLogin(name, account.configDir, abort.signal);
           this.markConnected(account, local, name);
+          this.accountReads.get(name)?.set(account.id, true);
+          if (this.checks.get(name)?.result === SignedInResult.NeedsSignIn) this.checks.delete(name);
           void this.probeServer(account, local, name)
             .then(() => this.answered(name))
             .catch(() => {
@@ -525,6 +846,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         removeIn.map(async ({ account }) => this.claude.mcpRemove(name, scope, await this.target(account, repo))),
       );
       await this.dropEnv(name);
+      await this.hosted.forget(name);
+      this.checks.delete(name);
+      this.accountReads.delete(name);
     } catch (error) {
       failure = error instanceof ApiError ? error.message : 'claude mcp remove failed';
       this.dropRemoved(name);
@@ -969,6 +1293,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     );
     const names = [...userNames, ...project.map((item) => item.name)];
     const out: McpServer[] = [];
+    const activeLabel = this.activeAccounts()[0]?.label ?? null;
 
     for (const name of names) {
       const owner = views.find((view) => view.entries.has(name));
@@ -977,9 +1302,15 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (!entry) continue;
       const unwrapped = unwrapLauncher(this.config.launcher, entry.command, entry.args);
       const own = unwrapped ?? entry;
-      const target =
-        entry.transport === McpTransport.Stdio ? joinCommand([own.command, ...own.args]) : (entry.url ?? '');
-      const envKeys = unwrapped ? Object.keys(await this.storedEnv(name)).sort() : [];
+      // A Hosted bridge reads as the hosted server it relays to.
+      const bridged = this.bridgeOf(entry);
+      const transport = bridged ? (bridged.transport as McpTransport) : entry.transport;
+      const target = bridged
+        ? bridged.url
+        : entry.transport === McpTransport.Stdio
+          ? joinCommand([own.command, ...own.args])
+          : (entry.url ?? '');
+      const envKeys = unwrapped && !bridged ? Object.keys(await this.storedEnv(name)).sort() : [];
       const states =
         projectItem?.states ??
         views.flatMap((view) => {
@@ -992,36 +1323,54 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states.find((s) => s.status === HealthStatus.Fail) ??
         states.find((s) => s.status === HealthStatus.Auth && (active === null || s.account === active));
       // An account still `checking` waits on its Probe; one that answered connected speaks for the server meanwhile.
-      const reading = worst ??
+      const probed = worst ??
         states.find((s) => s.status === HealthStatus.Ok) ??
         states.find((s) => s.status !== HealthStatus.Auth) ??
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
       const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
+      const hasHeaders = Object.keys(entry.headers).length > 0;
+      const signIn: McpSignIn | null = bridged
+        ? {
+            holder: SignInHolder.Console,
+            accounts_signed_in: [],
+            accounts_missing: [],
+            can_share: false,
+            refused: null,
+          }
+        : entry.transport === McpTransport.Stdio || hasHeaders || projectItem
+          ? null
+          : this.perAccount(name, views, entry.oauth !== null);
+      // A per-account check speaks for the account it read while that account is the one runs use.
+      const kept = signIn === null ? undefined : this.checks.get(name);
+      const check = kept && (kept.account === null || kept.account === activeLabel) ? kept : null;
+      // A sign-in the server refused on a real call reads `auth`, whatever the Probe read.
+      const reading =
+        check?.result === SignedInResult.NeedsSignIn &&
+        (probed.status === HealthStatus.Ok || probed.status === HealthStatus.Fail)
+          ? { ...probed, status: HealthStatus.Auth, detail: check.detail }
+          : probed;
       out.push({
         name,
         scope: projectItem ? McpScope.Project : entry.scope,
         repo_id: projectItem?.repoId ?? null,
-        transport: entry.transport,
+        transport,
         target: scrub(target, secrets),
         config_file: projectItem
           ? projectItem.file
           : configFile((owner as NonNullable<typeof owner>).account.configDir),
-        auth:
-          Object.keys(entry.headers).length > 0
-            ? McpAuth.Headers
-            : entry.transport === McpTransport.Stdio
-              ? McpAuth.None
-              : McpAuth.Oauth,
+        auth: hasHeaders ? McpAuth.Headers : transport === McpTransport.Stdio ? McpAuth.None : McpAuth.Oauth,
         status: enabled ? reading.status : HealthStatus.Off,
         status_detail: enabled && reading.detail !== null ? scrub(reading.detail, secrets) : null,
         tools: enabled && reading.status === HealthStatus.Ok ? reading.tools : [],
         tool_count: enabled && reading.status === HealthStatus.Ok ? reading.tools.length : 0,
         env_keys: envKeys,
-        has_headers: Object.keys(entry.headers).length > 0,
+        has_headers: hasHeaders,
         enabled,
         registered: true,
         used_by: usedBy(name),
+        sign_in: signIn,
+        check,
       });
     }
 
@@ -1048,9 +1397,33 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         enabled: true,
         registered: false,
         used_by: usedBy(row.name),
+        sign_in: null,
+        check: null,
       });
     }
     return out;
+  }
+
+  /**
+   * Which signed-in Claude accounts hold Claude Code's sign-in to a server: the last check of each account, else its
+   * kept Probe. An account read neither way counts as missing.
+   */
+  private perAccount(name: string, views: Awaited<ReturnType<typeof this.views>>, pinned: boolean): McpSignIn {
+    const reads = this.accountReads.get(name);
+    const signedIn: string[] = [];
+    const missing: string[] = [];
+    for (const view of views.filter((item) => item.account.signedIn)) {
+      const read = reads?.get(view.account.id) ?? view.state(name)?.status === HealthStatus.Ok;
+      (read ? signedIn : missing).push(view.account.label);
+    }
+    const refused = this.hosted.refusal(name);
+    return {
+      holder: SignInHolder.PerAccount,
+      accounts_signed_in: signedIn,
+      accounts_missing: missing,
+      can_share: this.hosted.enabled && !pinned && refused === null,
+      refused,
+    };
   }
 
   /** The server as it reads now, with a read of that one server in the background; `connection.checked` reports it. */
@@ -1070,6 +1443,12 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     if (!server) throw new ApiError(404, ErrorCode.NotFound, `no MCP server named ${name}`);
     return server;
   }
+}
+
+/** The name a server goes by in messages: its Connector's, else its own. */
+function labelOf(name: string): string {
+  const connector = usedBy(name);
+  return connector ? CONNECTOR_NAMES[connector] : name;
 }
 
 /** The Connector whose server this is. */

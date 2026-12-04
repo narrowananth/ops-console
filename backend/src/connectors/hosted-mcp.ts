@@ -29,7 +29,7 @@ export class HostedUnreadable extends Error {}
 /** How the console signs in to a hosted server: a token it was given, or a client with a token store that refreshes. */
 export type HostedAuth = { bearer: string } | { provider: OAuthClientProvider };
 
-export type HostedToolInfo = { name: string; properties: string[] };
+export type HostedToolInfo = { name: string; properties: string[]; required: string[] };
 
 /** One open session with a hosted server. Each method throws one of the errors above. */
 export interface HostedTools {
@@ -37,7 +37,7 @@ export interface HostedTools {
   call(tool: string, args: Record<string, unknown>): Promise<string>;
   /** The tool's answer, parsed once as JSON against `schema`. */
   callJson<S extends z.ZodType>(tool: string, args: Record<string, unknown>, schema: S): Promise<z.infer<S>>;
-  /** Each tool the server offers and the names of its arguments. */
+  /** Each tool the server offers, the names of its arguments and those it requires. */
   list(): Promise<HostedToolInfo[]>;
 }
 
@@ -121,7 +121,11 @@ export function hostedMcp(url: string, auth: HostedAuth): HostedOpen {
       },
       async list() {
         const { tools: found } = await wire(client.listTools(undefined, { signal, timeout: CALL_TIMEOUT_MS }));
-        return found.map((tool) => ({ name: tool.name, properties: Object.keys(tool.inputSchema.properties ?? {}) }));
+        return found.map((tool) => ({
+          name: tool.name,
+          properties: Object.keys(tool.inputSchema.properties ?? {}),
+          required: tool.inputSchema.required ?? [],
+        }));
       },
     };
     try {

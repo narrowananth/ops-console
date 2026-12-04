@@ -34,6 +34,48 @@ export enum McpAuth {
   Headers = 'headers',
 }
 
+/** Who holds an http or sse server's OAuth sign-in. */
+export enum SignInHolder {
+  /** The Daemon sign-in: one sign-in every Claude account and CLIProxy use, through the Hosted bridge. */
+  Console = 'console',
+  /** Claude Code's own, kept in each Claude account. */
+  PerAccount = 'per_account',
+}
+
+/** What the last Signed-in check found. */
+export enum SignedInResult {
+  /** A read-only call that needs the sign-in worked. */
+  SignedIn = 'signed_in',
+  /** The server refused the sign-in; `detail` holds its reason. */
+  NeedsSignIn = 'needs_sign_in',
+  /** It answered, and there is no safe call that checks the sign-in. */
+  NotChecked = 'not_checked',
+}
+
+export const signedInCheckSchema = z.object({
+  result: z.enum(SignedInResult),
+  detail: z.string().nullable(),
+  /** The Claude account it was checked for, by label; `null` for a sign-in every account uses. */
+  account: z.string().nullable(),
+  checked_at: z.string(),
+});
+
+export type SignedInCheck = z.infer<typeof signedInCheckSchema>;
+
+export const mcpSignInSchema = z.object({
+  holder: z.enum(SignInHolder),
+  /** Per account: the signed-in Claude accounts whose sign-in to it worked at the last check, by label. */
+  accounts_signed_in: z.array(z.string()),
+  /** Per account: the signed-in Claude accounts with no sign-in to it, or none read yet. */
+  accounts_missing: z.array(z.string()),
+  /** The console may sign in to it itself, for every account: the pane offers "Use for every account". */
+  can_share: z.boolean(),
+  /** Why the console cannot, when the server turned it away. */
+  refused: z.string().nullable(),
+});
+
+export type McpSignIn = z.infer<typeof mcpSignInSchema>;
+
 export const mcpServerSchema = z.object({
   name: z.string(),
   scope: z.enum(McpScope),
@@ -55,6 +97,10 @@ export const mcpServerSchema = z.object({
   registered: z.boolean(),
   /** Connector id. */
   used_by: z.string().nullable(),
+  /** An http or sse server signed in with OAuth; `null` for the rest. */
+  sign_in: mcpSignInSchema.nullable(),
+  /** The last Signed-in check; `null` when none ran or none applies. */
+  check: signedInCheckSchema.nullable(),
 });
 
 export type McpServer = z.infer<typeof mcpServerSchema>;

@@ -267,6 +267,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return account;
   }
 
+  /** Called with an account's id when it is added and when it turns signed in. */
+  private readonly readyListeners: ((id: string) => Promise<void>)[] = [];
+
+  /**
+   * `listener` runs when an account is added and when it turns signed in, before either answers: MCP Servers
+   * registers every server there.
+   */
+  onAccountReady(listener: (id: string) => Promise<void>): void {
+    this.readyListeners.push(listener);
+  }
+
+  private async ready(id: string): Promise<void> {
+    await Promise.all(this.readyListeners.map((listener) => listener(id)));
+  }
+
   /** A new config dir under the data directory; the operator signs in with Anthropic's own flow. */
   async add(): Promise<{ account: ClaudeAccount; sign_in_command: string }> {
     const id = crypto.randomUUID();
@@ -281,6 +296,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .values({ id, label: NEW_ACCOUNT_LABEL, configDir, position: (last?.position ?? 0) + 1 })
         .run();
     });
+    await this.ready(id);
     return { account: this.one(id), sign_in_command: `CLAUDE_CONFIG_DIR='${configDir}' claude auth login` };
   }
 
@@ -415,6 +431,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       this.switchTo(id, SwitchReason.Manual);
     else if (!status.signedIn) this.handOver(id);
     if (status.signedIn) void this.pollUsage();
+    if (status.signedIn && !before.signedIn) await this.ready(id);
     this.autoSwitch();
     return this.one(id);
   }

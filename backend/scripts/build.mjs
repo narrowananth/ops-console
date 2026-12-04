@@ -1,5 +1,5 @@
-// Bundles the daemon into dist/main.js, the `mcp-exec` launcher into dist/mcp-exec.js, which loads only the Keychain, and
-// the Google bridge into dist/google-mcp.js. Native modules, the Agent SDK (it spawns the Claude Code binary from its
+// Bundles the daemon into dist/main.js, the `mcp-exec` launcher into dist/mcp-exec.js, which loads only the Keychain,
+// the Google bridge into dist/google-mcp.js and the Hosted bridge into dist/hosted-mcp.js. Native modules, the Agent SDK (it spawns the Claude Code binary from its
 // platform package) and Nest's unused optional packages stay external; the release tarball installs the first two
 // next to it.
 import { cp, rm } from 'node:fs/promises';
@@ -9,7 +9,12 @@ const NATIVE = ['better-sqlite3', '@napi-rs/keyring', 'node-pty', '@anthropic-ai
 
 await rm('dist', { recursive: true, force: true });
 await build({
-  entryPoints: { main: 'src/main.ts', 'mcp-exec': 'src/mcp-exec.ts', 'google-mcp': 'src/google-mcp.ts' },
+  entryPoints: {
+    main: 'src/main.ts',
+    'mcp-exec': 'src/mcp-exec.ts',
+    'google-mcp': 'src/google-mcp.ts',
+    'hosted-mcp': 'src/hosted-mcp.ts',
+  },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

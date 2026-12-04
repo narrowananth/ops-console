@@ -1,4 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { HOSTED_CONFIG, HostedSignIns } from './hosted-sign-ins';
 import { McpServersController } from './mcp-servers.controller';
 import { ConnectionServers, MCP_CONFIG, type McpConfig, McpServersService } from './mcp-servers.service';
 import { PROBE } from './probe';
@@ -14,6 +15,8 @@ export class McpServersModule {
       providers: [
         { provide: MCP_CONFIG, useValue: config },
         { provide: PROBE, useValue: config.probe },
+        { provide: HOSTED_CONFIG, useValue: config.hosted ?? null },
+        HostedSignIns,
         ConnectionServers,
         McpServersService,
       ],

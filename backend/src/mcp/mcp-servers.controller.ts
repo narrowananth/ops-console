@@ -5,6 +5,7 @@ import { parseInput } from '../common/errors';
 import { McpServersService } from './mcp-servers.service';
 
 const nameParams = z.object({ name: z.string().min(1) });
+const bridgeTokenBody = z.object({ key: z.string().min(1), refused: z.string().optional() });
 
 @Controller('mcp-servers')
 export class McpServersController {
@@ -36,6 +37,36 @@ export class McpServersController {
   @HttpCode(202)
   async authenticate(@Param() params: unknown): Promise<void> {
     await this.servers.authenticate(parseInput(nameParams, params, 'params').name);
+  }
+
+  /** Use for every account: the console signs in once, for every Claude account. */
+  @Post(':name/share')
+  @HttpCode(202)
+  async share(@Param() params: unknown): Promise<void> {
+    await this.servers.share(parseInput(nameParams, params, 'params').name);
+  }
+
+  /** Sign in for the other accounts: Claude Code's sign-in in each account that has none. */
+  @Post(':name/sign-ins')
+  @HttpCode(202)
+  async signInOthers(@Param() params: unknown): Promise<void> {
+    await this.servers.signInOthers(parseInput(nameParams, params, 'params').name);
+  }
+
+  /** The Integrations page opened: Signed-in checks older than two minutes run again, `connection.checked` reports them. */
+  @Post('signed-in-checks')
+  @HttpCode(202)
+  async signedInChecks(): Promise<void> {
+    await this.servers.checkSignedInWhenDue();
+  }
+
+  /** A Hosted bridge asks for an access token; its key proves the launcher started it. */
+  @Post(':name/bridge-token')
+  @HttpCode(200)
+  async bridgeToken(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { access_token: string } }> {
+    const { name } = parseInput(nameParams, params, 'params');
+    const { key, refused } = parseInput(bridgeTokenBody, body, 'body');
+    return { data: { access_token: await this.servers.bridgeToken(name, key, refused) } };
   }
 
   @Delete(':name/credentials')

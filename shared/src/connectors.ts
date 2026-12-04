@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HealthStatus, McpTransport } from './mcp';
+import { HealthStatus, McpTransport, signedInCheckSchema } from './mcp';
 
 /** In the fixed order the list returns them. */
 export enum ConnectorId {
@@ -567,6 +567,8 @@ export const connectorSchema = z.object({
    * the pane lists from `GET /connectors/loki_logs/datasources` or `/new_relic_logs/accounts`; `null` otherwise.
    */
   pick: z.enum(['data_source', 'account']).nullable(),
+  /** The last Signed-in check of the sign-in the agent uses; `null` when none ran or none applies. */
+  check: signedInCheckSchema.nullable(),
 });
 
 export type Connector = z.infer<typeof connectorSchema>;

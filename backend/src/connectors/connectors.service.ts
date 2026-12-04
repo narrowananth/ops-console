@@ -25,6 +25,8 @@ import {
   type NewRelicRoute,
   type Pickable,
   ScanStatus,
+  type SignedInCheck,
+  SignedInResult,
 } from '@ops-console/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -92,6 +94,8 @@ export class ConnectorsService implements OnModuleDestroy {
   private readonly running = new Set<Promise<void>>();
   /** Connectors signed in that wait on the operator's choice of a data source or an account. */
   private readonly picks = new Map<ConnectorId, 'data source' | 'account'>();
+  /** The last Signed-in check of a Connector read through its own CLI or the console's sign-in, not an MCP server. */
+  private readonly checks = new Map<ConnectorId, SignedInCheck>();
   private stopping = false;
 
   constructor(
@@ -358,6 +362,7 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.update(id, { route: 'mcp' });
     }
     this.picks.delete(id);
+    this.checks.delete(id);
     this.store.write((tx) => {
       tx.update(connectors)
         .set({ status: HealthStatus.Off, statusDetail: null, accountLabel: null, login: null })
@@ -636,7 +641,11 @@ export class ConnectorsService implements OnModuleDestroy {
         // The Atlassian server lets the agent open pull requests; `bkt` reads them with no model turn.
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         const added = await this.mcp.ensureRegistered(server);
-        await this.mcp.authenticateAndCheck(server.name, { signal, added });
+        await this.mcp.authenticateAndCheck(server.name, {
+          signal,
+          added,
+          onUrl: (url) => onPrompt({ code: null, url }),
+        });
         if (signal.aborted) return;
         if (!(await this.tools.installed('bkt'))) {
           throw new ApiError(
@@ -753,7 +762,12 @@ export class ConnectorsService implements OnModuleDestroy {
       default: {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         const added = await this.mcp.ensureRegistered(server);
-        const found = await this.mcp.authenticateAndCheck(server.name, { signal, added });
+        // A server that lets the console register gets the Daemon sign-in, whose page the pane links to.
+        const found = await this.mcp.authenticateAndCheck(server.name, {
+          signal,
+          added,
+          onUrl: (url) => onPrompt({ code: null, url }),
+        });
         // The sign-in already read the server; checking again would wait for a new Probe in every account.
         if (!signal.aborted) this.record(id, serverReading(found, config));
         return;
@@ -1169,9 +1183,12 @@ export class ConnectorsService implements OnModuleDestroy {
           : down('This sign-in cannot read the New Relic account any more. Reconnect to choose another.');
       }
       case ConnectorId.Github: {
-        const login = await this.tools.githubUser();
+        // Runs sign `gh` in with the token the Connector holds (ADR 0006): that is the one checked, when there is one.
+        const token = (await this.mcp.envOf((CONNECTOR_SERVERS[id] as McpSpec).name)).GITHUB_PERSONAL_ACCESS_TOKEN;
+        const login = await this.tools.githubUser(token);
+        this.keepCheck(id, login !== null, 'GitHub refused the token runs use');
         return login === null
-          ? signedOut('gh is not signed in')
+          ? signedOut(token ? 'GitHub refused the token runs use: Connect again' : 'gh is not signed in')
           : { status: HealthStatus.Ok, detail: null, accountLabel: config.org ?? login, login };
       }
       case ConnectorId.Gitlab: {
@@ -1181,7 +1198,8 @@ export class ConnectorsService implements OnModuleDestroy {
           : { status: HealthStatus.Ok, detail: null, accountLabel: config.host ?? null, login };
       }
       case ConnectorId.Bitbucket: {
-        const login = await this.tools.bitbucketUser();
+        const login = await this.tools.bitbucketUser({ fresh: true });
+        this.keepCheck(id, login !== null, 'bkt is not signed in');
         return login === null
           ? signedOut('bkt is not signed in, or macOS did not let it read its Keychain item')
           : { status: HealthStatus.Ok, detail: null, accountLabel: config.workspace || login, login };
@@ -1229,8 +1247,11 @@ export class ConnectorsService implements OnModuleDestroy {
     try {
       sources = await this.lokiSources();
     } catch (error) {
+      if (error instanceof HostedAuthError) this.keepCheck(ConnectorId.LokiLogs, false, 'Grafana refused the sign-in');
       return hostedReading(error, 'Grafana');
     }
+    // Listing the data sources is a call with the console's own sign-in.
+    this.keepCheck(ConnectorId.LokiLogs, true, null);
     if (fields.datasource_uid === '') return signedOut(LOKI_PICK_DETAIL);
     const source = sources.find((found) => found.id === fields.datasource_uid);
     return source
@@ -1283,6 +1304,24 @@ export class ConnectorsService implements OnModuleDestroy {
     const config = lokiLogsConfig(this.store.db);
     const stored = lokiFieldsOf(config, input.setup ?? config.active_setup).route;
     return input.url !== undefined && stored === 'grafana_cloud' ? 'direct' : stored;
+  }
+
+  /** A Connector whose sign-in is a CLI's or the console's own: one sign-in every Claude account uses. */
+  private keepCheck(id: ConnectorId, worked: boolean, refused: string | null): void {
+    this.checks.set(id, {
+      result: worked ? SignedInResult.SignedIn : SignedInResult.NeedsSignIn,
+      detail: worked ? null : refused,
+      account: null,
+      checked_at: new Date().toISOString(),
+    });
+  }
+
+  /** The Signed-in check that speaks for a Connector: its server's, or its own. */
+  private checkOf(id: ConnectorId, status: HealthStatus): SignedInCheck | null {
+    if (status === HealthStatus.Off) return null;
+    const server = CONNECTOR_SERVERS[id];
+    if (SERVER_ONLY.includes(id) && server) return this.mcp.checkOf(server.name);
+    return this.checks.get(id) ?? null;
   }
 
   private record(id: ConnectorId, reading: Reading): ConnectorCheck {
@@ -1381,6 +1420,7 @@ export class ConnectorsService implements OnModuleDestroy {
       last_checked_at: row.lastCheckedAt,
       sign_in: this.prompts.get(row.id) ?? null,
       pick: pickOf(row),
+      check: this.checkOf(row.id, row.status),
     };
   }
 
