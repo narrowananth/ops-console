@@ -1291,7 +1291,7 @@ test('a queued message shows the operator’s words and file chips, and Take bac
 
   await page.getByRole('button', { name: 'Take back' }).click();
   const box = page.getByRole('textbox', { name: 'Message' });
-  await expect(box.getByRole('button', { name: `Attached file ${NAME}` })).toBeVisible();
+  await expect(box.getByRole('group', { name: `Attached file ${NAME}` })).toBeVisible();
   await expect(box).toContainText('also need to add this');
   await expect(box).not.toContainText('Attached files');
   await expect(box).not.toContainText('/Users/example');
