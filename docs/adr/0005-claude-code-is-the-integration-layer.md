@@ -9,9 +9,15 @@ bundle. The Connector pane offers Connect, Reconnect and Disconnect,
 and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
 the Keychain. The console registers servers with `claude mcp add`. Fixed reads, such as a pull
 request list or a health check, call the same servers and CLIs directly, with no model turn.
-When a server lets any client register, the console may hold an MCP sign-in of its own: Grafana Cloud's, made with the MCP
-SDK's OAuth client and kept in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)). Its browser comes back to a
-loopback page that lives for one callback, so [ADR 0003](0003-local-only-server.md) holds. When a server will not
+When a server lets any client register, the console holds an MCP sign-in of its own, made with the MCP SDK's OAuth
+client and kept in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)): Grafana Cloud's for Scans, and that of every
+hosted MCP server the operator connects or signs in to. Its browser comes back to a loopback page that lives for one
+callback, so [ADR 0003](0003-local-only-server.md) holds. Claude Code keeps its own MCP sign-ins per Claude account, so
+for the agent the console registers the Hosted bridge in every account in place of such a server: a small stdio server
+that relays the hosted server's tools, resources and prompts, and asks the daemon for an access token at start and when
+the server refuses one. The daemon is the only one that refreshes, one refresh at a time, so a refresh token the server
+rotates is spent once. One sign-in then serves every Claude account, one added later and CLIProxy. A server that will
+not register the console, or that pins its own client as Slack's does, keeps Claude Code's sign-in in each account. When a server will not
 register the console, as New Relic's will not, the console may read the sign-in Claude Code stored for it, and never
 refreshes it. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
 Claude Code, so the agent reaches the same logs through the same MCP server. The second path depends on Claude Code's
@@ -28,6 +34,11 @@ the pull request through the Git host's CLI, since a run's sandbox cannot reach 
 The same limit reaches the agent's own use of those CLIs: a chat run asks the console to run one through its `run_integration` tool, and the daemon runs it as the operator ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
 
 ## Consequences
+
+The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
+The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
+cannot fetch a token. The console checks a sign-in it holds with one read-only identity call; one Claude Code holds it
+can only see through a Probe, so that check never reads more than reachable.
 
 The key route makes the console depend on NerdGraph's schema as well, and it gives the operator a secret to create and
 paste in, which the one-click sign-ins avoid. A User key reaches every account its user can open, and the daemon queries only
@@ -78,5 +89,12 @@ console shows.
 - **MCP servers and CLIs only, with no direct API client**: kept every integration behind Claude Code, and left New Relic
   unreachable for an organization whose administrator turned off its MCP server. The key route is the one exception because
   New Relic's own API is the only way in there.
+- **Copying `mcpOAuth` between Claude Code's Keychain items**, so each Claude account holds the same MCP sign-ins: the
+  console must never write those items ([ADR 0004](0004-secrets-in-keychain.md)), and a server that rotates its refresh
+  token breaks every copy at the first refresh.
+- **One shared Claude config folder, with a token per Claude account from `claude setup-token`**: the sign-ins would
+  live in one item, but setup tokens are for inference only and the usage bars need more; not verified further.
+- **The Hosted bridge holding the refresh token, as the Google bridge holds Google's**: two runs refreshing a rotating
+  token at once sign each other out.
 - **A model turn for each Scan of a hosted server**: the console could use Claude Code's sign-in with no stored copy, but
   every Scan would spend tokens and read the logs differently each time.
