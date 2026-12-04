@@ -20,6 +20,7 @@ const RANGES = [
   { id: UsageRange.Week, label: '7 days', phrase: 'in the last 7 days' },
   { id: UsageRange.Month, label: '30 days', phrase: 'in the last 30 days' },
   { id: UsageRange.Quarter, label: '90 days', phrase: 'in the last 90 days' },
+  { id: UsageRange.All, label: 'All time', phrase: 'yet' },
 ] as const;
 
 /** What each kind of work is called, and in one line what it is. `kind:` entries are runs kept before purposes were. */
@@ -91,9 +92,13 @@ function Swatch({ paint, className = 'size-2' }: { paint: Paint; className?: str
 const rangeOf = (value: string | null): UsageRange => RANGES.find((one) => one.id === value)?.id ?? UsageRange.Week;
 
 /** `Thu 6`, from a local `YYYY-MM-DD`. */
-function dayLabel(date: string): string {
+/** Ranges longer than this name the month under a bar, not the weekday. */
+const LONG_RANGE_DAYS = 120;
+
+function dayLabel(date: string, long = false): string {
   const [year, month, day] = date.split('-').map(Number);
   const at = new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+  if (long) return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
   return `${at.toLocaleDateString('en-US', { weekday: 'short' })} ${at.getDate()}`;
 }
 
@@ -183,6 +188,7 @@ function DayChart({
   const total = report.totals.cost_usd;
   const average = total / Math.max(report.days.length, 1);
   const crowded = report.days.length > 14;
+  const long = report.days.length > LONG_RANGE_DAYS;
   // Many days: a label every few columns, and always today's.
   const every = Math.ceil(report.days.length / 10);
   const seriesCost = (key: string) =>
@@ -225,7 +231,11 @@ function DayChart({
             <span className={`h-px flex-1 ${at === 0 ? 'bg-divider' : 'border-t border-dashed border-line'}`} />
           </div>
         ))}
-        <div role="img" aria-label="Cost per day" className="relative flex h-60 items-end gap-1.5">
+        <div
+          role="img"
+          aria-label="Cost per day"
+          className={`relative flex h-60 items-end ${long ? 'gap-px' : 'gap-1.5'}`}
+        >
           {report.days.map((day, index) => {
             const parts = oneAccount
               ? day.by_work.map((one) => ({
@@ -244,7 +254,7 @@ function DayChart({
             return (
               <div
                 key={day.date}
-                title={`${dayLabel(day.date)}: ${money(day.cost_usd)}, ${day.runs} runs${parts.map((one) => `\n${one.label} ${money(one.cost)}`).join('')}`}
+                title={`${dayLabel(day.date, long)}: ${money(day.cost_usd)}, ${day.runs} runs${parts.map((one) => `\n${one.label} ${money(one.cost)}`).join('')}`}
                 className="group relative flex h-full min-w-0 flex-1 flex-col items-center justify-end"
               >
                 <div className="flex w-full flex-1 flex-col items-center justify-end pb-6">
@@ -284,7 +294,7 @@ function DayChart({
                     ? today
                       ? 'today'
                       : index % every === 0
-                        ? dayLabel(day.date)
+                        ? dayLabel(day.date, long)
                         : ''
                     : `${dayLabel(day.date)}${today ? ' · today' : ''}`}
                 </span>
@@ -664,6 +674,8 @@ export function AccountUsageView({
         ? 'CLIProxy'
         : (list.find((one) => one.id === id)?.label ?? 'Removed account');
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
+  // By work, By subagent type and Top spenders read the run detail, which is kept 90 days.
+  const detailNote = current === UsageRange.All ? ' · the last 90 days' : '';
   const one = list.find((candidate) => candidate.id === picked);
 
   return (
@@ -810,7 +822,7 @@ export function AccountUsageView({
               <AccountTable report={report} order={order} activeId={accounts.data?.meta.active_account_id ?? null} />
             </Block>
           )}
-          <Block title="By work" sub="what the agents were doing">
+          <Block title="By work" sub={`what the agents were doing${detailNote}`}>
             <Bars
               paint="bg-neutral-800"
               total={report.work.reduce((sum, entry) => sum + entry.cost_usd, 0)}
@@ -825,7 +837,7 @@ export function AccountUsageView({
               }))}
             />
           </Block>
-          <Block title="By subagent type" sub="who did the work">
+          <Block title="By subagent type" sub={`who did the work${detailNote}`}>
             <Bars
               paint="bg-accent"
               total={report.subagent_types.reduce((sum, entry) => sum + entry.cost_usd, 0)}
@@ -847,7 +859,7 @@ export function AccountUsageView({
           </Block>
           <Block
             title={picked === null ? 'Top spenders' : 'Runs on this account'}
-            sub={picked === null ? 'runs, most cost first · a row opens to its agents' : 'most cost first'}
+            sub={`${picked === null ? 'runs, most cost first · a row opens to its agents' : 'most cost first'}${detailNote}`}
           >
             <TopRuns report={report} oneAccount={picked !== null} accountLabel={labelOf} />
           </Block>
