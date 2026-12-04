@@ -400,7 +400,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  async check(id: string): Promise<ClaudeAccount> {
+  /**
+   * Reads the account's sign-in. A signed-in account forgets its last failed read and the pause after it, and its usage
+   * is read next, waiting behind a read going. `readAfter` is off for the check a read makes of an account that
+   * answered as someone else, so the two cannot call each other in a loop.
+   */
+  async check(id: string, readAfter = true): Promise<ClaudeAccount> {
     const before = this.get(id);
     const status = await this.claude.authStatus(this.configDir(before));
     const same = (a: string | null, b: string | null) =>
@@ -410,6 +415,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       ? this.rows().find((row) => row.id !== id && row.signedIn && same(row.email, status.email))
       : undefined;
     if (twin && !same(before.email, status.email)) return this.rejectTwin(before, status.email ?? '');
+    if (status.signedIn && readAfter) {
+      this.usageErrors.delete(id);
+      this.usageFailures.delete(id);
+    }
     this.store.write((tx, emit) => {
       const row = tx
         .update(claudeAccounts)
@@ -431,7 +440,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (status.signedIn && this.get(id).enabled && id !== active?.id && !active?.signedIn)
       this.switchTo(id, SwitchReason.Manual);
     else if (!status.signedIn) this.handOver(id);
-    if (status.signedIn) void this.pollUsage();
+    if (status.signedIn && readAfter) void this.enqueueRead(() => this.readUsage(id, 'forced'));
     this.autoSwitch();
     return this.one(id);
   }
@@ -561,8 +570,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The timer's read (`scheduled`) and the read after a sign-in. Both leave the read going alone, and the timer's also
-   * leaves an account alone for longer after each failure.
+   * The timer's read (`scheduled`) and a read that ignores both waits, for tests and the read after a sign-in. Both leave
+   * the read going alone. The timer's also leaves an account alone for longer after each failure, and for 30 seconds
+   * after any read of it.
    */
   async pollUsage(scheduled = false): Promise<void> {
     if (this.reads > 0) return;
@@ -608,7 +618,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     for (const row of rows) {
       if (this.runs.onAccount(row.id)) continue;
       if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
-      if (mode === 'manual' && Date.now() - (this.usageReadAt.get(row.id) ?? 0) < USAGE_READ_GAP_MS) {
+      if (mode !== 'forced' && Date.now() - (this.usageReadAt.get(row.id) ?? 0) < USAGE_READ_GAP_MS) {
         held++;
         continue;
       }
@@ -620,7 +630,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
         if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {
           this.logger.warn(`"${row.label}" is signed in as ${reading.email}; checking it again`);
-          await this.check(row.id);
+          await this.check(row.id, false);
           continue;
         }
         this.usageFailures.delete(row.id);
