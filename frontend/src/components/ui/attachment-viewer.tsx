@@ -9,7 +9,9 @@ import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
 import { DRAWN, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
+import { ScaledFrame } from './viewer/scaled-frame';
 import { TableView } from './viewer/table-view';
+import { ZoomableImage } from './viewer/zoomable-image';
 
 export const size = (bytes: number) =>
   bytes < 1024
@@ -193,20 +195,22 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
         ) : !url || !kind || (readable && text === null) ? (
           <p className="m-0 p-6 text-sm text-neutral-700">Opening…</p>
         ) : kind === 'image' || (kind === 'svg' && !source) ? (
-          <img src={url} alt={viewed.name} className={`${BODY} max-w-full object-contain`} />
+          <ZoomableImage key={url} src={url} alt={viewed.name} />
         ) : kind === 'pdf' ? (
           <iframe title={viewed.name} src={url} className="h-[calc(100vh-120px)] w-full border-0" />
         ) : kind === 'html' && !source ? (
           // No `allow-*` token: no script, no form, no top navigation, and the page gets an opaque origin. The page's
           // own `csp` also blocks every request it would make, so it cannot call the daemon or any host.
-          <iframe
-            title={viewed.name}
-            src={url}
-            sandbox=""
-            // @ts-expect-error `csp` is not in React's iframe attributes yet
-            csp={FRAME_CSP}
-            className="h-[calc(100vh-120px)] w-full border-0 bg-white"
-          />
+          <ScaledFrame>
+            <iframe
+              title={viewed.name}
+              src={url}
+              sandbox=""
+              // @ts-expect-error `csp` is not in React's iframe attributes yet
+              csp={FRAME_CSP}
+              className="size-full border-0 bg-white"
+            />
+          </ScaledFrame>
         ) : kind === 'video' ? (
           // biome-ignore lint/a11y/useMediaCaption: an operator's file has no caption track
           <video src={url} controls className={`${BODY} max-w-full`} />

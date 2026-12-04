@@ -60,3 +60,26 @@ export async function draw(kind: DiagramKind, source: string): Promise<string> {
   const engine = await loadViz();
   return sized(engine.renderString(source, { format: 'svg' }));
 }
+
+/** The drawing as a PNG at twice its size, on white, so it reads on any page it is pasted into. */
+export async function pngOf(svg: string): Promise<Blob> {
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth * 2;
+    canvas.height = image.naturalHeight * 2;
+    const pen = canvas.getContext('2d');
+    if (!pen) throw new Error('The browser has no canvas to draw on');
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob>((done, fail) =>
+      canvas.toBlob((png) => (png ? done(png) : fail(new Error('The drawing is too large for a PNG'))), 'image/png'),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

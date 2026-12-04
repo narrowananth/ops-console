@@ -1,22 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
+import { copyImage, copyLabel, useCopy, useCopyOf } from '../../../lib/clipboard';
 import { Button } from '../button';
 import { CodeBlock } from '../code-block';
-import { type DiagramKind, DrawingUnavailable, draw } from './draw';
+import { type DiagramKind, DrawingUnavailable, draw, pngOf } from './draw';
+import { ZoomableImage } from './zoomable-image';
 
 type Drawn = { svg: string } | { message: string; unavailable: boolean } | null;
 
-const STEP = 1.25;
-
 /**
- * A Mermaid or Graphviz source drawn as an image, with zoom in, out and fit. A source that does not read shows the
- * parser's message above it; drawing code that did not load shows the source with that note.
+ * A Mermaid or Graphviz source drawn as an image you can pinch, drag and zoom, with Fit, Copy as SVG, Copy as PNG and
+ * full screen. A source that does not read shows the parser's message above it; drawing code that did not load shows the
+ * source with that note.
  */
 export function DiagramView({ kind, source, name }: { kind: DiagramKind; source: string; name: string }) {
   const [drawn, setDrawn] = useState<Drawn>(null);
   const [url, setUrl] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<number | null>(null);
-  const [natural, setNatural] = useState<number | null>(null);
-  const image = useRef<HTMLImageElement>(null);
+  const [full, setFull] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [svgCopied, copySvg] = useCopy();
+  const [pngCopied, copyPng] = useCopyOf();
 
   useEffect(() => {
     setDrawn(null);
@@ -38,9 +40,13 @@ export function DiagramView({ kind, source, name }: { kind: DiagramKind; source:
     if (!drawn || !('svg' in drawn)) return;
     const made = URL.createObjectURL(new Blob([drawn.svg], { type: 'image/svg+xml' }));
     setUrl(made);
-    setZoom(null);
     return () => URL.revokeObjectURL(made);
   }, [drawn]);
+  useEffect(() => {
+    const sync = () => setFull(document.fullscreenElement === root.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
 
   if (!drawn) return <p className="m-0 p-6 text-sm text-neutral-700">Drawing…</p>;
   if ('message' in drawn)
@@ -57,39 +63,35 @@ export function DiagramView({ kind, source, name }: { kind: DiagramKind; source:
         />
       </div>
     );
-  // Zooming from Fit starts at the size the image has now.
-  const scale = (factor: number) => {
-    const shown = image.current && natural ? image.current.clientWidth / natural : 1;
-    setZoom((zoom ?? shown) * factor);
-  };
+  const { svg } = drawn;
   return (
-    <div className="flex h-full min-h-0 w-full flex-col self-start">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-        <Button className="px-2.5 py-1 text-xs" aria-label="Zoom in" onClick={() => scale(STEP)}>
-          +
-        </Button>
-        <Button className="px-2.5 py-1 text-xs" aria-label="Zoom out" onClick={() => scale(1 / STEP)}>
-          −
-        </Button>
-        <Button className="px-2.5 py-1 text-xs" aria-label="Fit" onClick={() => setZoom(null)}>
-          Fit
-        </Button>
-        <span className="font-mono text-xs text-neutral-700">
-          {zoom === null ? 'Fit' : `${Math.round(zoom * 100)}%`}
-        </span>
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-white p-4">
-        {url && (
-          <img
-            ref={image}
-            src={url}
-            alt={name}
-            onLoad={(event) => setNatural(event.currentTarget.naturalWidth)}
-            style={zoom !== null && natural !== null ? { width: natural * zoom } : undefined}
-            className={zoom === null ? 'mx-auto max-h-[calc(100vh-200px)] max-w-full object-contain' : 'max-w-none'}
-          />
-        )}
-      </div>
+    <div ref={root} className="flex h-[calc(100vh-120px)] min-h-0 w-full flex-col self-start [&:fullscreen]:bg-bg">
+      {url && (
+        <ZoomableImage
+          key={url}
+          src={url}
+          alt={name}
+          className="h-full"
+          buttons={
+            <div className="ml-auto flex gap-2">
+              <Button className="px-2.5 py-1 text-xs" onClick={() => copySvg(svg)}>
+                {copyLabel(svgCopied, 'Copy as SVG')}
+              </Button>
+              <Button className="px-2.5 py-1 text-xs" onClick={() => copyPng(copyImage(pngOf(svg)))}>
+                {copyLabel(pngCopied, 'Copy as PNG')}
+              </Button>
+              {document.fullscreenEnabled && (
+                <Button
+                  className="px-2.5 py-1 text-xs"
+                  onClick={() => void (full ? document.exitFullscreen() : root.current?.requestFullscreen())}
+                >
+                  {full ? 'Exit full screen' : 'Full screen'}
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
     </div>
   );
 }

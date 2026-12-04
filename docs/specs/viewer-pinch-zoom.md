@@ -1,0 +1,90 @@
+# Viewer pinch zoom
+
+**Status:** shipped
+**Design:** none. Extends the Viewer of `output-viewer`.
+
+## Problem
+
+A trackpad pinch does nothing in the Viewer. An HTML report from a Session, a wide image or a large Mermaid diagram opens
+at a size the operator cannot read, and the only way in is a zoom button that exists on diagrams alone. HTML runs in a
+frame that swallows the pinch. Mermaid diagrams, the file the agent writes most often for a flow, have no way to be
+copied out as an image, and a Mermaid block inside a Markdown report cannot be opened at all.
+
+## Behavior
+
+1. A trackpad pinch over an image, an SVG or a drawn Mermaid or Graphviz diagram zooms it around the cursor: the spot
+   under the cursor stays under it. Chrome, Edge and Firefox report a pinch as a wheel with Ctrl held, Safari as gesture
+   events; both work. Zoom runs from 10% to 800%.
+2. A plain wheel or two-finger scroll over the same view moves it. A drag moves it when it is larger than the box. The
+   page behind the Viewer does not scroll or zoom meanwhile.
+3. A double click goes to Fit when the view is zoomed, and to 100% (around the click) when it is at Fit.
+4. With the view focused, `+` zooms in, `-` out, `0` goes to Fit and `1` to 100%.
+5. A zoom bar above the view shows `−`, the zoom in percent, `+`, Fit and 100%. A view opens at Fit: all of it in the box,
+   never larger than its own size. A box that changes size, as in full screen, keeps Fit at Fit and keeps a zoom inside
+   the box.
+6. An HTML file has the zoom bar with `−`, the percent, `+` and Fit, and the same keys. A pinch inside the page cannot
+   reach the console, so the bar is the way in. The page lays out as in a window narrower by the zoom, and the whole is
+   scaled to fill the box: it reads larger and reflows. The frame keeps no `allow-*` token and its CSP.
+7. A PDF keeps the browser's own zoom.
+8. A diagram has Copy as SVG and Copy as PNG beside the zoom bar. The SVG is the drawing's text. The PNG is the drawing at
+   twice its size on a white background. Each button shows Copied or Not copied for 1.5 seconds, as the other Copy
+   buttons do. A diagram also has Full screen, which fills the display with the diagram and its bar; Escape leaves it.
+9. A fenced block in a Markdown file has Expand beside Copy under the rule of the Viewer's code blocks (`output-viewer`
+   Behavior 10), so a `mermaid` block opens as a diagram over the file. Escape closes the diagram and leaves the file open.
+10. What must not regress: Rendered and Source, Copy, Download, Close and Escape on every type; a diagram that does not
+    parse shows the message and its source with no zoom bar; a file over 2 MB shows its source; JSON, CSV and Markdown
+    views draw as before; nothing the agent wrote runs script or loads a remote address.
+
+## Settled
+
+- **One pan and zoom for images, SVG and diagrams**: the image sits in a box and moves by a CSS transform. The math is a few
+  pure functions; no library.
+- **Pinch events**: Ctrl wheel zooms by `exp(-deltaY / 100)`, with one wheel step capped, so a mouse wheel with Ctrl held
+  moves in firm notches and a trackpad pinch stays smooth. Safari's gesture events zoom from the view the gesture began on.
+- **HTML scaling**: the frame sits in a wrapper that is scaled, and the frame is sized to the box divided by the zoom.
+  Nothing is added to the page the agent wrote.
+- **Fit never enlarges**: a small image opens at its own size, centred.
+- **Zoom is not kept**: a file opens at Fit each time.
+- **An SVG with no size of its own** is drawn in an 800 by 600 box and fitted from there.
+- **Expand for every drawn language in a Markdown file**, as in a message, so one rule covers both.
+
+## Not required
+
+- **Pinch inside an HTML page**: the sandbox keeps the page's events from the console. The zoom bar stands in.
+- **Two-finger pinch on a touch screen**: a one-finger drag pans; the zoom bar and buttons zoom.
+- **Zoom for PDF, video and audio**: a PDF has the browser's own; the others have none.
+- **Full screen where the browser has no Fullscreen API**: the button is absent.
+- **A remembered zoom or position** between opens of a file.
+
+## Safety
+
+No change. The HTML frame keeps an empty `sandbox` and its CSP. Copy as SVG and Copy as PNG put the drawing already on the
+page on the clipboard, on the operator's click. The agent's reach is the same.
+
+## UI
+
+- **Viewer**: images, SVG and diagrams fill the body with a zoom bar over a box that holds the drawing. A grab cursor shows
+  where the view can be dragged. The focused box has an outline. HTML has the zoom bar over its frame.
+- **Diagram bar**: Copy as SVG, Copy as PNG and Full screen at the right end of the zoom bar.
+- States: Opening, Drawing, Could not draw (message with source, no bar), Could not open (error line).
+
+## Rejected
+
+- **A pan and zoom library**: a dependency for under a hundred lines of math.
+- **Zooming by resizing the image in a scrolling box**, as diagram zoom did: keeping the cursor spot fixed needs scroll
+  arithmetic, and the browser's scroll fights a drag.
+- **A script in the HTML page that forwards its pinch**: it needs `allow-scripts`, which the Viewer never grants.
+
+## Glossary
+
+- **Viewer**: the popup over the page that opens an attached file, an Output file or a message's code block, rendered by
+  type with a Source toggle, zoomable where it shows an image, a diagram or a page, and never runs the file's script.
+
+## Seams
+
+- **Viewer zoom** (browser, against a mocked outputs API): 1 to 8, 10.
+- **Code block Expand** (browser): 9.
+
+## Out of scope
+
+- Touch-screen pinch, a remembered zoom, and zoom for a PDF. Each is its own spec.

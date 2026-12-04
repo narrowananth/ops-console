@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -68,6 +68,12 @@ const FILES: Record<string, Served> = {
   'graph.dot': { body: 'digraph G { api -> db; api -> cache; cache -> db }', modified_at: T1 },
   'bad.dot': { body: 'digraph G { api -> }', modified_at: T1 },
   'page.html': { body: '<h1>Page</h1><script>window.parent.__ran = 1</script>', modified_at: T1 },
+  // Twice as wide as the Viewer's box, so it opens scaled down.
+  'shape.svg': {
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000" viewBox="0 0 2000 1000"><rect width="2000" height="1000" fill="#38c"/><circle cx="1000" cy="500" r="300" fill="#fc3"/></svg>',
+    modified_at: T1,
+  },
+  'diagram.md': { body: '# Flow\n\n```mermaid\nflowchart LR\n  A --> B\n```\n', modified_at: T1 },
   'huge.log': { body: `${'x'.repeat(300 * 1024)}END`, modified_at: T1 },
   'huge.json': { body: JSON.stringify({ pad: 'y'.repeat(2 * 1024 * 1024 + 10) }), modified_at: T1 },
   'huge.html': { body: `<h1>Big page</h1><!-- ${'z'.repeat(2 * 1024 * 1024 + 10)} -->`, modified_at: T1 },
@@ -212,6 +218,18 @@ async function open(page: Page, extraMessageText = '') {
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
+/** What the operator sees of an image: its size on screen, after any zoom. */
+const shownBox = (image: Locator) =>
+  image.evaluate((img) => {
+    const { left, top, width } = img.getBoundingClientRect();
+    return { left, top, width };
+  });
+
+/** A trackpad pinch as Chrome, Edge and Firefox report it: a wheel event with Ctrl held. A negative `deltaY` zooms in. */
+async function pinch(stage: Locator, deltaY: number, at: { x: number; y: number }) {
+  await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY, clientX: at.x, clientY: at.y });
+}
+
 const chip = (page: Page, name: string) =>
   page.getByRole('list', { name: 'Output files' }).getByRole('button', { name });
 
@@ -341,10 +359,12 @@ test('Mermaid and Graphviz draw as an image, with zoom, and a bad source shows t
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
   // The drawing is an `<img>`: no SVG sits in the page.
   await expect(viewer.locator('svg')).toHaveCount(0);
-  const before = await image.evaluate((img: HTMLImageElement) => img.clientWidth);
+  const before = (await shownBox(image)).width;
   await viewer.getByRole('button', { name: 'Zoom in' }).click();
-  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.clientWidth)).toBeGreaterThan(before);
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(before);
+  await viewer.getByRole('button', { name: 'Zoom out' }).click();
   await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(before, 0);
   await shot(page, 'mermaid');
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('pre')).toContainText('flowchart LR');
@@ -368,6 +388,124 @@ test('Mermaid and Graphviz draw as an image, with zoom, and a bad source shows t
   const badDot = page.getByRole('dialog', { name: 'bad.dot' });
   await expect(badDot.getByRole('alert')).toContainText('Could not draw it');
   await expect(badDot.locator('pre')).toContainText('digraph G { api -> }');
+});
+
+test('a pinch zooms an image around the cursor, a wheel and a drag pan, a double click fits, and the keys zoom', async ({
+  page,
+}) => {
+  await open(page);
+  await chip(page, 'shape.svg').click();
+  const viewer = page.getByRole('dialog', { name: 'shape.svg' });
+  const stage = viewer.getByRole('application');
+  const image = viewer.getByRole('img', { name: 'shape.svg' });
+  await expect(image).toBeVisible();
+  const fitted = await shownBox(image);
+  expect(fitted.width).toBeLessThan(1100);
+  const area = await stage.boundingBox();
+  if (!area) throw new Error('the zoom box is not on the page');
+  // Right of the middle, on the image: the spot under the cursor stays under it.
+  const at = { x: area.x + area.width / 2 + 150, y: area.y + area.height / 2 };
+  const under = (shown: { left: number; width: number }) => (at.x - shown.left) / shown.width;
+
+  await pinch(stage, -50, at);
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(fitted.width * 1.5);
+  const zoomed = await shownBox(image);
+  expect(under(zoomed)).toBeCloseTo(under(fitted), 2);
+  await pinch(stage, 50, at);
+  await pinch(stage, 50, at);
+  await expect.poll(async () => (await shownBox(image)).width).toBeLessThan(zoomed.width);
+
+  await viewer.getByRole('button', { name: 'Actual size' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(2000, 0);
+  const still = await shownBox(image);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x - 120, at.y - 40, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await shownBox(image)).left).toBeLessThan(still.left - 100);
+  const dragged = await shownBox(image);
+  await page.mouse.wheel(0, 60);
+  await expect.poll(async () => (await shownBox(image)).top).toBeLessThan(dragged.top);
+
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(2000, 0);
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await stage.focus();
+  await page.keyboard.press('-');
+  await expect.poll(async () => (await shownBox(image)).width).toBeLessThan(fitted.width);
+  await page.keyboard.press('0');
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await page.keyboard.press('+');
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(fitted.width);
+  await shot(page, 'image-zoom');
+});
+
+test('a pinch zooms a diagram, and Copy as SVG and Copy as PNG fill the clipboard', async ({ page }) => {
+  await open(page);
+  await chip(page, 'flow.mmd').click();
+  const viewer = page.getByRole('dialog', { name: 'flow.mmd' });
+  const stage = viewer.getByRole('application');
+  const image = viewer.getByRole('img', { name: 'flow.mmd' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
+  const area = await stage.boundingBox();
+  if (!area) throw new Error('the zoom box is not on the page');
+  const before = (await shownBox(image)).width;
+  await pinch(stage, -50, { x: area.x + area.width / 2, y: area.y + area.height / 2 });
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(before * 1.5);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(before, 0);
+
+  await viewer.getByRole('button', { name: 'Copy as SVG' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^<svg[\s\S]*<\/svg>$/);
+  await viewer.getByRole('button', { name: 'Copy as PNG' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types).includes('image/png')),
+    )
+    .toBe(true);
+});
+
+test('an HTML file scales from its zoom bar, reflowing in the frame, with its sandbox unchanged', async ({ page }) => {
+  await open(page);
+  await chip(page, 'page.html').click();
+  const viewer = page.getByRole('dialog', { name: 'page.html' });
+  const frame = viewer.locator('iframe');
+  const laidOut = () => frame.evaluate((el: HTMLIFrameElement) => el.clientWidth);
+  const shown = () => frame.evaluate((el: HTMLIFrameElement) => el.getBoundingClientRect().width);
+  const before = await laidOut();
+  const filled = await shown();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  // The page lays out in a narrower window and is scaled up to fill the same box.
+  await expect.poll(laidOut).toBeLessThan(before);
+  expect(await shown()).toBeCloseTo(filled, 0);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await viewer.getByRole('application').focus();
+  await page.keyboard.press('+');
+  await expect.poll(laidOut).toBeLessThan(before);
+  await page.keyboard.press('0');
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await expect(viewer.getByRole('button', { name: 'Actual size' })).toHaveCount(0);
+  await expect(frame).toHaveAttribute('sandbox', '');
+  await expect(frame).toHaveAttribute('csp', /default-src 'none'/);
+});
+
+test('a Mermaid block in a Markdown file has Expand, which opens the diagram over the file', async ({ page }) => {
+  await open(page);
+  await chip(page, 'diagram.md').click();
+  const file = page.getByRole('dialog', { name: 'diagram.md' });
+  const block = file.locator('pre', { hasText: 'flowchart LR' }).locator('xpath=..');
+  await block.hover();
+  await block.getByRole('button', { name: 'Expand' }).click();
+  const diagram = page.getByRole('dialog', { name: 'block.mmd' });
+  await expect(diagram.getByRole('img', { name: 'block.mmd' })).toBeVisible();
+  await expect(diagram.getByRole('button', { name: 'Zoom in' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(diagram).toHaveCount(0);
+  await expect(file).toBeVisible();
 });
 
 test('the drawing code loads only when a Mermaid or Graphviz file opens, each with its own', async ({ page }) => {
