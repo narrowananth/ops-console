@@ -19,8 +19,11 @@ const HISTORY_TTL_MS = 2 * 60_000;
 /** Step writes wait this long to share one transaction. */
 const FLUSH_EVERY_MS = 250;
 
+/** Why a step or subagent was closed: the daemon restarted while it went. */
+export const RESTARTED = 'the console restarted';
+
 /** Why a step was closed by the run's end, not by a failure of its own. */
-const CUT_OFF = ['stopped', 'no result', 'the console restarted'];
+const CUT_OFF = ['stopped', 'no result', RESTARTED];
 
 /** The Run outcome's title for a Session already gone when its run ended. */
 const DELETED_SESSION = 'Deleted Session';
@@ -276,6 +279,24 @@ export class RunStepsLog implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Runs the daemon's restart cut off. Each ends at the last thing it saved, not at the restart: its open steps and
+   * subagents close at that time, then it ends as interrupted.
+   */
+  endInterrupted(runs: { sessionId: string; runStartedAt: string; accountId: string | null }[]): void {
+    this.flush();
+    this.store.write((tx) => {
+      for (const run of runs) {
+        const key = (table: typeof runSteps | typeof runAgents) =>
+          and(eq(table.sessionId, run.sessionId), eq(table.runStartedAt, run.runStartedAt), isNull(table.finishedAt));
+        const endedAt = lastSaved(tx, run);
+        tx.update(runSteps).set({ finishedAt: endedAt, ok: false, error: RESTARTED }).where(key(runSteps)).run();
+        tx.update(runAgents).set({ status: SubagentStatus.Stopped, finishedAt: endedAt }).where(key(runAgents)).run();
+        endRun(tx, { ...run, endedAt, outcome: RunOutcome.Interrupted, purpose: null, error: null });
+      }
+    });
+  }
+
   /** The steps of the given runs, oldest first. */
   stepsOf(runs: RunKey[]): StepRow[] {
     const keys = keysOf(runs);
@@ -338,6 +359,18 @@ export type RunEnd = {
   /** The exact error it ended on; null when there was none or the console did not see it. */
   error: RunError | null;
 };
+
+/** The latest time a run saved anything: a step, a subagent or its usage; its start when it saved nothing. */
+function lastSaved(tx: Tx, run: { sessionId: string; runStartedAt: string }): string {
+  const ofRun = sql`session_id = ${run.sessionId} and run_started_at = ${run.runStartedAt}`;
+  const row = tx.get<{ at: string | null }>(
+    sql`select max(at) at from (
+      select max(coalesce(finished_at, started_at)) at from run_steps where ${ofRun}
+      union all select max(coalesce(finished_at, started_at)) from run_agents where ${ofRun}
+      union all select max(finished_at) from run_usage where ${ofRun})`,
+  );
+  return row.at !== null && row.at > run.runStartedAt ? row.at : run.runStartedAt;
+}
 
 function endRun(tx: Tx, end: RunEnd): void {
   const ofRun = <T extends typeof runUsage | typeof runAgents | typeof runSteps>(table: T) =>

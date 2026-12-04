@@ -47,6 +47,8 @@ export type Step =
   | { sandboxUnavailable: string }
   /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
   | { apiError: { code: string; text: string } }
+  /** Claude Code fails mid-run with no API error: an `error_during_execution` result; the run ends. */
+  | { executionError: string }
   /** Holds the run until the promise settles. */
   | { wait: Promise<unknown> }
   /** The SDK throws, as when the Claude Code process dies. */
@@ -329,6 +331,16 @@ export class FakeAgentSdk implements AgentSdk {
           subtype: 'success',
           is_error: true,
           result: step.apiError.text,
+          permission_denials: denials,
+          session_id: sessionId,
+        });
+        return;
+      } else if ('executionError' in step) {
+        yield sdk({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          errors: [step.executionError],
           permission_denials: denials,
           session_id: sessionId,
         });

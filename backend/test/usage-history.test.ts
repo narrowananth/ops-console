@@ -1,12 +1,13 @@
-import { FailureClass, PRIVACY_SETTING } from '@ops-console/shared';
+import path from 'node:path';
+import { FailureClass, PRIVACY_SETTING, RunPhase, SessionState, SubagentStatus } from '@ops-console/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sessions } from '../src/db/schema';
+import { runAgents, runOutcomes, runSteps, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { PrivacyModule } from '../src/privacy/privacy.module';
 import { PrivacyService } from '../src/privacy/privacy.service';
 import { ReposModule } from '../src/repos/repos.module';
-import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -189,5 +190,101 @@ describe('why a run failed', () => {
     );
     expect((await api(daemon).get('/agent-runs/failures?range=all')).status).toBe(400);
     expect((await api(daemon).get('/agent-runs/failures?account=none')).body.data).toEqual([]);
+  });
+});
+
+describe('a run retried on another account', () => {
+  it('classes its error by the attempt that ended it, not by the error of the first attempt', async () => {
+    const { daemon } = await start();
+    const added = await api(daemon).post('/agent-accounts');
+    const personal = added.body.data.account.id;
+    await signIn(path.join(daemon.dataDir, 'accounts', personal), 'personal@example.com', 'pro');
+    await api(daemon).post(`/agent-accounts/${personal}/checks`);
+    const id = daemon.createSession();
+    daemon.sdk.script({ signInExpired: true });
+    daemon.sdk.script({ executionError: 'the tool loop broke' });
+    await converse(daemon, id, 'go');
+
+    expect(daemon.sdk.calls).toHaveLength(2);
+    const [failure] = (await api(daemon).get('/agent-runs/failures')).body.data;
+    expect(failure).toMatchObject({
+      session_id: id,
+      outcome: 'failed',
+      failure_class: FailureClass.Unknown,
+      code: 'error_during_execution',
+      message: 'the tool loop broke',
+    });
+  });
+});
+
+describe('a run the daemon’s restart cut off', () => {
+  it('ends at the last thing it saved, with its open step and subagent, and counts once as interrupted', async () => {
+    const first = await start();
+    const id = first.daemon.createSession();
+    const hourAgo = Date.now() - 3_600_000;
+    const at = (minutes: number) => new Date(hourAgo + minutes * 60_000).toISOString();
+    first.store.write((tx) => {
+      tx.update(sessions)
+        .set({ state: SessionState.Working, runStartedAt: at(0) })
+        .where(eq(sessions.id, id))
+        .run();
+      tx.insert(runSteps)
+        .values([
+          {
+            id: 'done',
+            sessionId: id,
+            runStartedAt: at(0),
+            tool: 'Read',
+            summary: 'r',
+            phase: RunPhase.Reading,
+            startedAt: at(1),
+            finishedAt: at(2),
+            ok: true,
+          },
+          {
+            id: 'open',
+            sessionId: id,
+            runStartedAt: at(0),
+            tool: 'Bash',
+            summary: '$ make',
+            phase: RunPhase.Commands,
+            startedAt: at(5),
+          },
+        ])
+        .run();
+      tx.insert(runAgents)
+        .values({
+          id: 'g1',
+          sessionId: id,
+          runStartedAt: at(0),
+          taskId: 't1',
+          type: 'Explore',
+          description: 'd',
+          status: SubagentStatus.Working,
+          startedAt: at(3),
+        })
+        .run();
+    });
+    await first.daemon.stop();
+    running.splice(running.indexOf(first.daemon), 1);
+
+    const { daemon, store } = await (async () => {
+      const again = await startAgentDaemon({
+        dataDir: first.daemon.dataDir,
+        modules: [PrivacyModule.forRoot(), ReposModule.forRoot()],
+      });
+      running.push(again);
+      return { daemon: again, store: again.app.get<Store>(STORE) };
+    })();
+
+    const outcome = store.db.select().from(runOutcomes).where(eq(runOutcomes.sessionId, id)).get();
+    expect(outcome).toMatchObject({ outcome: 'interrupted', failureClass: FailureClass.Interrupted, endedAt: at(5) });
+    expect(store.db.select().from(runSteps).where(eq(runSteps.id, 'open')).get()?.finishedAt).toBe(at(5));
+    expect(store.db.select().from(runAgents).where(eq(runAgents.id, 'g1')).get()).toMatchObject({
+      status: 'stopped',
+      finishedAt: at(5),
+    });
+    const report = (await api(daemon).get('/agent-accounts/usage?range=all')).body.data;
+    expect(report.totals).toMatchObject({ runs: 1, subagents: 1 });
   });
 });

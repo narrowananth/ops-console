@@ -96,7 +96,7 @@ export type Run = {
   /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */
   failure: string | null;
   /** The exact error the run ended on, every kind, for its Run outcome; unset when there was none. */
-  error?: RunError;
+  error?: RunError | undefined;
   /** The title the console gave a new Session from its first message; null when the Session was already named. */
   autoTitle: string | null;
   /** The code update that runs while the run starts; no tool starts before it ends. Null when there is none. */

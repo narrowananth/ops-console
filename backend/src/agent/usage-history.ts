@@ -81,10 +81,14 @@ export function rollupOf(input: { usage: UsageRow; agents: AgentRow[]; kind: str
     row.costUsd += costOf(line, line.model);
   }
   const agents = agentsOf(usage, input.agents);
+  // A subagent the run's end cut off is marked failed with no error of its own: it did not fail.
+  const said = new Set(input.agents.flatMap((task) => (task.error === null ? [] : [task.taskId])));
   for (const agent of agents) {
     const row = rowOf('', agent.agent_id === null ? MAIN_AGENT : (agent.type ?? UNTYPED_AGENT));
     row.agentsRun += 1;
-    if (agent.status === SubagentStatus.Failed) row.agentsFailed += 1;
+    if (agent.status === SubagentStatus.Failed && agent.agent_id !== null && said.has(agent.agent_id)) {
+      row.agentsFailed += 1;
+    }
     if (agent.started_at && agent.finished_at) {
       row.agentMs += Math.max(0, Date.parse(agent.finished_at) - Date.parse(agent.started_at));
       row.agentsTimed += 1;

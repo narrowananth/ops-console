@@ -273,6 +273,26 @@ describe('what the rows add up to', () => {
     expect(agents.find((agent) => agent.agent_id === 't2')?.tokens).toBe(0);
   });
 
+  it('keeps in the history the subagents that failed with an error, not the ones the run’s end cut off', () => {
+    const task = (id: string, error: string | null) => ({
+      id: `r-${id}`,
+      sessionId: 's1',
+      runStartedAt: at(6, 9),
+      taskId: id,
+      parentId: null,
+      type: 'Explore',
+      description: id,
+      status: SubagentStatus.Failed,
+      startedAt: at(6, 9),
+      finishedAt: at(6, 10),
+      error,
+    });
+    const { usage } = historyOf([row('s1', 'a1', 6, [line(null, 100)])], [task('t1', 'ECONNRESET'), task('t2', null)]);
+    const explore = usage.filter((one) => one.agentType === 'Explore');
+    expect(explore.reduce((sum, one) => sum + one.agentsRun, 0)).toBe(2);
+    expect(explore.reduce((sum, one) => sum + one.agentsFailed, 0)).toBe(1);
+  });
+
   it('is empty, with every day of the range at zero, when nothing ran', () => {
     const empty = accountUsageOf({
       history: historyOf([]),
