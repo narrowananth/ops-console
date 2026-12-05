@@ -25,7 +25,8 @@ class OpsConsole < Formula
     release.install tarball
     # install.sh reads the release folder: the tarball, its checksum line and the script itself.
     system "tar", "-xzf", release/tarball, "-C", release, "./install.sh"
-    (release/"checksums.txt").write "#{Digest::SHA256.file(release/tarball).hexdigest}  #{tarball}\n"
+    checksum = Digest::SHA256.file(release/tarball).hexdigest
+    (release/"checksums.txt").write "#{checksum}  #{tarball}\n"
     (libexec/"VERSION").write "#{version}\n"
     (bin/"ops-console").write <<~'ENTRY'
 {{entry}}
