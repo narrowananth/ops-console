@@ -96,7 +96,7 @@
  * the brand red-orange, moved from 31.5 to 35 so its light tints stay orange instead of turning pink.
  * Lightness: each surface sits 0.02 to 0.03 above the one below it (page 0.22, sidebar 0.24, card 0.26, popover 0.29,
  * hover 0.325), so depth comes from lightness and borders stay faint. Code blocks sink below the page, to 0.195. Text
- * is 0.925 (12.5:1 on a card), secondary 0.745 and muted 0.665, which keeps 4.5:1 on a card and a popover.
+ * is 0.925 (12.5:1 on a card), secondary 0.77 and muted 0.695, which keeps 4.5:1 on a hovered row.
  * Chroma: the accent drops from 0.225 to 0.145 at lightness 0.70; tints for picked and hovered rows stay under 0.08.
  * Status colours sit at lightness 0.74 to 0.80 and chroma 0.10 to 0.12, readable on a card and on their own 12% tint.
  * Diff rows take the same hues at 0.285 and chroma 0.035.
@@ -116,8 +116,8 @@
   --color-neutral-300: oklch(0.375 0.006 48); /* #44403e */
   --color-neutral-400: oklch(0.445 0.006 48); /* #575351 */
   --color-neutral-500: oklch(0.545 0.006 48); /* #736f6d */
-  --color-neutral-600: oklch(0.665 0.005 48); /* #969391 */
-  --color-neutral-700: oklch(0.745 0.005 48); /* #afabaa */
+  --color-neutral-600: oklch(0.695 0.005 48); /* #a09c9a */
+  --color-neutral-700: oklch(0.77 0.005 48); /* #b7b3b1 */
   --color-neutral-800: oklch(0.835 0.004 48); /* #cbc8c7 */
   --color-neutral-900: oklch(0.895 0.004 48); /* #dfdcda */
   --color-code: oklch(0.195 0.006 48); /* #171413 */

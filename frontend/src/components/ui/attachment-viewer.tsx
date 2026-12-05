@@ -70,7 +70,7 @@ function JsonView({ text, lines }: { text: string; lines: boolean }) {
   if (result)
     return (
       <div className="w-full self-start p-4">
-        <div className="rounded-lg bg-neutral-900 p-3 text-neutral-100">
+        <div className="rounded-lg border border-line p-3">
           <ResultView part={result} connections={[]} />
         </div>
       </div>
