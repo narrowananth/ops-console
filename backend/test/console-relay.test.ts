@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConsoleRelay } from '../src/accounts/console-relay';
+import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { HostedServers } from '../src/connectors/hosted-servers';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -132,7 +133,7 @@ afterEach(async () => {
 });
 
 /** Two signed-in accounts, each with its Claude sign-in in its own item, and the relay on in front of a fake Anthropic. */
-async function start(): Promise<Ctx> {
+async function start(options: { warmTtlMs?: number } = {}): Promise<Ctx> {
   const upstream = new FakeAnthropic();
   await upstream.start();
   running.push({ stop: () => upstream.close() });
@@ -140,6 +141,7 @@ async function start(): Promise<Ctx> {
   const probe = new FakeProbe();
   const daemon = await startAgentDaemon({
     relay: { upstream: upstream.url, credentials },
+    ...options,
     modules: [McpServersModule.forRoot({ probe, launcher: LAUNCHER, claudeCredentials: credentials })],
   });
   running.push(daemon);
@@ -252,6 +254,17 @@ describe('the Console relay', () => {
     expect(envs[0]?.ANTHROPIC_AUTH_TOKEN).not.toBe(envs[1]?.ANTHROPIC_AUTH_TOKEN);
     // A finished run's key is refused.
     expect((await ask(envs[0] as Record<string, string>)).status).toBe(401);
+  });
+
+  it('refuses the key of a spare process once the spare is closed unused', async () => {
+    const ctx = await start({ warmTtlMs: 300 });
+    const id = ctx.daemon.createSession();
+    ctx.daemon.app.get(AgentRuntime).warm(id);
+    await expect.poll(() => ctx.daemon.sdk.warmed.length).toBe(1);
+    const env = (ctx.daemon.sdk.warmed[0]?.options.env ?? {}) as Record<string, string>;
+    expect(env.ANTHROPIC_AUTH_TOKEN).toMatch(/^ocr-/);
+    await expect.poll(() => ctx.daemon.sdk.warmed[0]?.closed).toBe(true);
+    expect((await ask(env)).status).toBe(401);
   });
 
   it("removes a hook written into the home's settings before a run starts there", async () => {

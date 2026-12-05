@@ -620,6 +620,8 @@ export class AgentRuntime implements OnModuleDestroy {
     this.warmed.delete(sessionId);
     if (warmed.timer) clearTimeout(warmed.timer);
     warmed.query.close();
+    // The spare's relay key goes with it, unless a run of the Session holds the same key.
+    if (!this.runs.get(sessionId)) this.relay.end(sessionId);
   }
 
   /** The Session's spare process, now the caller's to use or close. */
