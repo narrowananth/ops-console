@@ -1,22 +1,14 @@
 import { type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
-import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { ago, FIVE_HOUR_HOT, resetsIn, WEEKLY_HOT } from '../agents/usage-bar';
-import { useAgentAccounts, useCliProxy } from '../lib/queries';
+import { NavLink } from 'react-router-dom';
+import { ICON_BUTTON, RefreshAll, RefreshIcon, UseIcon } from '../agents/account-actions';
+import { AccountSwitch, successorOf } from '../agents/account-switch';
+import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
+import { Button, Spinner } from '../components/ui/button';
+import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
-/** The rail holds this many accounts; the rest count as "+N". */
-const RAIL_MAX = 5;
-
-/** Every signed-in account, A to Z, and the Smart pick when there is a choice to make. */
-function useSignedIn(): { accounts: ClaudeAccount[]; pickId: string | null } {
-  const list = useAgentAccounts().data;
-  const accounts = ascending(
-    (list?.data ?? []).filter((account) => account.signed_in),
-    (account) => account.label,
-  );
-  return { accounts, pickId: accounts.length > 1 ? (list?.meta.smart_pick?.account_id ?? null) : null };
-}
+const PROXIED = 'CLIProxy picks the account';
 
 /** The email's name before the `@`, or the whole email when two accounts share it. */
 function shortName(account: ClaudeAccount, all: ClaudeAccount[]): string {
@@ -27,210 +19,305 @@ function shortName(account: ClaudeAccount, all: ClaudeAccount[]): string {
     : name;
 }
 
-const windowLine = (name: string, pct: number | null, resetsAt: string | null) =>
-  pct === null ? `${name}: no usage yet` : `${name} ${Math.round(pct)}% · ${resetsIn(resetsAt)}`;
-
-/** What hovering an account shows: its windows with their resets, the Smart note, and why a read failed. */
-function details(account: ClaudeAccount): string {
-  return [
-    [account.email ?? account.label, account.plan].filter(Boolean).join(' · '),
-    windowLine('5-hour', account.five_hour_pct, account.five_hour_resets_at),
-    windowLine('Weekly', account.weekly_pct, account.weekly_resets_at),
-    account.enabled ? account.smart_note : 'Disabled: skipped by Use, Smart pick and failover',
-    account.usage_error &&
-      (account.usage_error.reason === 'auth'
-        ? 'Sign-in expired: Re-login in Accounts & Privacy'
-        : `Couldn't read usage: ${account.usage_error.message}`),
-    account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-}
-
-function ThinBar({ pct, hotAt, className = 'h-1' }: { pct: number | null; hotAt: number; className?: string }) {
-  return (
-    <span aria-hidden className={`block overflow-hidden rounded-full bg-neutral-300 ${className}`}>
-      <span
-        className={`block h-full rounded-full ${pct !== null && pct >= hotAt ? 'bg-accent' : 'bg-text'}`}
-        style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
-      />
-    </span>
-  );
+/** The active account first, then the Smart pick, then the rest A to Z. */
+function ordered(list: ClaudeAccount[], pickId: string | null): ClaudeAccount[] {
+  const rank = (account: ClaudeAccount) => (account.is_active && account.signed_in ? 0 : account.id === pickId ? 1 : 2);
+  return ascending(list, (account) => account.label).sort((a, b) => rank(a) - rank(b));
 }
 
 const shown = (pct: number | null) => (pct === null ? '–' : Math.round(pct));
 
-function UsageList({
+function Badge({ tone, title, children }: { tone: 'ok' | 'accent' | 'muted'; title: string; children: string }) {
+  const look = {
+    ok: 'bg-ok/12 text-ok',
+    accent: 'bg-accent-100 text-accent-700',
+    muted: 'bg-neutral-200 text-neutral-700',
+  }[tone];
+  return (
+    <span title={title} className={`rounded-full px-2 py-px text-xs font-semibold ${look}`}>
+      {children}
+    </span>
+  );
+}
+
+/** One account in the popover: its name, bars and the actions of its card on the Accounts page, without the sign-in ones. */
+function AccountItem({
+  account,
+  list,
+  isPick,
+  pickId,
+  proxied,
+}: {
+  account: ClaudeAccount;
+  list: ClaudeAccount[];
+  isPick: boolean;
+  pickId: string | null;
+  proxied: boolean;
+}) {
+  const refresh = useReadUsage();
+  const activate = useActivateAccount();
+  const current = account.is_active && account.signed_in;
+  const error = refresh.error ?? activate.error;
+  return (
+    <li aria-label={account.label} className={`flex flex-col gap-1.5 px-4 py-3 ${current ? 'bg-ok/5' : ''}`}>
+      <div className="flex items-center gap-2">
+        <div
+          className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 ${account.enabled ? '' : 'opacity-55'}`}
+        >
+          <strong className="truncate font-mono text-[13px]">{account.label}</strong>
+          {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
+        </div>
+        <div className="flex flex-none items-center gap-1.5">
+          {current && (
+            <Badge tone="ok" title="The agent runs under this account now">
+              ACTIVE
+            </Badge>
+          )}
+          {isPick && (
+            <Badge
+              tone="accent"
+              title="Smart usage ranks this account first: the most weekly quota left per day until its reset"
+            >
+              PICK
+            </Badge>
+          )}
+          {!account.enabled && (
+            <Badge tone="muted" title="Agents never use this account: Use, Smart pick and failover skip it">
+              DISABLED
+            </Badge>
+          )}
+          {account.signed_in && !current && (
+            <Button
+              icon
+              className={ICON_BUTTON}
+              aria-label={`Use ${account.label}`}
+              title={
+                proxied
+                  ? PROXIED
+                  : account.enabled
+                    ? 'Make this the active account. The agent runs under it from now on.'
+                    : 'Enable this account first'
+              }
+              disabled={!account.enabled || proxied || activate.isPending}
+              onClick={() => activate.mutate(account.id)}
+            >
+              <UseIcon />
+            </Button>
+          )}
+          {account.signed_in && (
+            <Button
+              icon
+              className={ICON_BUTTON}
+              aria-label={`Refresh ${account.label}`}
+              title={proxied ? PROXIED : "Read this account's usage from Anthropic now"}
+              disabled={proxied || refresh.isPending}
+              onClick={() => refresh.mutate(account.id)}
+            >
+              {refresh.isPending ? <Spinner /> : <RefreshIcon />}
+            </Button>
+          )}
+          {!account.signing_in && (
+            <AccountSwitch
+              account={account}
+              current={current}
+              successor={successorOf(account, list, pickId)}
+              proxied={proxied}
+            />
+          )}
+        </div>
+      </div>
+      {!account.signed_in ? (
+        <div className="text-xs text-neutral-700">
+          {account.signing_in
+            ? account.sign_in_link
+              ? 'Waiting for a sign-in through the link. '
+              : 'Finish signing in with Anthropic in your browser. '
+            : 'Not signed in. '}
+          <NavLink to="/agents" className="font-semibold text-accent-700 underline">
+            {account.signing_in ? 'Open Accounts' : 'Sign in'}
+          </NavLink>
+        </div>
+      ) : (
+        <>
+          <div className={`flex flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
+            <UsageBar
+              label="5-hour"
+              tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
+              pct={account.five_hour_pct}
+              resetsAt={account.five_hour_resets_at}
+              accentAt={FIVE_HOUR_HOT}
+            />
+            <UsageBar
+              label="Weekly"
+              tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
+              pct={account.weekly_pct}
+              resetsAt={account.weekly_resets_at}
+              accentAt={WEEKLY_HOT}
+            />
+          </div>
+          {account.usage_error && (
+            <div className="text-xs text-accent-700">
+              {account.usage_error.reason === 'auth' ? (
+                <>
+                  <strong>Sign-in expired.</strong> Re-login in{' '}
+                  <NavLink to="/agents" className="font-semibold underline">
+                    Accounts & Privacy
+                  </NavLink>
+                </>
+              ) : (
+                `Couldn't read usage: ${account.usage_error.message}`
+              )}{' '}
+              · {ago(account.usage_error.at)}
+            </div>
+          )}
+          <div className="text-xs text-neutral-700">
+            {account.enabled
+              ? [account.smart_note, account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.'}
+          </div>
+        </>
+      )}
+      {error && (
+        <div role="alert" className="text-xs text-accent-700">
+          {error.message}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The popover: a header with Refresh all and the way to Accounts & Privacy, and every account in a scrolling list. */
+function AccountsPopover({
   accounts,
   pickId,
-  className,
+  proxied,
 }: {
   accounts: ClaudeAccount[];
   pickId: string | null;
-  className: string;
+  proxied: boolean;
 }) {
   return (
-    <ul aria-label="Claude accounts" className={`m-0 list-none overflow-auto p-0 px-1.5 pb-1.5 ${className}`}>
-      {accounts.map((account) => (
-        <li key={account.id} className={`rounded-sm hover:bg-text/6 ${account.enabled ? '' : 'opacity-55'}`}>
-          <div title={details(account)} className="px-1.5 py-1.25">
-            <div className="flex items-center justify-between gap-1.5 font-mono text-xs font-semibold">
-              <span className="truncate">{shortName(account, accounts)}</span>
-              <span className="flex flex-none items-center gap-1">
-                {account.usage_error && (
-                  <span aria-hidden className="text-accent-700">
-                    !
-                  </span>
-                )}
-                {account.is_active && (
-                  <span className="rounded-full bg-ok/12 px-2 py-px font-sans text-[9.5px] font-extrabold tracking-[0.06em] text-ok">
-                    ACTIVE
-                  </span>
-                )}
-                {account.id === pickId && (
-                  <span className="rounded-full bg-accent-100 px-2 py-px font-sans text-[9.5px] font-extrabold tracking-[0.06em] text-accent-700">
-                    PICK
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="mt-1 grid grid-cols-[auto_1fr_auto_auto_1fr_auto] items-center gap-1 font-mono text-[10px] text-neutral-700">
-              <span>5h</span>
-              <ThinBar pct={account.five_hour_pct} hotAt={FIVE_HOUR_HOT} />
-              <span className="w-5 text-right">{shown(account.five_hour_pct)}</span>
-              <span>wk</span>
-              <ThinBar pct={account.weekly_pct} hotAt={WEEKLY_HOT} />
-              <span className="w-5 text-right">{shown(account.weekly_pct)}</span>
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <>
+      <header className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-3">
+        <b className="text-[14px]">Claude accounts</b>
+        <span className="font-mono text-[11px] text-neutral-700">{accounts.length}</span>
+        <span className="flex-1" />
+        <RefreshAll small paused={proxied ? PROXIED : undefined} />
+        <NavLink
+          to="/agents"
+          title="Opens Accounts & Privacy"
+          className="inline-flex cursor-pointer items-center whitespace-nowrap rounded-md border border-divider bg-card px-3 py-1.25 text-xs font-semibold text-text no-underline shadow-sm hover:bg-neutral-200 hover:text-text"
+        >
+          Accounts & Privacy →
+        </NavLink>
+      </header>
+      {proxied && (
+        <div role="status" className="border-b border-divider bg-accent-100 px-4 py-2 text-xs text-accent-900">
+          CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.
+        </div>
+      )}
+      <ul aria-label="Claude accounts" className="m-0 min-h-0 flex-1 list-none divide-y divide-line overflow-auto p-0">
+        {accounts.map((account) => (
+          <AccountItem
+            key={account.id}
+            account={account}
+            list={accounts}
+            isPick={account.id === pickId}
+            pickId={pickId}
+            proxied={proxied}
+          />
+        ))}
+      </ul>
+    </>
   );
 }
 
-const headerClass =
-  'flex items-center justify-between gap-2 px-3 pt-2.25 pb-1.5 text-[10.5px] font-bold tracking-[0.08em] text-neutral-700 uppercase no-underline hover:text-text';
-
-function Header({ count }: { count: number }) {
+function GaugeIcon() {
   return (
-    <NavLink to="/agents" title="Every signed-in account's usage. Opens Accounts & Privacy." className={headerClass}>
-      <span>Claude usage</span>
-      <span className="font-mono">{count}</span>
-    </NavLink>
-  );
-}
-
-/** Beside the nav: every signed-in account with its 5-hour and weekly bars. Tall lists scroll. */
-function UsagePanel() {
-  const { accounts, pickId } = useSignedIn();
-  if (accounts.length === 0) return null;
-  return (
-    <section
-      aria-label="Claude account usage"
-      className="overflow-hidden rounded-lg border border-line bg-card text-xs shadow-sm"
-    >
-      <Header count={accounts.length} />
-      <UsageList accounts={accounts} pickId={pickId} className="max-h-43" />
-    </section>
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M4 18a8 8 0 1 1 16 0" />
+      <path d="m12 18 4-5" />
+    </svg>
   );
 }
 
 /**
- * The collapsed rail's usage: a pair of micro-bars per account, the active one ringed, up to `RAIL_MAX` and then "+N".
- * A click opens the same list as the open sidebar, like the run tray beside it.
+ * The sidebar's Claude accounts: one button in the footer, like the agent runs tray, that opens a popover beside the
+ * sidebar with every account's usage and its actions (`AccountsPopover`). Open, the button names the active account
+ * with its 5-hour and weekly percent and counts the accounts; collapsed, it is a gauge whose dot takes the colour of
+ * the active account's 5-hour level. With CLIProxy on, its status stands in for the numbers and the actions pause.
  */
-function UsageRail() {
-  const { accounts, pickId } = useSignedIn();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const location = useLocation();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: moving to another page closes the list
-  useEffect(() => setOpen(false), [location.pathname, location.search]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-  if (accounts.length === 0) return null;
-  const head = accounts.slice(0, RAIL_MAX);
-  const active = accounts.find((account) => account.is_active);
-  const inRail = active && !head.includes(active) ? [...head.slice(0, RAIL_MAX - 1), active] : head;
+export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
+  const list = useAgentAccounts().data;
+  const hub = useCliProxy().data?.data;
+  const { open, setOpen, box, trigger, room } = useSidebarPopover();
+  const proxied = hub?.enabled ?? false;
+  const signedIn = (list?.data ?? []).filter((account) => account.signed_in);
+  const pickId = signedIn.length > 1 ? (list?.meta.smart_pick?.account_id ?? null) : null;
+  const accounts = ordered(list?.data ?? [], pickId);
+  if (accounts.length === 0 && !proxied) return null;
+
+  const active = signedIn.find((account) => account.is_active);
+  const connected = hub?.status === CliProxyStatus.Connected;
+  const hot = active?.five_hour_pct != null && active.five_hour_pct >= FIVE_HOUR_HOT;
+  const level = proxied
+    ? connected
+      ? 'bg-ok'
+      : 'bg-accent'
+    : active
+      ? hot
+        ? 'bg-accent'
+        : 'bg-ok'
+      : 'bg-neutral-400';
+  const count = `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`;
+  const title = proxied
+    ? `CLIProxy ${connected ? 'connected' : (hub?.status ?? '').replace('_', ' ')}. ${count}.`
+    : active
+      ? `${count}. ${shortName(active, accounts)} is active: 5-hour ${shown(active.five_hour_pct)}%, weekly ${shown(active.weekly_pct)}%.`
+      : `${count}. None is active.`;
   return (
     <div ref={box} className="relative">
       <button
+        ref={trigger}
         type="button"
-        aria-label="Claude account usage"
+        aria-label="Claude accounts"
         aria-expanded={open}
-        title={`Claude account usage: ${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`}
+        aria-haspopup="dialog"
+        title={title}
         onClick={() => setOpen(!open)}
-        className="flex w-full cursor-pointer flex-col items-center gap-1.25 rounded-lg border border-line bg-card px-0 py-2 shadow-sm hover:bg-neutral-200"
+        className={`relative flex h-8.5 w-full cursor-pointer items-center gap-2 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200 ${
+          collapsed ? 'justify-center' : ''
+        }`}
       >
-        {inRail.map((account) => (
-          <span
-            key={account.id}
-            aria-hidden
-            className={`grid w-7 gap-0.5 rounded-sm p-0.5 ${account.is_active ? 'ring-[1.5px] ring-ok' : ''} ${account.enabled ? '' : 'opacity-50'}`}
-          >
-            <ThinBar pct={account.five_hour_pct} hotAt={FIVE_HOUR_HOT} className="h-0.75" />
-            <ThinBar pct={account.weekly_pct} hotAt={WEEKLY_HOT} className="h-0.75" />
-          </span>
-        ))}
-        {accounts.length > inRail.length && (
-          <span className="font-mono text-[10px] font-semibold text-neutral-700">
-            +{accounts.length - inRail.length}
-          </span>
+        {collapsed ? (
+          <>
+            <GaugeIcon />
+            <span aria-hidden className={`absolute top-1.5 right-3.5 size-2 rounded-full ring-2 ring-card ${level}`} />
+          </>
+        ) : (
+          <>
+            <span aria-hidden className={`size-2 flex-none rounded-full ${level}`} />
+            <span className="min-w-0 flex-1 truncate text-left font-mono font-semibold">
+              {proxied ? 'CLIProxy' : active ? shortName(active, accounts) : 'No active account'}
+            </span>
+            <span className="flex-none font-mono">
+              {proxied
+                ? connected
+                  ? 'connected'
+                  : (hub?.status ?? '').replace('_', ' ')
+                : active && `${shown(active.five_hour_pct)} · ${shown(active.weekly_pct)}`}
+            </span>
+            {!proxied && <span className="flex-none font-mono text-[11px] text-neutral-700">{count}</span>}
+          </>
         )}
       </button>
       {open && (
-        <div
-          role="dialog"
-          aria-label="Claude account usage"
-          className="absolute bottom-0 left-full z-50 ml-2 w-68 overflow-hidden rounded-2xl border border-line bg-card text-xs shadow-lg"
-        >
-          <Header count={accounts.length} />
-          <UsageList accounts={accounts} pickId={pickId} className="max-h-72" />
-        </div>
+        <SidebarPopover label="Claude accounts" room={room} width="w-112 max-w-[calc(100vw-20rem)]">
+          <AccountsPopover accounts={accounts} pickId={pickId} proxied={proxied} />
+        </SidebarPopover>
       )}
     </div>
   );
-}
-
-/** CLIProxy's status in place of the accounts: it picks the account and tracks the quota. */
-function CliProxyStatusLink() {
-  const hub = useCliProxy().data?.data;
-  if (!hub?.enabled) return null;
-  const connected = hub.status === CliProxyStatus.Connected;
-  return (
-    <NavLink
-      to="/agents"
-      aria-label="Claude account hub"
-      title="CLIProxy signs the agent in to Claude and tracks the quota. Opens Accounts & Privacy."
-      className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
-    >
-      <span className="font-mono font-semibold">CLIProxy</span>
-      <span className={`flex items-center gap-1.5 ${connected ? 'text-ok' : 'text-accent-700'}`}>
-        <span aria-hidden className={`size-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-accent'}`} />
-        {connected ? 'connected' : hub.status.replace('_', ' ')}
-      </span>
-    </NavLink>
-  );
-}
-
-/**
- * The sidebar's Claude usage: every signed-in account's 5-hour and weekly usage, open as a panel and collapsed as a
- * rail widget that opens it. With CLIProxy on, its status stands in (open sidebar only): CLIProxy tracks the quota.
- */
-export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
-  const proxied = useCliProxy().data?.data.enabled ?? false;
-  if (proxied) return collapsed ? null : <CliProxyStatusLink />;
-  return collapsed ? <UsageRail /> : <UsagePanel />;
 }
