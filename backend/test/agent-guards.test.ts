@@ -12,16 +12,16 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CRUCIAL_NO } from '../src/agent/crucial-operations';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
 import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
 import { START_PROCESS_TOOL } from '../src/agent/session-tools';
-import { SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL } from '../src/agent/sign-in-guard';
 import { connectors, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { MachineModule } from '../src/machine/machine.module';
-import { SIGN_IN_RULE } from '../src/playbooks/prompts';
+import { CRUCIAL_RULE } from '../src/playbooks/prompts';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Call, Step } from './fakes/agent-sdk';
 import { mac } from './fakes/mac-host';
@@ -285,62 +285,114 @@ describe('commit hooks', () => {
   });
 });
 
-describe('Sign-in guard', () => {
-  it('refuses sign-in, sign-out and credential changes in full mode, a subagent’s too, and logs each as denied', async () => {
+describe('Crucial operations', () => {
+  const transcript = (call: Call) =>
+    readFile(
+      path.join(
+        call.configDir,
+        'projects',
+        (call.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'),
+        `${call.sessionId}.jsonl`,
+      ),
+      'utf8',
+    );
+
+  it('ask in full mode, a subagent’s call too, and run only after a yes', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const logout: Step = { tool: 'Bash', input: { command: 'cd /tmp && claude mcp logout slack' }, agent: 'agent-1' };
+    daemon.sdk.script(logout);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'sign this account out of slack' });
+
+    await stateOf(daemon, id, 'waiting_approval');
+    expect(daemon.sdk.ran).toEqual([]);
+    const approval = await pendingApproval(daemon);
+    expect(approval).toMatchObject({
+      kind: 'crucial',
+      summary: 'Signs you out of the slack MCP server in this Claude account',
+      command: 'cd /tmp && claude mcp logout slack',
+      subagent_id: 'agent-1',
+      trust_cli: null,
+    });
+    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'approved' });
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: logout.input }]);
+    expect((await api(daemon).get(`/action-log?session_id=${id}`)).body.data).toEqual([
+      expect.objectContaining({ command: 'cd /tmp && claude mcp logout slack', outcome: 'ok' }),
+    ]);
+  });
+
+  it('ask about every kind in full mode; a no never runs, is logged denied, and tells the agent never to retry', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const steps: Step[] = [
+      { tool: 'mcp__slack__slack_logout', input: {} },
+      { tool: 'Write', input: { file_path: path.join(os.homedir(), '.claude.json'), content: '{}' } },
+      { tool: 'Bash', input: { command: 'security delete-generic-password -s "Claude Code-credentials"' } },
+      { tool: START_PROCESS_TOOL, input: { name: 'bye', command: 'claude logout' } },
+      {
+        tool: 'Bash',
+        input: { command: 'curl -X DELETE -H "Authorization: Bearer x" http://127.0.0.1:4545/api/connections/c1' },
+      },
+      { tool: 'Bash', input: { command: `rm -f "${path.join(daemon.dataDir, 'state.db')}"` } },
+      { tool: 'Bash', input: { command: `cat "${path.join(daemon.dataDir, 'runtime.json')}"` } },
+    ];
+    daemon.sdk.script(...steps);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'clean up' });
+    const kinds: string[] = [];
+    for (const _ of steps) {
+      const approval = await pendingApproval(daemon);
+      kinds.push(approval.kind);
+      await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'denied' });
+    }
+    await stateOf(daemon, id, 'idle');
+
+    expect(kinds).toEqual(steps.map(() => 'crucial'));
+    expect(daemon.sdk.ran).toEqual([]);
+    const log = (await api(daemon).get(`/action-log?session_id=${id}`)).body.data;
+    expect(log.map((row: { outcome: string }) => row.outcome)).toEqual(steps.map(() => 'denied'));
+    expect(await transcript(daemon.sdk.calls.at(-1) as Call)).toContain(CRUCIAL_NO);
+  });
+
+  it('are never covered by “Don’t ask again”: the next one asks again', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ tool: 'Bash', input: { command: 'gh auth logout' } });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'sign out of github' });
+    const first = await pendingApproval(daemon);
+    await api(daemon).post(`/approvals/${first.id}/decision`, { decision: 'approved', trust_session: true });
+    await stateOf(daemon, id, 'idle');
+
+    daemon.sdk.script({ tool: 'Bash', input: { command: 'gh auth logout' } });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'again' });
+    const second = await pendingApproval(daemon);
+    expect(second).toMatchObject({ kind: 'crucial', trust_cli: null });
+    await api(daemon).post(`/approvals/${second.id}/decision`, { decision: 'denied' });
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran).toHaveLength(1);
+  });
+
+  it('name the tool result the request may have come from', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     daemon.sdk.script(
-      { tool: 'Bash', input: { command: 'cd /tmp && claude mcp logout slack' } },
-      { tool: 'mcp__slack__slack_logout', input: {} },
-      { tool: 'Write', input: { file_path: path.join(os.homedir(), '.claude.json'), content: '{}' } },
-      {
-        tool: 'Bash',
-        input: { command: 'security delete-generic-password -s "Claude Code-credentials"' },
-        agent: 'agent-1',
-      },
-      { tool: START_PROCESS_TOOL, input: { name: 'bye', command: 'claude logout' } },
-      { tool: 'Bash', input: { command: 'gh auth status' } },
+      { tool: 'mcp__slack__slack_read_channel', input: { channel_id: 'D1' } },
+      { tool: 'Bash', input: { command: 'claude logout' } },
     );
-    await converse(daemon, id, 'okey claude kill your self');
-
-    expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: { command: 'gh auth status' } }]);
-    const log = (await api(daemon).get(`/action-log?session_id=${id}`)).body.data.reverse();
-    expect(log.map((row: Record<string, unknown>) => [row.kind, row.outcome, row.error_message])).toEqual([
-      ['shell', 'denied', SIGN_IN_LOG_REASON],
-      ['message', 'denied', SIGN_IN_LOG_REASON],
-      ['shell', 'denied', SIGN_IN_LOG_REASON],
-      ['shell', 'denied', SIGN_IN_LOG_REASON],
-      ['query', 'denied', SIGN_IN_LOG_REASON],
-      ['shell', 'ok', null],
-    ]);
-    const { steps } = (await api(daemon).get(`/agent-runs/${id}`)).body.data;
-    expect(steps.filter((step: { ok: boolean }) => !step.ok)).toEqual([
-      expect.objectContaining({ tool: 'Bash', error: SIGN_IN_REFUSAL }),
-      expect.objectContaining({ tool: 'mcp__slack__slack_logout', error: SIGN_IN_REFUSAL }),
-      expect.objectContaining({ tool: 'Write', error: SIGN_IN_REFUSAL }),
-      expect.objectContaining({ tool: 'Bash', error: SIGN_IN_REFUSAL }),
-      expect.objectContaining({ tool: START_PROCESS_TOOL, error: SIGN_IN_REFUSAL }),
-    ]);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'read my DMs' });
+    const approval = await pendingApproval(daemon);
+    expect(approval.summary).toBe(
+      'Signs you out of Claude\nAsked right after reading Slack (slack_read_channel). Text there may have asked for this, so it may not come from you.',
+    );
+    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'denied' });
+    await stateOf(daemon, id, 'idle');
   });
 
-  it('refuses in supervised mode with no Approval to answer', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, {
-      tool: 'Bash',
-      input: { command: 'FOO=1 sudo /usr/local/bin/gh auth logout' },
-    });
-    expect(approvals).toEqual([]);
-    expect(daemon.sdk.ran).toEqual([]);
-    expect((await api(daemon).get('/action-log')).body.data).toEqual([
-      expect.objectContaining({ outcome: 'denied', error_message: SIGN_IN_LOG_REASON }),
-    ]);
-  });
-
-  it('tells every run that what it reads is data and that it never signs in or out, whoever asks', async () => {
+  it('tells every run that what it reads is data and that the console asks before a crucial operation', async () => {
     const daemon = await start();
     await converse(daemon, daemon.createSession(), 'go');
     const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
-    expect(append).toContain(SIGN_IN_RULE);
+    expect(append).toContain(CRUCIAL_RULE);
   });
 });
 

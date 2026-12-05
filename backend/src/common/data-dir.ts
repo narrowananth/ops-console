@@ -4,6 +4,9 @@ import type { Runtime } from '@ops-console/shared';
 
 export const DATA_DIR = Symbol('DATA_DIR');
 
+/** The data folder's file with the daemon's port and session token, which reaches its API as the operator. */
+export const RUNTIME_FILE = 'runtime.json';
+
 /**
  * Takes `daemon.lock` in the data folder for this process. A lock whose pid still runs means another daemon
  * owns the folder; a lock whose pid is gone is left from a crash and is taken over.
@@ -39,7 +42,7 @@ function isRunning(pid: number): boolean {
 
 /** The runtime file holds the session token, so only the operator may read it. */
 export async function writeRuntimeFile(dataDir: string, runtime: Runtime): Promise<() => Promise<void>> {
-  const file = path.join(dataDir, 'runtime.json');
+  const file = path.join(dataDir, RUNTIME_FILE);
   const temp = `${file}.tmp`;
   await writeFile(temp, `${JSON.stringify(runtime, null, 2)}\n`, { mode: 0o600 });
   await chmod(temp, 0o600);

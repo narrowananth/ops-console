@@ -343,13 +343,14 @@ A Session's run is a Claude Agent SDK `query()` in the working directory its kin
 resuming the stored SDK session. Each Claude account has its own `CLAUDE_CONFIG_DIR` under the data
 folder; the console never uses the operator's own Claude Code login. A `PreToolUse` hook writes the
 Action Log row before every Bash and MCP call and holds a PROD write for an Approval in every
-access mode. Before any of that it runs the Sign-in guard (`sign-in-guard.ts`), which refuses a sign-in, sign-out or
-credential change in every access mode and closes its Action Log row `denied`. Every run's shell commands run in the Run sandbox (ADR 0006): the SDK's `sandbox` option, built per run
+access mode. Before any of that it checks for a Crucial operation (`crucial-operations.ts`): a sign-in, sign-out,
+credential change, delete of the console's data or a whole repo, or use of the session token raises a Crucial Approval in
+every access mode, whose card names the tool result the run read just before. Every run's shell commands run in the Run sandbox (ADR 0006): the SDK's `sandbox` option, built per run
 from its working folder and the run's kind, which fails the run when it is unavailable. The sandbox closes only the login
-Keychain folder, `~/.ops-console` and the git control files, and a read-only run's working folder; commands write anywhere,
-and its `network` block opens every host, `localhost` and every Unix socket. A command can read `runtime.json` and call the
-API as the operator. The file tools run in Claude Code's own process, so `disallowedTools` holds them to the same closed
-paths: no `Read` or `Edit` of the Keychain folder or `~/.ops-console`, no `Edit` of the git control files. `WebFetch` and
+Keychain folder, `~/.ops-console`, `runtime.json` and the git control files, and a read-only run's working folder; commands
+write anywhere, and its `network` block opens every host, `localhost` and every Unix socket. The file tools run in Claude Code's own process, so `disallowedTools` holds them to the same closed
+paths: no `Read` or `Edit` of the Keychain folder or `~/.ops-console`, no `Read` of `runtime.json`, no `Edit` of the git
+control files. `WebFetch` and
 `WebSearch` are open.
 `disallowedTools` denies `gh pr merge`, `glab mr merge`, `bkt pr merge`, `bkt pr auto-merge`, the GitHub and GitLab MCP
 merge tools and the hosts' merge endpoints by any client. A Verification and a PR action Session also deny `git push`, the host CLIs' comment, review and `api`

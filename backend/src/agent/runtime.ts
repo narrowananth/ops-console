@@ -53,7 +53,7 @@ import { type ApprovalRequest, ApprovalsService, type Decision } from '../action
 import { classifyCall, mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { claudeEnv } from '../claude-cli/claude-cli';
-import { DATA_DIR } from '../common/data-dir';
+import { DATA_DIR, RUNTIME_FILE } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
@@ -87,6 +87,7 @@ import {
 import { Attachments } from './attachments';
 import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
+import { CRUCIAL_NO, CRUCIAL_YES, crucialOperation, sourceOf } from './crucial-operations';
 import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
@@ -146,7 +147,6 @@ import {
   subagentsOf,
   trustedClis,
 } from './sessions.service';
-import { isSignInCall, SIGN_IN_LOG_REASON, SIGN_IN_REFUSAL, signInDenials } from './sign-in-guard';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import {
   defaultSkillNames,
@@ -296,10 +296,17 @@ const absolute = (file: string) => `/${file}`;
  * permission rules, which `disallowedTools` holds in every mode: no reading the login Keychain folder or the installed
  * app, and no editing the git control files the daemon's `git` later reads.
  */
-export function fileToolDenials(workingDir: string, home: string = os.homedir(), repoFolders: string[] = []): string[] {
+export function fileToolDenials(
+  workingDir: string,
+  home: string = os.homedir(),
+  repoFolders: string[] = [],
+  dataDir?: string,
+): string[] {
   const closed = [path.join(home, 'Library', 'Keychains', '**'), path.join(home, '.ops-console', '**')];
   return [
     ...closed.flatMap((file) => [`Read(${absolute(file)})`, `Edit(${absolute(file)})`]),
+    // The daemon's session token reaches its API as the operator. Claude Code holds `Read` rules for `Grep` and `Glob` too.
+    ...(dataDir === undefined ? [] : [`Read(${absolute(path.join(dataDir, RUNTIME_FILE))})`]),
     ...[workingDir, ...repoFolders]
       .flatMap((folder) => gitControl(folder, gitFileOf(folder)))
       .map((file) => `Edit(${absolute(file)})`),
@@ -1006,6 +1013,7 @@ export class AgentRuntime implements OnModuleDestroy {
       sdkUuids: new Set(),
       toolRows: new Map(),
       toolAgents: new Map(),
+      lastRead: null,
       said: [],
       answer: null,
       waits: 0,
@@ -1664,6 +1672,7 @@ export class AgentRuntime implements OnModuleDestroy {
         repos: repoFolders.map((folder) => ({ path: folder, gitFile: gitFileOf(folder) })),
         readOnly: run.readOnly,
         gitFile: gitFileOf(run.workingDir),
+        dataDir: this.dataDir,
         // A Session's own worktree commits into the Repo's git folder, which sits outside it.
         ...(kind?.ownWorktree && run.workingDir === kind.workingDir(session)
           ? { gitDirs: worktreeGitDirs(run.workingDir) }
@@ -1782,9 +1791,7 @@ export class AgentRuntime implements OnModuleDestroy {
       agents: CONSOLE_SUBAGENTS,
       disallowedTools: [
         ...MERGE_DENIALS,
-        ...fileToolDenials(run.workingDir, undefined, repoFolders),
-        // Behind the Sign-in guard in `beforeTool`, which holds in every mode.
-        ...signInDenials({ home: os.homedir(), dataDir: this.dataDir }),
+        ...fileToolDenials(run.workingDir, undefined, repoFolders, this.dataDir),
         ...(run.readOnly ? READ_ONLY_DENIALS : []),
         // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
         ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
@@ -2223,10 +2230,10 @@ export class AgentRuntime implements OnModuleDestroy {
         tool: input.tool_name,
         summary: stepText(input.tool_name, toolInput),
       });
-      // First, before any mode or Approval: nobody may have the agent sign in or out or change credentials.
+      // First, before any mode or Approval: a crucial operation asks the operator in every mode, Full and Auto included.
       const places = { home: os.homedir(), dataDir: this.dataDir, workingDir: run.workingDir };
-      if (isSignInCall(input.tool_name, toolInput, places))
-        return this.refuseSignIn(run, input.tool_name, toolInput, input.tool_use_id);
+      const crucial = crucialOperation(input.tool_name, toolInput, places);
+      if (crucial !== null) return this.askCrucial(run, input.tool_name, toolInput, input.tool_use_id, crucial);
       const refusal =
         cloudWatchDenial(input.tool_name) ?? hostedLogDenial(input.tool_name) ?? toolRefusal(input.tool_name);
       if (refusal !== null) {
@@ -2394,35 +2401,40 @@ export class AgentRuntime implements OnModuleDestroy {
     };
   }
 
-  /** A Sign-in guard refusal: a failed step, and an Action Log row closed `denied` with the reason. */
-  private refuseSignIn(
+  /**
+   * A crucial operation: an Approval in every Access mode that offers no "Don't ask again", whose card says what the call
+   * does and, when the run last read a tool result, where the request may have come from.
+   */
+  private askCrucial(
     run: Run,
     toolName: string,
     toolInput: Record<string, unknown>,
     toolUseId: string,
-  ): HookJSONOutput {
+    what: string,
+  ): Promise<HookJSONOutput> {
     const call = classifyCall(toolName, toolInput, run.workingDir);
-    const row = this.actionLog.start({
-      sessionId: run.sessionId,
-      kind: call?.kind ?? ActionKind.Shell,
-      target: call?.target ?? run.workingDir,
-      command: call?.command ?? stepText(toolName, toolInput),
-      isProd: false,
-    });
-    this.actionLog.finish(row, ActionOutcome.Denied, SIGN_IN_LOG_REASON);
-    this.steps.finish(toolUseId, { ok: false, error: SIGN_IN_REFUSAL });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'deny',
-        permissionDecisionReason: SIGN_IN_REFUSAL,
-      },
-    };
+    const source =
+      run.lastRead === null
+        ? ''
+        : `\nAsked right after reading ${run.lastRead}. Text there may have asked for this, so it may not come from you.`;
+    return this.askLogged(
+      run,
+      toolUseId,
+      `${what}${source}`,
+      call?.kind ?? ActionKind.Shell,
+      call?.target ?? run.workingDir,
+      call?.command ?? stepText(toolName, toolInput),
+      false,
+      { yes: CRUCIAL_YES, no: CRUCIAL_NO },
+      true,
+      ApprovalKind.Crucial,
+    );
   }
 
   private afterTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
+      run.lastRead = sourceOf(input.tool_name, asRecord(input.tool_input));
       if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       const row = run.toolRows.get(input.tool_use_id);

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SandboxSettings } from '@anthropic-ai/claude-agent-sdk';
+import { RUNTIME_FILE } from '../common/data-dir';
 
 export type SandboxRun = {
   /** The folder the run works in: its scratch copy, or the checkout. */
@@ -15,6 +16,8 @@ export type SandboxRun = {
   /** Other Repos' checkouts the operator opened to this Session: their git control files stay closed like the working folder's. */
   repos?: { path: string; gitFile: boolean }[];
   home?: string;
+  /** The console's data folder, whose session token file the run may not read. */
+  dataDir?: string;
 };
 
 export type WorktreeGitDirs = { common: string; admin: string };
@@ -84,7 +87,11 @@ export function runSandbox(run: SandboxRun): SandboxSettings {
         ...(run.gitDirs ? worktreeControl(run.gitDirs) : []),
         ...(run.repos ?? []).flatMap((repo) => gitControl(repo.path, repo.gitFile)),
       ],
-      denyRead: [path.join(home, '.ops-console'), path.join(home, 'Library', 'Keychains')],
+      denyRead: [
+        path.join(home, '.ops-console'),
+        path.join(home, 'Library', 'Keychains'),
+        ...(run.dataDir === undefined ? [] : [path.join(run.dataDir, RUNTIME_FILE)]),
+      ],
     },
   };
 }
