@@ -7,15 +7,15 @@ class OpsConsole < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.86/ops-console-darwin-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.87/ops-console-darwin-arm64.tar.gz",
           using: :nounzip
-      sha256 "f4c57105b91f7a52c67a2fa2c786f3a5a979cf295e11c44835e4609142f764ca"
+      sha256 "ea38874b0ec4cade77520b8301049e2eb68fba92ebcec4c2cc05b7e9da738b0a"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.86/ops-console-darwin-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.87/ops-console-darwin-x64.tar.gz",
           using: :nounzip
-      sha256 "9f4ace8a03ca41fe89220c17eb7cc42fa2ae9bab424771e4ab1437d0ecdaa05e"
+      sha256 "a9906c19921b8c41ecc370657c472087136deb63dc210e3401a24b32af8eca2d"
     end
   end
 
@@ -25,7 +25,8 @@ class OpsConsole < Formula
     release.install tarball
     # install.sh reads the release folder: the tarball, its checksum line and the script itself.
     system "tar", "-xzf", release/tarball, "-C", release, "./install.sh"
-    (release/"checksums.txt").write "#{Digest::SHA256.file(release/tarball).hexdigest}  #{tarball}\n"
+    checksum = Digest::SHA256.file(release/tarball).hexdigest
+    (release/"checksums.txt").write "#{checksum}  #{tarball}\n"
     (libexec/"VERSION").write "#{version}\n"
     (bin/"ops-console").write <<~'ENTRY'
       #!/bin/sh
