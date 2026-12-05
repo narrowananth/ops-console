@@ -16,7 +16,7 @@ async function start(options: Parameters<typeof startAgentDaemon>[0] = {}) {
 }
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
-const after = (at: string, ms: number) => new Date(Date.parse(at) + ms);
+const past = (at: string, ms: number) => new Date(Date.parse(at) + ms);
 
 async function addSignedIn(daemon: AgentDaemon, label: string): Promise<{ id: string; configDir: string }> {
   const added = await api(daemon).post('/agent-accounts');
@@ -61,14 +61,14 @@ describe('Resume at reset', () => {
     const id = await limitedRun(daemon);
 
     expect((await runOf(daemon, id)).resume).toEqual({
-      at: after(resetsAt, 60_000).toISOString(),
+      at: past(resetsAt, 60_000).toISOString(),
       account: 'personal@example.com',
     });
     const resumes = daemon.app.get(ResumeAtReset);
-    await resumes.tick(after(resetsAt, 30_000));
+    await resumes.tick(past(resetsAt, 30_000));
     expect(daemon.sdk.calls).toHaveLength(1);
 
-    await resumes.tick(after(resetsAt, 61_000));
+    await resumes.tick(past(resetsAt, 61_000));
     await idle(daemon, id);
     const [cut, resumed] = daemon.sdk.calls;
     expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: cut?.sessionId });
@@ -90,14 +90,14 @@ describe('Resume at reset', () => {
     await usedUntil(daemon, personal.configDir, hoursFromNow(5));
 
     const resumes = daemon.app.get(ResumeAtReset);
-    await resumes.tick(after(first, 61_000));
+    await resumes.tick(past(first, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
     expect((await runOf(daemon, id)).resume).toEqual({
-      at: after(second, 60_000).toISOString(),
+      at: past(second, 60_000).toISOString(),
       account: 'work@example.com',
     });
 
-    await resumes.tick(after(second, 61_000));
+    await resumes.tick(past(second, 61_000));
     await idle(daemon, id);
     expect(daemon.sdk.calls.at(-1)?.configDir).toBe(work.configDir);
   });
@@ -113,11 +113,11 @@ describe('Resume at reset', () => {
     expect((await api(daemon).delete(`/agent-runs/${dismissed}`)).status).toBe(204);
     const calls = daemon.sdk.calls.length;
 
-    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(calls);
 
     const late = await limitedRun(daemon);
-    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 25 * 3_600_000));
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 25 * 3_600_000));
     expect(daemon.sdk.calls).toHaveLength(calls + 1);
     expect((await runOf(daemon, late)).resume).toBeNull();
   });
@@ -131,7 +131,7 @@ describe('Resume at reset', () => {
     expect((await api(daemon).patch('/settings', { resume_at_reset: false })).status).toBe(200);
 
     expect((await runOf(daemon, id)).resume).toBeNull();
-    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
   });
 
@@ -144,7 +144,7 @@ describe('Resume at reset', () => {
 
     expect((await api(daemon).delete(`/agent-runs/${id}/resume`)).status).toBe(204);
     expect((await runOf(daemon, id)).resume).toBeNull();
-    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
   });
 
@@ -158,7 +158,7 @@ describe('Resume at reset', () => {
     await running.pop()?.stop();
 
     const again = await start({ dataDir: first.dataDir });
-    await again.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    await again.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     await idle(again, id);
     expect(again.sdk.calls).toEqual([expect.objectContaining({ configDir: personal.configDir, sessionId })]);
   });
