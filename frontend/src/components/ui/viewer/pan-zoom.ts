@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from 'react';
 import { wheelPixels } from '../../../browser/input';
 
 export type Size = { width: number; height: number };
@@ -36,6 +36,10 @@ export function zoomKey(event: {
   return event.key === '1' ? 'actual' : null;
 }
 
+/** The scale of a scaled frame after `action`: Fit and 100% are one there. */
+export const framedScale = (scale: number, action: ZoomAction) =>
+  action === 'in' ? clampScale(scale * STEP) : action === 'out' ? clampScale(scale / STEP) : 1;
+
 /** Keeps the content in the box: centred on an axis where it is smaller, edge to edge where it is larger. */
 export function settle(view: View, { box, content }: Stage): View {
   const axis = (offset: number, room: number, length: number) => {
@@ -66,13 +70,61 @@ export const panBy = (view: View, dx: number, dy: number, stage: Stage): View =>
 type GestureEvent = Event & { scale: number; clientX: number; clientY: number };
 const GESTURES = ['gesturestart', 'gesturechange', 'gestureend'];
 
+type Pinch = {
+  /** A Ctrl wheel, a trackpad pinch in Chrome, Edge and Firefox: this event's zoom factor, around `at` in the box. */
+  zoom: (factor: number, at: Point) => void;
+  /** Safari's pinch: the factor since the gesture began. */
+  gesture: (phase: 'start' | 'change' | 'end', factor: number, at: Point) => void;
+  /** A wheel without Ctrl. Given, it owns the wheel and the page does not scroll; left out, the box scrolls itself. */
+  scroll?: (event: WheelEvent) => void;
+};
+
 /**
- * Pan and zoom for content of a known size in a box: a trackpad pinch (ctrl+wheel in Chrome, Edge and Firefox, gesture
- * events in Safari) zooms around the cursor, a plain wheel and a drag pan, a double click toggles Fit and 100%, and
+ * Listens on `ref` for a trackpad pinch and calls `zoom` or `gesture`, and stops the browser's own page zoom there. The
+ * listeners are native: React's onWheel is passive, so it cannot stop the page behind the Viewer from zooming. `ref` must
+ * sit on an element that is always rendered.
+ */
+export function usePinch(ref: RefObject<HTMLElement | null>, handlers: Pinch) {
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  useEffect(() => {
+    const target = ref.current;
+    if (!target) return;
+    const at = (event: { clientX: number; clientY: number }): Point => {
+      const rect = target.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        event.preventDefault();
+        latest.current.zoom(pinchFactor(wheelPixels(event, target.clientHeight).y), at(event));
+      } else if (latest.current.scroll) {
+        event.preventDefault();
+        latest.current.scroll(event);
+      }
+    };
+    const onGesture = (event: Event) => {
+      event.preventDefault();
+      const { type, scale } = event as GestureEvent;
+      const phase = type === 'gesturestart' ? 'start' : type === 'gesturechange' ? 'change' : 'end';
+      latest.current.gesture(phase, scale, at(event as GestureEvent));
+    };
+    target.addEventListener('wheel', onWheel, { passive: false });
+    for (const name of GESTURES) target.addEventListener(name, onGesture);
+    return () => {
+      target.removeEventListener('wheel', onWheel);
+      for (const name of GESTURES) target.removeEventListener(name, onGesture);
+    };
+  }, [ref]);
+}
+
+/**
+ * Pan and zoom for content of a known size in a box: a trackpad pinch zooms around the cursor, a plain wheel and a drag
+ * pan (a drag only with `drag`, which a video's controls would not survive), a double click toggles Fit and 100%, and
  * + − 0 1 work with the box focused. Put `ref` on a box that is always rendered and `bind` beside it, and draw the
  * content at `view`. Fit follows the box until the operator zooms or pans. `view` is null until the box is measured.
  */
-export function usePanZoom(content: Size | null) {
+export function usePanZoom(content: Size | null, { drag: draggable = true }: { drag?: boolean } = {}) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Size | null>(null);
   // Null is Fit.
@@ -111,46 +163,32 @@ export function usePanZoom(content: Size | null) {
     });
   };
 
-  const wheel = useRef((_event: WheelEvent) => {});
-  wheel.current = (event) => {
-    event.preventDefault();
-    move((shown, around) => {
-      const travel = wheelPixels(event, around.box.height);
-      return event.ctrlKey
-        ? zoomAt(shown, pinchFactor(travel.y), pointOf(event), around)
-        : panBy(shown, -travel.x, -travel.y, around);
-    });
-  };
-  const gesture = useRef((_event: Event) => {});
-  gesture.current = (event) => {
-    event.preventDefault();
-    const { type, scale } = event as GestureEvent;
-    if (type === 'gesturestart') pinch.current = drawn.current?.view ?? null;
-    const start = pinch.current;
-    if (type === 'gesturechange' && start)
-      move((_, around) => zoomAt(start, scale, pointOf(event as GestureEvent), around));
-    if (type === 'gestureend') pinch.current = null;
-  };
+  usePinch(ref, {
+    zoom: (factor, at) => move((shown, around) => zoomAt(shown, factor, at, around)),
+    gesture: (phase, factor, at) => {
+      if (phase === 'start') pinch.current = drawn.current?.view ?? null;
+      const start = pinch.current;
+      if (phase === 'change' && start) move((_, around) => zoomAt(start, factor, at, around));
+      if (phase === 'end') pinch.current = null;
+    },
+    scroll: (event) =>
+      move((shown, around) => {
+        const travel = wheelPixels(event, around.box.height);
+        return panBy(shown, -travel.x, -travel.y, around);
+      }),
+  });
   useEffect(() => {
     const target = ref.current;
     if (!target) return;
-    const onWheel = (event: WheelEvent) => wheel.current(event);
-    const onGesture = (event: Event) => gesture.current(event);
-    // React's onWheel is passive: it cannot stop the page behind the Viewer from scrolling or the browser from zooming.
-    target.addEventListener('wheel', onWheel, { passive: false });
-    for (const name of GESTURES) target.addEventListener(name, onGesture);
     const watch = new ResizeObserver(([entry]) => {
       if (entry) setBox({ width: entry.contentRect.width, height: entry.contentRect.height });
     });
     watch.observe(target);
-    return () => {
-      target.removeEventListener('wheel', onWheel);
-      for (const name of GESTURES) target.removeEventListener(name, onGesture);
-      watch.disconnect();
-    };
+    return () => watch.disconnect();
   }, []);
 
   const pannable =
+    draggable &&
     stage !== null &&
     view !== null &&
     (view.scale * stage.content.width > stage.box.width || view.scale * stage.content.height > stage.box.height);

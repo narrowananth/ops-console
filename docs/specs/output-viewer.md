@@ -81,7 +81,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## UI
 
 - **Viewer**: the existing popup, with a Rendered / Source toggle in its header beside Copy and Download. A table, tree and
-  diagram fill the body; a wide table scrolls inside it. An image, SVG, diagram and HTML page zoom (`viewer-pinch-zoom`).
+  diagram fill the body; a wide table scrolls inside it. Every type with something to enlarge zooms by pinch (`viewer-pinch-zoom`).
 - **File chip**: gets a small icon for the type, as the chips of attachments have.
 - **Code block**: an Expand button beside Copy for the languages in 10.
 - **Session panel**: an Output files section (Behavior 11).
@@ -97,7 +97,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## Glossary
 
 - **Viewer**: the popup over the page that opens an attached file, an Output file or a message's code block, rendered by
-  type with a Source toggle, zoomable where it shows an image, a diagram or a page, and never runs the file's script.
+  type with a Source toggle, zoomable by trackpad pinch wherever it has something to enlarge, and never runs the file's script.
 
 ## Seams
 

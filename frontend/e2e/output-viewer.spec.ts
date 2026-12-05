@@ -9,7 +9,7 @@ const T2 = '2026-11-06T10:10:00.000Z';
 const SHOTS = process.env.VIEWER_SHOTS;
 const UI_SHOTS = process.env.UI_FIXES_SHOTS;
 
-type Served = { body: string; modified_at?: string };
+type Served = { body: string; modified_at?: string; type?: string };
 
 const REPORT = [
   '# Weekly report',
@@ -83,6 +83,12 @@ const FILES: Record<string, Served> = {
   // Twice as wide as the Viewer's box, so it opens scaled down.
   'shape.svg': {
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000" viewBox="0 0 2000 1000"><rect width="2000" height="1000" fill="#38c"/><circle cx="1000" cy="500" r="300" fill="#fc3"/></svg>',
+    modified_at: T1,
+  },
+  'long.txt': { body: Array.from({ length: 300 }, (_, at) => `line ${at + 1}`).join('\n'), modified_at: T1 },
+  'doc.pdf': {
+    body: '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
+    type: 'application/pdf',
     modified_at: T1,
   },
   'diagram.md': { body: '# Flow\n\n```mermaid\nflowchart LR\n  A --> B\n```\n', modified_at: T1 },
@@ -218,7 +224,7 @@ async function open(page: Page, extraMessageText = '') {
     const name = decodeURIComponent(route.request().url().split('/').pop() ?? '');
     const file = FILES[name];
     return file
-      ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: file.body })
+      ? route.fulfill({ status: 200, contentType: file.type ?? 'application/octet-stream', body: file.body })
       : route.fulfill({
           status: 404,
           json: { error: { code: 'not_found', message: `No file ${name} in the output folder` } },
@@ -236,6 +242,24 @@ const shownBox = (image: Locator) =>
     const { left, top, width } = img.getBoundingClientRect();
     return { left, top, width };
   });
+
+/** A Ctrl wheel on `target`, as a trackpad pinch arrives. Resolves true when the page's own zoom was stopped. */
+const pinchOn = (target: Locator, deltaY: number) =>
+  target.evaluate((el, travel) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    const event = new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: travel,
+      clientX: left + width / 2,
+      clientY: top + height / 2,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, deltaY);
+
+const heightOf = async (target: Locator) => (await target.boundingBox())?.height ?? 0;
 
 /** A trackpad pinch as Chrome, Edge and Firefox report it: a wheel event with Ctrl held. A negative `deltaY` zooms in. */
 async function pinch(stage: Locator, deltaY: number, at: { x: number; y: number }) {
@@ -530,6 +554,80 @@ test('a Mermaid block in a Markdown file has Expand, which opens the diagram ove
   await page.keyboard.press('Escape');
   await expect(diagram).toHaveCount(0);
   await expect(file).toBeVisible();
+});
+
+test('a pinch zooms Markdown, JSON, text and CSV by their text size, and stops the console page from zooming', async ({
+  page,
+}) => {
+  await open(page);
+  const files = [
+    { name: 'report.md', probe: (viewer: Locator) => viewer.getByRole('heading', { name: 'Weekly report' }) },
+    { name: 'data.json', probe: (viewer: Locator) => viewer.getByText('"orders"') },
+    { name: 'later.txt', probe: (viewer: Locator) => viewer.locator('pre') },
+    { name: 'sales.csv', probe: (viewer: Locator) => viewer.getByRole('columnheader', { name: 'region' }) },
+  ];
+  for (const { name, probe } of files) {
+    await chip(page, name).click();
+    const viewer = page.getByRole('dialog', { name });
+    const shown = probe(viewer);
+    await expect(shown).toBeVisible();
+    const before = await heightOf(shown);
+    // Ctrl and wheel is what Chrome would take for the page's own zoom; the Viewer takes it and stops it.
+    expect(await pinchOn(shown, -50)).toBe(true);
+    await expect.poll(() => heightOf(shown)).toBeGreaterThan(before * 1.4);
+    await expect(viewer.getByText(/^\d+%$/)).toHaveText('165%');
+    // One wheel step is capped at about 0.6, so two bring 165% down to 60%.
+    await pinchOn(shown, 200);
+    await pinchOn(shown, 200);
+    await expect.poll(() => heightOf(shown)).toBeLessThan(before);
+    await viewer.getByRole('button', { name: 'Fit' }).click();
+    await expect.poll(() => heightOf(shown)).toBeCloseTo(before, 0);
+    await viewer.getByRole('region').focus();
+    await page.keyboard.press('+');
+    await expect.poll(() => heightOf(shown)).toBeGreaterThan(before);
+    await page.keyboard.press('0');
+    await expect.poll(() => heightOf(shown)).toBeCloseTo(before, 0);
+    // Over the header, which zooms nothing, the pinch is still the Viewer's.
+    expect(await pinchOn(viewer.getByRole('heading', { name }), -50)).toBe(true);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('a pinch in long text keeps the line under the cursor where it was', async ({ page }) => {
+  await open(page);
+  await chip(page, 'long.txt').click();
+  const viewer = page.getByRole('dialog', { name: 'long.txt' });
+  const box = viewer.getByRole('region');
+  await expect(viewer.locator('pre')).toContainText('line 300');
+  await box.evaluate((el) => {
+    el.scrollTop = 1000;
+  });
+  const area = await box.boundingBox();
+  if (!area) throw new Error('the scroll box is not on the page');
+  const at = { x: area.x + 120, y: area.y + 150 };
+  const was = await box.evaluate((el) => el.scrollTop);
+  await pinch(box, -50, at);
+  await expect(viewer.getByText(/^\d+%$/)).toHaveText('165%');
+  // The content point under the cursor stays under it: its distance from the top grows by the zoom, less the cursor's.
+  const expected = (was + 150) * Math.exp(0.5) - 150;
+  await expect.poll(async () => Math.abs((await box.evaluate((el) => el.scrollTop)) - expected)).toBeLessThan(8);
+});
+
+test('a PDF scales from its zoom bar and keys, and the page around it does not zoom', async ({ page }) => {
+  await open(page);
+  await chip(page, 'doc.pdf').click();
+  const viewer = page.getByRole('dialog', { name: 'doc.pdf' });
+  const frame = viewer.locator('iframe');
+  const laidOut = () => frame.evaluate((el: HTMLIFrameElement) => el.clientWidth);
+  const before = await laidOut();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(laidOut).toBeLessThan(before);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await viewer.getByRole('application').focus();
+  await page.keyboard.press('+');
+  await expect.poll(laidOut).toBeLessThan(before);
+  expect(await pinchOn(viewer.getByRole('heading', { name: 'doc.pdf' }), -50)).toBe(true);
 });
 
 test('the drawing code loads only when a Mermaid or Graphviz file opens, each with its own', async ({ page }) => {
