@@ -75,39 +75,43 @@
   .badge.count { color: var(--n700); }
   .foot { padding: 14px; display: flex; flex-direction: column; gap: 12px; flex: none; }
   .active-tag { border-radius: 999px; background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); padding: 1px 8px; font: 800 9.5px var(--sans); letter-spacing: .06em; }
-  .uq { font-size: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); color: var(--text); overflow: hidden; }
-  .uq-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px 6px; font: 700 10.5px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--n700); text-decoration: none; }
-  .uq-h:hover { color: var(--text); }
-  .uq-l { list-style: none; margin: 0; padding: 0 6px 6px; max-height: 172px; overflow: auto; }
-  .uq-r { padding: 5px 6px; border-radius: var(--r-sm); }
-  .uq-r:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
-  .uq-r.off { opacity: .55; }
-  .uq-n { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 12px var(--mono); }
-  .uq-t { border-radius: 999px; background: var(--accent-100); color: var(--accent-700); padding: 1px 7px; font: 800 9.5px var(--sans); letter-spacing: .06em; }
-  .uq-b { display: grid; grid-template-columns: auto 1fr auto auto 1fr auto; align-items: center; gap: 4px; margin-top: 4px; font: 10px var(--mono); color: var(--n700); }
-  .uq i { display: block; height: 4px; border-radius: 999px; background: var(--n300); overflow: hidden; }
-  .uq i b, .uq-m i b { display: block; height: 100%; border-radius: 999px; background: var(--text); }
-  .uq i b.hot, .uq-m i b.hot { background: var(--accent); }
-  .uq-rail-wrap { display: none; position: relative; }
-  .uq-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 7px 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); cursor: pointer; }
-  .uq-m { display: grid; gap: 2px; width: 28px; padding: 2px; border-radius: 5px; }
-  .uq-m i { display: block; height: 3px; border-radius: 999px; background: var(--n300); overflow: hidden; }
-  .uq-m.on { box-shadow: 0 0 0 1.5px var(--ok); }
-  .uq-m.off { opacity: .5; }
-  .uq-pop { display: none; position: fixed; left: 76px; bottom: 96px; width: 272px; z-index: 30; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); }
-  .uq-pop.on { display: block; }
-  .uq-pop .uq-l { max-height: 280px; }
+  .up-wrap { position: relative; }
+  .up-pill { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 12px; text-align: left; cursor: pointer; transition: background-color .15s; }
+  .up-pill:hover, .up-icon:hover { background: var(--n200); }
+  .up-pill .nm { flex: 1; min-width: 0; font: 600 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .up-pill .v { font: 12px var(--mono); }
+  .up-pill .c { font: 11px var(--mono); color: var(--n700); }
+  .up-lvl { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ok); }
+  .up-lvl.hot { background: var(--accent); }
+  .up-icon { display: none; position: relative; width: 100%; height: 34px; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  .up-icon .up-lvl { position: absolute; top: 6px; right: 14px; box-shadow: 0 0 0 2px var(--card); }
+  /* The footer pads 14px, so 22px clears the sidebar's edge by 8px. */
+  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 85vh; flex-direction: column; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
+  .up-pop.on { display: flex; }
+  .up-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .up-h b { font-size: 14px; }
+  .up-l { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; }
+  .up-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .up-r:first-child { border-top: 0; }
+  .up-r.off .up-main > :not(.xs) { opacity: .55; }
+  .up-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .up-bar { display: grid; grid-template-columns: 44px minmax(0, 1fr) 124px; align-items: center; gap: 8px; }
+  .up-bar i { display: block; height: 5px; border-radius: 999px; background: var(--n200); overflow: hidden; }
+  .up-bar i b { display: block; height: 100%; border-radius: 999px; background: var(--text); }
+  .up-bar i b.hot { background: var(--accent); }
+  .up-act { display: flex; align-items: center; gap: 6px; }
+  .collapsed .up-pill { display: none; }
+  .collapsed .up-icon { display: flex; }
   .foot-row { display: flex; gap: 8px; }
   .foot-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); font-size: 12px; }
   .foot-btn:hover { background: var(--n200); }
   .app.collapsed { grid-template-columns: 68px 1fr; }
   .collapsed .brand { justify-content: center; padding: 0; }
-  .collapsed .brand b, .collapsed .item .lbl, .collapsed .item .badge, .collapsed .uq, .collapsed .group .txt, .collapsed .foot-btn .txt { display: none; }
+  .collapsed .brand b, .collapsed .item .lbl, .collapsed .item .badge, .collapsed .group .txt, .collapsed .foot-btn .txt { display: none; }
   .collapsed .group { text-align: center; }
   .collapsed .group .dot { display: inline; }
   .collapsed .item { justify-content: center; padding: 9px 0; }
   .collapsed .foot-row { flex-direction: column; }
-  .collapsed .uq-rail-wrap { display: block; }
 
   /* Shell: page */
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -514,15 +518,13 @@
       </button>
     </nav>
     <div class="foot">
-      <section class="uq" aria-label="Claude account usage">
-        <a class="uq-h" href="#agents" data-page="agents" title="Every signed-in account's usage. Opens Accounts &amp; Privacy."><span>Claude usage</span><span class="mono">4</span></a>
-        <ul class="uq-l"><li class="uq-r" title="ops@example.com · Max 20x&#10;5-hour 76%, resets in 1h 12m&#10;Weekly 58%, resets in 3d&#10;Active: the agent runs under this account"><div class="uq-n"><span class="trunc">ops</span><span class="active-tag">ACTIVE</span></div><div class="uq-b"><span>5h</span><i><b style="width:76%"></b></i><span>76</span><span>wk</span><i><b style="width:58%"></b></i><span>58</span></div></li><li class="uq-r" title="sam@example.com · Pro&#10;5-hour 12%, resets in 3h 40m&#10;Weekly 84%, resets in 1d&#10;16% of the week left, 1 day to reset: use it first"><div class="uq-n"><span class="trunc">sam</span><span class="uq-t">PICK</span></div><div class="uq-b"><span>5h</span><i><b style="width:12%"></b></i><span>12</span><span>wk</span><i><b class="hot" style="width:84%"></b></i><span>84</span></div></li><li class="uq-r off" title="dev@example.com · Pro&#10;5-hour 30%, resets in 2h 5m&#10;Weekly 20%, resets in 4d&#10;Disabled, skipped"><div class="uq-n"><span class="trunc">dev</span></div><div class="uq-b"><span>5h</span><i><b style="width:30%"></b></i><span>30</span><span>wk</span><i><b style="width:20%"></b></i><span>20</span></div></li><li class="uq-r" title="kim@example.com · Pro&#10;5-hour 41%, resets in 1h 50m&#10;Weekly 33%, resets in 5d"><div class="uq-n"><span class="trunc">kim</span></div><div class="uq-b"><span>5h</span><i><b style="width:41%"></b></i><span>41</span><span>wk</span><i><b style="width:33%"></b></i><span>33</span></div></li></ul>
-      </section>
-      <div class="uq-rail-wrap">
-        <button class="uq-rail" id="uq-rail" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude account usage, 4 accounts" title="Claude account usage"><span class="uq-m on"><i><b style="width:76%"></b></i><i><b style="width:58%"></b></i></span><span class="uq-m"><i><b style="width:12%"></b></i><i><b class="hot" style="width:84%"></b></i></span><span class="uq-m off"><i><b style="width:30%"></b></i><i><b style="width:20%"></b></i></span><span class="uq-m"><i><b style="width:41%"></b></i><i><b style="width:33%"></b></i></span></button>
-        <div class="uq-pop" id="uq-pop" role="dialog" aria-label="Claude account usage">
-          <a class="uq-h" href="#agents" data-page="agents" title="Opens Accounts &amp; Privacy"><span>Claude usage</span><span class="mono">4</span></a>
-          <ul class="uq-l"><li class="uq-r" title="ops@example.com · Max 20x&#10;5-hour 76%, resets in 1h 12m&#10;Weekly 58%, resets in 3d&#10;Active: the agent runs under this account"><div class="uq-n"><span class="trunc">ops</span><span class="active-tag">ACTIVE</span></div><div class="uq-b"><span>5h</span><i><b style="width:76%"></b></i><span>76</span><span>wk</span><i><b style="width:58%"></b></i><span>58</span></div></li><li class="uq-r" title="sam@example.com · Pro&#10;5-hour 12%, resets in 3h 40m&#10;Weekly 84%, resets in 1d&#10;16% of the week left, 1 day to reset: use it first"><div class="uq-n"><span class="trunc">sam</span><span class="uq-t">PICK</span></div><div class="uq-b"><span>5h</span><i><b style="width:12%"></b></i><span>12</span><span>wk</span><i><b class="hot" style="width:84%"></b></i><span>84</span></div></li><li class="uq-r off" title="dev@example.com · Pro&#10;5-hour 30%, resets in 2h 5m&#10;Weekly 20%, resets in 4d&#10;Disabled, skipped"><div class="uq-n"><span class="trunc">dev</span></div><div class="uq-b"><span>5h</span><i><b style="width:30%"></b></i><span>30</span><span>wk</span><i><b style="width:20%"></b></i><span>20</span></div></li><li class="uq-r" title="kim@example.com · Pro&#10;5-hour 41%, resets in 1h 50m&#10;Weekly 33%, resets in 5d"><div class="uq-n"><span class="trunc">kim</span></div><div class="uq-b"><span>5h</span><i><b style="width:41%"></b></i><span>41</span><span>wk</span><i><b style="width:33%"></b></i><span>33</span></div></li></ul>
+      <div class="up-wrap">
+        <!-- CLIProxy on: the pill reads "CLIProxy" with its status in place of the numbers; the popover's header says CLIProxy picks the account and tracks the quota, and Refresh all, Use and every switch are dimmed with "CLIProxy picks the account". -->
+        <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="4 accounts. ops is active: 5-hour 76%, weekly 58%."><span class="up-lvl"></span><span class="nm">ops</span><span class="v">76 · 58</span><span class="c">4 accounts</span></button>
+        <button class="up-icon" id="up-icon" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="Claude accounts: ops, 5-hour 76%"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5"/></svg><span class="up-lvl"></span></button>
+        <div class="up-pop" id="up-pop" role="dialog" aria-label="Claude accounts">
+          <div class="up-h"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><span class="xs muted" role="status">Read just now</span><button class="btn xs" style="padding:5px 12px" title="Read every signed-in account's usage from Anthropic now"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="btn xs" style="padding:5px 12px" href="#agents" data-page="agents" title="Opens Accounts &amp; Privacy">Accounts &amp; Privacy →</a></div>
+          <ul class="up-l" aria-label="Claude accounts"><li class="up-r"><div class="up-main"><div class="wrapr"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span><span class="pill ok x">ACTIVE</span></div><div class="up-bar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs">76% · resets in 1h 12m</span></div><div class="up-bar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs">58% · resets in 3d</span></div></div><div class="up-act"><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></li><li class="up-r"><div class="up-main"><div class="wrapr"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span><span class="pill acc x" title="Smart usage ranks this account first">PICK</span></div><div class="up-bar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs">12% · resets in 3h 40m</span></div><div class="up-bar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></li><li class="up-r off"><div class="up-main"><div class="wrapr"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span><span class="pill x" style="background:var(--n200);color:var(--n700)">DISABLED</span></div><div class="up-bar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs">30% · resets in 2h 5m</span></div><div class="up-bar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs">20% · resets in 4d</span></div><div class="xs" style="color:var(--accent-700);margin-top:4px">Couldn't read usage: usage request failed (429) · 2m ago</div></div><div class="up-act"><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" disabled style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button></div></li><li class="up-r"><div class="up-main"><div class="wrapr"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div><div class="up-bar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs">41% · resets in 1h 50m</span></div><div class="up-bar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs">33% · resets in 5d</span></div><div class="xs" style="color:var(--accent-700);margin-top:4px"><strong>Sign-in expired.</strong> Re-login in <a href="#agents" data-page="agents">Accounts &amp; Privacy</a> · 4m ago</div></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></li><li class="up-r"><div class="up-main"><div class="wrapr"><strong class="mono m">team@example.com</strong></div><div class="s muted">Not signed in. <a href="#agents" data-page="agents">Sign in</a></div></div><div class="up-act"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button></div></li><li class="up-r"><div class="up-main"><div class="wrapr"><strong class="mono m">new account</strong></div><div class="s muted">Finish signing in with Anthropic in your browser. <a href="#agents" data-page="agents">Open Accounts</a></div></div><div class="up-act"></div></li></ul>
         </div>
       </div>
       <div class="foot-row">
@@ -1497,11 +1499,14 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
     msg.focus();
   }));
 
-  const uq = $('#uq-rail'), pop = $('#uq-pop');
-  uq.addEventListener('click', (e) => { e.stopPropagation(); const on = pop.classList.toggle('on'); uq.setAttribute('aria-expanded', on); });
-  document.addEventListener('click', (e) => { if (!pop.contains(e.target)) { pop.classList.remove('on'); uq.setAttribute('aria-expanded', 'false'); } });
+  const upPop = $('#up-pop');
+  const upButtons = [$('#up-pill'), $('#up-icon')];
+  const upClose = () => { upPop.classList.remove('on'); upButtons.forEach((b) => b.setAttribute('aria-expanded', 'false')); };
+  upButtons.forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); const on = upPop.classList.toggle('on'); upButtons.forEach((x) => x.setAttribute('aria-expanded', on)); }));
+  document.addEventListener('click', (e) => { if (!upPop.contains(e.target)) upClose(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') upClose(); });
   $('#collapse').addEventListener('click', (e) => {
-    pop.classList.remove('on');
+    upClose();
     const on = app.classList.toggle('collapsed');
     e.currentTarget.title = on ? 'Expand sidebar' : 'Collapse sidebar';
     $('#collapse-label').textContent = on ? '⟩' : '⟨ Collapse';
