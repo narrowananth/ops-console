@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type McpOAuthClient, McpScope, McpTransport } from '@ops-console/shared';
@@ -152,6 +153,18 @@ async function readRaw(configDir: string): Promise<RawConfig | null> {
   }
 }
 
+/** Every user and `local` scope entry of one config as written, read once, for copying to another folder. */
+export async function readRawEntries(
+  configDir: string,
+  localDir: string,
+): Promise<{ scope: ConfigScope; name: string; entry: unknown }[]> {
+  const config = await readRaw(configDir);
+  if (!config) return [];
+  return (['user', 'local'] as const).flatMap((scope) =>
+    Object.entries(serversOf(config, scope, localDir, false) ?? {}).map(([name, entry]) => ({ scope, name, entry })),
+  );
+}
+
 /** One server's entry as the account's `.claude.json` holds it, for copying to another account. */
 export async function readEntry(
   configDir: string,
@@ -175,6 +188,18 @@ export async function writeEntry(
   name: string,
   entry: unknown | null,
 ): Promise<void> {
+  await writeEntries(configDir, localDir, [{ scope, name, entry }]);
+}
+
+/**
+ * Sets or removes several entries in one read and one write of the file, as `writeEntry` does one. A change marked
+ * `keep` is skipped when the file holds that name in either scope by the time it is read: it only fills a gap.
+ */
+export async function writeEntries(
+  configDir: string,
+  localDir: string,
+  changes: { scope: ConfigScope; name: string; entry: unknown | null; keep?: boolean }[],
+): Promise<void> {
   const file = configFile(configDir);
   let config: RawConfig = {};
   try {
@@ -182,15 +207,24 @@ export async function writeEntry(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  if (entry === null) {
-    const servers = serversOf(config, scope, localDir, false);
-    if (!servers || !(name in servers)) return;
-    delete servers[name];
-  } else {
-    const servers = serversOf(config, scope, localDir, true);
-    if (servers) servers[name] = entry;
+  let changed = false;
+  const holds = (name: string) =>
+    (['user', 'local'] as const).some((scope) => name in (serversOf(config, scope, localDir, false) ?? {}));
+  for (const { scope, name, entry, keep } of changes) {
+    if (keep && holds(name)) continue;
+    if (entry === null) {
+      const servers = serversOf(config, scope, localDir, false);
+      if (!servers || !(name in servers)) continue;
+      delete servers[name];
+    } else {
+      const servers = serversOf(config, scope, localDir, true);
+      if (servers) servers[name] = entry;
+    }
+    changed = true;
   }
-  const temp = `${file}.${process.pid}.tmp`;
+  if (!changed) return;
+  // A name of its own: another write of the same file may be under way, and both renaming one temp file loses one.
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
   await rename(temp, file);
 }

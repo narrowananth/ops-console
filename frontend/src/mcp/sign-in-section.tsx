@@ -1,6 +1,6 @@
 import { type McpServer, SignInHolder } from '@ops-console/shared';
 import { Button } from '../components/ui/button';
-import { useShareMcpServer, useSignInOtherAccounts } from '../lib/queries';
+import { useConsoleRelay, useShareMcpServer, useSignInOtherAccounts } from '../lib/queries';
 import { checkedFor, checkedLook } from './status';
 
 const section = 'flex items-center gap-3 border-b border-line px-5 py-3.5';
@@ -33,11 +33,13 @@ export function SignInOthersButton({ server, className }: { server: McpServer; c
 
 /**
  * Who holds a hosted server's sign-in and what the last Signed-in check found, with Use for every account and Sign in
- * for the other accounts. Nothing for a server with no OAuth sign-in.
+ * for the other accounts. Nothing for a server with no OAuth sign-in. Through the Console relay the one sign-in in the
+ * Claude Code home serves every account: Connect or Sign in makes it, and Sign in for the other accounts does not show.
  */
 export function SignInSection({ server }: { server: McpServer }) {
   const share = useShareMcpServer();
   const others = useSignInOtherAccounts();
+  const relayed = useConsoleRelay().data?.data.mode === 'relay';
   const signIn = server.sign_in;
   if (!server.registered || signIn === null) return null;
   const error = share.error ?? others.error;
@@ -78,7 +80,7 @@ export function SignInSection({ server }: { server: McpServer }) {
           </Button>
         </div>
       )}
-      {signIn.holder === SignInHolder.PerAccount && signIn.accounts_missing.length > 0 && (
+      {signIn.holder === SignInHolder.PerAccount && signIn.accounts_missing.length > 0 && !relayed && (
         <div className={section}>
           <div className="flex-1">
             <div className="font-semibold">Sign in for the other accounts</div>

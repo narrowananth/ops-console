@@ -20,8 +20,15 @@ natively, with no extra program, and runs must never fail because of it.
    register, read and sign in there, so an integration signed in once, Slack and New Relic included, serves every Claude
    account, one added later and a switch mid-run alike, and stays signed in until the operator disconnects it. Sign in
    for the other accounts does not show in this mode.
-3. The first time the relay is used, the home gets the MCP servers of the active account (or the first) and every
-   account's transcripts, nothing overwritten. No Keychain item is copied: each integration signs in once in the home.
+3. The home holds every MCP server whichever hub is picked: adding, replacing or removing a server under CLIProxy or
+   Per-account folders does the same in the home. At start, on a change of hub, when an account is ready, and on a
+   Connector's Connect or a server's Reconnect, the home and every account get each server another of them registers under
+   a name they lack, nothing overwritten. A server the operator removed is not copied, nor one run through the launcher
+   whose Keychain item went with it; a removed server only the home still holds leaves it. A server some folders reach
+   through its Hosted bridge and others directly at the same address gets the bridge everywhere while the console holds
+   its sign-in, and its address otherwise. A change of hub reads the folder runs now use at once and checks its sign-ins
+   again. The first time the relay is used, the home also gets every account's transcripts. No Keychain item is copied:
+   each integration signs in once in the home.
 4. Each run reaches the relay, on `127.0.0.1`, as its Anthropic API, with a key made for its Session. The key lives in
    memory and is refused once the run ends. The relay takes `/v1/messages`, `/v1/messages/count_tokens` and `/v1/models` and refuses every other path,
    any other key, and a request over 64 MB.

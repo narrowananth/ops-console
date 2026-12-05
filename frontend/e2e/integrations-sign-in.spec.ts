@@ -50,6 +50,22 @@ const hosted = (name: string, usedBy: string | null, extra: Record<string, unkno
   ...extra,
 });
 
+/** The hub runs sign in through, as `GET /relay` answers it. */
+async function hub(page: Page, mode: 'relay' | 'folders') {
+  await page.route('**/api/relay', (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          mode,
+          serving: mode === 'relay',
+          check: { status: 'unchecked', detail: null, at: null },
+          fallbacks: [],
+        },
+      },
+    }),
+  );
+}
+
 async function openIntegrations(page: Page, connectors: unknown[], servers: unknown[]) {
   await page.route('**/api/connectors', (route) =>
     route.fulfill({ json: { data: connectors, meta: { next_cursor: null } } }),
@@ -116,6 +132,8 @@ test('a per-account server names the accounts, offers Use for every account and 
   });
   await page.route('**/api/mcp-servers/tracker/share', (route) => route.fulfill({ status: 202 }));
   await page.route('**/api/mcp-servers/tracker/sign-ins', (route) => route.fulfill({ status: 202 }));
+  // Each account keeps its own sign-in only with Per-account folders.
+  await hub(page, 'folders');
   const main = await openIntegrations(page, [], [tracker]);
   const row = main.getByRole('listitem', { name: 'tracker' });
   await expect(row).toContainText('● reachable, sign-in not checked');
@@ -141,4 +159,30 @@ test('a per-account server names the accounts, offers Use for every account and 
   const others = page.waitForRequest((request) => request.url().endsWith('/api/mcp-servers/tracker/sign-ins'));
   await section.getByRole('button', { name: 'Sign in for the other accounts' }).click();
   expect((await others).method()).toBe('POST');
+});
+
+test('through the Console relay the home signs in once for every account: no Sign in for the other accounts', async ({
+  page,
+}) => {
+  const tracker = hosted('tracker', null, {
+    status: 'auth',
+    sign_in: {
+      holder: 'per_account',
+      accounts_signed_in: [],
+      accounts_missing: ['every account'],
+      can_share: false,
+      refused: null,
+    },
+    check: null,
+  });
+  await hub(page, 'relay');
+  const main = await openIntegrations(page, [], [tracker]);
+  await main
+    .getByRole('listitem', { name: 'tracker' })
+    .getByRole('button', { name: /tracker/ })
+    .first()
+    .click();
+  const section = main.getByRole('complementary', { name: 'Integration' }).getByRole('region', { name: 'Sign-in' });
+  await expect(section).toContainText('Signed in: none · Not signed in: every account');
+  await expect(section.getByRole('button', { name: 'Sign in for the other accounts' })).toHaveCount(0);
 });
