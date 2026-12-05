@@ -323,6 +323,11 @@ function Switches({
   onChange: (next: AgentAccountsSetting) => void;
 }) {
   const [threshold, setThreshold] = useState(String(setting.threshold));
+  // A threshold saved elsewhere, or the answer to this box's own save, shows in the box unless the operator is typing.
+  const typing = useRef(false);
+  useEffect(() => {
+    if (!typing.current) setThreshold(String(setting.threshold));
+  }, [setting.threshold]);
   // Blur on the threshold and a click on a switch land before React re-renders; the click must not send the old threshold.
   const latest = useRef(setting);
   latest.current = setting;
@@ -334,6 +339,7 @@ function Switches({
   const typed = threshold === '' ? null : Number(threshold);
   const outOfRange = typed !== null && (typed < 1 || typed > 100);
   const commitThreshold = () => {
+    typing.current = false;
     if (typed === null) {
       setThreshold(String(latest.current.threshold));
       return;
@@ -372,14 +378,18 @@ function Switches({
                   if (['-', '+', '.', ',', 'e', 'E'].includes(event.key)) event.preventDefault();
                   else if (event.key === 'Enter') commitThreshold();
                 }}
-                onChange={(event) =>
+                onFocus={() => {
+                  typing.current = true;
+                }}
+                onChange={(event) => {
+                  typing.current = true;
                   setThreshold(
                     event.target.value
                       .replace(/[^\d.]/g, '')
                       .split('.')[0]
                       ?.slice(0, 3) ?? '',
-                  )
-                }
+                  );
+                }}
                 onBlur={commitThreshold}
                 className={`w-16 border bg-card px-2 py-1.25 text-right text-text ${outOfRange ? 'border-accent' : 'border-divider'}`}
               />
@@ -692,11 +702,7 @@ function AccountsPane() {
         <>
           <Paused paused={proxied}>
             <Section title="Account switching" sub="How the console moves sessions between your accounts.">
-              <Switches
-                key={setting.threshold}
-                setting={setting}
-                onChange={(next) => patch.mutate({ agent_accounts: next })}
-              />
+              <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
               {pick && (
                 <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
                   <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used
