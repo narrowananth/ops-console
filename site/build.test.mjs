@@ -354,3 +354,55 @@ test('every page offers both favicons by colour scheme before theme.js runs, so 
   const icon = await readFile(path.join(dist, 'assets', 'favicon-dark.svg'), 'utf8');
   assert.match(icon, /<svg/);
 });
+
+test('the docs home lists every page under its sidebar group, and each page marks itself and links its neighbours', async () => {
+  await build();
+  const home = await readFile(path.join(dist, 'docs', 'index.html'), 'utf8');
+  const groups = [...new Set(DOCS.map(({ group }) => group))];
+  const sections = [
+    ...home.matchAll(/<section class="card-group"[^>]*><h2 id="[^"]+">([^<]+)<\/h2>([\s\S]*?)<\/section>/g),
+  ];
+  assert.deepEqual(
+    sections.map(([, heading]) => heading),
+    groups,
+  );
+  for (const [, heading, cards] of sections) {
+    const slugs = [...cards.matchAll(/class="card" href="\/docs\/([^/]+)\/"/g)].map(([, slug]) => slug);
+    assert.deepEqual(
+      slugs,
+      DOCS.filter(({ group }) => group === heading).map(({ slug }) => slug),
+      `${heading} holds its own pages`,
+    );
+  }
+  for (const [index, { slug, title }] of DOCS.entries()) {
+    const page = await readFile(path.join(dist, 'docs', slug, 'index.html'), 'utf8');
+    const side = page.slice(page.indexOf('<nav class="docs-side"'), page.indexOf('</nav>', page.indexOf('docs-side')));
+    assert.match(side, new RegExp(`href="/docs/${slug}/" aria-current="page"`), `${slug} marks itself in the sidebar`);
+    assert.equal(side.match(/aria-current/g)?.length, 1);
+    const previous = DOCS[index - 1];
+    const next = DOCS[index + 1];
+    if (previous) assert.match(page, new RegExp(`href="/docs/${previous.slug}/" rel="prev"`), `${title} links back`);
+    if (next) assert.match(page, new RegExp(`href="/docs/${next.slug}/" rel="next"`), `${title} links on`);
+  }
+});
+
+test('the docs name the Console relay as the default hub, run recovery, and Crucial operations in every mode', async () => {
+  await build();
+  const accounts = await readFile(path.join(dist, 'docs', 'claude-accounts', 'index.html'), 'utf8');
+  assert.match(
+    accounts,
+    /<h2 id="the-console-relay">The Console relay<\/h2>\s*<p>The Console relay is the default hub\./,
+  );
+  assert.match(accounts, /<h2 id="per-account-folders">/);
+  const sessions = await readFile(path.join(dist, 'docs', 'sessions', 'index.html'), 'utf8');
+  assert.match(sessions, /<h2 id="when-a-run-is-cut-off">/);
+  assert.match(sessions, /5 seconds, 30 seconds, then 2 minutes/);
+  const safety = await readFile(path.join(dist, 'docs', 'safety', 'index.html'), 'utf8');
+  const [crucial] = safety.match(/<h2 id="crucial-operations-always-ask">[\s\S]*?(?=<h2 )/) ?? [];
+  assert.ok(crucial, 'Safety has a Crucial operations section');
+  assert.match(crucial, /Full included/);
+  assert.match(safety, /<code>runtime\.json<\/code>/, 'and says the session token is closed to runs');
+  const monitor = await readFile(path.join(dist, 'docs', 'monitor', 'index.html'), 'utf8');
+  assert.match(monitor, /<strong>Insights<\/strong>/);
+  assert.match(monitor, /<strong>Failures<\/strong>/);
+});

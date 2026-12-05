@@ -34,6 +34,12 @@ A write to a PROD Connection asks in every mode. So does a change to a PROD Kube
 - **Mentions** work anywhere in a message. Type `$` for a skill, `@` for a file, `/` for a command, `#` for a Connection or `&` for a Repo, and the menu opens for that word. A skill, file, Connection or Repo you pick shows as a chip with its name; the agent reads `$name`, the file's path, `#name` or `&name`.
 - **Attached files** can be pictures, video, audio, PDFs, Office files, text, archives or anything else. Attach them, drop them on the message box or paste them. Each shows as a chip above the text. The agent reads them from the Session's attachments folder, and is told each file's type and size.
 
+## When a run is cut off
+
+A run that a passing failure cuts off carries on by itself. An overloaded or failing API, a broken connection or a Claude Code process that died gets an automatic retry of the same conversation after 5 seconds, 30 seconds, then 2 minutes, with its cut subagents named; after three it ends failed. A turn that heard nothing from Claude Code for 10 minutes, while no tool call is open and nothing waits on you, is cut and retried the same way.
+
+While Auto-switch or Smart usage is on, a run that a console restart cut off carries on once the daemon is up, at most 3 times in 5 minutes per Session, and its message opens with "Resumed after the console restarted". A run that stopped because every Claude account was used up starts again a minute after the first account resets. A new message, a dismiss or Don't resume drops it. A subagent still working when its run ended is resumed by its id on Play, Retry or the resume after a limit, and the Running tray has a Resume for one the agent left.
+
 ## Pull request review
 
 On any open pull request, yours or a teammate's, you can start a review with Agent Review. The pull request gets one PR Session, a Session in a worktree at the pull request's head commit. The first press of Agent Review, Check replies or Address comments makes it, and every later press starts a new Round in the same Session. Before a Round starts, the console fetches the branch and moves the worktree to the pull request's current head commit. While the Session is working, the three buttons are off. Deleting the PR Session removes its worktree, and the next press makes a fresh one.

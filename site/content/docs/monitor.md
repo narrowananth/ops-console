@@ -32,4 +32,7 @@ Whatever the Playbook, the console fetches origin before every run and tells the
 
 ## Agent runs
 
-The Agent runs page lists each run with its health: where it is, why it is slow or ended, where its time went, and every call it made.
+The Agent runs page lists every run with its health (on track, slow, needs you, failed or stopped), why it is slow or ended, where its time went and every call it made. It has the Running tray's controls, the message queued behind a run and desktop alerts. Two more views sit beside Runs:
+
+- **Insights** adds up the runs that ended in a range: how many, how they ended, how long they took, tokens and cost, split by account, model, Repo, tool and subagent type.
+- **Failures** lists every failed run and failed subagent from the last 90 days, newest first, each with its failure class (usage limit, signed out, provider error and so on) and exact error, and a link to its Session.
