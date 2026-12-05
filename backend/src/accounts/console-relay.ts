@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import {
   createServer,
   request as httpRequest,
@@ -71,6 +72,8 @@ const HOP = new Set([
 /** `token` is the access token the request went with. */
 type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage; token: string };
 
+/** Files that hold a sign-in or settings: never copied into the home. */
+const SIGN_IN_FILE = /^(\.credentials\.json|\.claude\.json|settings.*\.json)$/;
 /** A request to Anthropic that moves no byte for this long is given up; a long thought still streams its pings. */
 const IDLE_MS = 5 * 60_000;
 /** How long runs on an account Anthropic refused through the relay use its own folder before the relay is tried again. */
@@ -335,27 +338,41 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async migrate(): Promise<void> {
     await mkdir(this.home, { recursive: true, mode: 0o700 });
+    // Only the operator reads the home: it holds every run's conversations.
+    await chmod(this.home, 0o700);
     const all = this.accounts.all();
     const seed = all.find((account) => account.id === this.accounts.activeId()) ?? all[0];
     // Local scope servers are keyed by the folder MCP Servers gives them, as it names it.
     const localDir = path.join(path.dirname(this.home), 'mcp-local');
     await mkdir(localDir, { recursive: true });
     const local = await realpath(localDir);
-    if (seed && (await readRegistered(this.home, local)).length === 0) {
+    if (seed) {
+      const have = new Set((await readRegistered(this.home, local)).map((entry) => `${entry.scope}\n${entry.name}`));
       for (const entry of await readRegistered(seed.configDir, local)) {
-        const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
-        if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
+        if (have.has(`${entry.scope}\n${entry.name}`)) continue;
+        try {
+          const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
+          if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
+        } catch (error) {
+          this.logger.warn(`could not copy the MCP server ${entry.name} into the home: ${String(error)}`);
+        }
       }
     }
     for (const account of all) {
       const from = path.join(account.configDir, 'projects');
-      if (!(await stat(from).catch(() => null))?.isDirectory()) continue;
-      for (const project of await readdir(from)) {
-        await cp(path.join(from, project), path.join(this.home, 'projects', project), {
-          recursive: true,
-          force: false,
-          errorOnExist: false,
-        });
+      const files = await readdir(from, { recursive: true, withFileTypes: true }).catch(() => []);
+      for (const file of files) {
+        // A sign-in file is never copied, nor one already in the home; one that cannot be read leaves the rest to copy.
+        if (!file.isFile() || SIGN_IN_FILE.test(file.name)) continue;
+        const source = path.join(file.parentPath, file.name);
+        const target = path.join(this.home, 'projects', path.relative(from, source));
+        try {
+          await mkdir(path.dirname(target), { recursive: true });
+          await copyFile(source, target, constants.COPYFILE_EXCL);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+          this.logger.warn(`could not copy ${path.relative(from, source)} into the Claude Code home: ${String(error)}`);
+        }
       }
     }
   }

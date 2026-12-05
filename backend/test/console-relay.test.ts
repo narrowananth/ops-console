@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -404,6 +404,43 @@ describe('the Console relay', () => {
     // Claude Code reads the server, and would sign in to it, in the home alone.
     await expect.poll(() => ctx.probe.asked.includes(ctx.relay.home)).toBe(true);
     expect(ctx.probe.asked.filter((dir) => dir !== ctx.relay.home && dir.includes('accounts'))).toEqual([]);
+  });
+
+  it('adds each server the home lacks, skips a file it cannot copy, never copies a sign-in file, and closes the home', async () => {
+    const upstream = new FakeAnthropic();
+    await upstream.start();
+    running.push({ stop: () => upstream.close() });
+    const daemon = await startAgentDaemon({
+      relay: { upstream: upstream.url, credentials: new FakeClaudeCredentials() },
+    });
+    running.push(daemon);
+    const relay = daemon.app.get(ConsoleRelay);
+    await mkdir(relay.home, { recursive: true, mode: 0o755 });
+    await chmod(relay.home, 0o755);
+    await writeFile(
+      path.join(relay.home, '.claude.json'),
+      JSON.stringify({ mcpServers: { notion: { type: 'http', url: 'https://mcp.notion.com/mcp' } } }),
+    );
+    await writeFile(
+      path.join(daemon.home, '.claude.json'),
+      JSON.stringify({ mcpServers: { slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } } }),
+    );
+    const good = path.join(daemon.home, 'projects', '-work-good');
+    const locked = path.join(daemon.home, 'projects', '-work-locked');
+    await mkdir(good, { recursive: true });
+    await mkdir(locked, { recursive: true });
+    await writeFile(path.join(good, 'sdk-1.jsonl'), '{"type":"user"}\n');
+    await writeFile(path.join(good, '.credentials.json'), '{"claudeAiOauth":{}}');
+    await writeFile(path.join(locked, 'sdk-2.jsonl'), 'secret', { mode: 0o000 });
+
+    await relay.prepareHome();
+    const home = JSON.parse(await readFile(path.join(relay.home, '.claude.json'), 'utf8'));
+    expect(Object.keys(home.mcpServers).sort()).toEqual(['notion', 'slack']);
+    expect(await readFile(path.join(relay.home, 'projects', '-work-good', 'sdk-1.jsonl'), 'utf8')).toBe(
+      '{"type":"user"}\n',
+    );
+    await expect(stat(path.join(relay.home, 'projects', '-work-good', '.credentials.json'))).rejects.toThrow();
+    expect((await stat(relay.home)).mode & 0o777).toBe(0o700);
   });
 
   it("seeds the home from the active account's servers and every account's transcripts, once", async () => {
