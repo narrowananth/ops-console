@@ -30,9 +30,10 @@ token in memory, never writes the item, and has Claude Code refresh a token near
 under the account's folder. The relay keys it hands runs are made per run, kept in memory only, and refused once the run
 ends; they reach nothing but the relay.
 
-The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, for the access token Claude Code
-stored for New Relic's MCP server, and each Claude account's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the
-account's folder>`, for the Signed-in check of a server Claude Code signs in to per account. The token is held in memory for the call. The console never writes it to the
+The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, or through the Console relay the
+Claude Code home's (named the same way from the home's folder), for the access token Claude Code stored for New Relic's
+MCP server, and each Claude account's or the home's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the folder>`,
+for the Signed-in check of a server Claude Code signs in to. The token is held in memory for the call. The console never writes it to the
 database, a log, a response or the browser, and never refreshes it, so Claude Code stays the only one that does. macOS
 asks for the Mac's login password the first time for each item; a refusal reads needs auth for New Relic and sign-in not
 checked for the Signed-in check.

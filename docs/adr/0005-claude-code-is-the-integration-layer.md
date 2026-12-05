@@ -12,8 +12,8 @@ request list or a health check, call the same servers and CLIs directly, with no
 When a server lets any client register, the console holds an MCP sign-in of its own, made with the MCP SDK's OAuth
 client and kept in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)): Grafana Cloud's for Scans, and that of every
 hosted MCP server the operator connects or signs in to. Its browser comes back to a loopback page that lives for one
-callback, so [ADR 0003](0003-local-only-server.md) holds. Claude Code keeps its own MCP sign-ins per Claude account, so
-for the agent the console registers the Hosted bridge in every account in place of such a server: a small stdio server
+callback, so [ADR 0003](0003-local-only-server.md) holds. Claude Code keeps its own MCP sign-ins per Claude Code folder,
+so for the agent the console registers the Hosted bridge in every account and the Claude Code home in place of such a server: a small stdio server
 that relays the hosted server's tools, resources and prompts, and asks the daemon for an access token at start and when
 the server refuses one. The daemon is the only one that refreshes, one refresh at a time, so a refresh token the server
 rotates is spent once. One sign-in then serves every Claude account, one added later and CLIProxy. A server that will
@@ -45,9 +45,14 @@ own folder, stay as choices of the Claude account hub.
 ## Consequences
 
 The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this Mac and
-is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages` and `/v1/models`
-alone, caps a request at 64 MB and compares keys in constant time. It depends on Anthropic accepting an account's OAuth
-token with Claude Code's own requests, as CLIProxy does.
+is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages`,
+`/v1/messages/count_tokens` and `/v1/models` alone, caps a request at 64 MB and compares keys in constant time. It depends
+on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
+an account through the relay, or its sign-in cannot be read, runs on that account work in the account's own folder for an
+hour, where an integration Claude Code signs in to needs its own sign-in; the run says so and the Accounts page offers Try
+relay again. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
+there is removed before each run, and its sign-in and settings files count as sign-in files for the Crucial operation
+check ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
 
 The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
 The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
