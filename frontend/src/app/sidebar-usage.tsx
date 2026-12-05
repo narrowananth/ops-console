@@ -1,13 +1,13 @@
 import { type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
-import { Pill, PillLink } from '../agent-runs/run-controls';
+import { Pill } from '../agent-runs/run-controls';
 import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
 import { Button, Spinner } from '../components/ui/button';
 import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
-import { SidebarPopover, useSidebarPopover } from './sidebar-popover';
+import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const PROXIED = 'CLIProxy picks the account';
 
@@ -195,14 +195,6 @@ function AccountItem({
   );
 }
 
-function OpenIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-    </svg>
-  );
-}
-
 /**
  * The popover: a header row like the agent runs one, with the title and count, Refresh all and a link out to Accounts &
  * Privacy; a slim line under it for what the last read did; and every account in a scrolling list.
@@ -236,10 +228,13 @@ function AccountsPopover({
             : 'Not read yet';
   return (
     <>
-      <header className="flex flex-none items-center gap-3 px-4 py-3">
-        <b className="text-[14px]">Claude accounts</b>
-        <span className="font-mono text-[11px] text-neutral-700">{accounts.length}</span>
-        <span className="flex-1" />
+      <PopoverHeader
+        title="Claude accounts"
+        count={accounts.length}
+        to="/agents"
+        openLabel="Open Accounts & Privacy"
+        openTitle="Open Accounts & Privacy"
+      >
         <Pill
           disabled={read.isPending || proxied}
           title={proxied ? PROXIED : "Read every signed-in account's usage from Anthropic now"}
@@ -248,15 +243,7 @@ function AccountsPopover({
           {read.isPending ? <Spinner /> : <RefreshIcon />}
           Refresh all
         </Pill>
-        <PillLink
-          to="/agents"
-          aria-label="Open Accounts & Privacy"
-          title="Open Accounts & Privacy"
-          className="size-7.5 justify-center p-0!"
-        >
-          <OpenIcon />
-        </PillLink>
-      </header>
+      </PopoverHeader>
       <div
         role={read.isError && !proxied ? 'alert' : 'status'}
         className={`flex-none border-b border-divider px-4 pb-2 text-[11px] ${read.isError && !proxied ? 'text-accent-700' : 'text-neutral-700'}`}

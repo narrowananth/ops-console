@@ -55,7 +55,7 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
       {open && (
-        <SidebarPopover label="Agent runs" room={room} width="w-168 max-w-[calc(100vw-20rem)]">
+        <SidebarPopover label="Agent runs" room={room} width="w-185 max-w-[calc(100vw-20rem)]">
           <RunTray />
         </SidebarPopover>
       )}

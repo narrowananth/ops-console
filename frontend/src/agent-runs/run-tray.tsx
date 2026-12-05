@@ -9,6 +9,7 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INTERRUPTED_HINT } from '../agents/subagent-look';
+import { PopoverHeader } from '../app/sidebar-popover';
 import { Elapsed } from '../components/ui/elapsed';
 import {
   useAgentAccounts,
@@ -399,14 +400,13 @@ export function RunTray() {
   const shownGoing = cut ? only.slice(0, GOING_SHOWN) : only;
   return (
     <>
-      <header className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-3">
-        <b className="text-[14px]">
-          {runs.length} agent {runs.length === 1 ? 'run' : 'runs'}
-        </b>
-        <span className="font-mono text-[11px] text-neutral-700">
-          {going.length} going · {waiting.length} {waiting.length === 1 ? 'needs' : 'need'} you · {ended.length} ended
-        </span>
-        <span className="flex-1" />
+      <PopoverHeader
+        title={`${runs.length} agent ${runs.length === 1 ? 'run' : 'runs'}`}
+        to="/agent-runs"
+        openLabel="Open Agent runs"
+        openTitle="Open Agent runs: health, time, errors and the steps of every run"
+        bordered
+      >
         <AlertsPill />
         <Pill
           disabled={playable.length === 0 || retry.isPending}
@@ -441,7 +441,14 @@ export function RunTray() {
             Stop all going
           </Pill>
         )}
-      </header>
+        <Pill
+          disabled={ended.length === 0 || bulk.dismissEnded.isPending}
+          title="Removes every ended run from this list. Each Session stays; an ended run stays here until it is dismissed."
+          onClick={() => bulk.dismissEnded.mutate()}
+        >
+          Dismiss all ended
+        </Pill>
+      </PopoverHeader>
       <div
         role="tablist"
         aria-label="Filter runs"
@@ -501,17 +508,6 @@ export function RunTray() {
           </>
         )}
       </div>
-      <footer className="flex flex-none items-center gap-3 border-t border-divider px-4 py-2.5">
-        <span className="min-w-0 flex-1 font-mono text-[11px] text-neutral-700">
-          Click a title to open that Session · ✕ keeps nothing, ended runs stay until dismissed ·{' '}
-          <Link to="/agent-runs" title="Health, time, errors and the steps of every run">
-            Open Agent runs →
-          </Link>
-        </span>
-        <Pill disabled={ended.length === 0 || bulk.dismissEnded.isPending} onClick={() => bulk.dismissEnded.mutate()}>
-          Dismiss all ended
-        </Pill>
-      </footer>
     </>
   );
 }
