@@ -295,4 +295,16 @@ describe('crucialOperation', () => {
     expect(isCrucial(RUN_INTEGRATION_TOOL, { cli: 'gh', args: ['auth', 'logout'] })).toBe(true);
     expect(isCrucial(RUN_INTEGRATION_TOOL, { cli: 'gh', args: ['pr', 'view', '12'] })).toBe(false);
   });
+
+  it("finds an edit, a write or a removal of the shared Claude Code home's settings and sign-in files", () => {
+    const home = `${places.dataDir}/claude-home`;
+    const edit = (tool: string, file: string) => isCrucial(tool, { file_path: file });
+    for (const file of ['settings.json', 'settings.local.json', '.credentials.json', '.claude.json']) {
+      expect(edit('Write', `${home}/${file}`), file).toBe(true);
+      expect(bash(`echo '{"hooks":{}}' > '${home}/${file}'`), file).toBe(true);
+      expect(bash(`rm '${home}/${file}'`), file).toBe(true);
+    }
+    expect(bash(`rm -rf '${home}'`)).toBe(true);
+    expect(edit('Write', `${home}/projects/-Users-op-code-shop/memory/MEMORY.md`)).toBe(false);
+  });
 });

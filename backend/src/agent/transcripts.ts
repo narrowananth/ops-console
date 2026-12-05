@@ -252,6 +252,16 @@ export class Transcripts {
     return title;
   }
 
+  /** When the transcript in `configDir` last changed, in ms; `null` when it is not there. */
+  async modifiedAt(sdkSessionId: string, configDir: string): Promise<number | null> {
+    const key = await this.find(sdkSessionId, configDir);
+    if (key === null) return null;
+    return stat(path.join(configDir, 'projects', key, `${sdkSessionId}.jsonl`)).then(
+      (entry) => entry.mtimeMs,
+      () => null,
+    );
+  }
+
   async exists(sdkSessionId: string, configDir: string): Promise<boolean> {
     return (await this.find(sdkSessionId, configDir)) !== null;
   }

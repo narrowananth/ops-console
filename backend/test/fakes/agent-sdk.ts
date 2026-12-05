@@ -43,6 +43,8 @@ export type Step =
   | { rejected: true }
   /** The account's sign-in expired and cannot refresh; the run ends. */
   | { signInExpired: true }
+  /** Claude Code calls the API at `ANTHROPIC_BASE_URL`, when set, and ends the run as an authentication failure when it is refused. */
+  | { callApi: true }
   /** Claude Code refuses to start because the Run sandbox is unavailable; the run ends with this error. */
   | { sandboxUnavailable: string }
   /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
@@ -325,6 +327,32 @@ export class FakeAgentSdk implements AgentSdk {
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });
+      } else if ('callApi' in step) {
+        const base = options.env?.ANTHROPIC_BASE_URL;
+        const answer = base
+          ? await fetch(`${base}/v1/messages`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${options.env?.ANTHROPIC_AUTH_TOKEN}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
+            })
+          : null;
+        await answer?.text();
+        if (answer && !answer.ok) {
+          yield await assistant([{ type: 'text', text: `API Error: ${answer.status}` }], {
+            error: 'authentication_failed',
+          });
+          yield sdk({
+            type: 'result',
+            subtype: 'success',
+            is_error: true,
+            permission_denials: denials,
+            session_id: sessionId,
+          });
+          return;
+        }
       } else if ('signInExpired' in step) {
         yield await assistant(
           [{ type: 'text', text: 'Failed to authenticate: OAuth session expired and could not be refreshed' }],

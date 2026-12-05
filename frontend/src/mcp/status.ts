@@ -46,6 +46,13 @@ export function checkedLook(status: HealthStatus, check: SignedInCheck | null): 
       tip: `A call that needs the sign-in worked ${who}. The agent can use it.`,
     };
   }
+  if (status === HealthStatus.Ok && check.result === SignedInResult.NoSignIn) {
+    return {
+      glyph: '● reachable (no sign-in needed)',
+      className: 'text-ok',
+      tip: 'It answered with no token at all: it needs no sign-in, so there is none to check.',
+    };
+  }
   if (status === HealthStatus.Ok && check.result === SignedInResult.NotChecked) {
     return {
       glyph: '● reachable, sign-in not checked',

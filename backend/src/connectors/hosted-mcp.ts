@@ -28,7 +28,7 @@ export class HostedRateLimited extends Error {}
 export class HostedUnreadable extends Error {}
 
 /** How the console signs in to a hosted server: a token it was given, or a client with a token store that refreshes. */
-export type HostedAuth = { bearer: string } | { provider: OAuthClientProvider };
+export type HostedAuth = { bearer: string } | { provider: OAuthClientProvider } | { anonymous: true };
 
 /** `readOnly` is the tool's own `readOnlyHint` annotation. */
 export type HostedToolInfo = { name: string; properties: string[]; required: string[]; readOnly: boolean };
@@ -105,7 +105,9 @@ export function hostedMcp(url: string, auth: HostedAuth, kind: 'http' | 'sse' = 
     const options =
       'provider' in auth
         ? { authProvider: auth.provider }
-        : { requestInit: { headers: { Authorization: `Bearer ${auth.bearer}` } } };
+        : 'bearer' in auth
+          ? { requestInit: { headers: { Authorization: `Bearer ${auth.bearer}` } } }
+          : {};
     const transport =
       kind === 'sse'
         ? new SSEClientTransport(new URL(url), options)

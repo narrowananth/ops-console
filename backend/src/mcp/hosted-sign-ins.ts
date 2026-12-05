@@ -53,7 +53,10 @@ const settingSchema = z.object({
 const run = promisify(execFile);
 
 /** What one identity call found. */
-export type IdentityReading = { result: 'signed_in' | 'needs_sign_in' | 'not_checked'; detail: string | null };
+export type IdentityReading = {
+  result: 'signed_in' | 'needs_sign_in' | 'not_checked' | 'no_sign_in';
+  detail: string | null;
+};
 
 /** The console's own sign-ins to hosted MCP servers, one Keychain item each, and the calls that check them. */
 @Injectable()
@@ -145,6 +148,16 @@ export class HostedSignIns {
         transport,
       )(async (tools) => {
         const tool = identityTool(await tools.list());
+        // A server that also lists its tools for no token at all needs no sign-in: that is not one that works.
+        const open = await hostedMcp(
+          url,
+          { anonymous: true },
+          transport,
+        )(async (bare) => bare.list()).then(
+          () => true,
+          () => false,
+        );
+        if (open) return { result: 'no_sign_in', detail: `${label} answers with no sign-in` };
         if (tool === null) return { result: 'signed_in', detail: null };
         // The list already proved the sign-in; a tool's own error only loses the name.
         const answer = await tools.call(tool, {}).catch((error: unknown) => {

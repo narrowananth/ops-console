@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { cp, mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import {
   createServer,
   request as httpRequest,
@@ -11,6 +12,8 @@ import {
 import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   Inject,
   Injectable,
@@ -19,8 +22,10 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import { type AccountHubSetting, accountHubSettingSchema } from '@ops-console/shared';
+import { type AccountHubSetting, accountHubSettingSchema, type ConsoleRelayView } from '@ops-console/shared';
+import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
+import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
 import { readEntry, readRegistered, writeEntry } from '../mcp/claude-config';
 import { SettingsRegistry } from '../settings/settings.registry';
@@ -45,8 +50,8 @@ export type HubMode = 'relay' | 'cliproxy' | 'folders';
 /** The id the Claude Code home stands under where a Claude account would. */
 export const HOME_ID = 'console-relay';
 
-/** The paths Claude Code calls for a run; every other path is refused. */
-const PATHS = ['/v1/messages', '/v1/models'];
+/** The calls Claude Code makes for a run, by method and path; every other is refused. */
+const CALLS = new Set(['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /v1/models']);
 /** A request body larger than this is refused: a long conversation with images stays well below it. */
 const MAX_BODY = 64 * 1024 * 1024;
 /** A token this close to its end is refreshed first: Claude Code refreshes it as it reads the account's usage. */
@@ -64,7 +69,32 @@ const HOP = new Set([
   'x-api-key',
 ]);
 
-type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage };
+/** `token` is the access token the request went with. */
+type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage; token: string };
+
+/** Files that hold a sign-in or settings: never copied into the home. */
+const SIGN_IN_FILE = /^(\.credentials\.json|\.claude\.json|settings.*\.json)$/;
+/** A request to Anthropic that moves no byte for this long is given up; a long thought still streams its pings. */
+const IDLE_MS = 5 * 60_000;
+/** How long runs on an account Anthropic refused through the relay use its own folder before the relay is tried again. */
+const COOL_OFF_MS = 60 * 60_000;
+/** A token is used from memory this long when its end is unknown or far, then read from the item again. */
+const fresh = (token: StoredToken, at: number) =>
+  token.expiresAt === null ? Date.now() - at < REFRESH_BEFORE_MS : token.expiresAt - REFRESH_BEFORE_MS > Date.now();
+/** A 400 that is about the sign-in, not the request. */
+const AUTH_WORDS = /auth|oauth|token|credential|beta/i;
+const errorSchema = z.object({ error: z.object({ type: z.string(), message: z.string().optional() }) });
+
+/** The account's Claude sign-in could not be read: no item, or a refused macOS prompt. */
+class Unreadable extends Error {}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The Console relay: a loopback endpoint every run reaches as its Anthropic API. Each run gets a key of its own, held in
@@ -80,9 +110,16 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   /** Live keys, each with its Session and how many requests each account served for it. */
   private readonly keys = new Map<string, { sessionId: string; served: Map<string, number> }>();
   private readonly bySession = new Map<string, string>();
-  private readonly tokens = new Map<string, StoredToken>();
+  private readonly tokens = new Map<string, { token: StoredToken; at: number }>();
+  /** When Claude Code was last asked to refresh each account's token, and the token it held then. */
+  private readonly refreshed = new Map<string, { at: number; token: string | null }>();
   private readonly refreshing = new Map<string, Promise<StoredToken | null>>();
   private migrated: Promise<void> | null = null;
+  /** Accounts Anthropic refused through the relay, until when, and why. */
+  private readonly cooling = new Map<string, { label: string; reason: string; until: number }>();
+  /** Sessions whose run met a fallback, for the run to start again in the account's folder. */
+  private readonly fellBack = new Map<string, { label: string; reason: string }>();
+  private checked: ConsoleRelayView['check'] = { status: 'unchecked', detail: null, at: null };
   /** The Claude Code home every run shares while the relay is on. */
   readonly home: string;
 
@@ -93,6 +130,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(USAGE_SOURCE) private readonly usage: UsageSource,
     @Inject(DATA_DIR) dataDir: string,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Optional() @Inject(RELAY_CONFIG) private readonly config?: RelayConfig,
   ) {
     this.home = path.join(dataDir, 'claude-home');
@@ -103,6 +141,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (!this.config) return;
     const server = createServer((request, response) => {
       void this.handle(request, response).catch((error: unknown) => {
+        // Claude Code went away: nothing to answer, nothing to report.
+        if (response.destroyed) return;
         this.logger.warn(`relay request failed: ${error instanceof Error ? error.message : String(error)}`);
         if (!response.headersSent) deny(response, 502, 'api_error', 'the relay could not reach Anthropic');
         else response.destroy();
@@ -115,6 +155,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     });
     this.port = (server.address() as AddressInfo).port;
     this.server = server;
+    this.startup.add('Console relay self-check', () => this.selfCheck());
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -137,9 +178,93 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return this.mode() === 'relay';
   }
 
+  /**
+   * Whether a run on `accountId` goes through the relay: it is on, and Anthropic has not refused that account through it
+   * within the cool-off.
+   */
+  usableFor(accountId: string): boolean {
+    if (!this.on()) return false;
+    const cooling = this.cooling.get(accountId);
+    if (cooling && cooling.until <= Date.now()) this.cooling.delete(accountId);
+    return !this.cooling.has(accountId);
+  }
+
   /** The Claude Code folder a Session's runs and transcripts live in: the shared home, or its account's own. */
   runDir(accountId: string): string {
-    return this.on() ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+    return this.usableFor(accountId) ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+  }
+
+  /**
+   * The relay could not use an account: runs on it go to its own folder for an hour, or until the operator tries the
+   * relay again. `sessionId` names the run that found it, which then starts again there. Logged with no token.
+   */
+  private fallBack(account: AccountRow, reason: string, sessionId: string | null): void {
+    this.cooling.set(account.id, { label: account.label, reason, until: Date.now() + COOL_OFF_MS });
+    if (sessionId !== null) this.fellBack.set(sessionId, { label: account.label, reason });
+    this.logger.warn(`Console relay could not use ${account.label}: ${reason}; its runs use its own folder for now`);
+  }
+
+  /** The fallback a run's request met, once; `null` when the relay served it. */
+  takeFallback(sessionId: string): { label: string; reason: string } | null {
+    const found = this.fellBack.get(sessionId) ?? null;
+    this.fellBack.delete(sessionId);
+    return found;
+  }
+
+  /** Try relay again: every account goes back to the relay, and the self-check runs anew. */
+  async retry(): Promise<ConsoleRelayView> {
+    this.cooling.clear();
+    await this.selfCheck();
+    return this.view();
+  }
+
+  view(): ConsoleRelayView {
+    for (const [id, cooling] of this.cooling) if (cooling.until <= Date.now()) this.cooling.delete(id);
+    return {
+      mode: this.mode(),
+      check: this.checked,
+      fallbacks: [...this.cooling].map(([id, cooling]) => ({
+        account_id: id,
+        label: cooling.label,
+        reason: cooling.reason,
+        until: new Date(cooling.until).toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * One request through the relay's own path that spends no quota, for the active account: Anthropic's model list.
+   * It works, or the account falls back as a run's request would, and the Accounts page says which.
+   */
+  async selfCheck(): Promise<void> {
+    const account = this.pick();
+    if (!this.on() || account === null) return;
+    const at = new Date().toISOString();
+    try {
+      const answer = await this.send(
+        account,
+        'GET',
+        { 'anthropic-version': '2023-06-01' },
+        new URL('http://relay/v1/models?limit=1'),
+        Buffer.alloc(0),
+        AbortSignal.timeout(30_000),
+      );
+      const refused = await this.refusal(answer);
+      if (refused === null) {
+        await drain(answer.body);
+        this.checked = { status: 'working', detail: null, at };
+        return;
+      }
+      this.fallBack(account, refused.reason, null);
+      this.checked = { status: 'fell_back', detail: `${account.label}: ${refused.reason}`, at };
+    } catch (error) {
+      if (error instanceof Unreadable) {
+        this.fallBack(account, error.message, null);
+        this.checked = { status: 'fell_back', detail: `${account.label}: ${error.message}`, at };
+        return;
+      }
+      this.checked = { status: 'unchecked', detail: 'Anthropic did not answer the check', at };
+    }
   }
 
   /** The home as an account, for code that walks every Claude account's folder. */
@@ -151,9 +276,10 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
    * What a run's Claude Code needs to go through the relay: its address and the Session's key, which lives until the
    * run ends. Empty while the relay is off. The home is ready before the first one is handed out.
    */
-  async envFor(sessionId: string): Promise<Record<string, string>> {
-    if (!this.on()) return {};
+  async envFor(sessionId: string, accountId: string): Promise<Record<string, string>> {
+    if (!this.usableFor(accountId)) return {};
     await this.prepareHome();
+    await this.dropHomeHooks();
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
@@ -181,6 +307,23 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
+   * The home's settings load into every run that shares it, outside the sandbox for a hook: a hook found there, which
+   * the console never writes, is removed before the run starts.
+   */
+  private async dropHomeHooks(): Promise<void> {
+    for (const name of ['settings.json', 'settings.local.json']) {
+      const file = path.join(this.home, name);
+      const text = await readFile(file, 'utf8').catch(() => null);
+      if (text === null) continue;
+      const parsed = safeJson(text);
+      if (typeof parsed !== 'object' || parsed === null || !('hooks' in parsed)) continue;
+      const { hooks: _dropped, ...rest } = parsed as Record<string, unknown>;
+      await writeFile(file, JSON.stringify(rest, null, 2), { mode: 0o600 });
+      this.logger.warn(`removed hooks from the Claude Code home's ${name}`);
+    }
+  }
+
+  /**
    * Makes the home once: the MCP servers of the active account (or the first), copied into the home's config, and every
    * account's transcripts, so a Session resumes and forks where it left off. Nothing is overwritten, and no Keychain
    * item is written: the home's MCP sign-ins are made once, in the home.
@@ -195,37 +338,57 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async migrate(): Promise<void> {
     await mkdir(this.home, { recursive: true, mode: 0o700 });
+    // Only the operator reads the home: it holds every run's conversations.
+    await chmod(this.home, 0o700);
     const all = this.accounts.all();
     const seed = all.find((account) => account.id === this.accounts.activeId()) ?? all[0];
     // Local scope servers are keyed by the folder MCP Servers gives them, as it names it.
     const localDir = path.join(path.dirname(this.home), 'mcp-local');
     await mkdir(localDir, { recursive: true });
     const local = await realpath(localDir);
-    if (seed && (await readRegistered(this.home, local)).length === 0) {
+    if (seed) {
+      const have = new Set((await readRegistered(this.home, local)).map((entry) => `${entry.scope}\n${entry.name}`));
       for (const entry of await readRegistered(seed.configDir, local)) {
-        const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
-        if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
+        if (have.has(`${entry.scope}\n${entry.name}`)) continue;
+        try {
+          const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
+          if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
+        } catch (error) {
+          this.logger.warn(`could not copy the MCP server ${entry.name} into the home: ${String(error)}`);
+        }
       }
     }
     for (const account of all) {
       const from = path.join(account.configDir, 'projects');
-      if (!(await stat(from).catch(() => null))?.isDirectory()) continue;
-      for (const project of await readdir(from)) {
-        await cp(path.join(from, project), path.join(this.home, 'projects', project), {
-          recursive: true,
-          force: false,
-          errorOnExist: false,
-        });
+      const files = await readdir(from, { recursive: true, withFileTypes: true }).catch(() => []);
+      for (const file of files) {
+        // A sign-in file is never copied, nor one already in the home; one that cannot be read leaves the rest to copy.
+        if (!file.isFile() || SIGN_IN_FILE.test(file.name)) continue;
+        const source = path.join(file.parentPath, file.name);
+        const target = path.join(this.home, 'projects', path.relative(from, source));
+        try {
+          await mkdir(path.dirname(target), { recursive: true });
+          await copyFile(source, target, constants.COPYFILE_EXCL);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+          this.logger.warn(`could not copy ${path.relative(from, source)} into the Claude Code home: ${String(error)}`);
+        }
       }
     }
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    // Claude Code going away at any point ends the request to Anthropic too.
+    const gone = new AbortController();
+    response.once('close', () => {
+      if (!response.writableFinished) gone.abort();
+    });
     const url = new URL(request.url ?? '/', 'http://relay');
-    if (!PATHS.some((allowed) => url.pathname === allowed || url.pathname.startsWith(`${allowed}/`))) {
+    if (!CALLS.has(`${request.method} ${url.pathname}`)) {
       return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
     }
-    const session = this.match(keyOf(request.headers));
+    // A key handed out while the hub was the relay is no good once it is not.
+    const session = this.on() ? this.match(keyOf(request.headers)) : null;
     if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
     const body = await readCapped(request, MAX_BODY);
     if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
@@ -233,27 +396,58 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     let account = this.pick();
     if (account === null)
       return deny(response, 401, 'authentication_error', 'no Claude account is signed in and enabled');
-    let answer = await this.send(account, request, url, body);
-    if (answer.status === 401) {
-      // The kept token ended early: Claude Code refreshes it once, and the request goes again.
-      await drain(answer.body);
-      this.tokens.delete(account.id);
-      answer = await this.send(account, request, url, body, true);
+    const headers = request.headers as Record<string, string | string[]>;
+    const method = request.method ?? 'POST';
+    let answer: Answer;
+    try {
+      answer = await this.send(account, method, headers, url, body, gone.signal);
+      if (answer.status === 401) {
+        // Anthropic refused the token: Claude Code refreshes it once, and the request goes again with the new one.
+        await drain(answer.body);
+        answer = await this.send(account, method, headers, url, body, gone.signal, answer.token);
+      }
+    } catch (error) {
+      if (!(error instanceof Unreadable)) throw error;
+      // No sign-in to send: the run starts again in the account's own folder.
+      this.fallBack(account, error.message, session.sessionId);
+      return deny(response, 401, 'authentication_error', `Console relay could not use ${account.label}`);
+    }
+    const refused = await this.refusal(answer);
+    if (refused !== null) {
+      this.fallBack(account, refused.reason, session.sessionId);
+      return replay(response, answer, refused.body);
     }
     if (answer.status === 429 && answer.headers['anthropic-ratelimit-unified-status'] === 'rejected') {
       // A usage limit: the account is marked, and the request goes once more on the next account with room.
-      const refused = await buffer(answer.body);
+      const limited = await buffer(answer.body);
       this.noteUsage(account.id, answer.headers);
       const next = await this.accounts.switchAfterRejection(new Set([account.id])).catch(() => null);
-      if (next === null || next.id === account.id) return replay(response, answer, refused);
+      if (next === null || next.id === account.id) return replay(response, answer, limited);
       account = next;
-      answer = await this.send(account, request, url, body);
+      answer = await this.send(account, method, headers, url, body, gone.signal);
     }
     this.noteUsage(account.id, answer.headers);
     session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
     response.writeHead(answer.status, passOn(answer.headers));
-    answer.body.pipe(response);
-    response.once('close', () => answer.body.destroy());
+    // An upstream failure ends the answer, and an answer that ends early closes the upstream.
+    await pipeline(answer.body, response).catch(() => {});
+  }
+
+  /**
+   * Whether Anthropic refused the account's sign-in through the relay: a 401 or 403 after a fresh token, or a 400 about
+   * authentication, OAuth or a beta it does not take. The body is read to tell, and kept for the reply.
+   */
+  private async refusal(answer: Answer): Promise<{ reason: string; body: Buffer } | null> {
+    if (answer.status !== 401 && answer.status !== 403 && answer.status !== 400) return null;
+    const body = await buffer(answer.body);
+    const error = errorSchema.safeParse(safeJson(body.toString('utf8'))).data?.error;
+    const words = (error?.message ?? '').slice(0, 160);
+    if (answer.status === 400 && !(error?.type === 'invalid_request_error' && AUTH_WORDS.test(words))) {
+      // Any other bad request is Claude Code's own to read; the body goes back as it came.
+      answer.body = Readable.from(body) as IncomingMessage;
+      return null;
+    }
+    return { reason: `Anthropic answered ${answer.status}${words ? `: ${words}` : ''}`, body };
   }
 
   /** The live key a request carries, in constant time; `null` for any other. */
@@ -277,11 +471,14 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The account's OAuth token, kept in memory; near its end Claude Code refreshes it through a usage read first. */
-  private token(account: AccountRow, stale = false): Promise<StoredToken | null> {
+  /**
+   * The account's OAuth token, kept in memory (one with no end for five minutes at most). Near its end, or when Anthropic
+   * just refused it (`rejected`), Claude Code refreshes it through a usage read under the account's own lock, at most
+   * once in five minutes for a token that did not change; the console never writes the item.
+   */
+  private token(account: AccountRow, rejected?: string): Promise<StoredToken | null> {
     const kept = this.tokens.get(account.id);
-    if (!stale && kept && (kept.expiresAt === null || kept.expiresAt - REFRESH_BEFORE_MS > Date.now())) {
-      return Promise.resolve(kept);
-    }
+    if (rejected === undefined && kept && fresh(kept.token, kept.at)) return Promise.resolve(kept.token);
     const running = this.refreshing.get(account.id);
     if (running) return running;
     const work = (async () => {
@@ -290,11 +487,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       const dir = this.accounts.configDir(account);
       let read = await credentials.claudeToken(dir);
       const ending = read !== null && read.expiresAt !== null && read.expiresAt - REFRESH_BEFORE_MS <= Date.now();
-      if (read === null || ending || (stale && read.accessToken === kept?.accessToken)) {
-        await this.usage.read(dir).catch(() => null);
+      const refused = read !== null && read.accessToken === rejected;
+      const last = this.refreshed.get(account.id);
+      const tried = last !== undefined && Date.now() - last.at < REFRESH_BEFORE_MS && last.token === read?.accessToken;
+      if ((read === null || ending || refused) && !tried) {
+        this.refreshed.set(account.id, { at: Date.now(), token: read?.accessToken ?? null });
+        await this.accounts.lockedRead(account.id, () => this.usage.read(dir)).catch(() => null);
         read = await credentials.claudeToken(dir);
       }
-      if (read) this.tokens.set(account.id, read);
+      if (read) this.tokens.set(account.id, { token: read, at: Date.now() });
       else this.tokens.delete(account.id);
       return read;
     })().finally(() => this.refreshing.delete(account.id));
@@ -302,19 +503,21 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return work;
   }
 
-  /** One request to Anthropic as `account`, its body streamed back as it comes. */
+  /** One request to Anthropic as `account`, its body streamed back as it comes. Throws `Unreadable` with no sign-in. */
   private async send(
     account: AccountRow,
-    request: IncomingMessage,
+    method: string,
+    given: Record<string, string | string[] | undefined>,
     url: URL,
     body: Buffer,
-    stale = false,
+    signal: AbortSignal,
+    rejected?: string,
   ): Promise<Answer> {
-    const token = await this.token(account, stale);
-    if (token === null) throw new Error(`no Claude sign-in could be read for ${account.label}`);
+    const token = await this.token(account, rejected);
+    if (token === null) throw new Unreadable('its Claude sign-in could not be read from the Keychain');
     const target = new URL(`${url.pathname}${url.search}`, this.config?.upstream);
     const headers: Record<string, string | string[]> = {};
-    for (const [name, value] of Object.entries(request.headers)) {
+    for (const [name, value] of Object.entries(given)) {
       if (value !== undefined && !HOP.has(name)) headers[name] = value;
     }
     const betas = String(headers['anthropic-beta'] ?? '')
@@ -326,10 +529,17 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     headers['content-length'] = String(body.length);
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     return new Promise<Answer>((resolve, reject) => {
-      const outgoing = send(target, { method: request.method, headers }, (incoming) =>
-        resolve({ status: incoming.statusCode ?? 502, headers: incoming.headers, body: incoming }),
+      const outgoing = send(target, { method, headers, signal }, (incoming) =>
+        resolve({
+          status: incoming.statusCode ?? 502,
+          headers: incoming.headers,
+          body: incoming,
+          token: token.accessToken,
+        }),
       );
       outgoing.once('error', reject);
+      // An answer that stalls this long, with no byte either way, is given up.
+      outgoing.setTimeout(IDLE_MS, () => outgoing.destroy(new Error('Anthropic stopped answering')));
       outgoing.end(body);
     });
   }

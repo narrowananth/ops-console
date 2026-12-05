@@ -723,7 +723,7 @@ function pathOf(word: string, places: GuardPlaces): string {
 const lower = (file: string) => realPath(file).toLowerCase();
 
 /** The credential files and folders outside the account folders, in lower case: macOS compares paths without case. */
-function credentialPaths({ home }: GuardPlaces): string[] {
+function credentialPaths({ home, dataDir }: GuardPlaces): string[] {
   return [
     path.join(home, 'Library', 'Keychains'),
     path.join(home, '.ops-console'),
@@ -735,6 +735,8 @@ function credentialPaths({ home }: GuardPlaces): string[] {
     path.join(home, '.claude', '.credentials.json'),
     path.join(home, '.claude', 'settings.json'),
     path.join(home, '.claude', 'settings.local.json'),
+    path.join(dataDir, 'claude-home', '.credentials.json'),
+    path.join(dataDir, 'claude-home', 'settings.json'),
   ].map(lower);
 }
 
@@ -751,6 +753,8 @@ function isCredentialPath(file: string, places: GuardPlaces, removal = false): b
   const name = path.basename(target);
   if (name === '.claude.json' || target.endsWith('/.claude/.credentials.json')) return true;
   if (path.dirname(target) === lower(path.join(places.home, '.claude')) && /^settings.*\.json$/.test(name)) return true;
+  // The Claude Code home every run shares through the Console relay: its settings and sign-in load into every later run.
+  if (path.dirname(target) === lower(path.join(places.dataDir, 'claude-home')) && ACCOUNT_FILE.test(name)) return true;
   const accounts = lower(path.join(places.dataDir, 'accounts'));
   if (target.startsWith(`${accounts}/`) && path.relative(accounts, target).split('/').length === 2)
     return ACCOUNT_FILE.test(name);

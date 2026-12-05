@@ -1,5 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CONNECTOR_SERVERS, ConnectorId, type LogSetup, type NewRelicRoute } from '@ops-console/shared';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import { GrafanaApi, LokiApi, lokiTokenKey } from '../monitor/loki-http';
@@ -33,6 +34,7 @@ export class HostedServers {
     @Inject(McpServersService) mcp: McpServersService,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(HOSTED_HOSTS) private readonly hosts: HostedHosts,
+    @Optional() @Inject(ConsoleRelay) relay?: ConsoleRelay,
   ) {
     this.newRelicApi = new NewRelicApi(() => keychain.get(NEW_RELIC_KEY), hosts.newRelicApi);
     this.newRelicMcp = new NewRelicMcp(
@@ -42,6 +44,8 @@ export class HostedServers {
         await mcp.checkOne(NEW_RELIC_SERVER);
       },
       hosts.newRelic,
+      // Through the Console relay every run signs in to New Relic in the shared home, whose item holds the token.
+      () => (relay?.on() ? relay.home : null),
     );
   }
 

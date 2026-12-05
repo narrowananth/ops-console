@@ -30,8 +30,11 @@ export type StoredSignIn = { token: StoredToken } | { none: true } | { unread: s
  * Code stays the only one that refreshes (ADR 0005). Tests replace it.
  */
 export interface ClaudeCredentials {
-  /** The token for the server registered under `name` at `url`; null when Claude Code holds none, or macOS refused the read. */
-  mcpToken(name: string, url: string): Promise<StoredToken | null>;
+  /**
+   * The token for the server registered under `name` at `url`, from the item of the Claude Code folder `configDir`, or
+   * Claude Code's unsuffixed item when `null`; null when Claude Code holds none, or macOS refused the read.
+   */
+  mcpToken(name: string, url: string, configDir?: string | null): Promise<StoredToken | null>;
   /** The same, from the item of the Claude account whose folder is `configDir`, with why it could not be read. */
   mcpSignIn(name: string, url: string, configDir: string): Promise<StoredSignIn>;
   /**
@@ -59,8 +62,8 @@ const sameUrl = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.r
 
 /** Claude Code's item in the login Keychain, read through the `security` tool. The first read shows a macOS prompt. */
 export class MacClaudeCredentials implements ClaudeCredentials {
-  async mcpToken(name: string, url: string): Promise<StoredToken | null> {
-    const read = await this.read(name, url, null);
+  async mcpToken(name: string, url: string, configDir: string | null = null): Promise<StoredToken | null> {
+    const read = await this.read(name, url, configDir);
     return 'token' in read ? read.token : null;
   }
 

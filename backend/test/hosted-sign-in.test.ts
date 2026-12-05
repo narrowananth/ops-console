@@ -734,6 +734,18 @@ describe('where a token may go', () => {
   });
 });
 
+describe('what reads as signed in', () => {
+  it('reads a server that answers without any token as reachable with no sign-in needed, not signed in', async () => {
+    const ctx = await start();
+    ctx.host.open = true;
+    const hosted = ctx.daemon.app.get(HostedSignIns);
+    expect(await hosted.identity(ctx.host.url, 'http', 'any-token', 'tracker')).toMatchObject({ result: 'no_sign_in' });
+    ctx.host.open = false;
+    const token = ctx.host.issueTokens().access_token;
+    expect(await hosted.identity(ctx.host.url, 'http', token, 'tracker')).toMatchObject({ result: 'signed_in' });
+  });
+});
+
 describe('what reads as a refused sign-in', () => {
   it("reads a server's own error that names HTTP 401 as its error, and only the transport's refusal as needs sign-in", async () => {
     const ctx = await start();

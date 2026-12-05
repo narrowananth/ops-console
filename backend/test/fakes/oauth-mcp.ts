@@ -55,6 +55,8 @@ export abstract class FakeMcpHost {
   tokenFailure: number | null = null;
   /** The authorization page the metadata names, when not the fake's own. */
   authorizationEndpoint: string | null = null;
+  /** The server answers every MCP request, with a token or without one, as a server that needs no sign-in. */
+  open = false;
   /** The server publishes no OAuth metadata: discovery finds nothing, though tokens it issued still work. */
   noMetadata = false;
   /** Open SSE sessions, by id. */
@@ -175,7 +177,8 @@ export abstract class FakeMcpHost {
     const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
     this.seenTokens.push(token);
     const calling = this.refuseToolCalls && body.includes('"tools/call"');
-    if (this.refuse === 'unauthorized' || calling || token === undefined || !this.accepted.has(token)) {
+    const allowed = this.open || (token !== undefined && this.accepted.has(token));
+    if (this.refuse === 'unauthorized' || calling || !allowed) {
       if (this.slowRefusal !== null && body.includes(this.slowRefusal)) {
         await new Promise((resolve) => setTimeout(resolve, 400));
       }
@@ -187,7 +190,7 @@ export abstract class FakeMcpHost {
       return;
     }
     const server = new McpServer({ name: 'fake-hosted', version: '1.0.0' });
-    this.registerTools(server, token);
+    this.registerTools(server, token ?? '');
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     response.on('close', () => {
       void transport.close();
