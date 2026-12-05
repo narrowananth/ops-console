@@ -69,8 +69,36 @@ with no word about them. The agent starts that work again from scratch.
     one with the most room. A run stops and waits for Resume at reset only when every account reads 100%.
 25. An account that is signed out, or whose live read says its sign-in no longer works, is skipped, and the active
     account moves off it.
+26. Automatic retry: a run cut by an overloaded or failing API (529, 5xx), a broken connection or stream, or a Claude
+    Code process that died waits 5 s, 30 s, then 2 min, and carries on the same conversation with "Your last turn was
+    cut short by an error between the console and Claude. Continue where you left off.", its cut subagents named and
+    the check before a repeated change. The run reads "Retrying n/3 in Xs" with Stop meanwhile; Stop ends it stopped.
+    After the third retry it ends failed with the reason, and Retry is offered. Each retry counts toward the cap of
+    Behavior 12. A failure the console already explained (the Run sandbox, the Session folder, the Skills) is not
+    retried.
+27. The silence watchdog: a turn that hears nothing from Claude Code for 10 minutes, while no tool call is open and no
+    Approval or question waits on the operator, is cut as a transport error, and Behavior 26 carries it on.
+28. Carry on after a restart: while Auto-switch or Smart usage is on, each run the restart cut off carries on by itself
+    once the daemon is up, as Play does, on the same conversation, with "The console restarted. Continue where you
+    left off. Before you repeat anything that changes state, confirm it did not take effect.", the interrupted
+    subagents named, and `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` set. Its message opens with "Resumed after the console
+    restarted". A run the operator stopped or dismissed, a Session that takes no messages, and a Session past 3
+    carry-ons in 5 minutes stay as they are.
+29. A resume (Play, Retry, an automatic one) whose turn ends with interrupted subagents neither resumed nor done sends
+    one follow-up: "These subagents are still unfinished: …. Resume each with SendMessage by its id; do not start them
+    again." Once per resume; after it they stay interrupted.
+30. An ended run's interrupted subagent has Resume in the tray: a message that has the agent resume that one by its
+    id, the others staying listed.
 
 ## Settled
+
+- **What counts as passing**: the run's error classed as a retryable provider or transport error, a process that died
+  with no error the console can name, or the watchdog's cut. Everything else ends the run as before.
+- **The watchdog reads open steps**: a tool call that started and has not ended (a long build, a Bash command) is not
+  silence, and neither is a wait on the operator.
+- **Restart carry-ons are counted in settings** (`restart_continuations`), since a daemon that keeps restarting would
+  forget a count kept in memory.
+- **The restart carry-on sets the resume flag**: the turn was cut mid-way, not ended by a refused request.
 
 - **Held account in settings**: the `agent_account_hold` key, an account id or null. It applies only while it is the
   active account.
@@ -101,6 +129,11 @@ with no word about them. The agent starts that work again from scratch.
 - **Resume when the agent ignores the prompt**: the agent decides; the subagent stays interrupted in the list.
 - **The Held account in the UI**: the Accounts page does not mark it.
 - **A ticking countdown**: `Retrying n/m in Xs` counts from when the tray last read the run.
+- **A second follow-up**: after one, unresumed subagents wait for the operator's Resume.
+- **The restart notice after the run**: "Resumed after the console restarted" shows while the run streams; the
+  transcript then holds the carry-on message itself.
+- **Watchdog on a warm process**: it aborts the run's controller, which the spare process shares, so it is covered;
+  a turn waiting on the model with no tool open for 10 minutes is cut even if the model was about to answer.
 
 ## Safety
 
@@ -152,7 +185,8 @@ INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
 - **Daemon + SQLite, runs** (`backend/test/agent-sessions.test.ts`): 7 to 10, 13, 14.
 - **Daemon + SQLite, resume at reset** (`backend/test/resume-at-reset.test.ts`, `backend/test/cliproxy.test.ts`): 16, 18
   to 21.
-- **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7, 14 and 17.
+- **Daemon + SQLite, recovery** (`backend/test/run-recovery.test.ts`): 26 to 30.
+- **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7, 14, 17 and 30.
 
 ## Out of scope
 
