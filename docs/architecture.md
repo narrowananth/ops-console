@@ -460,11 +460,12 @@ Each diagram in `docs/diagrams/` is an HTML file with an inline SVG and a PNG of
 | `homebrew-and-release` | A release tag through the release workflow to `brew install` |
 | `live-data` | REST, the WebSocket, the scheduler and start-up recovery |
 | `connect-a-service` | Signing in to a Connector so the agent gets its tools |
-| `claude-accounts` | Claude accounts: sign-in, usage, Auto-switch and Smart usage |
+| `claude-accounts` | Claude accounts: sign-in, usage, Auto-switch, Smart usage, the second pass and Resume at reset |
+| `console-relay` | How a run reaches Anthropic through the Console relay: the per-run key, the account per request, the 429 move and the fallback |
 | `monitor-log-sources` | How a Scan reads Datadog, an OpenTelemetry folder, CloudWatch, Loki and New Relic |
 | `alert-to-pull-request` | A failing route through Verify, Review and Fix to a pull request |
 | `playbook-job-run` | How a Verify or Fix job runs its steps |
-| `session-lifecycle` | A Session's states from message to finish |
+| `session-lifecycle` | A Session's states from message to finish, with Automatic retry and the Restart carry-on |
 | `agent-run-safety` | What runs where, and who approves |
 | `run-sandbox-flow` | The Run sandbox: what is closed, what is open, and `run_integration` |
 | `console-opens-pull-request` | The console pushes the branch and opens the pull request |
