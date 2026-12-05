@@ -215,7 +215,9 @@ test('the sidebar tray lists every agent run going, says which wait on the opera
   await tray.click();
   const dialog = page.getByRole('dialog', { name: 'Agent runs' });
   await expect(dialog).toContainText('3 agent runs');
-  await expect(dialog).toContainText('3 going · 1 needs you · 0 ended');
+  await expect(dialog.getByRole('tab', { name: /^Going 3/ })).toBeVisible();
+  await expect(dialog.getByRole('tab', { name: /^Needs you 1/ })).toBeVisible();
+  await expect(dialog.getByRole('tab', { name: /^Ended 0/ })).toBeVisible();
   const runs = dialog.getByRole('listitem');
   await expect(runs).toHaveText([/Drop the old index.*needs you/, /Add a retry.*working/, /Pull request #7.*working/]);
 

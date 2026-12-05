@@ -353,9 +353,70 @@ test('with nothing running the page says so, and the tray links to it', async ({
   await routeRuns(page, []);
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
   await page.getByRole('button', { name: 'Running agents' }).click();
-  await page.getByRole('link', { name: 'Open Agent runs →' }).click();
+  await page.getByRole('link', { name: 'Open Agent runs' }).click();
   await expect(page).toHaveURL(/\/agent-runs$/);
   await expect(page.getByText(/^No agent runs\./)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Agent runs' })).toHaveCount(0);
+});
+
+test('the tray closes after its link to the page already open, and on a click outside or Escape', async ({ page }) => {
+  await routeRuns(page, []);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+  const tray = page.getByRole('dialog', { name: 'Agent runs' });
+  const button = page.getByRole('button', { name: 'Running agents' });
+
+  await button.click();
+  await expect(tray).toBeVisible();
+  await tray.getByRole('link', { name: 'Open Agent runs' }).click();
+  await expect(page).toHaveURL(/\/agent-runs$/);
+  await expect(tray).toHaveCount(0);
+
+  await button.click();
+  await expect(tray).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tray).toHaveCount(0);
+
+  await button.click();
+  await page.locator('main').click({ position: { x: 5, y: 5 } });
+  await expect(tray).toHaveCount(0);
+});
+
+test('the tray header holds Dismiss all ended and an Open Agent runs icon, with no counts line or footer, and the chips count', async ({
+  page,
+}) => {
+  const calls = await routeRuns(page);
+  await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Running agents' }).click();
+  const tray = page.getByRole('dialog', { name: 'Agent runs' });
+
+  await expect(tray.getByRole('tab', { name: /^All 5/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Going 3/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Needs you 1/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Ended 2/ })).toBeVisible();
+  await expect(tray).not.toContainText(/\d going ·/);
+  await expect(tray).not.toContainText('Click a title to open that Session');
+  await expect(tray.getByText('Open Agent runs →')).toHaveCount(0);
+
+  // One header row: the title, the buttons and the icon link sit on the same line.
+  const middle = async (locator: ReturnType<typeof tray.locator>) => {
+    const box = await locator.boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  };
+  const dismiss = tray.getByRole('button', { name: 'Dismiss all ended' });
+  const open = tray.getByRole('link', { name: 'Open Agent runs' });
+  expect(Math.abs((await middle(dismiss)) - (await middle(open)))).toBeLessThan(4);
+  expect(Math.abs((await middle(tray.getByText('5 agent runs'))) - (await middle(open)))).toBeLessThan(4);
+  await expect(open).toHaveAttribute('href', '/agent-runs');
+  await expect(open).toHaveAttribute('title', /health, time, errors/);
+
+  // Wider and taller than before, and never taller than 70% of the window.
+  const box = await tray.boundingBox();
+  const height = page.viewportSize()?.height ?? 720;
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(720);
+  expect(box?.height ?? 0).toBeLessThanOrEqual(height * 0.7 + 1);
+
+  await dismiss.click();
+  await expect.poll(() => calls.some((call) => call.method === 'DELETE' && call.path === '/api/agent-runs')).toBe(true);
 });
 
 test('the tray lists three going runs, Show all and Show less fold the rest, and an opened run shows why it is slow', async ({

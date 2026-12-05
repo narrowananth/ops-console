@@ -219,6 +219,25 @@ test('Use and the Enable switch work from the popover, and disabling the active 
   expect(sent).toHaveLength(2);
 });
 
+test('the popover closes after its link to the page already open', async ({ page }) => {
+  await listAccounts(page, four(), 'a2');
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  const pill = page.getByRole('button', { name: 'Claude accounts' });
+  const popover = page.getByRole('dialog', { name: 'Claude accounts' });
+
+  await pill.click();
+  await expect(popover).toBeVisible();
+  await popover.getByRole('link', { name: 'Open Accounts & Privacy' }).click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(popover).toHaveCount(0);
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+
+  // A Sign in link to the same page closes it too.
+  await pill.click();
+  await popover.getByRole('link', { name: 'Sign in' }).click();
+  await expect(popover).toHaveCount(0);
+});
+
 test('Escape and a click outside close the popover, and Escape returns focus to the button', async ({ page }) => {
   await listAccounts(page, four(), 'a2');
   const { pill, popover } = await open(page);
