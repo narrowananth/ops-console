@@ -355,6 +355,25 @@ describe('the Console relay', () => {
     expect((await ask(env)).status).toBe(401);
   });
 
+  it('resumes a Session across a change of hub with its newest conversation, both ways', async () => {
+    const ctx = await start();
+    const id = ctx.daemon.createSession();
+    const hub = (mode: string) => api(ctx.daemon).patch('/settings', { account_hub: { mode } });
+    await converse(ctx.daemon, id, 'first, through the relay');
+    await hub('folders');
+    expect((await converse(ctx.daemon, id, 'second, in the own folder')).state).toBe('idle');
+    await hub('relay');
+    expect((await converse(ctx.daemon, id, 'third, through the relay again')).state).toBe('idle');
+
+    const calls = ctx.daemon.sdk.calls;
+    expect(calls.map((call) => call.configDir)).toEqual([ctx.relay.home, ctx.daemon.home, ctx.relay.home]);
+    expect(calls.slice(1).map((call) => call.options.resume)).toEqual([calls[0]?.sessionId, calls[0]?.sessionId]);
+    const key = (calls[0]?.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-');
+    const kept = await readFile(path.join(ctx.relay.home, 'projects', key, `${calls[0]?.sessionId}.jsonl`), 'utf8');
+    expect(kept).toContain('second, in the own folder');
+    expect(kept).toContain('third, through the relay again');
+  });
+
   it("removes a hook written into the home's settings before a run starts there", async () => {
     const ctx = await start();
     await ctx.relay.prepareHome();
