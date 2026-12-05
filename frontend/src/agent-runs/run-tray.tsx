@@ -18,6 +18,7 @@ import {
   useBulkRunControls,
   useRepos,
   useRetryRuns,
+  useRunControls,
   useRunDetail,
   useRunQueue,
 } from '../lib/queries';
@@ -88,11 +89,28 @@ function Activity({ text }: { text: string }) {
 }
 
 /** The subagents under `parent`, each with its own, in the order they started. */
+/** Resume on one interrupted subagent of an ended run. */
+function ResumeSubagent({ sessionId, subagent }: { sessionId: string; subagent: Subagent }) {
+  const resume = useRunControls(sessionId).resumeSubagent;
+  return (
+    <Pill
+      className="py-0.5"
+      title="Has the agent resume this subagent by its id, from where it stopped"
+      aria-label={`Resume ${subagent.description}`}
+      disabled={resume.isPending}
+      onClick={() => resume.mutate(subagent.id)}
+    >
+      Resume
+    </Pill>
+  );
+}
+
 function SubagentTree({
   all,
   parent,
   to,
   errors,
+  resumeIn = null,
   depth = 0,
 }: {
   all: Subagent[];
@@ -100,6 +118,8 @@ function SubagentTree({
   to: string;
   /** Why each failed subagent failed. */
   errors: RunFacts['subagent_errors'];
+  /** The Session of an ended run: its interrupted subagents can be resumed one by one. */
+  resumeIn?: string | null;
   depth?: number;
 }) {
   const known = new Set(all.map((one) => one.id));
@@ -129,6 +149,9 @@ function SubagentTree({
                 </span>
                 <Elapsed from={one.started_at} to={one.finished_at} running={working} took={!working} />
               </span>
+              {resumeIn !== null && one.status === SubagentStatus.Interrupted && (
+                <ResumeSubagent sessionId={resumeIn} subagent={one} />
+              )}
               <Link
                 to={to}
                 title="Open the Session whose agent started this subagent"
@@ -147,7 +170,7 @@ function SubagentTree({
                 retryable={why.retryable}
               />
             )}
-            <SubagentTree all={all} parent={one.id} to={to} errors={errors} depth={depth + 1} />
+            <SubagentTree all={all} parent={one.id} to={to} errors={errors} resumeIn={resumeIn} depth={depth + 1} />
           </li>
         );
       })}
@@ -255,7 +278,13 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
             {run.subagents.length} {run.subagents.length === 1 ? 'subagent' : 'subagents'}
             {working > 0 ? ` (${working} working)` : ''}
           </p>
-          <SubagentTree all={run.subagents} parent={null} to={to} errors={detail.data?.facts.subagent_errors ?? []} />
+          <SubagentTree
+            all={run.subagents}
+            parent={null}
+            to={to}
+            errors={detail.data?.facts.subagent_errors ?? []}
+            resumeIn={run.running || !run.can_resume ? null : session.id}
+          />
         </div>
       )}
     </div>

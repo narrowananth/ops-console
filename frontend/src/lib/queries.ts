@@ -1248,6 +1248,17 @@ export function useRunControls(sessionId: string) {
       mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}`, undefined, z.undefined()),
       onSettled: settled,
     }),
+    /** Resume on one interrupted subagent: the agent resumes it by its id. */
+    resumeSubagent: useMutation({
+      mutationFn: (taskId: string) =>
+        apiSend(
+          'POST',
+          `/sessions/${sessionId}/subagents/${encodeURIComponent(taskId)}/resume`,
+          undefined,
+          z.object({ data: z.object({ message_id: z.string() }) }),
+        ),
+      onSettled: settled,
+    }),
     /** Don't resume: the run waiting for an account to free up stays ended. */
     cancelResume: useMutation({
       mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}/resume`, undefined, z.undefined()),
