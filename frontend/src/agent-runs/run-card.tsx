@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Elapsed } from '../components/ui/elapsed';
 import { previewOf } from '../workspace/queued-message';
 import { ReasonLine } from './failure-look';
+import { ResumeLine } from './resume-line';
 import { HealthIcon, RunButtons } from './run-controls';
 import { RunDetailPanel } from './run-detail';
 import { ACCESS_NAME, clock, HEALTH, MODEL_NAME, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
@@ -101,6 +102,7 @@ export function RunCard({
               queued: “{previewOf(session.queued_message)}”
             </span>
           )}
+          <ResumeLine run={run} />
           {!open && <PhaseStrip run={run} />}
         </div>
         <div className="flex flex-none flex-col items-end gap-1.5">

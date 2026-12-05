@@ -25,6 +25,7 @@ import { alertPath, pullRequestPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
 import { AlertsPill } from './alerts-pill';
 import { ReasonLine } from './failure-look';
+import { ResumeLine } from './resume-line';
 import { Pill, RunButtons } from './run-controls';
 import { RunAnalytics } from './run-detail';
 import {
@@ -321,6 +322,7 @@ function RunRow({
             {titleOf(session, place.what)}
           </Link>
           <span className="block truncate text-[11.5px] text-neutral-700">{sub}</span>
+          <ResumeLine run={run} />
           {!run.running && run.reason && (
             <ReasonLine
               className="mt-0.5"

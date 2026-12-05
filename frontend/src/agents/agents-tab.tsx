@@ -717,6 +717,20 @@ function AccountsPane() {
                 setting={setting}
                 onChange={(next) => patch.mutate({ agent_accounts: next })}
               />
+              <div className="flex items-center gap-4 border-t border-line px-5 py-4">
+                <div className="flex-1">
+                  <div className="font-semibold">Resume runs when an account frees up</div>
+                  <div className="text-xs text-neutral-700">
+                    A run that stopped because every account was used up starts again a minute after the first one
+                    resets, and carries on where it stopped.
+                  </div>
+                </div>
+                <Toggle
+                  label="Resume runs when an account frees up"
+                  checked={settings.data?.data.resume_at_reset ?? true}
+                  onChange={(resume_at_reset) => patch.mutate({ resume_at_reset })}
+                />
+              </div>
               {pick && (
                 <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
                   <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used
