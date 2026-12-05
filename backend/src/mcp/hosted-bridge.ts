@@ -32,7 +32,7 @@ export const BRIDGE_ENV = {
   runtime: 'OPS_CONSOLE_RUNTIME',
 } as const;
 
-export const BRIDGE_COMMAND = 'hosted-mcp';
+const BRIDGE_COMMAND = 'hosted-mcp';
 
 /** The command line a hosted server's bridge is registered with, before the launcher wraps it. */
 export const bridgeTarget = (name: string, transport: 'http' | 'sse', url: string): string =>

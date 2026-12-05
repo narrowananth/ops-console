@@ -8,7 +8,7 @@ export function asBackground<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** Caps how many processes of one kind run at once; a slot goes to an operator action before a background read. */
-export class SpawnPool {
+class SpawnPool {
   private active = 0;
   private readonly urgent: (() => void)[] = [];
   private readonly later: (() => void)[] = [];

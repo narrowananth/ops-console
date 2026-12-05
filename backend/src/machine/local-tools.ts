@@ -22,7 +22,7 @@ import { SettingsService } from '../settings/settings.service';
 const run = promisify(execFile);
 
 /** The settings key that holds the kube contexts the operator marked PROD. */
-export const PROD_KUBE_CONTEXTS_KEY = 'prod_kube_contexts';
+const PROD_KUBE_CONTEXTS_KEY = 'prod_kube_contexts';
 const prodContextsSchema = z.array(z.string());
 
 /** How long one tool may take to answer. */
@@ -32,7 +32,7 @@ const SLOW_CHECK_MS = 45_000;
 const INSTALL_MS = 10 * 60_000;
 
 /** Runs a tool and answers what it printed; `timeoutMs` is how long it may take, 8 seconds when left out. */
-export type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<string>;
+type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<string>;
 
 export const LOCAL_TOOLS_ENV = Symbol('LOCAL_TOOLS_ENV');
 
@@ -459,7 +459,7 @@ export class LocalToolsService implements OnApplicationBootstrap {
 }
 
 /** The line a run's system prompt carries about the Mac's tools; empty when none is installed. */
-export function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
+function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
   // The programs a Connector uses are not tools the agent runs here: it is told only about the Local tools.
   const found = tools.filter((tool) => tool.found && tool.kind === 'tool');
   if (found.length === 0) return '';

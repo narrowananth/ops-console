@@ -9,9 +9,9 @@ import { scanReads } from './freshness';
 import { logSourceConfig } from './log-source-config';
 
 /** An open Alert no Scan has seen for this long is resolved. */
-export const AUTO_RESOLVE_DAYS = 14;
+const AUTO_RESOLVE_DAYS = 14;
 /** Scans, their Route results and Alert events older than this are deleted. */
-export const KEEP_DAYS = 30;
+const KEEP_DAYS = 30;
 const DAY_MS = 86_400_000;
 
 /** Rows per statement: the driver is synchronous, so a statement holds the daemon while it runs. */

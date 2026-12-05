@@ -18,9 +18,6 @@ import { FakeGitHost, hostPr } from './fakes/git-host';
 import { FakeProbe } from './fakes/probe';
 import { tempDir } from './helpers';
 
-/** A job's step without its times, which each test run sets anew. */
-const _untimed = ({ started_at: _started, finished_at: _finished, ...step }: Record<string, unknown>) => step;
-
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();

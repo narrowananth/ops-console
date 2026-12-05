@@ -38,7 +38,7 @@ export const LOKI_SETUP_FIELDS = ['route', 'datasource_uid', 'url', 'org_id'];
 /** The fields that say how a Loki is reached, of the active setup or the parked one. */
 export type LokiFields = Pick<LokiLogsConfig, 'route' | 'datasource_uid' | 'url' | 'org_id'>;
 
-export const setupName = (setup: LogSetup): string => (setup === 'local' ? 'Local' : 'Prod');
+const setupName = (setup: LogSetup): string => (setup === 'local' ? 'Local' : 'Prod');
 
 /** The Loki fields of `setup`: the Connector's own when it is the active one, else the parked ones. */
 export function lokiFieldsOf(config: LokiLogsConfig, setup: LogSetup): LokiFields {

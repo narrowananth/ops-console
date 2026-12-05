@@ -7,7 +7,7 @@ import { fileLine, threadText } from './pr-host-writes';
 export type PlaybookText = { rules: string; skills: SkillCopy[]; steps: PlaybookStep[] };
 
 /** The Playbook as prompt text: its rules, its Skills, then each step's title as a heading over its text, in order. */
-export function playbookText({ rules, skills, steps }: PlaybookText): string {
+function playbookText({ rules, skills, steps }: PlaybookText): string {
   const parts: string[] = [];
   if (rules.trim()) parts.push(`The operator's rules for this work:\n${rules.trim()}`);
   if (skills.length > 0) {

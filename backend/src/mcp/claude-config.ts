@@ -24,7 +24,7 @@ const fileSchema = z
   })
   .loose();
 
-export type RegisteredScope = McpScope;
+type RegisteredScope = McpScope;
 
 /** One server as an account's `.claude.json` holds it. Header values stay inside the backend. */
 export type RegisteredServer = {

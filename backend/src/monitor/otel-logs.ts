@@ -18,7 +18,7 @@ import {
 } from './log-reader';
 
 /** A Scan reads at most this many bytes from the Log folder, newest files first. */
-export const READ_LIMIT_BYTES = 100 * 1024 * 1024;
+const READ_LIMIT_BYTES = 100 * 1024 * 1024;
 
 const MEGABYTE = 1024 * 1024;
 const ENV_WINDOW = ScanWindow.Week;

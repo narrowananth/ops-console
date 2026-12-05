@@ -28,7 +28,7 @@ import { HostedAuthError, HostedUnreachable, reasonOf } from '../connectors/host
 import type { Keychain } from '../keychain/keychain';
 
 /** A sign-in the operator leaves open this long ends. */
-export const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 
 /** An access token this close to its end is refreshed before it is handed out. */
 const EARLY_MS = 60_000;

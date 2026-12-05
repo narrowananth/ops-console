@@ -21,7 +21,7 @@ import type {
 export const NEW_RELIC_KEY = 'connection:new_relic_logs';
 
 /** NerdGraph's address in each Region, as New Relic documents them. The Region comes from the enum, never from input. */
-export const NERDGRAPH_URLS: Record<NewRelicRegion, string> = {
+const NERDGRAPH_URLS: Record<NewRelicRegion, string> = {
   US: 'https://api.newrelic.com/graphql',
   EU: 'https://api.eu.newrelic.com/graphql',
   JP: 'https://api.jp.newrelic.com/graphql',
@@ -50,7 +50,7 @@ const nrqlData = z.object({
 });
 
 /** The text with the key, and anything shaped like a New Relic key, replaced: an error that is shown holds none. */
-export function scrubKey(text: string, key: string): string {
+function scrubKey(text: string, key: string): string {
   return text.replaceAll(key, '[key]').replace(/NRAK-[A-Za-z0-9_-]+/g, '[key]');
 }
 

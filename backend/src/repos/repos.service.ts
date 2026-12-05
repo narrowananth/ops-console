@@ -300,7 +300,7 @@ export class ReposService implements OnApplicationBootstrap {
 }
 
 /** A leading `~` is the home folder; a relative path stays relative to the daemon. */
-export function expandHome(raw: string): string {
+function expandHome(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed === '~') return homedir();
   return trimmed.startsWith('~/') ? path.join(homedir(), trimmed.slice(2)) : trimmed;

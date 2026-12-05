@@ -8,7 +8,7 @@ import { SettingsService } from '../settings/settings.service';
 import { type Listener, type LocalToolsHost, onPath } from './local-tools';
 
 /** The settings key that holds the keys of the found databases the operator chose to hide. */
-export const IGNORED_FOUND_KEY = 'local_databases_ignored';
+const IGNORED_FOUND_KEY = 'local_databases_ignored';
 const ignoredSchema = z.array(z.string());
 
 export const LOCAL_DATABASES_ENV = Symbol('LOCAL_DATABASES_ENV');

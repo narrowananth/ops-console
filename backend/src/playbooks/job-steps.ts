@@ -35,10 +35,10 @@ type StepRow = typeof playbookSteps.$inferSelect;
 /** The summary a step the operator skipped starts with. */
 export const CANCELLED = 'cancelled by the operator';
 
-export const SKIPPED_BY_OPERATOR = 'Skipped by the operator';
+const SKIPPED_BY_OPERATOR = 'Skipped by the operator';
 
 /** The summary of a step the operator skipped while it ran. */
-export const SKIPPED_WHILE_RUNNING = 'Skipped by the operator while it ran';
+const SKIPPED_WHILE_RUNNING = 'Skipped by the operator while it ran';
 
 const COLUMN = {
   report: playbookSteps.reportId,

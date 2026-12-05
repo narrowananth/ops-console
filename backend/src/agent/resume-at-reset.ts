@@ -37,7 +37,7 @@ const CONTINUATIONS = 3;
 const CONTINUATION_WINDOW_MS = 5 * 60_000;
 
 /** A minute past the reset, so the window has turned over when the run starts. */
-export const RESUME_AFTER_MS = 60_000;
+const RESUME_AFTER_MS = 60_000;
 /** A resume this long past its reset is dropped: whatever the run was for has moved on. */
 const STALE_MS = 24 * 3_600_000;
 /** How often the daemon looks for a resume that is due. */

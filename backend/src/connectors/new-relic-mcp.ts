@@ -110,7 +110,7 @@ const argumentOf = (properties: string[], kind: RegExp, fallback: string): strin
  * The two tools the console calls. The server documents their names and not their arguments, so the argument names
  * are read from the tool list of the session, and a server without a tool says so in its own terms.
  */
-export async function newRelicTools(tools: HostedTools): Promise<NewRelicQueries> {
+async function newRelicTools(tools: HostedTools): Promise<NewRelicQueries> {
   const offered = await tools.list();
   const need = (name: string) => {
     const found = offered.find((tool) => tool.name === name);

@@ -31,19 +31,19 @@ const CHECK_EVERY_MS = DAY_MS;
  * A prune that leaves this share of the file's pages free, or this many bytes, rebuilds the file. The file has no
  * auto-vacuum, so deleted rows leave free pages in it until a rebuild.
  */
-export const COMPACT_SHARE = 0.05;
-export const COMPACT_BYTES = 20 * 1024 * 1024;
+const COMPACT_SHARE = 0.05;
+const COMPACT_BYTES = 20 * 1024 * 1024;
 
 /** A transcript no Session holds is deleted after this long without a write. */
-export const ORPHAN_TRANSCRIPT_DAYS = 14;
+const ORPHAN_TRANSCRIPT_DAYS = 14;
 /** A run's Skill folder is deleted by the start-up sweep once it is this old: a run that old is long over. */
 const SKILL_FOLDER_HOURS = 24;
 const FIRST_CHECK_MS = 60_000;
 
 /** A table that keeps the history of runs, and the indexed timestamp column that says how old a row is. */
-export type Retained = { table: string; column: string };
+type Retained = { table: string; column: string };
 
-export const RETAINED: Retained[] = [
+const RETAINED: Retained[] = [
   { table: 'run_steps', column: 'started_at' },
   { table: 'run_agents', column: 'started_at' },
   { table: 'run_usage', column: 'finished_at' },

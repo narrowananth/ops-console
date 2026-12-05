@@ -31,7 +31,7 @@ const STATES: Record<PrState, string> = {
 };
 
 /** A workspace's repositories read for pull requests, most recently pushed first; older ones are left out. */
-export const REPOS_PER_WORKSPACE = 300;
+const REPOS_PER_WORKSPACE = 300;
 /** Repositories read at once; `hostCliPool` caps the `bkt` processes under them. */
 const PARALLEL = 10;
 /** Pages one read follows: a bound on a runaway `next`, far above any pull request or comment count. */

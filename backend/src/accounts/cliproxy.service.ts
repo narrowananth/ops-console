@@ -12,7 +12,7 @@ import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
-export const CLIPROXY = 'cliproxy';
+const CLIPROXY = 'cliproxy';
 
 /** The Keychain item holding the API key runs send to CLIProxy (ADR 0004). */
 export const CLIPROXY_KEY = 'cliproxy:api-key';

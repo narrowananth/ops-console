@@ -14,7 +14,7 @@ const SERVICE = 'Claude Code-credentials';
  * The item of the Claude Code that runs with `configDir` as its `CLAUDE_CONFIG_DIR`: each Claude account's folder has
  * its own, named by the first 8 hex of the folder's SHA-256.
  */
-export function credentialsItem(configDir: string | null): string {
+function credentialsItem(configDir: string | null): string {
   if (configDir === null) return SERVICE;
   return `${SERVICE}-${createHash('sha256').update(configDir.normalize('NFC')).digest('hex').slice(0, 8)}`;
 }

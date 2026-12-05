@@ -13,7 +13,7 @@ import { SessionKinds } from '../agent/session-kinds';
 import { DATA_DIR } from '../common/data-dir';
 
 /** How a run in an earlier Dev tools Session answers. */
-export const INSTRUCTIONS = `You answer questions about the operator's databases and queues through the MCP servers you have; each server is one Connection.
+const INSTRUCTIONS = `You answer questions about the operator's databases and queues through the MCP servers you have; each server is one Connection.
 
 - A question that names no Connection or database type goes to every Connection you can reach. One that names a Connection or a type ("in mongo", "pg-tenant") goes only to those. Before the first query, say in one line which Connections you picked.
 - Only read unless the operator asks for a change.

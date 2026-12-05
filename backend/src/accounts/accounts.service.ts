@@ -29,10 +29,10 @@ import { CliProxyService } from './cliproxy.service';
 import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedUp } from './smart-rank';
 import { USAGE_SOURCE, type UsageReading, type UsageSource, usageFailure } from './usage-source';
 
-export const AGENT_ACCOUNTS = 'agent_accounts';
+const AGENT_ACCOUNTS = 'agent_accounts';
 
 /** The Held account: the operator's Use, which Smart usage and Auto-switch leave alone until it is used up. */
-export const HELD_ACCOUNT = 'agent_account_hold';
+const HELD_ACCOUNT = 'agent_account_hold';
 const heldSchema = z.string().min(1).nullable();
 
 /** Until the account signs in; then its label is the email Claude reports. */
@@ -42,11 +42,11 @@ const NEW_ACCOUNT_LABEL = 'New account';
  * How often each signed-in account's usage is read, so idle accounts show it too. Anthropic's usage endpoint answers
  * 429 to a client that asks every few seconds, and Claude Code then holds off for minutes.
  */
-export const USAGE_POLL_MS = 5 * 60_000;
+const USAGE_POLL_MS = 5 * 60_000;
 /** An account whose usage could not be read is left alone for twice as long each time, up to this. */
 const USAGE_BACKOFF_MAX_MS = 60 * 60_000;
 /** The operator's Refresh asks Anthropic about an account at most this often; inside the window it returns the last read. */
-export const USAGE_READ_GAP_MS = 30_000;
+const USAGE_READ_GAP_MS = 30_000;
 /** Rate-limit events arrive with every message; Auto-switch looks at most this often for them. */
 const AUTO_SWITCH_EVERY_MS = 10_000;
 
@@ -88,7 +88,7 @@ function windowOf(info: RateLimitInfo, name: 'five_hour' | 'seven_day'): Window 
  * How long a sign-in by link waits. Longer than one in this Mac's browser: the link goes to someone else, who signs in
  * and sends the code back.
  */
-export const LINK_LOGIN_TIMEOUT_MS = 15 * 60_000;
+const LINK_LOGIN_TIMEOUT_MS = 15 * 60_000;
 
 /** How long a pasted code waits for the CLI's answer before the request returns with the sign-in still going. */
 const CODE_ANSWER_MS = 60_000;
@@ -110,7 +110,7 @@ const signInLink = (login: Login | undefined): ClaudeAccount['sign_in_link'] =>
  * The code to hand the CLI: as pasted, or `<code>#<state>` from the address of the page Anthropic showed it on.
  * Anything else is passed on as it is, for the CLI to turn down.
  */
-export function signInCode(pasted: string): string {
+function signInCode(pasted: string): string {
   const text = pasted.trim();
   if (!/^https?:\/\//.test(text)) return text;
   try {

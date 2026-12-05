@@ -5,7 +5,7 @@ import { claudeEnv } from '../claude-cli/claude-cli';
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
 
 /** One usage window: percent used (0 to 100) and when it resets. */
-export type UsageWindow = { pct: number; resetsAt: string | null };
+type UsageWindow = { pct: number; resetsAt: string | null };
 
 type SdkWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
 

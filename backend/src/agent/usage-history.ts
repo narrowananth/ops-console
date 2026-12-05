@@ -9,7 +9,7 @@ import { agentsOf } from './run-usage';
 /** The `agent_type` of the main agent in the Usage history. */
 export const MAIN_AGENT = '';
 /** The `agent_type` of a subagent whose type was not kept. */
-export const UNTYPED_AGENT = '?';
+const UNTYPED_AGENT = '?';
 
 /** The machine's local day of an instant, `YYYY-MM-DD`. */
 export function localDay(at: Date): string {

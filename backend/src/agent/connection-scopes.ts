@@ -35,7 +35,7 @@ const labelOf = (row: { name: string; access: AccessLevel }): string =>
   `${row.name} (${row.access === AccessLevel.Write ? 'read-write' : 'read-only'})`;
 
 /** Tells the time to the reuse of matches; a test sets it. */
-export const SCOPE_CLOCK = Symbol('SCOPE_CLOCK');
+const SCOPE_CLOCK = Symbol('SCOPE_CLOCK');
 
 /** How long a Sessions list may reuse a PR Session's matched Connections before the Repo's folder is read again. */
 const NAMED_TTL_MS = 5000;

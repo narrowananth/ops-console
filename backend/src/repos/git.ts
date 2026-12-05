@@ -703,11 +703,6 @@ function splitRemote(url: string | null): { hostname: string | null; slug: strin
   return { hostname: match?.[1]?.toLowerCase() ?? null, slug: match?.[2] ?? null };
 }
 
-/** The lowercase hostname an `origin` URL points at; null for a local path or no URL. */
-export function remoteHostname(url: string | null): string | null {
-  return splitRemote(url).hostname;
-}
-
 /** The host and `owner/name` an `origin` URL points at; any other host is `local`. */
 export function parseRemote(url: string | null): { host: GitHost; slug: string | null } {
   if (url === null) return { host: GitHost.Local, slug: null };
@@ -717,7 +712,7 @@ export function parseRemote(url: string | null): { host: GitHost; slug: string |
 }
 
 /** A `git diff` split per file: its status, counts and lines, hunk headers kept for line numbers. */
-export function parseDiff(diff: string): SessionDiffFile[] {
+function parseDiff(diff: string): SessionDiffFile[] {
   const files: SessionDiffFile[] = [];
   let file: SessionDiffFile | null = null;
   let inHunk = false;

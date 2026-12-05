@@ -13,7 +13,7 @@ export type BrowserOptions = {
   idleMs?: number;
 };
 
-export const DEFAULT_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const DEFAULT_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 export const DEFAULT_IDLE_MS = 10 * 60_000;
 
 /** The Chrome to run, or null when none is installed. Checked per call, so installing Chrome needs no restart. */

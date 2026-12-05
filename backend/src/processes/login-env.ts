@@ -46,7 +46,7 @@ export function baseEnv(shell: string): Env {
 }
 
 /** The variables `env -0` printed after `MARK`, or null when the shell did not get that far. */
-export function parseEnv(output: string): Env | null {
+function parseEnv(output: string): Env | null {
   const start = output.indexOf(MARK);
   if (start === -1) return null;
   const env: Env = {};

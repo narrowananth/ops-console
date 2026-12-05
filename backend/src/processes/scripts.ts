@@ -32,7 +32,7 @@ async function firstOf(folder: string, files: string[]): Promise<string | null> 
 }
 
 /** The package manager the folder's lockfile names; npm without one. */
-export async function runnerOf(folder: string): Promise<Runner> {
+async function runnerOf(folder: string): Promise<Runner> {
   for (const [file, runner] of LOCKFILES) {
     if (await exists(path.join(folder, file))) return runner;
   }
@@ -40,7 +40,7 @@ export async function runnerOf(folder: string): Promise<Runner> {
 }
 
 /** A script name as one shell word: plain names stay bare, anything else is single-quoted. */
-export function shellWord(name: string): string {
+function shellWord(name: string): string {
   return /^[\w:.@/-]+$/.test(name) ? name : `'${name.replaceAll("'", `'\\''`)}'`;
 }
 

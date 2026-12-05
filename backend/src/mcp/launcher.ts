@@ -47,13 +47,13 @@ export function handsTo(bound: string | null, argv: string[]): boolean {
 }
 
 /** Variables that make Node or the dynamic loader run code of the caller's choosing in a process holding secrets. */
-export function withoutLoaderVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function withoutLoaderVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(env).filter(([key]) => key !== 'NODE_OPTIONS' && key !== 'NODE_PATH' && !key.startsWith('DYLD_')),
   );
 }
 
-export const LAUNCHER_COMMAND = 'mcp-exec';
+const LAUNCHER_COMMAND = 'mcp-exec';
 
 /**
  * A stored env key `@file:<name>` holds a file, not an env var: a server that only reads a key from a file path, as
@@ -84,7 +84,7 @@ export function packagesBase(): string {
 }
 
 /** The file that exists while a start moves the Keychain items to its app. */
-export const handoverFlag = (): string => path.join(dataDir(), HANDOVER_FLAG);
+const handoverFlag = (): string => path.join(dataDir(), HANDOVER_FLAG);
 
 /** The env vars and args with the files written out and `FILES_DIR` filled in; `cleanup` removes the folder. */
 export async function materialize(

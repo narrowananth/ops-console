@@ -8,8 +8,6 @@ import {
   type WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 
-export const AGENT_SDK = Symbol('AGENT_SDK');
-
 /** The calls the console makes into the Claude Agent SDK. Tests replace them with a scripted fake. */
 export interface AgentSdk {
   query(prompt: string, options: Options): AsyncIterable<SDKMessage>;

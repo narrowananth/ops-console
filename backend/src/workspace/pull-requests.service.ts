@@ -142,7 +142,7 @@ export function toAgentReview(row: ReviewRow, headSha: string | null): PrAgentRe
 }
 
 /** A PR Session, or a legacy PR action Session, as the pull request view lists it: its current Round. */
-export function toPrActionSession(row: typeof sessions.$inferSelect, headSha: string | null): PrActionSession {
+function toPrActionSession(row: typeof sessions.$inferSelect, headSha: string | null): PrActionSession {
   // A turn still running, even after the submit, holds the buttons, so it reads as working.
   const state = turnRunning(row.state)
     ? PrActionState.Working

@@ -70,10 +70,10 @@ const REFUSED_METHODS = new Set(['DOM.setFileInputFiles', 'Network.setRequestInt
  */
 const ACKNOWLEDGED_METHODS = new Set(['Target.setAutoAttach', 'Target.setDiscoverTargets']);
 
-export type Verdict = 'forward' | 'acknowledge' | 'refuse';
+type Verdict = 'forward' | 'acknowledge' | 'refuse';
 
 /** What the relay does with a method: DevTools' own domains go to the page, the rest is refused. */
-export function verdict(method: string): Verdict {
+function verdict(method: string): Verdict {
   if (ACKNOWLEDGED_METHODS.has(method)) return 'acknowledge';
   if (REFUSED_METHODS.has(method)) return 'refuse';
   if (ALLOWED_METHODS.has(method)) return 'forward';

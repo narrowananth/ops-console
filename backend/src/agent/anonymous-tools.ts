@@ -12,7 +12,7 @@ const connectionFields = {
 };
 
 /** What each of an Anonymous Session's console tools takes. */
-export const anonymousToolSchemas = {
+const anonymousToolSchemas = {
   test_connection: z.object(connectionFields),
   save_connection: z.object({
     name: z.string(),
@@ -55,7 +55,7 @@ export const anonymousToolSchemas = {
 
 export type AnonymousToolName = keyof typeof anonymousToolSchemas;
 
-export const ANONYMOUS_TOOL_NAMES = Object.keys(anonymousToolSchemas) as AnonymousToolName[];
+const ANONYMOUS_TOOL_NAMES = Object.keys(anonymousToolSchemas) as AnonymousToolName[];
 
 /** One call of one tool, its input already checked. */
 export type AnonymousCall = {
