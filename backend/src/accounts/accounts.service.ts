@@ -668,8 +668,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * Windows missing from `reading` keep their last values. With `skipSame`, numbers equal to the stored ones write
-   * nothing. Returns whether the numbers changed.
+   * A full read from Anthropic carries both windows, so it replaces what was stored, a limit included. Windows missing
+   * from a partial reading (a run's rate-limit event) keep their last values. With `skipSame`, numbers equal to the
+   * stored ones write nothing. Returns whether the numbers changed.
    */
   private writeUsage(accountId: string, reading: UsageReading, skipSame = false): boolean {
     if (skipSame) {

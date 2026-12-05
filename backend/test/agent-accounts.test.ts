@@ -419,6 +419,25 @@ describe('usage read from Anthropic', () => {
     expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 40, weekly_pct: 36 });
   });
 
+  it('clears a stored 100% when a read finds the window not started, as after a reset on claude.ai', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = path.join(daemon.dataDir, 'accounts', String(primary?.id));
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 100, resetsAt: hoursFromNow(2) },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 100 });
+
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 0, resetsAt: null },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 0, five_hour_resets_at: null });
+  });
+
   it('keeps the last usage when Anthropic does not answer, and skips accounts that are signed out', async () => {
     const daemon = await start();
     const [primary] = (await accounts(daemon)).data;
