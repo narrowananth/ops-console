@@ -114,6 +114,7 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
+import { ResumeAtReset } from './resume-at-reset';
 import { saidIn } from './run-failure';
 import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
@@ -427,8 +428,13 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(StartupRecovery) recovery: StartupRecovery,
+    @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
+    // A resume at reset is an automatic resume: it counts toward the cap, then carries on as Play does.
+    resumes.use(async (sessionId) => {
+      if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
+    });
     // The conversation goes with its Session, from every account folder it was copied to.
     sessions.onRemoved(async (id, row) => {
       this.dropWarm(id);
@@ -1172,6 +1178,8 @@ export class AgentRuntime implements OnModuleDestroy {
 
   private async executeNow(run: Run, text: string): Promise<void> {
     let result: RunResult;
+    // Every account was used up: the run resumes on its own at the first reset (Resume at reset).
+    let allUsedUp = false;
     try {
       let account = this.accounts.get(run.accountId);
       // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
@@ -1190,7 +1198,10 @@ export class AgentRuntime implements OnModuleDestroy {
             : result === ErrorCode.Unauthorized
               ? this.accounts.signInFailed(account.id)
               : null;
-        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) this.noteEarliestReset(run);
+        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) {
+          this.noteEarliestReset(run);
+          allUsedUp = this.accounts.setting().auto_switch;
+        }
         if (next === null || tried.has(next.id)) break;
         if (!this.mayResume(run.sessionId)) {
           run.failure = `The console moved this run to another Claude account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
@@ -1216,6 +1227,8 @@ export class AgentRuntime implements OnModuleDestroy {
       };
     }
     this.finish(run, result);
+    if (allUsedUp && result === ErrorCode.RateLimited && !this.closing)
+      this.resumes.arm(this.sessions.get(run.sessionId));
   }
 
   /**

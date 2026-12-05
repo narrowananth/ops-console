@@ -21,6 +21,7 @@ import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
 import { ProdWriteRule } from './prod-write-rule';
+import { ResumeAtReset } from './resume-at-reset';
 import { Retention } from './retention';
 import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
@@ -86,6 +87,7 @@ export class AgentModule {
         AccountUsage,
         RunFailures,
         RunAnalytics,
+        ResumeAtReset,
         AgentRuntime,
         PlaybooksService,
         SkillsService,

@@ -40,6 +40,7 @@ import { parseInput, validationFailed } from '../common/errors';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
+import { ResumeAtReset } from './resume-at-reset';
 import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
@@ -75,6 +76,7 @@ export class AgentRunsController {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(RunFailures) private readonly failures: RunFailures,
     @Inject(RunAnalytics) private readonly analytics: RunAnalytics,
+    @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
   ) {}
 
   @Get()
@@ -120,6 +122,13 @@ export class AgentRunsController {
   @HttpCode(200)
   dismissAll(): { data: { dismissed: number } } {
     return { data: { dismissed: this.sessions.dismissEndedRuns() } };
+  }
+
+  /** Don't resume: the run of the Session `id` does not start again at the reset. */
+  @Delete(':id/resume')
+  @HttpCode(204)
+  cancelResume(@Param() params: unknown): void {
+    this.resumes.cancel(this.sessions.get(parseInput(idParams, params, 'params').id).id);
   }
 
   /** Dismisses the run of the Session `id`: it leaves the tray. */

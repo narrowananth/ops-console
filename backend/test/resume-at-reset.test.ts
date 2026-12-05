@@ -1,0 +1,165 @@
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service';
+import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
+
+const running: AgentDaemon[] = [];
+afterEach(async () => {
+  for (const daemon of running.splice(0)) await daemon.stop();
+});
+
+async function start(options: Parameters<typeof startAgentDaemon>[0] = {}) {
+  const daemon = await startAgentDaemon(options);
+  running.push(daemon);
+  return daemon;
+}
+
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const after = (at: string, ms: number) => new Date(Date.parse(at) + ms);
+
+async function addSignedIn(daemon: AgentDaemon, label: string): Promise<{ id: string; configDir: string }> {
+  const added = await api(daemon).post('/agent-accounts');
+  const configDir = path.join(daemon.dataDir, 'accounts', added.body.data.account.id);
+  await signIn(configDir, `${label}@example.com`, 'pro');
+  await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
+  return { id: added.body.data.account.id, configDir };
+}
+
+/** The account's 5-hour window is full until `resetsAt`, as the usage poll reads it. */
+async function usedUntil(daemon: AgentDaemon, configDir: string, resetsAt: string) {
+  daemon.usage.set(configDir, { fiveHour: { pct: 99, resetsAt }, weekly: { pct: 20, resetsAt: hoursFromNow(48) } });
+  await daemon.app.get(AccountsService).pollUsage();
+}
+
+/** The operator's account is refused for its limit, and every other account is used up: the run ends `rate_limited`. */
+async function limitedRun(daemon: AgentDaemon) {
+  const [primary] = (await api(daemon).get('/agent-accounts')).body.data;
+  await api(daemon).post(`/agent-accounts/${primary.id}/activate`);
+  const id = daemon.createSession();
+  daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { rejected: true });
+  expect((await converse(daemon, id, 'go')).state).toBe('failed');
+  return id;
+}
+
+const runOf = async (daemon: AgentDaemon, id: string) =>
+  (await api(daemon).get('/agent-runs')).body.data.find((run: { session: { id: string } }) => run.session.id === id);
+
+const idle = (daemon: AgentDaemon, id: string) =>
+  until(
+    async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+    (state) => state === 'idle',
+    'the resumed run to end',
+  );
+
+describe('Resume at reset', () => {
+  it('waits for the first account to free up, then a minute past its reset resumes the run as Retry does', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+
+    expect((await runOf(daemon, id)).resume).toEqual({
+      at: after(resetsAt, 60_000).toISOString(),
+      account: 'personal@example.com',
+    });
+    const resumes = daemon.app.get(ResumeAtReset);
+    await resumes.tick(after(resetsAt, 30_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+
+    await resumes.tick(after(resetsAt, 61_000));
+    await idle(daemon, id);
+    const [cut, resumed] = daemon.sdk.calls;
+    expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: cut?.sessionId });
+    expect(resumed?.prompt).toContain('Try again');
+    expect(resumed?.prompt).toContain('- `t1` (general-purpose): Run the tests');
+    expect(await runOf(daemon, id)).toBeUndefined();
+  });
+
+  it('waits for the next reset when every account is still used up at the first', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const work = await addSignedIn(daemon, 'work');
+    const first = hoursFromNow(1);
+    const second = hoursFromNow(3);
+    await usedUntil(daemon, personal.configDir, first);
+    await usedUntil(daemon, work.configDir, second);
+    const id = await limitedRun(daemon);
+    // `personal` filled its next window before the first reset came.
+    await usedUntil(daemon, personal.configDir, hoursFromNow(5));
+
+    const resumes = daemon.app.get(ResumeAtReset);
+    await resumes.tick(after(first, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+    expect((await runOf(daemon, id)).resume).toEqual({
+      at: after(second, 60_000).toISOString(),
+      account: 'work@example.com',
+    });
+
+    await resumes.tick(after(second, 61_000));
+    await idle(daemon, id);
+    expect(daemon.sdk.calls.at(-1)?.configDir).toBe(work.configDir);
+  });
+
+  it('drops the resume of a run that moved on: a new message, a dismiss, or one a day overdue', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const messaged = await limitedRun(daemon);
+    const dismissed = await limitedRun(daemon);
+    await converse(daemon, messaged, 'something else');
+    expect((await api(daemon).delete(`/agent-runs/${dismissed}`)).status).toBe(204);
+    const calls = daemon.sdk.calls.length;
+
+    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(calls);
+
+    const late = await limitedRun(daemon);
+    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 25 * 3_600_000));
+    expect(daemon.sdk.calls).toHaveLength(calls + 1);
+    expect((await runOf(daemon, late)).resume).toBeNull();
+  });
+
+  it('does not resume with the setting off', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+    expect((await api(daemon).patch('/settings', { resume_at_reset: false })).status).toBe(200);
+
+    expect((await runOf(daemon, id)).resume).toBeNull();
+    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it("does not resume once the operator chose Don't resume", async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+
+    expect((await api(daemon).delete(`/agent-runs/${id}/resume`)).status).toBe(204);
+    expect((await runOf(daemon, id)).resume).toBeNull();
+    await daemon.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('keeps a waiting resume across a daemon restart', async () => {
+    const first = await start();
+    const personal = await addSignedIn(first, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(first, personal.configDir, resetsAt);
+    const id = await limitedRun(first);
+    const sessionId = first.sdk.calls[0]?.sessionId;
+    await running.pop()?.stop();
+
+    const again = await start({ dataDir: first.dataDir });
+    await again.app.get(ResumeAtReset).tick(after(resetsAt, 61_000));
+    await idle(again, id);
+    expect(again.sdk.calls).toEqual([expect.objectContaining({ configDir: personal.configDir, sessionId })]);
+  });
+});
