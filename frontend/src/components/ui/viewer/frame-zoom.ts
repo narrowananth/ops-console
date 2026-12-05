@@ -39,12 +39,18 @@ function framePolicy(): Promise<string> {
  * the file's first byte, so no page script is read before the policy holds, in a browser that ignores the frame's `csp`
  * attribute too. The `<!doctype html>` in front keeps the `<meta>` from putting a page that has no doctype in quirks mode
  * twice over; a page's own doctype after it is ignored, so a page with none draws in standards mode.
+ * A `<meta http-equiv="refresh">` in the file is made inert: the frame runs script for the forwarder, so a page it
+ * moved to on its own would run its script too.
  */
 export async function framePage(file: Blob): Promise<{ page: Blob; csp: string }> {
   const csp = await framePolicy();
   const top = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${FORWARDER}</script>`;
-  return { page: new Blob([top, file], { type: 'text/html' }), csp };
+  return { page: new Blob([top, withoutRefresh(await file.text())], { type: 'text/html' }), csp };
 }
+
+/** `html` with every `http-equiv="refresh"` renamed, so no `<meta>` moves the frame to another page. */
+export const withoutRefresh = (html: string): string =>
+  html.replace(/http-equiv\s*=\s*(["']?)\s*refresh\b/gi, 'http-equiv=$1x-refresh-off');
 
 const ZoomMessage = z.union([
   z.object({

@@ -74,7 +74,9 @@ the other directives are as they were. The CSP is given twice: as the frame's `c
 enforce, and as a `<meta>` in front of the file's first byte, which every browser enforces; a CSP the file adds can only
 narrow it. The forwarder reads a wheel's or a gesture's numbers and posts them. It takes no input, and a page that cannot
 run script cannot make it say more. The console takes a message only from that frame's window, reads it with a schema, and
-uses it for a zoom level and nothing else. Copy as SVG and Copy as PNG put the drawing already on the page on the clipboard,
+uses it for a zoom level and nothing else. A `<meta http-equiv="refresh">` in the file is made inert in the copy
+the frame loads, since a page the frame moved to on its own would run its own script; a link the operator clicks still
+opens in the frame, as before. Copy as SVG and Copy as PNG put the drawing already on the page on the clipboard,
 on the operator's click. The agent's reach is the same.
 
 ## UI

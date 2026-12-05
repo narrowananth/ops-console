@@ -75,6 +75,8 @@ const FILES: Record<string, Served> = {
       '<script>document.getElementById("t").textContent = "Inline ran"; document.title = "Inline ran";</script>',
       '<script src="data:text/javascript,document.getElementById(%22t%22).textContent=%22External%20ran%22"></script>',
       "<p onmouseover=\"document.getElementById('t').textContent = 'Handler ran'\">hover me</p>",
+      // A refresh would move the frame to a page whose own script runs; the Viewer makes it inert.
+      '<meta http-equiv="refresh" content="0;url=data:text/html,%3Ch1%3EMoved%3C%2Fh1%3E">',
     ].join('\n'),
     modified_at: T1,
   },
@@ -588,6 +590,7 @@ test('HTML stays in a frame that may only run the console’s own script, and it
   await page.waitForTimeout(300);
   await expect(inside.getByRole('heading', { name: 'Static' })).toBeVisible();
   await expect(inside.locator('body')).not.toContainText(/ran/i);
+  await expect(inside.getByRole('heading', { name: 'Moved' })).toHaveCount(0);
   expect(await live.locator('iframe').evaluate((el: HTMLIFrameElement) => el.contentDocument)).toBeNull();
 });
 
