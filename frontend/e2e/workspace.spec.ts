@@ -551,7 +551,10 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
   await expect(mine).toHaveCount(1);
   await expect(page.getByText('Stopped.')).toHaveCount(0);
   expect(deleted).toBe('u2');
-  await expect(page.getByRole('status')).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);
+  const note = page.getByRole('status').filter({ hasText: 'Put back 1 file' });
+  await expect(note).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);
+  // The note hides on its own after three seconds.
+  await expect(note).toHaveCount(0, { timeout: 6000 });
 });
 
 test('files picked, pasted or dropped on the message box upload, sit in the text as chips and go with the message', async ({
