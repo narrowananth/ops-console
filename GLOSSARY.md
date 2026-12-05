@@ -118,7 +118,7 @@ The operator's yes or no on one agent action that needs it: a PROD write, or an 
 a mode that asks.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it outside the Run sandbox, as the operator. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; sign-in, tokens and merges are refused whatever the choice.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it outside the Run sandbox, as the operator. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; tokens and merges are refused whatever the choice, and a sign-in or sign-out asks as a Crucial operation.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
@@ -132,11 +132,13 @@ git control files the daemon's `git` reads, and open to everything else: writes 
 and Unix sockets. A read-only run may not change its working folder. It applies in every Access mode, and a run fails
 when the sandbox is unavailable. The agent's file tools are held to the same closed paths; the console checks them.
 
-**Sign-in guard**:
-The console's refusal of any agent call that signs in or out of Claude or an integration, or changes or deletes a
-credential: a `claude login` or `logout`, a CLI's `auth login`, a `security` Keychain change, a sign-out MCP tool, an edit
-of a sign-in file. It holds in every Access mode, whoever asked, and the call's Action Log row is denied.
-_Avoid_: login block, auth filter
+**Crucial operation**:
+An agent call that signs in or out of Claude or an integration, changes or deletes a credential, deletes the console's
+data, a whole repo or the home folder, writes the console's database, or uses the session token: a `claude logout`, a
+CLI's `auth login`, a `security` Keychain change, a sign-out MCP tool, `rm -rf` of `state.db`, a `curl` to the console's
+API. It always raises a red Crucial Approval, in every Access mode, that "Don't ask again" never covers; Deny has the
+focus, and a no tells the agent never to retry.
+_Avoid_: sign-in guard, login block, dangerous command
 
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
