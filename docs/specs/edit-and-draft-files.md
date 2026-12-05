@@ -35,7 +35,9 @@ A stopped prompt could not be deleted.
    files" list is never shown as text; Revert and rerun builds it again from the files.
 7. The edit box has everything the composer has: Attach, drop, paste of files and screenshots, the `$` skills, `@`
    files, `/` commands, `#` Connections and `&` Repos menus, file and mention chips, and the elements picked in the
-   Browser panel, which go to the edit box while it is open.
+   Browser panel, which go to the edit box while it is open. The menus of the edit box and of the composer always show
+   whole, over the conversation: above the box when there is room, else below it, no taller than the room, scrolling
+   inside.
 8. An edit is kept apart from the composer's Draft, by Session and message, with its text, files, skill and elements.
    It comes back open after a page switch, a Session switch or a reload. Cancel or a rerun forgets it.
 9. Revert and rerun sends the edited text with its files and the picked skill, as a send does. The box closes at the
@@ -46,12 +48,19 @@ A stopped prompt could not be deleted.
     box.
 12. The last prompt has Delete when no run is going (stopped, failed or ended). It asks "Delete this prompt?": "Deletes
     this prompt and the agent's reply after it. Files the agent edited since are put back." Delete puts the files back as
-    an edit does, takes the prompt and the reply out of the conversation and starts no run. The note under the
-    conversation says what was put back, or why nothing was.
+    an edit does, takes the prompt and the reply out of the conversation and starts no run. The note above the composer
+    says what was put back, or why nothing was, and hides after three seconds; its × closes it at once. An edit's note
+    does the same.
 13. Delete is refused while a run is going, for any prompt but the last, and for one the Session does not have. A
     failed Session reads idle after its last prompt is deleted.
 14. After a delete, the next message goes on from the conversation before the deleted prompt. Deleting the only prompt
     starts the conversation anew. A prompt an earlier edit replaced does not come back.
+15. The deleted prompt's run goes with it: it leaves the Running tray and the Agent runs page, Play is gone, a resume
+    at the reset is cancelled, and the message held after Stop and the subagents the run cut are dropped. The run's
+    history and usage stay.
+16. Deleting a Session, a Repo with its Sessions, or Sessions from Privacy leaves nothing of them in this browser: no
+    Draft, files, picked elements, picks waiting for the box or edits, and an upload still going is not kept. Its
+    resume at the reset is cancelled at once. Sessions kept hidden with a removed Repo keep theirs.
 
 ## Settled
 
@@ -111,9 +120,10 @@ prompt, the delete question, and the note of what was put back.
 
 ## Seams
 
-- **Backend + SQLite** (`agent-sessions.test.ts`): 9 (files), 12, 13, 14.
+- **Backend + SQLite** (`agent-sessions.test.ts`): 9 (files), 12 to 15.
+- **Backend + SQLite** (`resume-at-reset.test.ts`): 15 (resume), 16 (resume).
 - **Backend + SQLite** (`skill-kinds.test.ts`): 9 (skill).
-- **Browser** (`workspace.spec.ts`): 1 to 3, 5 to 9, 12; 4, 10 and 11 have no test yet.
+- **Browser** (`workspace.spec.ts`): 1 to 3, 5 to 9, 12, 15 (Play), 16; 4, 10 and 11 have no test yet.
 
 ## Out of scope
 
