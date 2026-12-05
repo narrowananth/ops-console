@@ -117,9 +117,10 @@ bridges drop `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*` before they start, so no l
 values. The API also refuses an MCP Server that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var.
 
 What stays open: a run that can write an account's Claude config may still start the registered bridge itself and use
-the server through it, as the agent can through its own tools. With the Sign-in guard of the full release, the agent's
-writes to `.claude.json`, `.credentials.json` and `settings*.json` are refused; that guard is a list of paths and
-commands it denies, not a wall, and a command it does not foresee still writes the file.
+the server through it, as the agent can through its own tools. The agent's writes to `.claude.json`,
+`.credentials.json` and `settings*.json` are Crucial operations that ask the operator first
+([crucial-operations-ask](crucial-operations-ask.md)); that check is a list of paths and commands, not a wall, and a
+command it does not foresee still writes the file.
 
 ## Database
 
