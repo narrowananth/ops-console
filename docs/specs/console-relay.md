@@ -47,6 +47,7 @@ natively, with no extra program, and runs must never fail because of it.
 ## Settled
 
 - **Default**: Console relay. It needs the daemon's relay configuration; without it, runs use each account's folder.
+- **Terms risk**: the relay reads each account's Claude sign-in and sends requests with it, which Anthropic's Claude Code legal page says developers may not do ("may not collect, store, or intermediate Claude.ai credentials"). The operator chose the relay as the default, the way CLIProxy works, and accepts that risk. `TERMS.md` tells users; Per-account folders avoid it.
 - **Cool-off**: one hour per account, or until Try relay again; in memory, so a restart tries the relay again.
 - **Attribution**: per run, to the account that served most of its requests.
 - **Self-check**: a model list, once at start and on Try relay again.
