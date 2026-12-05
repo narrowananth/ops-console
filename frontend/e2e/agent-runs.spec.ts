@@ -381,6 +381,12 @@ test('the tray lists three going runs, Show all and Show less fold the rest, and
   await expect(tray.getByText('Why this run is slow')).toBeVisible();
   await expect(tray.getByText('The command reaches the network.')).toBeVisible();
   await expect(tray.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
+
+  // In the narrow popover the lanes are compact: a name on one line and a bar of half the height.
+  const lane = tray.locator('[data-lane="main"]');
+  await expect(lane).toBeVisible();
+  expect((await lane.boundingBox())?.height).toBeLessThanOrEqual(24);
+  await expect(tray.locator('[data-lane-label="main"]')).toContainText('Main agent');
 });
 
 // ---- A Session that ended on a usage limit after fanning out to 12 subagents, with a long quiet stretch. ----
@@ -655,11 +661,11 @@ for (const size of [
     await expect(page.getByText('Finding 2 fraud prevention B (3 steps)')).toBeVisible();
     await page.getByRole('button', { name: /^Only Finding 2/ }).click();
 
-    // The timeline draws thinking, folds the long quiet stretch, and counts its lanes.
+    // The timeline draws thinking, folds the long quiet stretch into an idle band, and counts its lanes.
     await expect(page.getByText('12 subagents · 10 done · 2 failed')).toBeVisible();
     await expect(page.locator('[data-lane="main"] [data-phase="thinking"]').first()).toBeVisible();
     await expect(page.locator('[data-lane="f3"] [data-phase="thinking"]').first()).toBeAttached();
-    await expect(page.getByRole('button', { name: /^⋯ 3m 00s/ })).toBeVisible();
+    await expect(page.getByTestId('idle-gap')).toContainText('3m 00s idle');
     await expect(page.getByRole('button', { name: 'Show 4 more' })).toBeVisible();
     await expect(page.locator('[data-lane^="f"]')).toHaveCount(8);
     await page.getByRole('button', { name: 'Show 4 more' }).click();
@@ -1177,4 +1183,214 @@ test('Insights and Failures say so when nothing is in the range, and when the re
 
   await page.getByRole('tab', { name: 'Failures' }).click();
   await expect(page.getByRole('alert')).toContainText('the failures could not be read');
+});
+
+// ---- The timeline: a sticky axis, a lane per agent, bars in the phase colours, an idle band, zoom and a tooltip. ----
+
+async function openLimitTimeline(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await routeLimitRun(page);
+  await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
+  const timeline = page.getByTestId('timeline');
+  await expect(timeline.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
+  await expect(timeline.locator('[data-lane="main"] [data-phase]').first()).toBeVisible();
+  return timeline;
+}
+
+test('the timeline names each lane with its type and short id, and keeps the names while the lanes scroll', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+
+  const main = timeline.locator('[data-lane-label="main"]');
+  await expect(main).toContainText('Main agent');
+  await expect(main).toContainText('5 calls');
+  const sub = timeline.locator('[data-lane-label="f3"]');
+  await expect(sub).toContainText('general-purpose');
+  await expect(sub).toContainText('f3');
+  await expect(sub).toContainText('Finding 3 cart check');
+  await expect(sub).toHaveAttribute('title', 'Finding 3 cart check (general-purpose)');
+
+  // A bar takes its phase's colour, the one "Where the time went" uses.
+  const colour = (phase: string) =>
+    timeline
+      .locator(`[data-lane="main"] [data-phase="${phase}"]`)
+      .first()
+      .evaluate((node) => getComputedStyle(node).backgroundColor);
+  expect(await colour('reading')).toBe('rgb(120, 184, 234)');
+  expect(await colour('thinking')).toBe('rgb(168, 155, 224)');
+  const legend = page.getByTestId('legend');
+  await expect(legend).toContainText('Reading');
+
+  // Zoomed in to a minute, the lanes scroll sideways and the name column stays where it is.
+  const scroller = timeline.locator('div.overflow-auto').first();
+  const before = (await main.boundingBox())?.x ?? 0;
+  await timeline.getByRole('button', { name: '1m', exact: true }).click();
+  await expect(timeline.getByRole('button', { name: '1m', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => scroller.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await scroller.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  const left = (await main.boundingBox())?.x ?? 0;
+  await scroller.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+  });
+  expect((await main.boundingBox())?.x).toBeCloseTo(left, 0);
+  expect(left).toBeCloseTo(before, 0);
+});
+
+test('the timeline axis has regular ticks and stays in view while the lanes scroll', async ({ page }) => {
+  const timeline = await openLimitTimeline(page);
+  await timeline.getByRole('button', { name: 'Show 4 more' }).click();
+
+  const axis = timeline.getByTestId('timeline-axis');
+  const ticks = axis.locator('[data-tick]');
+  expect(await ticks.count()).toBeGreaterThanOrEqual(4);
+  await expect(ticks.first()).toContainText(/\d{1,2}:\d{2}\s?(AM|PM)/);
+  await expect(ticks.first()).toContainText(/\+\d/);
+  // Neighbouring ticks keep one spacing wherever no idle band sits between them.
+  const lefts = await ticks.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).offsetLeft));
+  const steps = lefts.slice(1).map((value, index) => value - (lefts[index] ?? 0));
+  const common = steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)] ?? 0;
+  expect(steps.filter((gap) => Math.abs(gap - common) <= 2).length).toBeGreaterThanOrEqual(steps.length - 1);
+  // A gridline sits under each tick.
+  const lines = await timeline.locator('[data-lane="main"]').evaluate((node) => {
+    const area = node.parentElement?.parentElement;
+    return area?.querySelectorAll('span.border-l.border-line').length ?? 0;
+  });
+  expect(lines).toBe(await ticks.count());
+
+  // Thirteen lanes are taller than the box: the lanes scroll, the axis does not.
+  const scroller = timeline.locator('div.overflow-auto').first();
+  expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  const top = (await scroller.boundingBox())?.y ?? 0;
+  await scroller.evaluate((node) => {
+    node.scrollTop = 200;
+  });
+  await expect.poll(async () => (await axis.boundingBox())?.y ?? -1).toBeCloseTo(top, 0);
+});
+
+test('the timeline says what a bar is when it is hovered, and folds a stretch of idle into a band that reads its length', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+
+  const command = timeline.locator('[data-lane="main"] [data-phase="commands"]').first();
+  await command.hover();
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toContainText('Commands and tools');
+  await expect(tip).toContainText('pnpm test backend');
+  await expect(tip).toContainText(/Starts \d{1,2}:\d{2}:\d{2}\s?(AM|PM) · 30s/);
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  await timeline.locator('[data-lane="main"] [data-phase="subagents"]').first().hover();
+  await expect(tip).toContainText('Waiting on subagents');
+  await expect(tip).toContainText('Task Fan out the findings');
+  await timeline.locator('[data-lane="f2"] [data-phase="commands"]').first().hover();
+  await expect(tip).toContainText('could not read the base branch');
+  await page.mouse.move(0, 0);
+
+  // The band lies across every lane, reads horizontally, and opens and folds again on a click.
+  const gap = timeline.getByTestId('idle-gap');
+  await expect(gap).toHaveCount(1);
+  await expect(gap).toContainText('3m 00s idle');
+  await expect(gap.locator('span')).toHaveCSS('writing-mode', 'horizontal-tb');
+  const band = await gap.boundingBox();
+  const lanes = await timeline.locator('[data-lane]').first().boundingBox();
+  expect(band?.width).toBeGreaterThan(40);
+  expect(band?.height).toBeGreaterThan((lanes?.height ?? 0) * 5);
+  await gap.click();
+  await expect(gap).toHaveCount(0);
+  await timeline.getByRole('button', { name: 'Fold 3m 00s idle' }).click();
+  await expect(gap).toHaveCount(1);
+});
+
+test('the timeline zooms with Fit, 1m, 5m, the buttons and a trackpad pinch, and moves sideways', async ({ page }) => {
+  const timeline = await openLimitTimeline(page);
+  const lane = timeline.locator('[data-lane="main"]');
+  const widthOf = async () => (await lane.boundingBox())?.width ?? 0;
+  const scroller = timeline.locator('div.overflow-auto').first();
+
+  const fit = await widthOf();
+  await expect(timeline.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(timeline.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+  await timeline.getByRole('button', { name: '5m', exact: true }).click();
+  await expect.poll(widthOf).toBeGreaterThan(fit * 1.5);
+  await timeline.getByRole('button', { name: 'Fit', exact: true }).click();
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  await timeline.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(widthOf).toBeGreaterThan(fit * 1.4);
+  await expect(timeline.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await timeline.getByRole('button', { name: 'Zoom out' }).click();
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  // A pinch is a wheel with ctrl held, and the page must not zoom with it.
+  const pinch = (deltaY: number) =>
+    scroller.evaluate((node, delta) => {
+      const box = node.getBoundingClientRect();
+      const event = new WheelEvent('wheel', {
+        deltaY: delta,
+        ctrlKey: true,
+        clientX: box.left + box.width * 0.6,
+        clientY: box.top + 40,
+        bubbles: true,
+        cancelable: true,
+      });
+      return !node.dispatchEvent(event);
+    }, deltaY);
+  expect(await pinch(-60)).toBe(true);
+  await expect.poll(widthOf).toBeGreaterThan(fit);
+  const zoomed = await widthOf();
+  expect(await pinch(-60)).toBe(true);
+  await expect.poll(widthOf).toBeGreaterThan(zoomed);
+  // Pinching back out stops at Fit.
+  for (let again = 0; again < 3; again++) expect(await pinch(300)).toBe(true);
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  // A plain wheel is not a pinch.
+  expect(
+    await scroller.evaluate((node) => !node.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, cancelable: true }))),
+  ).toBe(false);
+
+  // Zoomed in, a sideways scroll and a drag move along the run.
+  await timeline.getByRole('button', { name: '1m', exact: true }).click();
+  await expect.poll(() => scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await scroller.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  // The axis is no button, so a drag there pans the lanes.
+  const axis = await timeline.getByTestId('timeline-axis').boundingBox();
+  const row = (axis?.y ?? 0) + (axis?.height ?? 0) - 4;
+  await page.mouse.move((axis?.x ?? 0) + 500, row);
+  await page.mouse.down();
+  await page.mouse.move((axis?.x ?? 0) + 250, row, { steps: 4 });
+  await page.mouse.up();
+  expect(await scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(100);
+});
+
+test('a run going draws a now line, and a run with no calls says so', async ({ page }) => {
+  await routeRuns(page);
+  await page.goto(`${daemon.url}/agent-runs?run=ok#token=${daemon.token}`);
+  const timeline = page.getByTestId('timeline');
+  await expect(timeline.getByTestId('now-line')).toHaveCount(1);
+  await expect(timeline.getByTestId('now-label')).toHaveText('now');
+
+  const fresh = run('fresh');
+  await routeRuns(page, [fresh]);
+  await page.route('**/api/agent-runs/fresh', (route) =>
+    route.fulfill({
+      json: { data: { run: fresh, steps: [], stages: [], slow: null, failure: null } },
+    }),
+  );
+  await page.goto(`${daemon.url}/agent-runs?run=fresh#token=${daemon.token}`);
+  await expect(page.getByTestId('timeline')).toContainText('The run has made no calls yet.');
+  await expect(page.getByTestId('now-line')).toHaveCount(0);
+});
+
+test('an ended run has no now line', async ({ page }) => {
+  await routeLimitRun(page);
+  await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
+  await expect(page.getByTestId('timeline')).toBeVisible();
+  await expect(page.getByTestId('now-line')).toHaveCount(0);
 });
