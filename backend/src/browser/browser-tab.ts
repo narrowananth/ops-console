@@ -355,11 +355,19 @@ export class BrowserTab {
     });
   }
 
-  /** A page can change its own title; the service calls this on a timer. */
-  async pollTitle(): Promise<void> {
+  /**
+   * A page can change its own title and icon, as a site does when its theme or a count changes; the service calls this
+   * on a timer, so the tab follows.
+   */
+  async pollTitleAndIcon(): Promise<void> {
     if (this.dead || this.state.error) return;
-    const title = await this.page.title().catch(() => null);
-    if (title !== null) this.set({ title });
+    const [title, favicon] = await Promise.all([
+      this.page.title().catch(() => null),
+      this.page
+        .evaluate<string | null>("document.querySelector('link[rel~=icon]')?.href ?? null")
+        .catch(() => undefined),
+    ]);
+    this.set({ ...(title === null ? {} : { title }), ...(favicon === undefined ? {} : { favicon }) });
   }
 
   /** Navigates and answers the failure the operator reads, or null. Never throws. */

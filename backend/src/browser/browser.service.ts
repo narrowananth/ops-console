@@ -257,12 +257,15 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     this.pollTitles(slot);
   }
 
-  /** A page can change its own title, and nothing announces it: tabs are read on a timer while a viewer is attached. */
+  /**
+   * A page can change its own title and icon, and nothing announces it: tabs are read on a timer while a viewer is
+   * attached.
+   */
   private pollTitles(slot: Slot): void {
     const watched = slot.tabs.some((tab) => tab.viewers.size > 0);
     if (watched && !slot.titles) {
       slot.titles = setInterval(() => {
-        for (const tab of slot.tabs) void tab.pollTitle();
+        for (const tab of slot.tabs) void tab.pollTitleAndIcon();
       }, TITLE_POLL_MS);
       slot.titles.unref();
     } else if (!watched && slot.titles) {
