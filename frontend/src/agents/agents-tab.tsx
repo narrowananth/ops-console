@@ -38,6 +38,7 @@ import {
 import { useAddress, useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { PrivacyPane } from '../privacy/privacy-pane';
+import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import { AccountUsageView } from './account-usage-view';
 import { CliProxyHub } from './cliproxy-hub';
@@ -45,25 +46,6 @@ import { MachineSection } from './machine-section';
 import { ACCESS_MODES, EFFORTS, MODELS } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
-
-const ICON_BUTTON = 'size-7 text-neutral-700 hover:text-text';
-
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      {children}
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <Icon>
-      <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-      <path d="M21 3v5h-5" />
-    </Icon>
-  );
-}
 
 function AccountRow({
   account,
@@ -247,10 +229,7 @@ function AccountRow({
                 disabled={!account.enabled}
                 onClick={onUse}
               >
-                <Icon>
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="m8 12 3 3 5-6" />
-                </Icon>
+                <UseIcon />
               </Button>
             )}
             {account.signed_in && (
@@ -331,36 +310,6 @@ function AddAccount({ primary = false, onLink }: { primary?: boolean; onLink: (i
         onClick={() => start(SignInVia.Browser)}
       >
         + Add in this browser
-      </Button>
-    </div>
-  );
-}
-
-/** Reads every signed-in account's usage from Anthropic, then says when. */
-function RefreshAll() {
-  const read = useReadUsage();
-  const readAt = read.data?.data.read_at;
-  return (
-    <div className="flex items-center gap-2">
-      {read.isError ? (
-        <span role="alert" className="text-xs text-accent-700">
-          {read.error.message}
-        </span>
-      ) : (
-        readAt &&
-        !read.isPending && (
-          <span role="status" className="text-xs text-neutral-700">
-            Read {ago(readAt)}
-          </span>
-        )
-      )}
-      <Button
-        disabled={read.isPending}
-        title="Read every signed-in account's usage from Anthropic now"
-        onClick={() => read.mutate(undefined)}
-      >
-        {read.isPending ? <Spinner /> : <RefreshIcon />}
-        Refresh all
       </Button>
     </div>
   );
