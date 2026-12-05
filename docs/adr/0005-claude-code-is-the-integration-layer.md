@@ -19,7 +19,7 @@ the server refuses one. The daemon is the only one that refreshes, one refresh a
 rotates is spent once. One sign-in then serves every Claude account, one added later and CLIProxy. A server that will
 not register the console, or that pins its own client as Slack's does, keeps Claude Code's sign-in in each account. When a server will not
 register the console, as New Relic's will not, the console may read the sign-in Claude Code stored for it, and never
-refreshes it. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
+refreshes it; the Signed-in check reads it the same way from each Claude account's own item. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
 Claude Code, so the agent reaches the same logs through the same MCP server. The second path depends on Claude Code's
 private storage and a macOS prompt; the alternative, a model turn for each Scan, costs tokens and varies.
 New Relic logs have a second route, for an organization whose administrator turned off New Relic's MCP server, a switch in
@@ -37,8 +37,10 @@ The same limit reaches the agent's own use of those CLIs: a chat run asks the co
 
 The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
 The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
-cannot fetch a token. The console checks a sign-in it holds with one read-only identity call; one Claude Code holds it
-can only see through a Probe, so that check never reads more than reachable.
+cannot fetch a token. The console checks a sign-in with one read-only identity call: its own with the Daemon sign-in's token, one
+Claude Code keeps per account with the token read from that account's item, held in memory for the call and never
+refreshed or written. Reading those items costs a macOS prompt per account the first time; a refused prompt leaves the
+check at reachable.
 
 The key route makes the console depend on NerdGraph's schema as well, and it gives the operator a secret to create and
 paste in, which the one-click sign-ins avoid. A User key reaches every account its user can open, and the daemon queries only

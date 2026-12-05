@@ -12,6 +12,7 @@ import { parseEnv, secretsKey } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { type AgentDaemon, api, signIn, startAgentDaemon, until } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import type { FakeKeychain } from './fakes/keychain';
 import { FakeKeychain as Keys } from './fakes/keychain';
 import { FakeMcpHost, failure, json, type ToolDef, text } from './fakes/oauth-mcp';
@@ -70,7 +71,7 @@ afterEach(async () => {
 });
 
 /** Two signed-in accounts, the Daemon sign-in turned on, and the browser that finishes each sign-in at once. */
-async function start(): Promise<Ctx> {
+async function start(credentials?: FakeClaudeCredentials): Promise<Ctx> {
   const host = await FakeTracker.start();
   running.push({ stop: () => host.close() });
   const daemon = await startAgentDaemon({
@@ -79,6 +80,7 @@ async function start(): Promise<Ctx> {
         probe: new FakeProbe(),
         launcher: LAUNCHER,
         hosted: { signInMs: 10_000, openPage: async (url) => void (await host.visit(url)) },
+        ...(credentials ? { claudeCredentials: credentials } : {}),
       }),
     ],
   });
@@ -497,5 +499,61 @@ describe('a check that cannot tell', () => {
       .ensureRegistered({ name: 'tracker', transport: McpTransport.Http, target: moved.url });
     for (const dir of ctx.dirs) expect((await registered(dir)).tracker).toMatchObject({ type: 'http', url: moved.url });
     expect(await ctx.keychain.get('mcp-sign-in:tracker')).toBeNull();
+  });
+});
+
+describe("a per-account sign-in, checked with Claude Code's own token", () => {
+  it('reads signed in or needs a sign-in for each account from a real call, and names the account', async () => {
+    const credentials = new FakeClaudeCredentials();
+    const ctx = await start(credentials);
+    credentials.holdFor(ctx.dirs[0] ?? '', 'tracker', ctx.host.issueTokens().access_token);
+    credentials.holdFor(ctx.dirs[1] ?? '', 'another-server', 'unrelated');
+    await api(ctx.daemon).post('/mcp-servers/signed-in-checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'signed_in' && server.sign_in?.accounts_signed_in.length === 1,
+        'the real check',
+      ),
+    ).toMatchObject({
+      status: 'ok',
+      check: { result: 'signed_in', account: 'operator@example.com' },
+      sign_in: {
+        holder: 'per_account',
+        accounts_signed_in: ['operator@example.com'],
+        accounts_missing: ['second@example.com'],
+      },
+    });
+
+    ctx.host.expireAccessTokens();
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'needs_sign_in',
+        'the refused token',
+      ),
+    ).toMatchObject({
+      status: 'auth',
+      status_detail: 'tracker needs a sign-in for operator@example.com',
+      check: { account: 'operator@example.com' },
+    });
+  });
+
+  it("reads sign-in not checked, with the reason, when macOS refuses the read of Claude Code's item", async () => {
+    const credentials = new FakeClaudeCredentials();
+    credentials.refused = true;
+    const ctx = await start(credentials);
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'not_checked',
+        'the unread check',
+      ),
+    ).toMatchObject({
+      status: 'ok',
+      check: { account: 'operator@example.com', detail: expect.stringContaining('macOS did not let') },
+    });
   });
 });

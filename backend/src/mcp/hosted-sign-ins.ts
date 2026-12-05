@@ -41,6 +41,7 @@ export const IDENTITY_TOOLS = [
   'users-get-current',
   'get_current_user',
   'list_workspaces',
+  'slack_read_user_profile',
 ];
 
 const HOSTED_SIGN_INS = 'hosted_sign_ins';

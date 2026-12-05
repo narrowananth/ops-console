@@ -11,6 +11,7 @@ import { AnonymousToolsModule } from './anonymous-tools/anonymous-tools.module';
 import { BrowserModule } from './browser/browser.module';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
+import { MacClaudeCredentials } from './connectors/claude-credentials';
 import { CliConnectorTools } from './connectors/connector-tools';
 import { ConnectorsModule } from './connectors/connectors.module';
 import { LoopbackGoogleAuth } from './connectors/google-auth';
@@ -166,6 +167,7 @@ const daemon = await startDaemon({
       probe: new SdkProbe(),
       launcher: env.OPS_CONSOLE_LAUNCHER ?? path.join(homedir(), '.ops-console', 'current', 'bin', 'ops-console'),
       hosted: {},
+      claudeCredentials: new MacClaudeCredentials(),
     }),
   ],
 }).catch(() => process.exit(1));

@@ -23,10 +23,12 @@ choosing. It does not stop someone who can already replace the installed app. It
 which changes with every Node. The previous app's version is its folder's name, as trustworthy as whoever can write
 there.
 
-The daemon reads one item it did not create: Claude Code's own, `Claude Code-credentials`, for the access token Claude Code
-stored for New Relic's MCP server. The token is held in memory for the call. The console never writes it to the
+The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, for the access token Claude Code
+stored for New Relic's MCP server, and each Claude account's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the
+account's folder>`, for the Signed-in check of a server Claude Code signs in to per account. The token is held in memory for the call. The console never writes it to the
 database, a log, a response or the browser, and never refreshes it, so Claude Code stays the only one that does. macOS
-asks for the Mac's login password the first time, and a refusal reads needs auth.
+asks for the Mac's login password the first time for each item; a refusal reads needs auth for New Relic and sign-in not
+checked for the Signed-in check.
 
 The exception is the headers of an http or sse MCP Server. Claude Code sends them itself, so it
 keeps them in its own config file in plain text. The console cannot hold them while Claude Code

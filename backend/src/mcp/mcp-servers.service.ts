@@ -35,6 +35,7 @@ import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
+import type { ClaudeCredentials } from '../connectors/claude-credentials';
 import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
 import { disabledMcpServers, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -70,6 +71,8 @@ export type McpConfig = {
   launcher: string;
   /** The Daemon sign-in for hosted servers; left out, each one signs in per Claude account through Claude Code. */
   hosted?: HostedConfig;
+  /** Claude Code's own sign-ins, read for the Signed-in check of a per-account server; left out, the Probe speaks. */
+  claudeCredentials?: ClaudeCredentials;
 };
 
 /** The active account's Probe is reused this long; a registration change asks again. */
@@ -639,41 +642,99 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     if (entry.transport === McpTransport.Stdio || Object.keys(entry.headers).length > 0) return;
     const [active] = this.activeAccounts();
     if (!active) return;
-    const local = await this.localDir();
     const reads = this.accountReads.get(name) ?? new Map<string, boolean>();
     this.accountReads.set(name, reads);
-    if (accounts === 'every') {
-      await this.probeServer(active, local, name);
-      for (const account of this.accounts.all().filter((item) => item.signedIn && item.id !== active.id)) {
-        const read = await this.probe
-          .one(
-            account.configDir,
-            {
-              name,
-              transport: entry.transport === McpTransport.Sse ? 'sse' : 'http',
-              url: entry.url ?? '',
-              headers: {},
-            },
-            { signal: this.stopping.signal },
-          )
-          .catch(() => null);
-        // An account Claude Code could not start the server in cannot use it either.
-        reads.set(account.id, read?.status === 'connected');
+    const server = {
+      name,
+      transport: entry.transport === McpTransport.Sse ? 'sse' : 'http',
+      url: entry.url ?? '',
+    } as const;
+    const targets =
+      accounts === 'every'
+        ? [active, ...this.accounts.all().filter((item) => item.signedIn && item.id !== active.id)]
+        : [active];
+    for (const account of targets) {
+      const reading = await this.accountCheck(server, label, account, account.id === active.id, accounts === 'every');
+      if (reading === null) continue;
+      reads.set(account.id, reading.signedIn);
+      if (account.id === active.id) this.keepCheck(name, reading, active.label);
+    }
+  }
+
+  /**
+   * One account's sign-in to a per-account server. With Claude Code's item readable, the token it holds makes one
+   * identity call through the console's client, held in memory for that call; the item is never written and the token
+   * never refreshed here (ADR 0005). A token past its end has Claude Code reconnect the server, which refreshes it, and
+   * is read again. Without a readable item the Probe speaks, and never for more than reachable. `null` when the server
+   * did not answer.
+   */
+  private async accountCheck(
+    server: { name: string; transport: 'http' | 'sse'; url: string },
+    label: string,
+    account: Account,
+    active: boolean,
+    probeActive: boolean,
+  ): Promise<(IdentityReading & { signedIn: boolean }) | null> {
+    const needs = {
+      result: SignedInResult.NeedsSignIn,
+      detail: `${label} needs a sign-in for ${account.label}`,
+    } as const;
+    const reader = this.config.claudeCredentials;
+    let unread = 'the console reads no Claude Code sign-in here';
+    if (reader) {
+      let stored = await reader.mcpSignIn(server.name, server.url, account.configDir);
+      if ('token' in stored && stored.token.expiresAt !== null && stored.token.expiresAt - 60_000 < Date.now()) {
+        await this.probeRead(server, account, active, true);
+        stored = await reader.mcpSignIn(server.name, server.url, account.configDir);
+      }
+      if ('none' in stored) return { ...needs, signedIn: false };
+      if ('token' in stored) {
+        if (stored.token.expiresAt !== null && stored.token.expiresAt < Date.now()) {
+          unread = "Claude Code's token has ended and it did not refresh it";
+        } else {
+          const reading = await this.hosted
+            .identity(server.url, server.transport, stored.token.accessToken, label)
+            .catch(() => null);
+          if (reading === null) return null;
+          // A token the server took on listing, with no identity call to make, still counts as signed in.
+          return reading.result === SignedInResult.NeedsSignIn
+            ? { ...needs, signedIn: false }
+            : { ...reading, signedIn: true };
+        }
+      } else {
+        unread = stored.unread;
       }
     }
-    const state = (await this.views('kept')).find((view) => view.account.id === active.id)?.state(name);
-    if (!state || (state.status !== HealthStatus.Ok && state.status !== HealthStatus.Auth)) return;
-    reads.set(active.id, state.status === HealthStatus.Ok);
-    this.keepCheck(
-      name,
-      state.status === HealthStatus.Ok
-        ? {
-            result: SignedInResult.NotChecked,
-            detail: `${label} answered. Claude Code keeps this sign-in for each account, so no call checks it`,
-          }
-        : { result: SignedInResult.NeedsSignIn, detail: `${label} needs signing in for ${active.label}` },
-      active.label,
-    );
+    const read = await this.probeRead(server, account, active, probeActive);
+    if (read === 'needs-auth') return { ...needs, signedIn: false };
+    if (read !== 'connected') return null;
+    return {
+      result: SignedInResult.NotChecked,
+      detail: `${label} answered for ${account.label}; sign-in not checked: ${unread}`,
+      signedIn: true,
+    };
+  }
+
+  /** What Claude Code reads of the one server in an account: the kept Probe of the active one, a new one-server read else. */
+  private async probeRead(
+    server: { name: string; transport: 'http' | 'sse'; url: string },
+    account: Account,
+    active: boolean,
+    fresh: boolean,
+  ): Promise<ProbedServer['status'] | null> {
+    if (active) {
+      if (fresh) await this.probeServer(account, await this.localDir(), server.name);
+      const state = (await this.views('kept')).find((view) => view.account.id === account.id)?.state(server.name);
+      return state?.status === HealthStatus.Ok
+        ? 'connected'
+        : state?.status === HealthStatus.Auth
+          ? 'needs-auth'
+          : null;
+    }
+    const read = await this.probe
+      .one(account.configDir, { ...server, headers: {} }, { signal: this.stopping.signal })
+      .catch(() => null);
+    return read?.status ?? 'failed';
   }
 
   private keepCheck(name: string, reading: IdentityReading, account: string | null): void {
