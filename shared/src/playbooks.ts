@@ -187,8 +187,6 @@ export type JobPlaybook = z.infer<typeof jobPlaybookSchema>;
 /** A failed job's retry. `skip` first marks the failed step skipped by the operator, so the job goes on after it. */
 export const retryJobSchema = z.object({ skip: z.boolean().default(false) }).strict();
 
-export type RetryJob = z.infer<typeof retryJobSchema>;
-
 /** The Playbook a Session's rules come from, when it is not built-in. */
 export const sessionPlaybookSchema = z.object({ id: z.string(), name: z.string() });
 

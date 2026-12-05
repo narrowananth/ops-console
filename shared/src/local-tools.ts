@@ -7,7 +7,7 @@ export const LOCAL_TOOL_IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu',
  * The programs a Connector runs or installs with. They are listed under On this Mac beside the Local tools, but a run is
  * not told about them and no command of them is classed.
  */
-export const CONNECTOR_PROGRAM_IDS = [
+const CONNECTOR_PROGRAM_IDS = [
   'pup',
   'gh',
   'github-mcp-server',
@@ -22,21 +22,19 @@ export const CONNECTOR_PROGRAM_IDS = [
 /** Every program the scan looks for: the Local tools first, then the Connector programs. */
 export const PROGRAM_IDS = [...LOCAL_TOOL_IDS, ...CONNECTOR_PROGRAM_IDS] as const;
 
-export const localToolIdSchema = z.enum(PROGRAM_IDS);
+const localToolIdSchema = z.enum(PROGRAM_IDS);
 
 /** A program the Mac may have: a Local tool, or a program a Connector uses. */
 export type LocalToolId = z.infer<typeof localToolIdSchema>;
 
 /** `tool` is one of the eight Local tools the agent is told about; `connector` is a program a Connector uses. */
-export const localToolKindSchema = z.enum(['tool', 'connector']);
-
-export type LocalToolKind = z.infer<typeof localToolKindSchema>;
+const localToolKindSchema = z.enum(['tool', 'connector']);
 
 /**
  * One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile.
  * `prod` is true for a kube context the operator marked PROD, and false for every other item.
  */
-export const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable(), prod: z.boolean() });
+const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable(), prod: z.boolean() });
 
 export type LocalToolItem = z.infer<typeof localToolItemSchema>;
 
@@ -44,7 +42,7 @@ export type LocalToolItem = z.infer<typeof localToolItemSchema>;
  * A tool found on the operator's login PATH. `detail` is a short state ("installed, not running", the reason a check
  * failed); `items` hold names only, never a token, a certificate or a path to a credential.
  */
-export const localToolSchema = z.object({
+const localToolSchema = z.object({
   id: localToolIdSchema,
   name: z.string(),
   found: z.boolean(),

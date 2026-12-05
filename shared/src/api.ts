@@ -10,7 +10,7 @@ export const healthSchema = z.object({
 
 export type Health = z.infer<typeof healthSchema>;
 
-export const PAGE_LIMIT_DEFAULT = 50;
+const PAGE_LIMIT_DEFAULT = 50;
 export const PAGE_LIMIT_MAX = 200;
 
 export const pageQuerySchema = z.object({
@@ -18,9 +18,7 @@ export const pageQuerySchema = z.object({
   cursor: z.string().min(1).optional(),
 });
 
-export type PageQuery = z.infer<typeof pageQuerySchema>;
-
-export type PageMeta = { next_cursor: string | null };
+type PageMeta = { next_cursor: string | null };
 
 export type Page<T> = { data: T[]; meta: PageMeta };
 

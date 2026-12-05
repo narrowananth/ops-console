@@ -252,7 +252,7 @@ export const messageSchema = z.object({
 export type Message = z.infer<typeof messageSchema>;
 
 /** A Session the agent started from another through `spawn_sessions`. */
-export const spawnedSessionSchema = z.object({
+const spawnedSessionSchema = z.object({
   id: z.string(),
   title: z.string(),
   /** The `spawn_sessions` call that started it; the transcript's batch card matches on this. */
@@ -330,7 +330,7 @@ export const sessionSchema = z.object({
 export type Session = z.infer<typeof sessionSchema>;
 
 /** Raw token counts, each priced on its own: the cost is never kept without them. */
-export const tokenCountsSchema = z.object({
+const tokenCountsSchema = z.object({
   input: z.number().int(),
   output: z.number().int(),
   cache_read: z.number().int(),
@@ -340,7 +340,7 @@ export const tokenCountsSchema = z.object({
 export type TokenCounts = z.infer<typeof tokenCountsSchema>;
 
 /** What one agent of a run used: the main agent (`agent_id` null) or one subagent. */
-export const agentUsageSchema = z.object({
+const agentUsageSchema = z.object({
   agent_id: z.string().nullable(),
   tokens: tokenCountsSchema,
   /** From `tokens` and the price table of the model each message ran on. */
@@ -350,7 +350,7 @@ export const agentUsageSchema = z.object({
 export type AgentUsage = z.infer<typeof agentUsageSchema>;
 
 /** What a run used, from the raw token counts of every message, once each. `total` equals main plus every subagent. */
-export const runUsageSchema = z.object({
+const runUsageSchema = z.object({
   total: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
   main: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
   subagents: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
@@ -364,7 +364,7 @@ export const runUsageSchema = z.object({
 export type RunUsage = z.infer<typeof runUsageSchema>;
 
 /** The usage limit a run ended on or waits on. */
-export const runLimitSchema = z.object({
+const runLimitSchema = z.object({
   /** When the run began to wait on the limit; null when the console did not see it. */
   since: z.string().nullable(),
   /** When the account's window resets, when the SDK said. */
@@ -374,7 +374,7 @@ export const runLimitSchema = z.object({
 export type RunLimit = z.infer<typeof runLimitSchema>;
 
 /** Resume at reset: a run that ended with every account used up starts again once one has room. */
-export const runResumeSchema = z.object({
+const runResumeSchema = z.object({
   /** When it starts: a minute past the reset. Null when it will not, as through CLIProxy, whose resets are not seen. */
   at: z.string().nullable(),
   /** The account that frees up then, by email; null when not known. */
@@ -384,7 +384,7 @@ export const runResumeSchema = z.object({
 export type RunResume = z.infer<typeof runResumeSchema>;
 
 /** Why a run ended badly, as its Run outcome keeps it: the exact error with its Failure class. */
-export const runReasonSchema = z.object({
+const runReasonSchema = z.object({
   failure_class: z.enum(FailureClass),
   /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
   message: z.string().nullable(),
@@ -440,7 +440,7 @@ export const agentRunSchema = z.object({
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
 /** One tool call of a run: what the agent did, how long it took and whether it worked. */
-export const runStepSchema = z.object({
+const runStepSchema = z.object({
   id: z.string(),
   /** The subagent that made the call; null for the main agent. */
   agent_id: z.string().nullable(),
@@ -459,7 +459,7 @@ export const runStepSchema = z.object({
 export type RunStep = z.infer<typeof runStepSchema>;
 
 /** Why a run is slow, in rows the page prints under "Why this run is slow". */
-export const slowDiagnosisSchema = z.object({
+const slowDiagnosisSchema = z.object({
   right_now: z.string(),
   likely_cause: z.string(),
   also: z.string().nullable(),
@@ -467,7 +467,7 @@ export const slowDiagnosisSchema = z.object({
 });
 
 /** Why a run ended badly: what happened, the likely cause and what to do, with the raw error under it. */
-export const failureSchema = z.object({
+const failureSchema = z.object({
   kind: z.enum(FailureKind),
   what_happened: z.string(),
   likely_cause: z.string(),
@@ -486,7 +486,7 @@ export type Failure = z.infer<typeof failureSchema>;
  * One phase of the run's own order of work. The set is read from the run: a run that only reads and searches has no
  * Edit or Run tests. `done` means the run has evidence of it, `skipped` that the run went past it with none.
  */
-export const runPhaseStepSchema = z.object({
+const runPhaseStepSchema = z.object({
   id: z.string(),
   label: z.string(),
   state: z.enum(['done', 'now', 'skipped', 'todo']),
@@ -497,7 +497,7 @@ export const runPhaseStepSchema = z.object({
 export type RunPhaseStep = z.infer<typeof runPhaseStepSchema>;
 
 /** What the console kept about one run besides its steps. */
-export const runFactsSchema = z.object({
+const runFactsSchema = z.object({
   /** The account the run ran on, `cliproxy` through CLIProxy; null when none can be named. The Session's own account may have changed since. */
   account_id: z.string().nullable(),
   /** `RunPurpose`; null for a run kept before purposes were recorded. */
@@ -736,7 +736,7 @@ export type EditedMessage = z.infer<typeof editedMessageSchema>;
 export const deletedPromptSchema = editedMessageSchema.omit({ message_id: true });
 export type DeletedPrompt = z.infer<typeof deletedPromptSchema>;
 
-export const actionLogRowSchema = z.object({
+const actionLogRowSchema = z.object({
   id: z.string(),
   at: z.string(),
   actor: z.enum(ActionActor),
@@ -791,7 +791,7 @@ export const approvalDecisionSchema = z.object({
 });
 
 /** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
-export const usageErrorSchema = z.object({
+const usageErrorSchema = z.object({
   message: z.string(),
   reason: z.enum(['auth', 'other']),
 });
@@ -846,7 +846,7 @@ export const accountPatchSchema = z.object({ enabled: z.boolean() });
 /** `POST /agent-accounts/:id/logins/code`: the code Anthropic showed, or the address of the page it showed it on. */
 export const signInCodeSchema = z.object({ code: z.string().trim().min(1).max(4096) });
 
-export const smartPickSchema = z.object({ account_id: z.string(), reason: z.string() });
+const smartPickSchema = z.object({ account_id: z.string(), reason: z.string() });
 
 export type SmartPick = z.infer<typeof smartPickSchema>;
 
