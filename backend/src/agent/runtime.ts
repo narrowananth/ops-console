@@ -216,7 +216,7 @@ const SDK_EFFORT: Record<Effort, EffortLevel> = {
 };
 
 /** No Session can merge (ADR 0002). `disallowedTools` holds in every permission mode, `bypassPermissions` included. */
-export const MERGE_DENIALS = [
+const MERGE_DENIALS = [
   'Bash(gh pr merge:*)',
   'Bash(glab mr merge:*)',
   'Bash(bkt pr merge:*)',
@@ -276,7 +276,7 @@ export const HOST_WRITE_DENIALS = [
 ];
 
 /** A run that only reads: it has no tool that edits files, and its sandbox leaves the working folder read-only. */
-export const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
+const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
 
 const HIDDEN_TEXT_WARNING =
   'Part of this command is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part does.';
@@ -297,7 +297,7 @@ const absolute = (file: string) => `/${file}`;
  * permission rules, which `disallowedTools` holds in every mode: no reading the login Keychain folder or the installed
  * app, and no editing the git control files the daemon's `git` later reads.
  */
-export function fileToolDenials(
+function fileToolDenials(
   workingDir: string,
   home: string = os.homedir(),
   repoFolders: string[] = [],
@@ -372,9 +372,9 @@ const JOINED_TEXT =
 const RETRY_TEXT = 'Your last run ended before it finished. Try again and carry on from where it stopped.';
 
 /** How long a run waits before each automatic retry of a failure that passes on its own; one retry per entry. */
-export const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
 /** With no SDK message for this long, no tool going and nothing asked of the operator, the turn counts as cut off. */
-export const SILENCE_MS = 10 * 60_000;
+const SILENCE_MS = 10 * 60_000;
 
 /** What an automatic retry after a passing failure tells the agent. */
 const TRANSIENT_TEXT =

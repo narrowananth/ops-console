@@ -7,7 +7,7 @@ const LONGEST = 72;
  * What a tool step says to the operator: `$ git add -A && git commit …` is "Ran git add +1", and a long path keeps
  * its last two folders. The full text stays on hover.
  */
-export function stepLabel(text: string): string {
+function stepLabel(text: string): string {
   if (text.startsWith('$ ')) {
     const parts = text
       .slice(2)

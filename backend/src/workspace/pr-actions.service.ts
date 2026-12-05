@@ -79,7 +79,7 @@ const VERDICT_OUTCOME: Record<ReplyVerdict, ThreadOutcome> = {
 const MOVED = 'The branch moved and the rebase conflicts with the new commits.';
 
 /** The commit's message: the pull request, then a line per done thread. */
-export function commitMessage(number: number, threads: StoredThread[]): string {
+function commitMessage(number: number, threads: StoredThread[]): string {
   const lines = threads
     .filter((thread) => thread.outcome === ThreadOutcome.Done)
     .map((thread) => (thread.file_path ? `- ${fileLine(thread)}` : `- ${thread.author}'s comment on the pull request`));

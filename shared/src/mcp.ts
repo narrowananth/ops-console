@@ -64,7 +64,7 @@ export const signedInCheckSchema = z.object({
 
 export type SignedInCheck = z.infer<typeof signedInCheckSchema>;
 
-export const mcpSignInSchema = z.object({
+const mcpSignInSchema = z.object({
   holder: z.enum(SignInHolder),
   /** Per account: the signed-in Claude accounts whose sign-in to it worked at the last check, by label. */
   accounts_signed_in: z.array(z.string()),

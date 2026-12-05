@@ -15,14 +15,14 @@ export interface Keychain {
 }
 
 /** One call waits this long for the Mac to answer, then fails. */
-export const CALL_LIMIT_MS = 60_000;
+const CALL_LIMIT_MS = 60_000;
 /** A call waits this long for the handover of the items to this app, then fails. */
 export const HANDOVER_LIMIT_MS = 90_000;
 /**
  * Native calls in flight at once. Each holds a libuv thread while the Mac waits for a password, so a few prompts
  * cannot take every thread the daemon's files, DNS and crypto share.
  */
-export const NATIVE_CALLS = 2;
+const NATIVE_CALLS = 2;
 
 /** A Keychain call the Mac did not answer in time, usually because it waits for the login password. */
 export class KeychainTimeout extends ApiError {

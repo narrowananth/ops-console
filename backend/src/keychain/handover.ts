@@ -21,13 +21,13 @@ export class HandoverRefused extends Error {
   }
 }
 
-export const CODESIGN_LIMIT_MS = 10_000;
+const CODESIGN_LIMIT_MS = 10_000;
 
 /** Exists in the data folder while a start moves the Keychain items; it holds that process's pid. */
 export const HANDOVER_FLAG = 'keychain-handover.pending';
 
 /** The keys this app holds, as `LoginKeychain` lists them. */
-export type KeyManifest = {
+type KeyManifest = {
   /** `null` when no complete list exists yet. */
   keys(): string[] | null;
   /** The handover is done: the keys written since are every key there is. */
@@ -185,7 +185,7 @@ const real = (target: string): string => {
  * folder under `versionsDir`, its bundle passes `codesign --verify --strict`, and its bundle identifier equals this
  * app's. An ad-hoc signature names no signing authority, and a new Node makes a new `cdhash`, so neither is pinned.
  */
-export async function verifyPreviousApp(options: {
+async function verifyPreviousApp(options: {
   from: string;
   self: string;
   versionsDir: string;

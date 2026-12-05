@@ -9,7 +9,7 @@ import { redact } from '../action-log/redact';
 const exec = promisify(execFile);
 
 /** The integration CLIs a run may ask the console to run outside the Run sandbox (ADR 0006). */
-export const INTEGRATION_CLIS = ['pup', 'gh', 'glab', 'bkt', 'slashdocs'] as const;
+const INTEGRATION_CLIS = ['pup', 'gh', 'glab', 'bkt', 'slashdocs'] as const;
 export type IntegrationCliName = (typeof INTEGRATION_CLIS)[number];
 
 export const integrationInputSchema = z.object({

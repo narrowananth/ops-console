@@ -21,10 +21,10 @@ export type HostedConfig = {
 };
 
 /** The Keychain item of a server's Daemon sign-in (ADR 0004). */
-export const signInKey = (server: string) => `mcp-sign-in:${server}`;
+const signInKey = (server: string) => `mcp-sign-in:${server}`;
 
 /** Servers known to turn away a client the console registers; their sign-in stays Claude Code's, per account. */
-export const PER_ACCOUNT_ONLY: Record<string, string> = {
+const PER_ACCOUNT_ONLY: Record<string, string> = {
   newrelic: "New Relic's server takes only clients registered for known MCP hosts",
 };
 
@@ -32,7 +32,7 @@ export const PER_ACCOUNT_ONLY: Record<string, string> = {
  * The read-only call that names who a server's sign-in belongs to, in the order tried. A server is asked the first one
  * its tool list offers that takes no argument; none offered leaves its sign-in not checked.
  */
-export const IDENTITY_TOOLS = [
+const IDENTITY_TOOLS = [
   'atlassianUserInfo',
   'notion-get-self',
   'get_me',

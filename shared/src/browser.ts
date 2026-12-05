@@ -27,7 +27,7 @@ export enum TabAction {
 export const CONSOLE_PORTS = [4545, 4555, 4556] as const;
 
 /** `width` and `height` null means the panel's own size. */
-export const viewportSchema = z.object({
+const viewportSchema = z.object({
   preset: z.string().nullable(),
   width: z.number().int().min(240).max(3840).nullable(),
   height: z.number().int().min(240).max(3840).nullable(),
@@ -73,7 +73,6 @@ export const browserStateSchema = z.object({ chrome: z.enum(ChromeState), tabs: 
 export type BrowserState = z.infer<typeof browserStateSchema>;
 
 export const chooseFilesBodySchema = z.object({ ids: z.array(z.string().min(1)).max(50) });
-export type ChooseFilesBody = z.infer<typeof chooseFilesBodySchema>;
 
 export const stagedFileSchema = z.object({ id: z.string(), name: z.string(), size: z.number().int() });
 export type StagedFile = z.infer<typeof stagedFileSchema>;
@@ -103,7 +102,7 @@ export const sessionProcessSchema = z.object({
 });
 export type SessionProcess = z.infer<typeof sessionProcessSchema>;
 
-export const localServerSchema = z.object({
+const localServerSchema = z.object({
   port: z.number().int(),
   process: z.string(),
   folder: z.string(),
@@ -116,7 +115,7 @@ export type LocalServer = z.infer<typeof localServerSchema>;
 export const localServersSchema = z.object({ servers: z.array(localServerSchema) });
 
 /** One thing a folder can run: a package script, a make or just recipe, or a toolchain's usual command. */
-export const scriptSchema = z.object({
+const scriptSchema = z.object({
   /** `source:name`, which the start of a process names. */
   id: z.string(),
   /** The tool that lists it: `package.json`, `Makefile`, `Cargo`, `Go` and so on. */
@@ -177,7 +176,7 @@ export const MAX_PASTED_FILES = 10;
 /** A pasted or dropped file's size limit, in bytes. */
 export const MAX_PASTED_FILE_BYTES = 10_000_000;
 
-export const pastedFileSchema = z.object({
+const pastedFileSchema = z.object({
   name: z.string().max(255),
   type: z.string().max(100),
   /** Base64 of the file's bytes. */
@@ -262,7 +261,7 @@ export const browserServerMessageSchema = z.discriminatedUnion('type', [
 ]);
 export type BrowserServerMessage = z.infer<typeof browserServerMessageSchema>;
 
-export const FRAME_HEADER_BYTES = 8;
+const FRAME_HEADER_BYTES = 8;
 
 /** The CSS size of a frame's page, as the first bytes of its binary message. */
 export function frameHeader(width: number, height: number): Uint8Array {
@@ -295,9 +294,8 @@ export const processClientMessageSchema = z.discriminatedUnion('type', [
     rows: z.number().int().min(2).max(300),
   }),
 ]);
-export type ProcessClientMessage = z.infer<typeof processClientMessageSchema>;
 
-export const processServerMessageSchema = z.discriminatedUnion('type', [
+const processServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('output'), data: z.string() }),
   z.object({ type: z.literal('exit'), code: z.number().int().nullable() }),
 ]);

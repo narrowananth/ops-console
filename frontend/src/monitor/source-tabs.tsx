@@ -21,11 +21,7 @@ const TIER_TEXT: Record<Severity, string> = {
 };
 
 /** The log sources the tabs name: connected, down, or still holding Alerts. */
-export function presentSources(
-  sources: LogSource[],
-  down: { source: LogSource }[],
-  alerts: AlertListItem[],
-): LogSource[] {
+function presentSources(sources: LogSource[], down: { source: LogSource }[], alerts: AlertListItem[]): LogSource[] {
   return LOG_SOURCES.filter(
     (one) =>
       sources.includes(one) ||

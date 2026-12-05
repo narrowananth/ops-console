@@ -103,7 +103,6 @@ import {
   repoSchema,
   reposSettingSchema,
   reviewSchema,
-  routeViewSchema,
   runDetailSchema,
   runFailureSchema,
   runInsightsSchema,
@@ -460,12 +459,6 @@ export function useReadUsage() {
         z.object({ data: usageReadSchema }),
       ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
-  });
-}
-
-export function useCheckAccount() {
-  return useMutation({
-    mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/checks`, undefined, accountResponse),
   });
 }
 
@@ -1960,17 +1953,6 @@ export function useFindCode() {
     onSuccess: (result) => {
       if (result.found) void refreshMonitor(client);
     },
-  });
-}
-
-export function usePatchRoute() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; ignored?: boolean; note?: string | null }) => {
-      const { id, ...body } = input;
-      return apiSend('PATCH', `/routes/${id}`, body, z.object({ data: routeViewSchema }));
-    },
-    onSuccess: () => refreshMonitor(client),
   });
 }
 

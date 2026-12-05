@@ -11,7 +11,7 @@ export const SKILL_PLUGIN = 'ops-console-skills';
 export const skillRunsDir = (): string => path.join(tmpdir(), 'ops-console-skills');
 
 /** The plugin the default skills load from; its skills are `ops-console-defaults:docs` and so on. */
-export const DEFAULT_SKILL_PLUGIN = 'ops-console-defaults';
+const DEFAULT_SKILL_PLUGIN = 'ops-console-defaults';
 
 /** The text of a skill the plugin writes. */
 type SkillText = Pick<SkillCopy, 'name' | 'description' | 'instructions'>;

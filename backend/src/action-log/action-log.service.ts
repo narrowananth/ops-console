@@ -30,7 +30,7 @@ export type ActionToLog = {
   actor?: ActionActor;
 };
 
-export function toActionLogRow(row: ActionLogDbRow): ActionLogRow {
+function toActionLogRow(row: ActionLogDbRow): ActionLogRow {
   return {
     id: row.id,
     at: row.at,

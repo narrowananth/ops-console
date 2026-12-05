@@ -12,7 +12,7 @@ export const GOOGLE_HOSTS: GoogleHosts = {
 };
 
 /** One authorized call to Google; it resolves with the parsed JSON, or the body as text when `text` is set. */
-export type GoogleApi = (url: string, init?: { method?: string; body?: unknown; text?: boolean }) => Promise<unknown>;
+type GoogleApi = (url: string, init?: { method?: string; body?: unknown; text?: boolean }) => Promise<unknown>;
 
 type Context = { api: GoogleApi; hosts: GoogleHosts };
 
@@ -57,7 +57,7 @@ function tool<S extends z.ZodObject>(spec: {
 }
 
 /** The id inside a Docs, Sheets or Drive link; an id given as is stays. */
-export function idOf(reference: string): string {
+function idOf(reference: string): string {
   return /\/(?:d|folders)\/([\w-]+)/.exec(reference)?.[1] ?? /[?&]id=([\w-]+)/.exec(reference)?.[1] ?? reference.trim();
 }
 

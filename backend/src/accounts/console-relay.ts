@@ -34,7 +34,7 @@ import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts
 import { CliProxyService } from './cliproxy.service';
 import { USAGE_SOURCE, type UsageSource } from './usage-source';
 
-export const ACCOUNT_HUB = 'account_hub';
+const ACCOUNT_HUB = 'account_hub';
 export const RELAY_CONFIG = Symbol('RELAY_CONFIG');
 
 /** Where the Console relay sends requests and how it reads each account's sign-in. Left out, it is off. */
@@ -552,7 +552,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 }
 
 /** Anthropic's unified rate-limit headers as the SDK's rate-limit event; `null` when the answer has none. */
-export function rateLimitOf(headers: IncomingHttpHeaders): RateLimitInfo | null {
+function rateLimitOf(headers: IncomingHttpHeaders): RateLimitInfo | null {
   const one = (name: string) => {
     const value = headers[`anthropic-ratelimit-unified-${name}`];
     return typeof value === 'string' ? value : undefined;

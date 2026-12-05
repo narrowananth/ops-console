@@ -58,7 +58,7 @@ const PRIORITY: Record<RunPhase, number> = {
 };
 
 /** The tools that start a subagent: the main agent is blocked on them. */
-export const isSubagentCall = (tool: string) => tool === 'Agent' || tool === 'Task';
+const isSubagentCall = (tool: string) => tool === 'Agent' || tool === 'Task';
 
 type Interval = { phase: RunPhase; start: number; end: number; stepId: string | null };
 
@@ -76,7 +76,7 @@ function intervalsOf(step: TimedStep, now: number): Interval[] {
  * Cuts [start, end] into stretches, each in the phase of the strongest interval over it, thinking where none is. The
  * stretches follow one another with no gap and no overlap, so their lengths add up to `end - start`.
  */
-export function partition(intervals: Interval[], start: number, end: number): Segment[] {
+function partition(intervals: Interval[], start: number, end: number): Segment[] {
   if (end <= start) return [];
   const clipped = intervals
     .map((one) => ({ ...one, start: Math.max(start, one.start), end: Math.min(end, one.end) }))
@@ -266,7 +266,7 @@ export function headlineOf(input: {
 }
 
 /** Tick spacings the axis picks from, in milliseconds. */
-export const TICK_STEPS_MS = [5e3, 10e3, 30e3, 60e3, 120e3, 300e3, 900e3, 3600e3];
+const TICK_STEPS_MS = [5e3, 10e3, 30e3, 60e3, 120e3, 300e3, 900e3, 3600e3];
 
 /** The smallest spacing that keeps the axis to `maxTicks` labels or fewer. */
 export function tickStep(spanMs: number, maxTicks = 6): number {

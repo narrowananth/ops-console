@@ -22,7 +22,7 @@ export interface ConnectionTester {
 
 const TIMEOUT_MS = 30_000;
 /** A kept server is stopped after this long without a check. */
-export const POOL_IDLE_MS = 5 * 60_000;
+const POOL_IDLE_MS = 5 * 60_000;
 
 /** `npx …@latest` asks the npm registry first; a check uses the cache, as the launcher does for a run. */
 const QUIET_NPM = { npm_config_prefer_offline: 'true', npm_config_update_notifier: 'false', npm_config_fund: 'false' };

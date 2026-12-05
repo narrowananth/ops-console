@@ -1,7 +1,7 @@
 import { UsageRange } from '@ops-console/shared';
 
 /** The ranges of Insights and Failures: what the console keeps in detail, 90 days at most. */
-export const RUN_RANGES = [
+const RUN_RANGES = [
   { id: UsageRange.Today, label: 'Today', phrase: 'today' },
   { id: UsageRange.Week, label: '7 days', phrase: 'in the last 7 days' },
   { id: UsageRange.Month, label: '30 days', phrase: 'in the last 30 days' },

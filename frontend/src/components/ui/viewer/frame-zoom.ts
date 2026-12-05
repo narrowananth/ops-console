@@ -49,7 +49,7 @@ export async function framePage(file: Blob): Promise<{ page: Blob; csp: string }
 }
 
 /** `html` with every `http-equiv="refresh"` renamed, so no `<meta>` moves the frame to another page. */
-export const withoutRefresh = (html: string): string =>
+const withoutRefresh = (html: string): string =>
   html.replace(/http-equiv\s*=\s*(["']?)\s*refresh\b/gi, 'http-equiv=$1x-refresh-off');
 
 const ZoomMessage = z.union([

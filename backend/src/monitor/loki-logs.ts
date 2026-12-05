@@ -35,8 +35,8 @@ const STEP_MS = 600_000;
 const ENV_WINDOW_MS = 7 * 86_400_000;
 
 /** The labels Loki readings group by: the names OpenTelemetry's Loki exporter gives them. */
-export const SERVICE_LABEL = 'service_name';
-export const ENV_LABEL = 'deployment_environment_name';
+const SERVICE_LABEL = 'service_name';
+const ENV_LABEL = 'deployment_environment_name';
 
 const quote = (text: string) => JSON.stringify(text);
 const names = (fields: string[]) => fields.map((name) => `.${name}`).join(' ');

@@ -81,7 +81,7 @@ type Row = typeof connectors.$inferSelect;
 const STOP_WAIT_MS = 5_000;
 
 /** A connected Connector is checked again on a list read when its last check is older than this. */
-export const RECHECK_AFTER_MS = 10 * 60_000;
+const RECHECK_AFTER_MS = 10 * 60_000;
 
 @Injectable()
 export class ConnectorsService implements OnModuleDestroy {

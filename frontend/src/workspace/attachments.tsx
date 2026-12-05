@@ -29,7 +29,7 @@ const SNIPPET_CHARS = 180;
 const IMAGE = /\.(gif|jpe?g|png|webp)$/i;
 
 /** Where a Session's composer keeps its saved files. */
-export const draftFilesKey = (sessionId: string) => `workspace.attachments.${sessionId}`;
+const draftFilesKey = (sessionId: string) => `workspace.attachments.${sessionId}`;
 
 /**
  * Files added on this page, by list, until removed or sent. They live outside the message box, so an upload that ends

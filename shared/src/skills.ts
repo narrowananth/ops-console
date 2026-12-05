@@ -84,8 +84,6 @@ export type SkillCopy = z.infer<typeof skillCopySchema>;
 /** A Skill a job was offered, as its card shows it. Null id once the Skill is deleted. */
 export const offeredSkillSchema = z.object({ id: z.string().nullable(), name: z.string() });
 
-export type OfferedSkill = z.infer<typeof offeredSkillSchema>;
-
 /** The skill a message names: picked from the `/` menu or typed as `/name`. */
 export const skillRefSchema = z.object({
   kind: z.enum(SkillKind),
@@ -95,7 +93,7 @@ export const skillRefSchema = z.object({
 export type SkillRef = z.infer<typeof skillRefSchema>;
 
 /** One skill of a Skill pack. */
-export const packSkillSchema = z.object({ name: z.string(), description: z.string(), instructions: z.string() });
+const packSkillSchema = z.object({ name: z.string(), description: z.string(), instructions: z.string() });
 
 export type PackSkill = z.infer<typeof packSkillSchema>;
 
@@ -115,7 +113,7 @@ export const skillPackListSchema = z.object({ items: z.array(skillPackSchema) })
 export type SkillPackList = z.infer<typeof skillPackListSchema>;
 
 /** A row of the `/` menu. */
-export const skillMenuItemSchema = z.object({
+const skillMenuItemSchema = z.object({
   kind: z.enum(SkillKind),
   name: z.string(),
   description: z.string(),

@@ -10,7 +10,7 @@ const journalSchema = z.object({
 
 const lastRunSchema = z.object({ at: z.number().nullable() });
 
-export class MigrationFailedError extends Error {
+class MigrationFailedError extends Error {
   constructor(
     readonly tag: string,
     cause: unknown,

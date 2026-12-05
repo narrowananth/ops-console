@@ -32,7 +32,7 @@ import {
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
-import { ProdTag } from '../devtools/connection-row';
+import { ProdTag } from '../devtools/prod-tag';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
 import { useScopedConnections } from './scoped-connections';

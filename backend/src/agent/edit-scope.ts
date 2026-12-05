@@ -2,10 +2,10 @@ import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const TEMP = ['/tmp', '/private/tmp'];
+const TEMP = ['/tmp', '/private/tmp'];
 
 /** Where build tools keep their downloads, under the operator's home. */
-export const TOOL_CACHES = [
+const TOOL_CACHES = [
   '.npm',
   '.pnpm-store',
   '.yarn',

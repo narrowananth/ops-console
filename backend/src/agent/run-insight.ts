@@ -81,7 +81,7 @@ export function usualMs(history: History, summary: string): number | null {
 const SLOW_UNKNOWN_MS = 5 * 60_000;
 const SLOW_FLOOR_MS = 2 * 60_000;
 
-export function slowAfterMs(usual: number | null): number {
+function slowAfterMs(usual: number | null): number {
   return usual === null ? SLOW_UNKNOWN_MS : Math.max(SLOW_FLOOR_MS, usual * 3);
 }
 
@@ -210,7 +210,7 @@ const WRITE_ERROR = /(Operation not permitted|EPERM|EACCES|read-only file system
 const HOOK_ERROR = /(husky|pre-commit|lint-staged|lefthook|commit hook|hook failed|pre-push)/i;
 
 /** The failed step an ended run's error is read from: the last call that did not work. */
-export function lastFailedStep(steps: StepFacts[]): StepFacts | null {
+function lastFailedStep(steps: StepFacts[]): StepFacts | null {
   return steps.findLast((step) => step.ok === false && step.error !== 'stopped' && step.error !== 'no result') ?? null;
 }
 

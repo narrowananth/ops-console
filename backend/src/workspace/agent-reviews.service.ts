@@ -28,7 +28,7 @@ import { PullRequestsService, toAgentReview } from './pull-requests.service';
 const PATCH_BUDGET = 60_000;
 
 /** The first line of the review summary the console posts on the pull request; earlier ones are not shown again. */
-export const REPORT_HEADER = '**Agent Review**';
+const REPORT_HEADER = '**Agent Review**';
 
 const VERDICT_LABEL: Record<ReviewVerdict, string> = {
   [ReviewVerdict.Approve]: 'APPROVE',
@@ -141,7 +141,7 @@ const findingText = (finding: { severity: FindingSeverity; text: string }) =>
   `**${SEVERITY_LABEL[finding.severity]}**: ${finding.text}`;
 
 /** The summary the console posts on the pull request: the verdict, counts per severity, then the report. */
-export function summaryText(output: ReviewOutput, headSha: string): string {
+function summaryText(output: ReviewOutput, headSha: string): string {
   const counts = Object.values(FindingSeverity)
     .map((severity) => [severity, output.findings.filter((finding) => finding.severity === severity).length] as const)
     .filter(([, count]) => count > 0)

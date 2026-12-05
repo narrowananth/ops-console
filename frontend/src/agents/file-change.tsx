@@ -7,7 +7,7 @@ type Line = { sign: '+' | '-' | ' '; text: string };
 const KEEP = 10;
 
 /** `Wrote` for a change with no removed line: the agent's Write, or an Edit that only adds. Anything else is `Edited`. */
-export function changeVerb(lines: Line[]): 'Wrote' | 'Edited' {
+function changeVerb(lines: Line[]): 'Wrote' | 'Edited' {
   return lines.some((line) => line.sign === '-') ? 'Edited' : 'Wrote';
 }
 

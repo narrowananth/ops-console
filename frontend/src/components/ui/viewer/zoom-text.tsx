@@ -12,7 +12,7 @@ const clampText = (scale: number) => Math.min(TEXT_MAX, Math.max(TEXT_MIN, scale
  * the scroll box (always rendered) and `bind` beside it; the box turns off the browser's scroll anchoring, which would
  * move the scroll a second time.
  */
-export function useTextZoom() {
+function useTextZoom() {
   const ref = useRef<HTMLElement>(null);
   const [scale, setScale] = useState(1);
   const shown = useRef(1);

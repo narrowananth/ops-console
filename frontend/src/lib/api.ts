@@ -14,7 +14,7 @@ export class ApiError extends Error {
 }
 
 /** Nothing answered, or something other than the daemon did (a dev proxy with no backend). */
-export class DaemonUnreachableError extends Error {}
+class DaemonUnreachableError extends Error {}
 
 export function apiGet<T extends z.ZodType>(path: string, schema: T): Promise<z.infer<T>> {
   return request('GET', path, undefined, schema);

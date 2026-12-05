@@ -7,16 +7,16 @@ export const CONSOLE_TOOLS_SERVER = 'ops-console';
 
 const named = (name: string) => `mcp__${CONSOLE_TOOLS_SERVER}__${name}`;
 
-export const BROWSER_OPEN_TOOL = named('browser_open');
-export const BROWSER_SNAPSHOT_TOOL = named('browser_snapshot');
-export const BROWSER_SCREENSHOT_TOOL = named('browser_screenshot');
+const BROWSER_OPEN_TOOL = named('browser_open');
+const BROWSER_SNAPSHOT_TOOL = named('browser_snapshot');
+const BROWSER_SCREENSHOT_TOOL = named('browser_screenshot');
 export const BROWSER_CLICK_TOOL = named('browser_click');
-export const BROWSER_TYPE_TOOL = named('browser_type');
-export const BROWSER_PRESS_TOOL = named('browser_press');
-export const BROWSER_SCROLL_TOOL = named('browser_scroll');
+const BROWSER_TYPE_TOOL = named('browser_type');
+const BROWSER_PRESS_TOOL = named('browser_press');
+const BROWSER_SCROLL_TOOL = named('browser_scroll');
 export const BROWSER_EVALUATE_TOOL = named('browser_evaluate');
-export const BROWSER_CONSOLE_TOOL = named('browser_console');
-export const BROWSER_NETWORK_TOOL = named('browser_network');
+const BROWSER_CONSOLE_TOOL = named('browser_console');
+const BROWSER_NETWORK_TOOL = named('browser_network');
 export const START_PROCESS_TOOL = named('start_process');
 export const PROCESS_OUTPUT_TOOL = named('process_output');
 export const STOP_PROCESS_TOOL = named('stop_process');
@@ -36,19 +36,19 @@ export const BROWSER_QUIET_TOOLS: ReadonlySet<string> = new Set([
 
 const tabId = z.string().min(1).optional();
 
-export const browserOpenInputSchema = z.object({ url: z.string().min(1), tab_id: tabId });
-export const browserTabInputSchema = z.object({ tab_id: tabId });
-export const browserClickInputSchema = z.object({ ref: z.string().min(1), tab_id: tabId });
-export const browserTypeInputSchema = z.object({
+const browserOpenInputSchema = z.object({ url: z.string().min(1), tab_id: tabId });
+const browserTabInputSchema = z.object({ tab_id: tabId });
+const browserClickInputSchema = z.object({ ref: z.string().min(1), tab_id: tabId });
+const browserTypeInputSchema = z.object({
   ref: z.string().min(1),
   text: z.string(),
   submit: z.boolean().optional(),
   tab_id: tabId,
 });
-export const browserPressInputSchema = z.object({ key: z.string().min(1).max(40), tab_id: tabId });
-export const browserScrollInputSchema = z.object({ dx: z.number().default(0), dy: z.number(), tab_id: tabId });
+const browserPressInputSchema = z.object({ key: z.string().min(1).max(40), tab_id: tabId });
+const browserScrollInputSchema = z.object({ dx: z.number().default(0), dy: z.number(), tab_id: tabId });
 export const browserEvaluateInputSchema = z.object({ script: z.string().min(1).max(20_000), tab_id: tabId });
-export const browserEntriesInputSchema = z.object({
+const browserEntriesInputSchema = z.object({
   count: z.number().int().min(1).max(200).default(50),
   tab_id: tabId,
 });
@@ -60,12 +60,12 @@ export const startProcessInputSchema = z.object({
   /** The folder to run in: the Session's own folder when left out, or an Opened Repo's. */
   folder: z.string().min(1).max(4096).optional(),
 });
-export type StartProcessInput = z.infer<typeof startProcessInputSchema>;
-export const processOutputInputSchema = z.object({
+type StartProcessInput = z.infer<typeof startProcessInputSchema>;
+const processOutputInputSchema = z.object({
   name: z.string().min(1),
   lines: z.number().int().min(1).max(500).default(100),
 });
-export const stopProcessInputSchema = z.object({ name: z.string().min(1) });
+const stopProcessInputSchema = z.object({ name: z.string().min(1) });
 
 /** What the browser tools call. The Browser module provides it. */
 export interface BrowserTools {

@@ -3,7 +3,7 @@ import type { KeychainWait } from '@ops-console/shared';
 export const KEYCHAIN_WAIT = Symbol('KEYCHAIN_WAIT');
 
 /** A Keychain call pending this long is a Keychain wait: the Mac is probably asking for the login password. */
-export const WAIT_SHOWN_MS = 10_000;
+const WAIT_SHOWN_MS = 10_000;
 
 /**
  * The Keychain calls the daemon has sent and the Mac has not answered. `state()` says whether any has waited past

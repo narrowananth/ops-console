@@ -7,7 +7,7 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
 };
 
 /** What each tier means, shown on hover. The thresholds are the log source Connector's settings. */
-export const SEVERITY_TIP: Record<Severity, string> = {
+const SEVERITY_TIP: Record<Severity, string> = {
   [Severity.High]: 'High: in one 10-minute stretch the errors reached the rapid threshold. Look at these first.',
   [Severity.Medium]:
     'Medium: errors per hour reached the failing threshold, and the logs are errors or the code is 500 or more.',

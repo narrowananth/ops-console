@@ -10,7 +10,7 @@ export type GoogleClient = { clientId: string; clientSecret: string };
 
 export type GoogleEndpoints = { auth: string; token: string; revoke: string };
 
-export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
+const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   auth: 'https://accounts.google.com/o/oauth2/v2/auth',
   token: 'https://oauth2.googleapis.com/token',
   revoke: 'https://oauth2.googleapis.com/revoke',

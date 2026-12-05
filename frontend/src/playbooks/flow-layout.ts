@@ -8,10 +8,10 @@ export type FlowNode =
   | { kind: 'closing' }
   | { kind: 'end' };
 
-export type Placed = { x: number; y: number; row: number; reversed: boolean };
+type Placed = { x: number; y: number; row: number; reversed: boolean };
 
 /** An arrow from one node to the next, and the point in its middle where a step can be added before step `at`. */
-export type Edge = { d: string; at: number; x: number; y: number };
+type Edge = { d: string; at: number; x: number; y: number };
 
 /** Rows run left to right, then right to left, so the line never jumps back across the canvas. */
 export function layoutFlow(nodes: FlowNode[], width: number, top: number) {

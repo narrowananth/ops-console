@@ -174,13 +174,6 @@ export const FolderIcon = ({ size }: { size?: number }) => (
   </Icon>
 );
 
-export const DatabaseIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <ellipse cx="12" cy="6" rx="7.5" ry="3" />
-    <path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3" />
-  </Icon>
-);
-
 export const PlusIcon = () => (
   <Icon>
     <path d="M12 5v14M5 12h14" />
@@ -311,13 +304,6 @@ export const SparkleIcon = () => (
 export const ShieldOffIcon = () => (
   <Icon>
     <path d="M12 3 5 6v5.5c0 4.2 2.8 7.4 7 9 1.6-.6 3-1.4 4.1-2.5M19 11.5V6l-7-3-2.2.9M3 3l18 18" />
-  </Icon>
-);
-
-/** A filled square, for Stop. */
-export const StopIcon = () => (
-  <Icon fill="currentColor" weight={1.4}>
-    <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
   </Icon>
 );
 

@@ -79,11 +79,11 @@ export type McpConfig = {
 };
 
 /** The active account's Probe is reused this long; a registration change asks again. */
-export const PROBE_TTL_MS = 5 * 60_000;
+const PROBE_TTL_MS = 5 * 60_000;
 /** Another account's kept Probe is read again after this long; it is first read when the account becomes active. */
-export const OTHER_PROBE_TTL_MS = 10 * 60_000;
+const OTHER_PROBE_TTL_MS = 10 * 60_000;
 /** A Signed-in check is reused this long when the Integrations page opens; Connect, Reconnect and the health watch run a new one. */
-export const SIGNED_IN_TTL_MS = 2 * 60_000;
+const SIGNED_IN_TTL_MS = 2 * 60_000;
 /** A Remove or registration still queued this long after a stop is left for the next start. */
 const STOP_WAIT_MS = 5_000;
 
@@ -95,7 +95,7 @@ type Read = 'fresh' | 'lazy' | 'kept';
 type Probed = { servers: Map<string, ProbedServer> | null; at: number; asked: Set<string>; stale?: boolean };
 
 /** Words back into one line, quoting those `splitCommand` would split. */
-export function joinCommand(words: string[]): string {
+function joinCommand(words: string[]): string {
   return words.map((word) => (/[\s"']/.test(word) ? `"${word}"` : word)).join(' ');
 }
 
