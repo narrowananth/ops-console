@@ -370,7 +370,11 @@ fails them and expires their Approvals.
 Smart usage moves work to the best-ranked signed-in Claude account on its own, and Auto-switch does
 it at a usage threshold when Smart usage is off, as the design shows. Both leave the Held account
 (`agent_account_hold`) until it is used up. A run cut off by a limit tries each account it has not
-tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. Before an account
+tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. A failure that
+passes on its own (an overloaded API, a broken connection, a dead Claude Code process, or 10 minutes of silence with no
+tool open, which a watchdog cuts) is retried on the same conversation after 5 s, 30 s and 2 min. After a restart, each
+cut-off run carries on by itself (`restart_continuations` in settings caps it), and a resume whose turn leaves cut
+subagents unresumed sends one follow-up naming them. Before an account
 counts as used up or is picked, its usage is read live (queued, at most once per account in 30 seconds).
 Once every account is past the threshold, a second pass spends each to 100%, most room first; when all
 are spent the run waits for Resume at reset, which works while either toggle is on. Anthropic's terms may read

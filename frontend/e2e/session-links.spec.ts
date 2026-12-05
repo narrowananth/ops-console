@@ -286,6 +286,10 @@ test('the tray shows how long a run took, nests its subagents, says when it retr
     calls.push(`resume ${route.request().url().split('/').at(-2)}`);
     return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
   });
+  await page.route('**/api/sessions/s3/subagents/t3/resume', (route) => {
+    calls.push('resume t3 of s3');
+    return route.fulfill({ status: 202, json: { data: { message_id: 'm2' } } });
+  });
   await page.route('**/api/agent-runs/s3/resume', (route) => {
     calls.push('cancel s3');
     return route.fulfill({ status: 204 });
@@ -316,6 +320,7 @@ test('the tray shows how long a run took, nests its subagents, says when it retr
     'title',
     'Cut off when the run ended. Play or Retry has the agent resume it where it stopped.',
   );
+  await limited.getByRole('button', { name: 'Resume Task t3' }).click();
   await main.getByRole('button', { name: /^Pause/ }).click();
   await main.getByRole('button', { name: 'Stop the run where it is' }).click();
   await limited.getByRole('button', { name: /^Retry/ }).click();
@@ -325,7 +330,9 @@ test('the tray shows how long a run took, nests its subagents, says when it retr
   const paused = runs.filter({ hasText: 'Paused one' });
   await paused.getByRole('button', { name: /^Play/ }).click();
   await paused.getByRole('button', { name: /^Dismiss/ }).click();
-  await expect.poll(() => calls).toEqual(['pause s1', 'stop s1', 'resume s3', 'cancel s3', 'resume s5', 'dismiss s5']);
+  await expect
+    .poll(() => calls)
+    .toEqual(['resume t3 of s3', 'pause s1', 'stop s1', 'resume s3', 'cancel s3', 'resume s5', 'dismiss s5']);
 });
 
 test('a paused Session shows Play beside Send, and Play carries the run on', async ({ page }) => {

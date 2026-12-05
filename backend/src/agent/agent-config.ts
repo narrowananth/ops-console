@@ -11,4 +11,8 @@ export type AgentConfig = {
   jobRunLimit?: number;
   /** How long a spare Claude Code process waits for its message before it is closed. */
   warmTtlMs?: number;
+  /** The wait before each automatic retry of a failure that passes on its own; `RETRY_DELAYS_MS` when absent. */
+  retryDelaysMs?: number[];
+  /** How long a run may hear nothing from Claude Code before the watchdog cuts it; `SILENCE_MS` when absent. */
+  silenceMs?: number;
 };

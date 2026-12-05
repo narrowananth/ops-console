@@ -773,7 +773,9 @@ describe('a run rejected for its limit', () => {
 
     expect(session).toMatchObject({ state: 'idle', account_id: personal.id });
     expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: personal.id, reason: 'rate_limited' });
-    const [rejected, resumed] = daemon.sdk.calls.slice(-2);
+    // The resumed turn ended with `t1` neither resumed nor done: one follow-up names it.
+    const [rejected, resumed, nudge] = daemon.sdk.calls.slice(-3);
+    expect(nudge?.prompt).toMatch(/^These subagents are still unfinished:\n- `t1` \(general-purpose\): Run the tests/);
     expect(rejected?.prompt).toBe('second');
     expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: rejected?.sessionId });
     expect(resumed?.prompt).toMatch(/^Your last turn was cut short and now goes on under another Claude account\./);

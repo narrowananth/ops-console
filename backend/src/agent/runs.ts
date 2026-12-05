@@ -98,6 +98,14 @@ export type Run = {
   resumeAt: string | null;
   /** Sets `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`: Claude Code resumes the subagents of the turn the last run cut off. */
   resumeTurn: boolean;
+  /** The run carries on one an earlier run or attempt cut off, so its interrupted subagents may still need a resume. */
+  carriesOn: boolean;
+  /** The one follow-up about unresumed subagents went out. */
+  nudged: boolean;
+  /** When the last SDK message arrived (epoch ms), for the silence watchdog. */
+  lastMessageAt: number;
+  /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
+  silent: boolean;
   /** The folders the agent's file tools may write in; set when the run starts. */
   editRoots: string[];
   /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */

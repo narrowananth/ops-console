@@ -104,6 +104,20 @@ the first account resets, as Retry would. A new message, a dismiss or Don't resu
 while Auto-switch or Smart usage is on. Not through CLIProxy.
 _Avoid_: auto-retry, scheduled resume
 
+**Automatic retry**:
+A run cut by a failure that passes on its own (an overloaded or failing API, a broken connection, a Claude Code process
+that died, or the silence watchdog) carries on the same conversation after 5 s, 30 s, then 2 min, its cut subagents
+named. After three it ends failed.
+
+**Silence watchdog**:
+Cuts a turn that heard nothing from Claude Code for 10 minutes while no tool call is open and nothing waits on the
+operator, so Automatic retry can carry it on.
+
+**Restart carry-on**:
+A run the console's restart cut off carries on by itself once the daemon is up, at most 3 times in 5 minutes per
+Session, while Auto-switch or Smart usage is on. Its message opens with "Resumed after the console restarted".
+_Avoid_: auto-continue
+
 **Access mode**:
 What the agent may do in a Session without asking: supervised, accept edits, auto or full. A PROD
 write asks in every mode. Full asks about nothing else: the console's own tools (integration writes,
@@ -461,7 +475,7 @@ the starting Session's model, effort and Access mode. It cannot start others. It
 _Avoid_: child chat, subtask
 
 **Subagent**:
-An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript. Not a Spawned Session, which is a Session of its own.
+An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript; one follow-up names any the agent left unresumed, and Resume in the tray does it for one. Not a Spawned Session, which is a Session of its own.
 _Avoid_: child agent, worker
 
 **Session panel**:

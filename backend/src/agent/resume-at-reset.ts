@@ -29,6 +29,13 @@ const pendingSchema = z.record(
 );
 type Pending = z.infer<typeof pendingSchema>;
 
+/** When each Session's run last carried on by itself after a restart (epoch ms), kept so a restart loop stops. */
+const RESTART_CONTINUATIONS = 'restart_continuations';
+const continuationsSchema = z.record(z.string(), z.array(z.number()));
+/** At most this many carry-ons after a restart per Session within the window. */
+const CONTINUATIONS = 3;
+const CONTINUATION_WINDOW_MS = 5 * 60_000;
+
 /** A minute past the reset, so the window has turned over when the run starts. */
 export const RESUME_AFTER_MS = 60_000;
 /** A resume this long past its reset is dropped: whatever the run was for has moved on. */
@@ -57,6 +64,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
   ) {
     store.write((tx) => tx.delete(settingRows).where(eq(settingRows.key, OLD_SWITCH)).run());
     registry.register({ key: PENDING_RESUMES, schema: pendingSchema, default: {} });
+    registry.register({ key: RESTART_CONTINUATIONS, schema: continuationsSchema, default: {} });
   }
 
   onApplicationBootstrap(): void {
@@ -81,6 +89,18 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
       ...this.pending(),
       [row.id]: { resets_at: row.runLimitResetsAt, run_started_at: row.runStartedAt, account_id },
     });
+  }
+
+  /**
+   * Counts a carry-on after a restart for the Session; false once it had `CONTINUATIONS` within the window. Kept in
+   * settings, since a daemon that keeps restarting would forget a count in memory.
+   */
+  mayContinue(sessionId: string, now = Date.now()): boolean {
+    const all = this.settings.get(RESTART_CONTINUATIONS, continuationsSchema);
+    const recent = (all[sessionId] ?? []).filter((at) => now - at < CONTINUATION_WINDOW_MS);
+    if (recent.length >= CONTINUATIONS) return false;
+    this.store.write((tx) => this.settings.set(tx, RESTART_CONTINUATIONS, { ...all, [sessionId]: [...recent, now] }));
+    return true;
   }
 
   /** Don't resume: the Session's run stays ended. */

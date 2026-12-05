@@ -11,6 +11,13 @@ import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
+
+/** Auto-switch and Smart usage off: a run the restart cut off stays interrupted. */
+async function switchingOff(daemon: AgentDaemon) {
+  const [account] = (await api(daemon).get('/agent-accounts')).body.data;
+  const off = { active_account_id: account.id, auto_switch: false, threshold: 95, smart_usage: false };
+  await api(daemon).patch('/settings', { agent_accounts: off });
+}
 async function start(options: Parameters<typeof startAgentDaemon>[0] = {}) {
   const daemon = await startAgentDaemon(options);
   running.push(daemon);
@@ -1025,6 +1032,11 @@ describe('the Running tray', () => {
       expect.objectContaining({ id: 't1', status: 'interrupted' }),
     ]);
 
+    // The agent resumes `t1`, so no follow-up goes out.
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Run the tests' } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+    );
     await api(daemon).post(`/sessions/${limited}/resume`, {});
     await stateOf(daemon, limited, 'idle');
     expect(daemon.sdk.calls.at(-1)?.prompt).toContain('Try again');
@@ -1047,6 +1059,7 @@ describe('the Running tray', () => {
       (runs) => runs[0]?.subagents.length === 1,
       'the subagent',
     );
+    await switchingOff(first);
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
@@ -1083,6 +1096,7 @@ describe('daemon restart', () => {
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'waiting_approval',
     );
+    await switchingOff(daemon);
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
