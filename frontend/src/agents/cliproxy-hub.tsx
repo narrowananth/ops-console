@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
-import { useCliProxyAction, usePatchSettings } from '../lib/queries';
+import { useAgentSettings, useCliProxyAction, usePatchSettings } from '../lib/queries';
 
 const STATUS: Record<CliProxyStatus, { label: string; dot: string; text: string }> = {
   [CliProxyStatus.Connected]: { label: 'Connected', dot: 'bg-ok', text: 'text-ok' },
@@ -38,6 +38,13 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   const answered = hub.status === CliProxyStatus.Connected;
   const blocked = !hub.enabled && !answered;
   const error = patch.error ?? action.error;
+  const settings = useAgentSettings();
+  const mode = hub.enabled ? 'cliproxy' : (settings.data?.data.account_hub?.mode ?? 'relay');
+  const choose = (next: 'relay' | 'folders') =>
+    patch.mutate({
+      account_hub: { mode: next },
+      ...(hub.enabled ? { cliproxy: { enabled: false, address: hub.address } } : {}),
+    });
 
   return (
     <Section
@@ -45,6 +52,45 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
       sub="Who signs the agent in to Claude: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
     >
       <div className="divide-y divide-line">
+        <div className="flex items-center gap-4 px-5 py-4">
+          <div className="flex-1">
+            <div className="font-semibold">How runs sign in</div>
+            <div className="text-xs text-neutral-700">
+              {mode === 'relay'
+                ? 'Console relay: every run works in one Claude Code home, so integrations sign in once for every account, and each request goes out on the account the switching below picks.'
+                : mode === 'folders'
+                  ? "Per-account folders: each run works in its account's own folder, and integrations sign in in each account."
+                  : 'CLIProxy: runs go through CLIProxy, which picks the account.'}
+            </div>
+          </div>
+          <div role="radiogroup" aria-label="How runs sign in" className="flex gap-1.5">
+            <Button
+              role="radio"
+              aria-checked={mode === 'relay'}
+              variant={mode === 'relay' ? 'primary' : 'secondary'}
+              onClick={() => choose('relay')}
+            >
+              Console relay
+            </Button>
+            <Button
+              role="radio"
+              aria-checked={mode === 'cliproxy'}
+              variant={mode === 'cliproxy' ? 'primary' : 'secondary'}
+              disabled={blocked}
+              onClick={() => patch.mutate({ cliproxy: { enabled: true, address: hub.address } })}
+            >
+              CLIProxy
+            </Button>
+            <Button
+              role="radio"
+              aria-checked={mode === 'folders'}
+              variant={mode === 'folders' ? 'primary' : 'secondary'}
+              onClick={() => choose('folders')}
+            >
+              Per-account folders
+            </Button>
+          </div>
+        </div>
         <div className="flex items-center gap-4 px-5 py-4">
           <div className="flex-1">
             <div className="font-semibold">Use CLIProxy</div>

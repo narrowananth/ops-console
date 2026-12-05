@@ -1,3 +1,4 @@
+import type { RelayConfig } from '../accounts/console-relay';
 import type { UsageSource } from '../accounts/usage-source';
 import type { AgentSdk } from './agent-sdk';
 
@@ -15,4 +16,6 @@ export type AgentConfig = {
   retryDelaysMs?: number[];
   /** How long a run may hear nothing from Claude Code before the watchdog cuts it; `SILENCE_MS` when absent. */
   silenceMs?: number;
+  /** The Console relay; left out, runs use each account's own folder unless CLIProxy is on. */
+  relay?: RelayConfig;
 };

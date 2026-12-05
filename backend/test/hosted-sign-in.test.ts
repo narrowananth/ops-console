@@ -26,6 +26,8 @@ const LAUNCHER = '/opt/ops-console/bin/ops-console';
 class FakeTracker extends FakeMcpHost {
   /** The server offers `whoami`. */
   identity = true;
+  /** `whoami` carries the read-only annotation that lets the check call it. */
+  identityReadOnly = true;
   /** `whoami` answers with this tool error. */
   identityError: string | null = null;
 
@@ -46,6 +48,7 @@ class FakeTracker extends FakeMcpHost {
             {
               name: 'whoami',
               inputSchema: {},
+              ...(this.identityReadOnly ? { annotations: { readOnlyHint: true } } : {}),
               run: () => (this.identityError ? failure(this.identityError) : json({ email: 'operator@example.com' })),
             },
           ]
@@ -63,7 +66,7 @@ type Server = Record<string, unknown> & {
   name: string;
   status: string;
   sign_in: { holder: string; refused: string | null; accounts_signed_in: string[]; accounts_missing: string[] } | null;
-  check: { result: string; account: string | null } | null;
+  check: { result: string; account: string | null; detail: string | null } | null;
 };
 type Ctx = { daemon: AgentDaemon; host: FakeTracker; keychain: FakeKeychain; dirs: string[] };
 
@@ -295,10 +298,29 @@ describe('the Signed-in check', () => {
     });
   });
 
-  it('reads reachable, sign-in not checked, when the server offers no identity call', async () => {
+  it('reads signed in from the authenticated tool list alone when the server offers no identity call', async () => {
     const ctx = await start();
     ctx.host.identity = false;
-    expect(await signInOnce(ctx)).toMatchObject({ status: 'ok', check: { result: 'not_checked', account: null } });
+    expect(await signInOnce(ctx)).toMatchObject({
+      status: 'ok',
+      check: { result: 'signed_in', account: null, detail: null },
+    });
+  });
+
+  it('names who is signed in only through an identity tool the server marks read-only', async () => {
+    const ctx = await start();
+    expect(await signInOnce(ctx)).toMatchObject({ check: { detail: 'signed in as operator@example.com' } });
+    ctx.host.identityReadOnly = false;
+    const calls = ctx.host.callLog.length;
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'signed_in' && server.check.detail === null,
+        'the check without a name',
+      ),
+    ).toMatchObject({ status: 'ok' });
+    expect(ctx.host.callLog.slice(calls).map((call) => call.tool)).not.toContain('whoami');
   });
 });
 
@@ -500,7 +522,7 @@ describe('a check that cannot tell', () => {
     expect(await find(ctx)).toMatchObject({ check: { result: 'signed_in' } });
   });
 
-  it('reads a tool error on the identity call as reachable, sign-in not checked, and spends no refresh', async () => {
+  it('reads a tool error on the identity call as signed in, from the tool list, and spends no refresh', async () => {
     const ctx = await start();
     await signInOnce(ctx);
     ctx.host.identityError = '403: admin only, the session expired';
@@ -509,10 +531,10 @@ describe('a check that cannot tell', () => {
     expect(
       await until(
         () => find(ctx),
-        (server) => server?.check?.result === 'not_checked',
+        (server) => server?.check?.result === 'signed_in' && server.check.detail === null,
         'the check',
       ),
-    ).toMatchObject({ status: 'ok', check: { detail: expect.stringContaining('403: admin only') } });
+    ).toMatchObject({ status: 'ok' });
     expect(ctx.host.refreshes).toBe(before);
   });
 
@@ -685,7 +707,7 @@ describe('where a token may go', () => {
     const token = ctx.host.issueTokens().access_token;
     expect(await hosted.identity(ctx.host.sseUrl, 'sse', token, 'tracker')).toEqual({
       result: 'signed_in',
-      detail: null,
+      detail: 'signed in as operator@example.com',
     });
     expect(await hosted.identity(ctx.host.sseUrl, 'sse', 'not-a-token', 'tracker')).toMatchObject({
       result: 'needs_sign_in',
@@ -718,7 +740,10 @@ describe('what reads as a refused sign-in', () => {
     ctx.host.identityError = 'Error POSTing to endpoint (HTTP 401): upstream said no';
     const hosted = ctx.daemon.app.get(HostedSignIns);
     const token = ctx.host.issueTokens().access_token;
-    expect(await hosted.identity(ctx.host.url, 'http', token, 'tracker')).toMatchObject({ result: 'not_checked' });
+    expect(await hosted.identity(ctx.host.url, 'http', token, 'tracker')).toMatchObject({
+      result: 'signed_in',
+      detail: null,
+    });
     expect(await hosted.identity(ctx.host.sseUrl, 'sse', 'refused-token', 'tracker')).toMatchObject({
       result: 'needs_sign_in',
     });

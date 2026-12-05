@@ -18,6 +18,8 @@ export const failure = (message: string): ToolResult => ({ isError: true, conten
 export type ToolDef = {
   name: string;
   inputSchema: z.ZodRawShape;
+  /** The tool's MCP annotations, as its server publishes them. */
+  annotations?: { readOnlyHint?: boolean };
   run: (args: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
 };
 
@@ -230,10 +232,14 @@ export abstract class FakeMcpHost {
       return;
     }
     for (const tool of this.tools()) {
-      server.registerTool(tool.name, { inputSchema: tool.inputSchema }, async (args: Record<string, unknown>) => {
-        this.callLog.push({ tool: tool.name, args, token });
-        return tool.run(args);
-      });
+      server.registerTool(
+        tool.name,
+        { inputSchema: tool.inputSchema, ...(tool.annotations ? { annotations: tool.annotations } : {}) },
+        async (args: Record<string, unknown>) => {
+          this.callLog.push({ tool: tool.name, args, token });
+          return tool.run(args);
+        },
+      );
     }
   }
 

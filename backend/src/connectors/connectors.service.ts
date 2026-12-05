@@ -1138,6 +1138,7 @@ export class ConnectorsService implements OnModuleDestroy {
     switch (id) {
       case ConnectorId.Datadog: {
         const status = await this.tools.datadogStatus();
+        this.keepCheck(id, status.signedIn, 'pup is not signed in');
         return status.signedIn
           ? { status: HealthStatus.Ok, detail: null, accountLabel: status.org ?? config.site ?? null, login: null }
           : signedOut('pup is not signed in');
@@ -1154,7 +1155,9 @@ export class ConnectorsService implements OnModuleDestroy {
         });
         if (!(await this.tools.installed('aws'))) return down(missingToolMessage('aws'));
         if (profile === '') return down('No AWS profile chosen');
-        if (await this.tools.awsSignedIn(profile)) return cloudWatchReading(profile);
+        const signedIn = await this.tools.awsSignedIn(profile);
+        this.keepCheck(id, signedIn, `the AWS profile ${profile} is not signed in`);
+        if (signedIn) return cloudWatchReading(profile);
         return signedOut(
           (await this.tools.awsIsSso(profile))
             ? `The AWS session for ${profile} has expired. Connect to sign in again.`
@@ -1193,6 +1196,7 @@ export class ConnectorsService implements OnModuleDestroy {
       }
       case ConnectorId.Gitlab: {
         const login = await this.tools.gitlabUser(config.host ?? 'gitlab.com');
+        this.keepCheck(id, login !== null, 'glab is not signed in');
         return login === null
           ? signedOut('glab is not signed in')
           : { status: HealthStatus.Ok, detail: null, accountLabel: config.host ?? null, login };

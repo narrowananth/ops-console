@@ -1,0 +1,417 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { cp, mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
+import { type AccountHubSetting, accountHubSettingSchema } from '@ops-console/shared';
+import { DATA_DIR } from '../common/data-dir';
+import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
+import { readEntry, readRegistered, writeEntry } from '../mcp/claude-config';
+import { SettingsRegistry } from '../settings/settings.registry';
+import { SettingsService } from '../settings/settings.service';
+import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
+import { CliProxyService } from './cliproxy.service';
+import { USAGE_SOURCE, type UsageSource } from './usage-source';
+
+export const ACCOUNT_HUB = 'account_hub';
+export const RELAY_CONFIG = Symbol('RELAY_CONFIG');
+
+/** Where the Console relay sends requests and how it reads each account's sign-in. Left out, it is off. */
+export type RelayConfig = {
+  /** Anthropic's API; tests point it at a stand-in. */
+  upstream: string;
+  credentials: ClaudeCredentials;
+};
+
+/** The hub a run signs in through: the Console relay, CLIProxy, or each account's own folder. */
+export type HubMode = 'relay' | 'cliproxy' | 'folders';
+
+/** The id the Claude Code home stands under where a Claude account would. */
+export const HOME_ID = 'console-relay';
+
+/** The paths Claude Code calls for a run; every other path is refused. */
+const PATHS = ['/v1/messages', '/v1/models'];
+/** A request body larger than this is refused: a long conversation with images stays well below it. */
+const MAX_BODY = 64 * 1024 * 1024;
+/** A token this close to its end is refreshed first: Claude Code refreshes it as it reads the account's usage. */
+const REFRESH_BEFORE_MS = 5 * 60_000;
+/** Claude Code adds this beta to a request it signs with an account's OAuth token, and the API asks for it. */
+const OAUTH_BETA = 'oauth-2025-04-20';
+/** Headers that belong to one hop and are not passed on. */
+const HOP = new Set([
+  'host',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-length',
+  'authorization',
+  'x-api-key',
+]);
+
+type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage };
+
+/**
+ * The Console relay: a loopback endpoint every run reaches as its Anthropic API. Each run gets a key of its own, held in
+ * memory and refused once its run ends; the relay forwards each request to Anthropic with the OAuth token of the Claude
+ * account the switching rules pick now, read from that account's own Claude Code item and never written. So every run
+ * works in one shared Claude Code home, which keeps the MCP servers and their sign-ins once for every account.
+ */
+@Injectable()
+export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger('relay');
+  private server: Server | null = null;
+  private port = 0;
+  /** Live keys, each with its Session and how many requests each account served for it. */
+  private readonly keys = new Map<string, { sessionId: string; served: Map<string, number> }>();
+  private readonly bySession = new Map<string, string>();
+  private readonly tokens = new Map<string, StoredToken>();
+  private readonly refreshing = new Map<string, Promise<StoredToken | null>>();
+  private migrated: Promise<void> | null = null;
+  /** The Claude Code home every run shares while the relay is on. */
+  readonly home: string;
+
+  constructor(
+    @Inject(AccountsService) private readonly accounts: AccountsService,
+    @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(USAGE_SOURCE) private readonly usage: UsageSource,
+    @Inject(DATA_DIR) dataDir: string,
+    @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Optional() @Inject(RELAY_CONFIG) private readonly config?: RelayConfig,
+  ) {
+    this.home = path.join(dataDir, 'claude-home');
+    registry.register({ key: ACCOUNT_HUB, schema: accountHubSettingSchema, default: { mode: 'relay' } });
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    if (!this.config) return;
+    const server = createServer((request, response) => {
+      void this.handle(request, response).catch((error: unknown) => {
+        this.logger.warn(`relay request failed: ${error instanceof Error ? error.message : String(error)}`);
+        if (!response.headersSent) deny(response, 502, 'api_error', 'the relay could not reach Anthropic');
+        else response.destroy();
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      // Loopback only: the relay signs requests with the operator's Claude accounts (ADR 0003).
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    this.port = (server.address() as AddressInfo).port;
+    this.server = server;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.keys.clear();
+    this.bySession.clear();
+    const server = this.server;
+    if (!server) return;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  /** The hub runs sign in through now. CLIProxy wins while it is on; the relay needs its configuration. */
+  mode(): HubMode {
+    if (this.cliProxy.enabled()) return 'cliproxy';
+    const { mode } = this.settings.get<AccountHubSetting>(ACCOUNT_HUB, accountHubSettingSchema);
+    return mode === 'relay' && this.config && this.server ? 'relay' : 'folders';
+  }
+
+  on(): boolean {
+    return this.mode() === 'relay';
+  }
+
+  /** The Claude Code folder a Session's runs and transcripts live in: the shared home, or its account's own. */
+  runDir(accountId: string): string {
+    return this.on() ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+  }
+
+  /** The home as an account, for code that walks every Claude account's folder. */
+  homeAccount(): { id: string; label: string; configDir: string; signedIn: boolean } {
+    return { id: HOME_ID, label: 'every account', configDir: this.home, signedIn: true };
+  }
+
+  /**
+   * What a run's Claude Code needs to go through the relay: its address and the Session's key, which lives until the
+   * run ends. Empty while the relay is off. The home is ready before the first one is handed out.
+   */
+  async envFor(sessionId: string): Promise<Record<string, string>> {
+    if (!this.on()) return {};
+    await this.prepareHome();
+    let key = this.bySession.get(sessionId);
+    if (key === undefined) {
+      key = `ocr-${randomBytes(32).toString('base64url')}`;
+      this.keys.set(key, { sessionId, served: new Map() });
+      this.bySession.set(sessionId, key);
+    }
+    return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${this.port}`, ANTHROPIC_AUTH_TOKEN: key };
+  }
+
+  /** The account that served most of the Session's requests through its current key; `null` with none. */
+  servedMost(sessionId: string): string | null {
+    const key = this.bySession.get(sessionId);
+    const served = key === undefined ? undefined : this.keys.get(key)?.served;
+    let best: [string, number] | null = null;
+    for (const entry of served ?? []) if (best === null || entry[1] >= best[1]) best = entry;
+    return best?.[0] ?? null;
+  }
+
+  /** The run is over: its key is refused from now on. */
+  end(sessionId: string): void {
+    const key = this.bySession.get(sessionId);
+    if (key === undefined) return;
+    this.bySession.delete(sessionId);
+    this.keys.delete(key);
+  }
+
+  /**
+   * Makes the home once: the MCP servers of the active account (or the first), copied into the home's config, and every
+   * account's transcripts, so a Session resumes and forks where it left off. Nothing is overwritten, and no Keychain
+   * item is written: the home's MCP sign-ins are made once, in the home.
+   */
+  prepareHome(): Promise<void> {
+    this.migrated ??= this.migrate().catch((error: unknown) => {
+      this.migrated = null;
+      throw error;
+    });
+    return this.migrated;
+  }
+
+  private async migrate(): Promise<void> {
+    await mkdir(this.home, { recursive: true, mode: 0o700 });
+    const all = this.accounts.all();
+    const seed = all.find((account) => account.id === this.accounts.activeId()) ?? all[0];
+    // Local scope servers are keyed by the folder MCP Servers gives them, as it names it.
+    const localDir = path.join(path.dirname(this.home), 'mcp-local');
+    await mkdir(localDir, { recursive: true });
+    const local = await realpath(localDir);
+    if (seed && (await readRegistered(this.home, local)).length === 0) {
+      for (const entry of await readRegistered(seed.configDir, local)) {
+        const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
+        if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
+      }
+    }
+    for (const account of all) {
+      const from = path.join(account.configDir, 'projects');
+      if (!(await stat(from).catch(() => null))?.isDirectory()) continue;
+      for (const project of await readdir(from)) {
+        await cp(path.join(from, project), path.join(this.home, 'projects', project), {
+          recursive: true,
+          force: false,
+          errorOnExist: false,
+        });
+      }
+    }
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = new URL(request.url ?? '/', 'http://relay');
+    if (!PATHS.some((allowed) => url.pathname === allowed || url.pathname.startsWith(`${allowed}/`))) {
+      return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
+    }
+    const session = this.match(keyOf(request.headers));
+    if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
+    const body = await readCapped(request, MAX_BODY);
+    if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
+
+    let account = this.pick();
+    if (account === null)
+      return deny(response, 401, 'authentication_error', 'no Claude account is signed in and enabled');
+    let answer = await this.send(account, request, url, body);
+    if (answer.status === 401) {
+      // The kept token ended early: Claude Code refreshes it once, and the request goes again.
+      await drain(answer.body);
+      this.tokens.delete(account.id);
+      answer = await this.send(account, request, url, body, true);
+    }
+    if (answer.status === 429 && answer.headers['anthropic-ratelimit-unified-status'] === 'rejected') {
+      // A usage limit: the account is marked, and the request goes once more on the next account with room.
+      const refused = await buffer(answer.body);
+      this.noteUsage(account.id, answer.headers);
+      const next = await this.accounts.switchAfterRejection(new Set([account.id])).catch(() => null);
+      if (next === null || next.id === account.id) return replay(response, answer, refused);
+      account = next;
+      answer = await this.send(account, request, url, body);
+    }
+    this.noteUsage(account.id, answer.headers);
+    session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
+    response.writeHead(answer.status, passOn(answer.headers));
+    answer.body.pipe(response);
+    response.once('close', () => answer.body.destroy());
+  }
+
+  /** The live key a request carries, in constant time; `null` for any other. */
+  private match(given: string | null): { sessionId: string; served: Map<string, number> } | null {
+    if (given === null) return null;
+    const asked = Buffer.from(given);
+    for (const [key, session] of this.keys) {
+      const held = Buffer.from(key);
+      if (held.length === asked.length && timingSafeEqual(held, asked)) return session;
+    }
+    return null;
+  }
+
+  /** The account the switching rules hold now: the active one, signed in and enabled. */
+  private pick(): AccountRow | null {
+    try {
+      return this.accounts.active();
+    } catch {
+      return null;
+    }
+  }
+
+  /** The account's OAuth token, kept in memory; near its end Claude Code refreshes it through a usage read first. */
+  private token(account: AccountRow, stale = false): Promise<StoredToken | null> {
+    const kept = this.tokens.get(account.id);
+    if (!stale && kept && (kept.expiresAt === null || kept.expiresAt - REFRESH_BEFORE_MS > Date.now())) {
+      return Promise.resolve(kept);
+    }
+    const running = this.refreshing.get(account.id);
+    if (running) return running;
+    const work = (async () => {
+      const credentials = this.config?.credentials;
+      if (!credentials) return null;
+      const dir = this.accounts.configDir(account);
+      let read = await credentials.claudeToken(dir);
+      const ending = read !== null && read.expiresAt !== null && read.expiresAt - REFRESH_BEFORE_MS <= Date.now();
+      if (read === null || ending || (stale && read.accessToken === kept?.accessToken)) {
+        await this.usage.read(dir).catch(() => null);
+        read = await credentials.claudeToken(dir);
+      }
+      if (read) this.tokens.set(account.id, read);
+      else this.tokens.delete(account.id);
+      return read;
+    })().finally(() => this.refreshing.delete(account.id));
+    this.refreshing.set(account.id, work);
+    return work;
+  }
+
+  /** One request to Anthropic as `account`, its body streamed back as it comes. */
+  private async send(
+    account: AccountRow,
+    request: IncomingMessage,
+    url: URL,
+    body: Buffer,
+    stale = false,
+  ): Promise<Answer> {
+    const token = await this.token(account, stale);
+    if (token === null) throw new Error(`no Claude sign-in could be read for ${account.label}`);
+    const target = new URL(`${url.pathname}${url.search}`, this.config?.upstream);
+    const headers: Record<string, string | string[]> = {};
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value !== undefined && !HOP.has(name)) headers[name] = value;
+    }
+    const betas = String(headers['anthropic-beta'] ?? '')
+      .split(',')
+      .map((beta) => beta.trim())
+      .filter(Boolean);
+    headers['anthropic-beta'] = [...new Set([...betas, OAUTH_BETA])].join(',');
+    headers.authorization = `Bearer ${token.accessToken}`;
+    headers['content-length'] = String(body.length);
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    return new Promise<Answer>((resolve, reject) => {
+      const outgoing = send(target, { method: request.method, headers }, (incoming) =>
+        resolve({ status: incoming.statusCode ?? 502, headers: incoming.headers, body: incoming }),
+      );
+      outgoing.once('error', reject);
+      outgoing.end(body);
+    });
+  }
+
+  /** The account's usage as Anthropic's rate-limit headers state it, live, as a run's own events would. */
+  private noteUsage(accountId: string, headers: IncomingHttpHeaders): void {
+    const info = rateLimitOf(headers);
+    if (info) this.accounts.recordUsage(accountId, info);
+  }
+}
+
+/** Anthropic's unified rate-limit headers as the SDK's rate-limit event; `null` when the answer has none. */
+export function rateLimitOf(headers: IncomingHttpHeaders): RateLimitInfo | null {
+  const one = (name: string) => {
+    const value = headers[`anthropic-ratelimit-unified-${name}`];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const status = one('status');
+  if (status !== 'allowed' && status !== 'allowed_warning' && status !== 'rejected') return null;
+  const windowOf = (prefix: string) => {
+    const utilization = Number(one(`${prefix}-utilization`));
+    const resetsAt = Number(one(`${prefix}-reset`));
+    return Number.isFinite(utilization) && Number.isFinite(resetsAt) && one(`${prefix}-reset`) !== undefined
+      ? { utilization, resetsAt }
+      : undefined;
+  };
+  const fiveHour = windowOf('5h');
+  const sevenDay = windowOf('7d');
+  return {
+    status,
+    unifiedWindows: { ...(fiveHour ? { five_hour: fiveHour } : {}), ...(sevenDay ? { seven_day: sevenDay } : {}) },
+  };
+}
+
+function keyOf(headers: IncomingHttpHeaders): string | null {
+  const bearer = headers.authorization;
+  if (typeof bearer === 'string' && bearer.startsWith('Bearer ')) return bearer.slice(7);
+  const key = headers['x-api-key'];
+  return typeof key === 'string' ? key : null;
+}
+
+function deny(response: ServerResponse, status: number, type: string, message: string): void {
+  response.writeHead(status, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ type: 'error', error: { type, message } }));
+}
+
+async function readCapped(request: IncomingMessage, limit: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > limit) {
+      request.destroy();
+      return null;
+    }
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function buffer(body: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of body) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+async function drain(body: IncomingMessage): Promise<void> {
+  await buffer(body).catch(() => {});
+}
+
+/** The answer's headers as they go back to Claude Code; the length is the body's own. */
+function passOn(headers: IncomingHttpHeaders): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value !== undefined && name !== 'connection' && name !== 'keep-alive' && name !== 'transfer-encoding') {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+function replay(response: ServerResponse, answer: Answer, body: Buffer): void {
+  response.writeHead(answer.status, { ...passOn(answer.headers), 'content-length': String(body.length) });
+  response.end(body);
+}

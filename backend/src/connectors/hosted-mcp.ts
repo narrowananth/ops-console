@@ -30,7 +30,8 @@ export class HostedUnreadable extends Error {}
 /** How the console signs in to a hosted server: a token it was given, or a client with a token store that refreshes. */
 export type HostedAuth = { bearer: string } | { provider: OAuthClientProvider };
 
-export type HostedToolInfo = { name: string; properties: string[]; required: string[] };
+/** `readOnly` is the tool's own `readOnlyHint` annotation. */
+export type HostedToolInfo = { name: string; properties: string[]; required: string[]; readOnly: boolean };
 
 /** One open session with a hosted server. Each method throws one of the errors above. */
 export interface HostedTools {
@@ -138,6 +139,7 @@ export function hostedMcp(url: string, auth: HostedAuth, kind: 'http' | 'sse' = 
           name: tool.name,
           properties: Object.keys(tool.inputSchema.properties ?? {}),
           required: tool.inputSchema.required ?? [],
+          readOnly: tool.annotations?.readOnlyHint === true,
         }));
       },
     };

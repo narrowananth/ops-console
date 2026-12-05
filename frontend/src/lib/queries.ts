@@ -1,6 +1,8 @@
 import {
+  type AccountHubSetting,
   type AgentAccountsSetting,
   ApprovalStatus,
+  accountHubSettingSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -269,6 +271,7 @@ const agentSettingsSchema = z.object({
       agent_accounts: agentAccountsSettingSchema,
       /** Optional so a daemon that does not send it yet still parses. */
       health_checks: healthChecksSettingSchema.optional(),
+      account_hub: accountHubSettingSchema.optional(),
     })
     .loose(),
 });
@@ -293,6 +296,7 @@ export function usePatchSettings() {
       session_defaults?: SessionDefaults;
       agent_accounts?: AgentAccountsSetting;
       cliproxy?: CliProxySetting;
+      account_hub?: AccountHubSetting;
       health_checks?: HealthChecksSetting;
       repos?: ReposSetting;
       privacy?: PrivacySetting;

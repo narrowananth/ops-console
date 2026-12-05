@@ -1,0 +1,324 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ConsoleRelay } from '../src/accounts/console-relay';
+import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
+import { FakeMcpHost, json, type ToolDef } from './fakes/oauth-mcp';
+import { FakeProbe } from './fakes/probe';
+
+/** A hosted server that signs in per Claude Code folder, with a read-only identity tool. */
+class Tracker extends FakeMcpHost {
+  private constructor() {
+    super(true);
+  }
+
+  static async start(): Promise<Tracker> {
+    const host = new Tracker();
+    await host.listen();
+    return host;
+  }
+
+  protected tools(): ToolDef[] {
+    return [
+      {
+        name: 'whoami',
+        inputSchema: {},
+        annotations: { readOnlyHint: true },
+        run: () => json({ email: 'operator@example.com' }),
+      },
+    ];
+  }
+}
+
+const LAUNCHER = '/opt/ops-console/bin/ops-console';
+
+/** A stand-in for Anthropic's API: it streams an answer for a token it knows, and refuses a limited one with a 429. */
+class FakeAnthropic {
+  readonly seen: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
+  /** Tokens whose account has used up its 5-hour window. */
+  readonly limited = new Set<string>();
+  /** Usage the answers report, as Anthropic's unified headers do. */
+  fiveHour = 0.42;
+  /** The answer's second event waits for this. */
+  private release: (() => void) | null = null;
+  private held: Promise<void> | null = null;
+  private server!: Server;
+  url = '';
+
+  async start(): Promise<void> {
+    this.server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk) => {
+        body += chunk;
+      });
+      request.on('end', () => void this.answer(request.url ?? '', request.headers, body, response));
+    });
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  /** Holds every answer after its first event until the returned function runs. */
+  hold(): () => void {
+    this.held = new Promise((resolve) => {
+      this.release = resolve;
+    });
+    return () => this.release?.();
+  }
+
+  private async answer(
+    url: string,
+    headers: IncomingHttpHeaders,
+    body: string,
+    response: import('node:http').ServerResponse,
+  ): Promise<void> {
+    this.seen.push({ path: url, headers, body });
+    const token = (headers.authorization ?? '').replace('Bearer ', '');
+    const reset = String(Math.floor(Date.now() / 1000) + 3600);
+    if (this.limited.has(token)) {
+      response.writeHead(429, {
+        'content-type': 'application/json',
+        'anthropic-ratelimit-unified-status': 'rejected',
+        'anthropic-ratelimit-unified-5h-utilization': '1.0',
+        'anthropic-ratelimit-unified-5h-reset': reset,
+      });
+      response.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } }));
+      return;
+    }
+    response.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'anthropic-ratelimit-unified-status': 'allowed',
+      'anthropic-ratelimit-unified-5h-utilization': String(this.fiveHour),
+      'anthropic-ratelimit-unified-5h-reset': reset,
+    });
+    response.write('event: message_start\ndata: {"type":"message_start"}\n\n');
+    await this.held;
+    response.end(`event: message_stop\ndata: {"type":"message_stop","token":"${token.slice(0, 6)}"}\n\n`);
+  }
+
+  async close(): Promise<void> {
+    this.release?.();
+    this.server.closeAllConnections();
+    await new Promise((resolve) => this.server.close(resolve));
+  }
+}
+
+type Ctx = {
+  daemon: AgentDaemon;
+  upstream: FakeAnthropic;
+  credentials: FakeClaudeCredentials;
+  relay: ConsoleRelay;
+  probe: FakeProbe;
+  second: string;
+};
+
+const running: { stop: () => Promise<void> }[] = [];
+afterEach(async () => {
+  for (const item of running.splice(0)) await item.stop();
+});
+
+/** Two signed-in accounts, each with its Claude sign-in in its own item, and the relay on in front of a fake Anthropic. */
+async function start(): Promise<Ctx> {
+  const upstream = new FakeAnthropic();
+  await upstream.start();
+  running.push({ stop: () => upstream.close() });
+  const credentials = new FakeClaudeCredentials();
+  const probe = new FakeProbe();
+  const daemon = await startAgentDaemon({
+    relay: { upstream: upstream.url, credentials },
+    modules: [McpServersModule.forRoot({ probe, launcher: LAUNCHER, claudeCredentials: credentials })],
+  });
+  running.push(daemon);
+  const added = await api(daemon).post('/agent-accounts');
+  const second = path.join(daemon.dataDir, 'accounts', added.body.data.account.id);
+  await signIn(second, 'second@example.com', 'pro');
+  await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
+  credentials.claude.set(daemon.home, { accessToken: 'tok-one-account', expiresAt: Date.now() + 3_600_000 });
+  credentials.claude.set(second, { accessToken: 'tok-two-account', expiresAt: Date.now() + 3_600_000 });
+  return { daemon, upstream, credentials, relay: daemon.app.get(ConsoleRelay), probe, second };
+}
+
+/** One request as Claude Code makes it through the relay. */
+async function ask(env: Record<string, string>, route = '/v1/messages?beta=true', key = env.ANTHROPIC_AUTH_TOKEN) {
+  return fetch(`${env.ANTHROPIC_BASE_URL}${route}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${key}`,
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'claude-code-20250219',
+    },
+    body: JSON.stringify({ model: 'claude-sonnet-4-5', messages: [{ role: 'user', content: 'hi' }], stream: true }),
+  });
+}
+
+const accounts = async (ctx: Ctx) =>
+  (await api(ctx.daemon).get('/agent-accounts')).body.data as {
+    id: string;
+    email: string | null;
+    is_active: boolean;
+    five_hour_pct: number | null;
+  }[];
+
+describe('the Console relay', () => {
+  it("forwards a run's request with the picked account's own token and streams the answer back as it comes", async () => {
+    const ctx = await start();
+    const env = await ctx.relay.envFor('session-1');
+    const release = ctx.upstream.hold();
+    const answer = await ask(env);
+    expect(answer.status).toBe(200);
+    const reader = (answer.body as ReadableStream<Uint8Array>).getReader();
+    // The first event arrives while Anthropic still holds the rest.
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('message_start');
+    release();
+    let rest = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += new TextDecoder().decode(value);
+    }
+    expect(rest).toContain('"token":"tok-on"');
+
+    const sent = ctx.upstream.seen.at(-1);
+    expect(sent?.path).toBe('/v1/messages?beta=true');
+    expect(sent?.headers.authorization).toBe('Bearer tok-one-account');
+    expect(String(sent?.headers['anthropic-beta']).split(',')).toEqual(['claude-code-20250219', 'oauth-2025-04-20']);
+    expect(JSON.stringify(sent?.headers)).not.toContain(env.ANTHROPIC_AUTH_TOKEN);
+    expect(JSON.parse(sent?.body ?? '{}')).toMatchObject({ messages: [{ role: 'user', content: 'hi' }] });
+  });
+
+  it('moves to the next account on a usage-limit 429 and sends the same request once more', async () => {
+    const ctx = await start();
+    ctx.upstream.limited.add('tok-one-account');
+    const env = await ctx.relay.envFor('session-1');
+    const answer = await ask(env);
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain('"token":"tok-tw"');
+    expect(ctx.upstream.seen.map((request) => request.headers.authorization)).toEqual([
+      'Bearer tok-one-account',
+      'Bearer tok-two-account',
+    ]);
+    const after = await accounts(ctx);
+    expect(after.find((account) => account.email === 'operator@example.com')?.five_hour_pct).toBe(100);
+    expect(after.find((account) => account.is_active)?.email).toBe('second@example.com');
+    // The run counts for the account that served it.
+    expect(ctx.relay.servedMost('session-1')).toBe(after.find((account) => account.is_active)?.id);
+  });
+
+  it("reads Anthropic's usage headers into the account that served the request", async () => {
+    const ctx = await start();
+    ctx.upstream.fiveHour = 0.37;
+    await (await ask(await ctx.relay.envFor('session-1'))).text();
+    const one = (await accounts(ctx)).find((account) => account.email === 'operator@example.com');
+    expect(one?.five_hour_pct).toBe(37);
+  });
+
+  it('refuses a key once its run ended, any other key, and any path but the API', async () => {
+    const ctx = await start();
+    const env = await ctx.relay.envFor('session-1');
+    expect((await ask(env, '/v1/messages', 'ocr-made-up')).status).toBe(401);
+    expect((await ask(env, '/api/oauth/profile')).status).toBe(404);
+    ctx.relay.end('session-1');
+    expect((await ask(env)).status).toBe(401);
+    expect(ctx.upstream.seen).toEqual([]);
+  });
+
+  it('runs every Session in the one shared home, whichever account is active, with its own relay key', async () => {
+    const ctx = await start();
+    const first = ctx.daemon.createSession();
+    await converse(ctx.daemon, first, 'go');
+    const list = await accounts(ctx);
+    await api(ctx.daemon).post(`/agent-accounts/${list.find((account) => !account.is_active)?.id}/activate`);
+    await converse(ctx.daemon, ctx.daemon.createSession(), 'go');
+    const envs = ctx.daemon.sdk.calls.map((call) => call.options.env ?? {});
+    expect(envs.map((env) => env.CLAUDE_CONFIG_DIR)).toEqual([ctx.relay.home, ctx.relay.home]);
+    expect(envs.every((env) => env.ANTHROPIC_BASE_URL?.startsWith('http://127.0.0.1:'))).toBe(true);
+    expect(envs[0]?.ANTHROPIC_AUTH_TOKEN).not.toBe(envs[1]?.ANTHROPIC_AUTH_TOKEN);
+    // A finished run's key is refused.
+    expect((await ask(envs[0] as Record<string, string>)).status).toBe(401);
+  });
+
+  it('keeps an MCP server and its sign-in in the home, where every account finds them', async () => {
+    const ctx = await start();
+    await ctx.relay.prepareHome();
+    await api(ctx.daemon).post('/mcp-servers', {
+      name: 'tracker',
+      transport: 'http',
+      target: 'https://mcp.example.com/mcp',
+      scope: 'user',
+    });
+    const home = JSON.parse(await readFile(path.join(ctx.relay.home, '.claude.json'), 'utf8'));
+    expect(home.mcpServers.tracker).toMatchObject({ url: 'https://mcp.example.com/mcp' });
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    // Claude Code reads the server, and would sign in to it, in the home alone.
+    await expect.poll(() => ctx.probe.asked.includes(ctx.relay.home)).toBe(true);
+    expect(ctx.probe.asked.filter((dir) => dir !== ctx.relay.home && dir.includes('accounts'))).toEqual([]);
+  });
+
+  it("seeds the home from the active account's servers and every account's transcripts, once", async () => {
+    const upstream = new FakeAnthropic();
+    await upstream.start();
+    running.push({ stop: () => upstream.close() });
+    const daemon = await startAgentDaemon({
+      relay: { upstream: upstream.url, credentials: new FakeClaudeCredentials() },
+    });
+    running.push(daemon);
+    await writeFile(
+      path.join(daemon.home, '.claude.json'),
+      JSON.stringify({
+        oauthAccount: { emailAddress: 'operator@example.com' },
+        mcpServers: { slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } },
+      }),
+    );
+    const project = path.join(daemon.home, 'projects', '-work-repo');
+    await mkdir(project, { recursive: true });
+    await writeFile(path.join(project, 'sdk-1.jsonl'), '{"type":"user"}\n');
+
+    const relay = daemon.app.get(ConsoleRelay);
+    await relay.prepareHome();
+    const home = JSON.parse(await readFile(path.join(relay.home, '.claude.json'), 'utf8'));
+    expect(home.mcpServers).toEqual({ slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } });
+    // The account's own sign-in record stays in its folder.
+    expect(home.oauthAccount).toBeUndefined();
+    expect(await readFile(path.join(relay.home, 'projects', '-work-repo', 'sdk-1.jsonl'), 'utf8')).toBe(
+      '{"type":"user"}\n',
+    );
+  });
+});
+
+describe('the signed-in check through the Console relay', () => {
+  it("checks a hosted server once, for every account, with the token Claude Code keeps in the home's item", async () => {
+    const ctx = await start();
+    const host = await Tracker.start();
+    running.push({ stop: () => host.close() });
+    await ctx.relay.prepareHome();
+    await api(ctx.daemon).post('/mcp-servers', { name: 'tracker', transport: 'http', target: host.url, scope: 'user' });
+    ctx.credentials.holdFor(ctx.relay.home, 'tracker', host.issueTokens().access_token);
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    const find = async () =>
+      (
+        (await api(ctx.daemon).get('/mcp-servers')).body.data as {
+          name: string;
+          status: string;
+          check: unknown;
+          sign_in: unknown;
+        }[]
+      ).find((server) => server.name === 'tracker');
+    await expect
+      .poll(async () => (await find())?.check, { timeout: 10_000 })
+      .toMatchObject({
+        result: 'signed_in',
+        account: 'every account',
+        detail: 'signed in as operator@example.com',
+      });
+    expect(await find()).toMatchObject({ sign_in: { accounts_signed_in: ['every account'], accounts_missing: [] } });
+
+    host.expireAccessTokens();
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    await expect.poll(async () => (await find())?.status, { timeout: 10_000 }).toBe('auth');
+    expect((await find())?.check).toMatchObject({ result: 'needs_sign_in', account: 'every account' });
+  });
+});

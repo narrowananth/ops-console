@@ -4,6 +4,7 @@ import { type DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
 import { GitHost, type PlaybookTrigger, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import WebSocket from 'ws';
+import type { RelayConfig } from '../src/accounts/console-relay';
 import { AgentModule } from '../src/agent/agent.module';
 import { ProdWriteRule } from '../src/agent/prod-write-rule';
 import { SessionKinds } from '../src/agent/session-kinds';
@@ -94,6 +95,8 @@ export async function startAgentDaemon(
     silenceMs?: number;
     /** Runs scripted before the daemon starts, for a run it starts on its own at start-up. */
     scripts?: Step[][];
+    /** The Console relay, pointed at a stand-in for Anthropic. */
+    relay?: RelayConfig;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -114,6 +117,7 @@ export async function startAgentDaemon(
         ...(options.warmTtlMs === undefined ? {} : { warmTtlMs: options.warmTtlMs }),
         retryDelaysMs: options.retryDelaysMs ?? [],
         ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
+        ...(options.relay === undefined ? {} : { relay: options.relay }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

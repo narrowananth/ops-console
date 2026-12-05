@@ -132,9 +132,9 @@ export class HostedSignIns {
   }
 
   /**
-   * One read-only call that needs the sign-in, through the console's own client with `bearer`, over the server's own
-   * transport. `signed_in` only once the call worked; `needs_sign_in` when the server answered 401, even if listing
-   * tools worked; `not_checked` with the server's words when it offers no identity call or the call failed otherwise.
+   * The sign-in runs would use, checked read-only: an authenticated initialize and tool list with `bearer`, over the
+   * server's own transport. `signed_in` once the server listed its tools for it; `needs_sign_in` on a 401 or any auth
+   * error. As a bonus, an identity tool the server marks read-only and that takes no argument names who is signed in.
    * Throws when the server did not answer.
    */
   async identity(url: string, transport: 'http' | 'sse', bearer: string, label: string): Promise<IdentityReading> {
@@ -145,13 +145,17 @@ export class HostedSignIns {
         transport,
       )(async (tools) => {
         const tool = identityTool(await tools.list());
-        if (tool === null) return { result: 'not_checked', detail: `${label} offers no call that checks the sign-in` };
-        await tools.call(tool, {});
-        return { result: 'signed_in', detail: null };
+        if (tool === null) return { result: 'signed_in', detail: null };
+        // The list already proved the sign-in; a tool's own error only loses the name.
+        const answer = await tools.call(tool, {}).catch((error: unknown) => {
+          if (error instanceof HostedAuthError) throw error;
+          return null;
+        });
+        const who = answer === null ? null : whoOf(answer);
+        return { result: 'signed_in', detail: who === null ? null : `signed in as ${who}` };
       });
     } catch (error) {
       if (error instanceof HostedAuthError) return { result: 'needs_sign_in', detail: `${label} refused the sign-in` };
-      // A tool's own error, such as one the account's role earns, says nothing about the sign-in.
       if (error instanceof HostedFailed) {
         return {
           result: 'not_checked',
@@ -163,11 +167,19 @@ export class HostedSignIns {
   }
 }
 
-/** The first identity tool the server offers that needs no argument. */
+/** An email, or failing that a short name, from an identity tool's answer. */
+function whoOf(answer: string): string | null {
+  const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(answer)?.[0];
+  if (email) return email;
+  const name = /"(?:name|display_name|username|login)"\s*:\s*"([^"]{1,80})"/.exec(answer)?.[1];
+  return name ?? null;
+}
+
+/** The first identity tool the server offers that its annotations mark read-only and that needs no argument. */
 function identityTool(tools: HostedToolInfo[]): string | null {
   for (const name of IDENTITY_TOOLS) {
     const found = tools.find((tool) => tool.name === name);
-    if (found && found.required.length === 0) return found.name;
+    if (found?.readOnly && found.required.length === 0) return found.name;
   }
   return null;
 }
