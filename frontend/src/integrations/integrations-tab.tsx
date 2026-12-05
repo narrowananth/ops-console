@@ -1,5 +1,6 @@
 import {
   CheckTarget,
+  CONNECTOR_SERVERS,
   type Connector,
   type ConnectorId,
   HealthArea,
@@ -14,6 +15,7 @@ import { HealthBar, useAreaHealth } from '../health/health-parts';
 import { useConnectors, useLocalTools, useMcpServers, useSignedInChecks } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { accountsToSignIn } from '../mcp/sign-in-section';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
 import { GroupHeader } from './group-header';
 import { groupOf, SERVICE_GROUPS } from './groups';
@@ -109,9 +111,13 @@ export function IntegrationsTab() {
   const connectorHealth = (item: Connector) => healthOf(CheckTarget.Connector, item.id);
   const serverHealth = (item: McpServer) => healthOf(CheckTarget.McpServer, item.name);
   const failing = (health: HealthItem | undefined) => health !== undefined && isFailing(health.status);
-  const connectorNeeds = (item: Connector) => needsAuthOrFailed(item.status) || failing(connectorHealth(item));
+  const hostedOf = (item: Connector) => serverList.find((one) => one.name === CONNECTOR_SERVERS[item.id]?.name);
+  const connectorNeeds = (item: Connector) =>
+    needsAuthOrFailed(item.status) || failing(connectorHealth(item)) || accountsToSignIn(hostedOf(item)).length > 0;
   const serverNeeds = (item: McpServer) =>
-    (item.registered && needsAuthOrFailed(item.status)) || failing(serverHealth(item));
+    (item.registered && needsAuthOrFailed(item.status)) ||
+    failing(serverHealth(item)) ||
+    accountsToSignIn(item).length > 0;
 
   const services = SERVICE_GROUPS.map((group) => ({
     ...group,
@@ -138,6 +144,7 @@ export function IntegrationsTab() {
     <ConnectorRow
       key={item.id}
       connector={item}
+      hosted={hostedOf(item)}
       health={connectorHealth(item)}
       selected={connector?.id === item.id}
       onOpen={() => setOpen({ kind: 'connector', id: item.id })}

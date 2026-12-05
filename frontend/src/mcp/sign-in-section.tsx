@@ -6,6 +6,32 @@ import { checkedFor, checkedLook } from './status';
 const section = 'flex items-center gap-3 border-b border-line px-5 py-3.5';
 
 /**
+ * The Claude accounts that still need a per-account sign-in another account already holds, such as one added since:
+ * the row asks for them. Empty for every other server.
+ */
+export function accountsToSignIn(server: McpServer | undefined): string[] {
+  const signIn = server?.registered ? server.sign_in : null;
+  if (signIn?.holder !== SignInHolder.PerAccount || signIn.accounts_signed_in.length === 0) return [];
+  return signIn.accounts_missing;
+}
+
+/** The row's one-click Sign in for the other accounts; it opens Claude Code's sign-in for each, one after another. */
+export function SignInOthersButton({ server, className }: { server: McpServer; className: string }) {
+  const others = useSignInOtherAccounts();
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={others.isPending}
+      title={`Opens a sign-in for ${accountsToSignIn(server).join(', ')}, one after another`}
+      onClick={() => others.mutate(server.name)}
+    >
+      Sign in for the other accounts
+    </button>
+  );
+}
+
+/**
  * Who holds a hosted server's sign-in and what the last Signed-in check found, with Use for every account and Sign in
  * for the other accounts. Nothing for a server with no OAuth sign-in.
  */

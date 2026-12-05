@@ -16,7 +16,7 @@ import {
   useUpdateMcpServer,
 } from '../lib/queries';
 import { ascending } from '../lib/sort';
-import { SignInSection } from '../mcp/sign-in-section';
+import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 
@@ -37,6 +37,9 @@ export function RowAction({ server, onManage }: { server: McpServer; onManage: (
     </button>
   );
   if (server.registered ? server.status === HealthStatus.Auth : server.transport !== McpTransport.Stdio) return signIn;
+  if (server.status === HealthStatus.Ok && accountsToSignIn(server).length > 0) {
+    return <SignInOthersButton server={server} className={rowActionAttention} />;
+  }
   if (server.registered && server.status === HealthStatus.Fail) {
     return (
       <button
@@ -84,13 +87,15 @@ export function ServerRow({
   const failed = server.status === HealthStatus.Fail && server.status_detail;
   const tools = server.tool_count > 0 ? ` · ${server.tool_count} tools` : '';
   const checked = server.check ? ` · ${checkedFor(server.check)}` : '';
+  const missing = accountsToSignIn(server);
+  const others = missing.length > 0 ? ` · needs a sign-in for ${missing.join(', ')}` : '';
   return (
     <IntegrationRow
       label={server.name}
       brand={serverBrand(server.name, server.target)}
       name={<span className={mono}>{server.name}</span>}
-      line={failed ? (server.status_detail ?? '') : `${server.scope} · ${server.target}${tools}${checked}`}
-      alert={Boolean(failed)}
+      line={failed ? (server.status_detail ?? '') : `${server.scope} · ${server.target}${tools}${checked}${others}`}
+      alert={Boolean(failed) || missing.length > 0}
       health={health}
       selected={selected}
       status={server.registered ? checkedLook(server.status, server.check) : REMOVED}

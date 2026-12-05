@@ -45,20 +45,31 @@ refuses on a real call still read green, and a run on another account met a sign
    offers that takes no argument) through the console's own client. It reads signed in only once that call worked.
    A 401 gets one refresh and one more try; still refused, it reads needs sign-in with the reason, even when listing
    tools worked. A server with no identity call reads reachable, sign-in not checked.
-9. The Signed-in check of a per-account sign-in reads the account runs use: needs sign-in when Claude Code reports it
-   needs one, else reachable, sign-in not checked, since the console never holds that token. Opening Integrations also
-   reads each other signed-in account, for the accounts named in Behavior 5.
+9. The Signed-in check of a per-account sign-in reads the token Claude Code keeps for the server in that Claude
+   account's own Keychain item and makes the identity call of Behavior 8 with it: signed in for that account once it
+   worked, needs a sign-in for that account on a 401 or when the item holds no sign-in for the server. A token past its
+   end has Claude Code reconnect the server, which refreshes it, and is read again. No item, or a macOS prompt the
+   operator refuses, leaves the Probe's reading: reachable, sign-in not checked, with the reason. The check runs for the
+   account runs use; opening Integrations also runs it for each other signed-in account, for the accounts named in
+   Behavior 5.
 10. Each check names who it was for: the Claude account by email, or every account for a Daemon sign-in and for the
     sign-ins of `gh`, `bkt` and Grafana, which every account shares.
-11. Checks run on Connect and Reconnect, on the health watch, and when Integrations opens (one older than two minutes
-    runs again). A run that starts a Hosted bridge asks for a token; a sign-in the daemon cannot refresh reads needs
-    sign-in at once.
+11. Checks run on Connect and Reconnect, on the health watch, when Integrations opens (one older than two minutes
+    runs again), and before a run. A run that starts a hosted server reads the check for its account: one under two
+    minutes old answers, an older one runs and the run waits on it 3 seconds at most. A server that needs a sign-in for
+    that account puts one line in the Session, "<server> needs a sign-in for <account>: sign in from Integrations",
+    and the run's system prompt tells the agent to send the operator there instead of retrying. A Hosted bridge asks
+    for a token at start; a sign-in the daemon cannot refresh reads needs sign-in at once.
 12. The GitHub Connector is checked with the token runs get, the Bitbucket Connector with `bkt` asked anew, and Loki
     logs on Grafana Cloud by listing its data sources with the console's sign-in.
 13. Remove or Disconnect of a server on a Daemon sign-in deletes that sign-in from the Keychain with the server.
 14. A row reads signed in only after a real call worked. The plain connected tooltip no longer says the agent can use
     it.
 15. Stdio servers, header-signed servers, Connections' servers and the Google bridge are unaffected.
+16. When a Claude account is added or signs in, the per-account sign-ins are read again. A server signed in on another
+    account names on its row, and on its Connector's, the accounts still missing its sign-in, offers Sign in for the
+    other accounts in one click, and counts on the sidebar's Integrations badge. The console opens no browser on its
+    own.
 
 ## Settled
 
@@ -77,9 +88,9 @@ refuses on a real call still read green, and a run on another account met a sign
 
 - **Moving a server on its own**: a server keeps its per-account sign-in until the operator connects, signs in or
   presses Use for every account.
-- **A real call for a per-account sign-in**: the console would have to read Claude Code's item for each account, with
-  a macOS prompt for each. It reads reachable, sign-in not checked.
-- **A check before each run for per-account servers**: the run finds out, as before.
+- **One sign-in for Slack across accounts**: Slack's server takes only its own partner client, so the console cannot
+  register one of its own; each Claude account signs in to Slack once (Behavior 16 asks for it).
+- **A check before a run on an account other than the active one**: it reads what is kept and starts no new check.
 - **Forwarding progress notifications**: the bridge relays tools, resources, prompts, completions and list changes.
 
 ## Safety
@@ -87,10 +98,24 @@ refuses on a real call still read green, and a run on another account met a sign
 The agent's tools on each server are the same; the Access mode and Tool classes govern them as before. What changes is
 where the sign-in lives. The refresh token stays in the Keychain and the daemon's memory, and only the daemon refreshes.
 The bridge, a process Claude Code starts outside the Run sandbox through the launcher, holds its key and, while it
-runs, an access token in memory. A run's commands can read `runtime.json` and call the API as the operator
-(ADR 0006), but the token endpoint also wants the bridge's key, which only the launcher reads from the Keychain, so the
-agent cannot fetch a token there. It can reach the server only through the bridge's tools. No Claude config, transcript,
-log or response holds a token.
+runs, an access token in memory. No Claude config, transcript, log or response holds a token.
+
+For a per-account sign-in the daemon reads Claude Code's item of each Claude account, takes the one server's access
+token, holds it in memory for one identity call and drops it. It never writes the item and never refreshes the token,
+so Claude Code stays the only one that does. macOS asks for the login password the first time for each account's item.
+
+The sign-in item keeps the address it was made for, and a token goes to that address only: the token route refuses a
+bridge that names another, and the Signed-in check calls nowhere else. A run's commands can read `runtime.json` and call
+the API as the operator (ADR 0006), but the token route also wants the bridge's key, and the API refuses an MCP Server
+that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var, so a run cannot register a command that the
+launcher would hand that key to.
+
+A run's commands can still write an account's Claude config file directly, and the launcher hands a server's Keychain
+values to whatever command that file names for the server. A run that rewrites it can get the bridge's key, then an
+access token for the server's own address, as it could already get the Google bridge's refresh token or a Connection's
+password. With the Sign-in guard of the full release, the agent's writes to `.claude.json`, `.credentials.json` and
+`settings*.json` are refused; that guard is a list of paths and commands it denies, not a wall, and a command it does
+not foresee still writes the file.
 
 ## Database
 
@@ -165,13 +190,12 @@ empty and error states are the page's own.
 
 ## Seams
 
-- **Backend + SQLite, over HTTP, with a fake hosted server and the bridge run in the test** (`hosted-sign-in`): 1, 2,
-  3, 4, 5, 7, 8, 9, 10, 11, 13.
+- **Backend + SQLite, over HTTP, with a fake hosted server, a fake of Claude Code's items and the bridge run in the
+  test** (`hosted-sign-in`): 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 16.
 - **Existing Connector and MCP Server suites**: 12, 15.
-- **Browser** (Playwright, answered by the test): 6, 10, 14, UI.
+- **Browser** (Playwright, answered by the test): 6, 10, 14, 16, UI.
 
 ## Out of scope
 
 - Grafana's agent server reusing the Loki logs sign-in, which would need one item for both.
 - A real call for Render's and Terraform's key-signed servers.
-- A check before each run for per-account servers.

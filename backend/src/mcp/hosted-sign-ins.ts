@@ -8,7 +8,7 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-import { KeychainSignIn } from './hosted-sign-in';
+import { KeychainSignIn, openable } from './hosted-sign-in';
 
 export const HOSTED_CONFIG = Symbol('HOSTED_CONFIG');
 
@@ -41,6 +41,7 @@ export const IDENTITY_TOOLS = [
   'users-get-current',
   'get_current_user',
   'list_workspaces',
+  'slack_read_user_profile',
 ];
 
 const HOSTED_SIGN_INS = 'hosted_sign_ins';
@@ -93,10 +94,11 @@ export class HostedSignIns {
     this.store.write((tx) => this.settings.set(tx, HOSTED_SIGN_INS, { refused }));
   }
 
-  of(name: string, url: string, label: string): KeychainSignIn {
+  /** The Daemon sign-in of `name`, one per server, so its refreshes go one at a time. */
+  of(name: string, label: string): KeychainSignIn {
     const kept = this.signIns.get(name);
     if (kept) return kept;
-    const made = new KeychainSignIn(this.keychain, signInKey(name), url, {
+    const made = new KeychainSignIn(this.keychain, signInKey(name), null, {
       label,
       ...(this.config?.signInMs === undefined ? {} : { timeoutMs: this.config.signInMs }),
     });
@@ -115,8 +117,10 @@ export class HostedSignIns {
     await this.keychain.delete(signInKey(name));
   }
 
-  openPage(url: string): Promise<void> {
-    return this.config?.openPage ? this.config.openPage(url) : run('open', [url]).then(() => {});
+  /** Opens a sign-in page in the browser: https, or http on this Mac, and nothing else. */
+  async openPage(url: string): Promise<void> {
+    if (!openable(url)) throw new Error('not a sign-in page the console opens');
+    await (this.config?.openPage ? this.config.openPage(url) : run('open', [url]));
   }
 
   /** Compares a bridge's key with the one the launcher handed it, in constant time. */
@@ -128,14 +132,18 @@ export class HostedSignIns {
   }
 
   /**
-   * One read-only call that needs the sign-in, through the console's own client with `bearer`. `signed_in` only once the
-   * call worked; `needs_sign_in` with the server's reason when it refused the token, even if listing tools worked;
-   * `not_checked` when the server offers no identity call or the call failed for another reason. Throws when the
-   * server did not answer.
+   * One read-only call that needs the sign-in, through the console's own client with `bearer`, over the server's own
+   * transport. `signed_in` only once the call worked; `needs_sign_in` when the server answered 401, even if listing
+   * tools worked; `not_checked` with the server's words when it offers no identity call or the call failed otherwise.
+   * Throws when the server did not answer.
    */
-  async identity(url: string, bearer: string, label: string): Promise<IdentityReading> {
+  async identity(url: string, transport: 'http' | 'sse', bearer: string, label: string): Promise<IdentityReading> {
     try {
-      return await hostedMcp(url, { bearer })(async (tools) => {
+      return await hostedMcp(
+        url,
+        { bearer },
+        transport,
+      )(async (tools) => {
         const tool = identityTool(await tools.list());
         if (tool === null) return { result: 'not_checked', detail: `${label} offers no call that checks the sign-in` };
         await tools.call(tool, {});
@@ -143,20 +151,17 @@ export class HostedSignIns {
       });
     } catch (error) {
       if (error instanceof HostedAuthError) return { result: 'needs_sign_in', detail: `${label} refused the sign-in` };
+      // A tool's own error, such as one the account's role earns, says nothing about the sign-in.
       if (error instanceof HostedFailed) {
-        const words = error.message.slice(0, 200);
-        return REFUSED.test(words)
-          ? { result: 'needs_sign_in', detail: `${label}: ${words}` }
-          : { result: 'not_checked', detail: `${label} answered the check with an error: ${words}` };
+        return {
+          result: 'not_checked',
+          detail: `${label} answered the check with an error: ${error.message.slice(0, 200)}`,
+        };
       }
       throw error;
     }
   }
 }
-
-/** A tool's own error that says the sign-in was refused. A status number stands alone: `10.4.0.401` is not one. */
-const REFUSED =
-  /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|unauthenticated|not authenticated|forbidden|invalid[_ ]token|expired)\b/i;
 
 /** The first identity tool the server offers that needs no argument. */
 function identityTool(tools: HostedToolInfo[]): string | null {

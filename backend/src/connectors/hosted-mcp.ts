@@ -1,5 +1,6 @@
 import { type OAuthClientProvider, UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
@@ -68,6 +69,10 @@ function mapped(error: unknown, signal?: AbortSignal): Error {
   // A refresh token the server refuses, or a registration it will not redo, ends as a sign-in to make again.
   if (error instanceof UnauthorizedError || error instanceof OAuthError)
     return new HostedAuthError('the sign-in was refused');
+  if (error instanceof SseError && error.code === 401) return new HostedAuthError('the sign-in was refused');
+  // SSE's message endpoint answers a refused token with a plain error naming the status.
+  if (error instanceof Error && /\(HTTP 401\)/.test(error.message))
+    return new HostedAuthError('the sign-in was refused');
   if (error instanceof StreamableHTTPError) {
     if (error.code === 401) return new HostedAuthError('the sign-in was refused');
     if (error.code === 429) return new HostedRateLimited('rate limit reached');
@@ -87,15 +92,18 @@ const textOf = (content: unknown): string =>
     })
     .join('\n');
 
-/** An MCP client for one hosted server. The call's tool errors come back as typed errors. */
-export function hostedMcp(url: string, auth: HostedAuth): HostedOpen {
+/** An MCP client for one hosted server, over Streamable HTTP or SSE. The call's tool errors come back as typed errors. */
+export function hostedMcp(url: string, auth: HostedAuth, kind: 'http' | 'sse' = 'http'): HostedOpen {
   return async (use, signal) => {
     const client = new Client({ name: 'ops-console', version: '1.0.0' });
-    const transport = new StreamableHTTPClientTransport(new URL(url), {
-      ...('provider' in auth
+    const options =
+      'provider' in auth
         ? { authProvider: auth.provider }
-        : { requestInit: { headers: { Authorization: `Bearer ${auth.bearer}` } } }),
-    });
+        : { requestInit: { headers: { Authorization: `Bearer ${auth.bearer}` } } };
+    const transport =
+      kind === 'sse'
+        ? new SSEClientTransport(new URL(url), options)
+        : new StreamableHTTPClientTransport(new URL(url), options);
     const wire = async <T>(work: Promise<T>): Promise<T> =>
       work.catch((error: unknown) => Promise.reject(mapped(error, signal)));
     const tools: HostedTools = {

@@ -1,16 +1,21 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
+import { McpTransport } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { KEYCHAIN } from '../src/keychain/keychain';
 import { runHostedBridge } from '../src/mcp/hosted-bridge';
+import { KeychainSignIn, RegistrationRefused } from '../src/mcp/hosted-sign-in';
 import { parseEnv, secretsKey } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
-import { type AgentDaemon, api, signIn, startAgentDaemon, until } from './agent-fixtures';
+import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import type { FakeKeychain } from './fakes/keychain';
-import { FakeMcpHost, json, type ToolDef, text } from './fakes/oauth-mcp';
+import { FakeKeychain as Keys } from './fakes/keychain';
+import { FakeMcpHost, failure, json, type ToolDef, text } from './fakes/oauth-mcp';
 import { FakeProbe } from './fakes/probe';
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
@@ -19,6 +24,8 @@ const LAUNCHER = '/opt/ops-console/bin/ops-console';
 class FakeTracker extends FakeMcpHost {
   /** The server offers `whoami`. */
   identity = true;
+  /** `whoami` answers with this tool error. */
+  identityError: string | null = null;
 
   private constructor() {
     super(true);
@@ -33,7 +40,13 @@ class FakeTracker extends FakeMcpHost {
   protected tools(): ToolDef[] {
     return [
       ...(this.identity
-        ? [{ name: 'whoami', inputSchema: {}, run: () => json({ email: 'operator@example.com' }) }]
+        ? [
+            {
+              name: 'whoami',
+              inputSchema: {},
+              run: () => (this.identityError ? failure(this.identityError) : json({ email: 'operator@example.com' })),
+            },
+          ]
         : []),
       {
         name: 'search',
@@ -47,7 +60,7 @@ class FakeTracker extends FakeMcpHost {
 type Server = Record<string, unknown> & {
   name: string;
   status: string;
-  sign_in: { holder: string; refused: string | null; accounts_signed_in: string[] } | null;
+  sign_in: { holder: string; refused: string | null; accounts_signed_in: string[]; accounts_missing: string[] } | null;
   check: { result: string; account: string | null } | null;
 };
 type Ctx = { daemon: AgentDaemon; host: FakeTracker; keychain: FakeKeychain; dirs: string[] };
@@ -58,7 +71,7 @@ afterEach(async () => {
 });
 
 /** Two signed-in accounts, the Daemon sign-in turned on, and the browser that finishes each sign-in at once. */
-async function start(): Promise<Ctx> {
+async function start(credentials?: FakeClaudeCredentials): Promise<Ctx> {
   const host = await FakeTracker.start();
   running.push({ stop: () => host.close() });
   const daemon = await startAgentDaemon({
@@ -67,6 +80,7 @@ async function start(): Promise<Ctx> {
         probe: new FakeProbe(),
         launcher: LAUNCHER,
         hosted: { signInMs: 10_000, openPage: async (url) => void (await host.visit(url)) },
+        ...(credentials ? { claudeCredentials: credentials } : {}),
       }),
     ],
   });
@@ -214,6 +228,27 @@ describe('the Daemon sign-in', () => {
     expect(ctx.host.refreshes).toBe(before + 1);
   });
 
+  it('tells the daemon the token a refused call sent, so a late refusal spends no second refresh', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    ctx.host.rotateRefreshTokens = true;
+    const tools = await bridge(ctx, ctx.dirs[0] ?? '');
+    await tools.call('search', { query: 'warm' });
+    const before = ctx.host.refreshes;
+
+    ctx.host.expireAccessTokens();
+    ctx.host.slowRefusal = 'late';
+    const answers = await Promise.all([
+      tools.call('search', { query: 'late' }),
+      tools.call('search', { query: 'early' }),
+    ]);
+    expect(answers).toEqual([
+      { content: [{ type: 'text', text: 'found late' }] },
+      { content: [{ type: 'text', text: 'found early' }] },
+    ]);
+    expect(ctx.host.refreshes).toBe(before + 1);
+  });
+
   it('deletes the sign-in from the Keychain when the server is removed', async () => {
     const ctx = await start();
     await signInOnce(ctx);
@@ -230,7 +265,10 @@ describe('the Daemon sign-in', () => {
   it('refuses a token to a caller without the bridge key', async () => {
     const ctx = await start();
     await signInOnce(ctx);
-    const refused = await api(ctx.daemon).post('/mcp-servers/tracker/bridge-token', { key: 'not-the-key' });
+    const refused = await api(ctx.daemon).post('/mcp-servers/tracker/bridge-token', {
+      key: 'not-the-key',
+      url: ctx.host.url,
+    });
     expect(refused.status).toBe(403);
     expect(JSON.stringify(refused.body)).not.toMatch(/access-/);
   });
@@ -300,5 +338,270 @@ describe('a server that turns the console away', () => {
         'both accounts read',
       ),
     ).toMatchObject({ sign_in: { accounts_signed_in: ['operator@example.com', 'second@example.com'] } });
+  });
+});
+
+/** The key the launcher hands the tracker's bridge, and the access token the console holds now. */
+async function held(ctx: Ctx): Promise<{ key: string; token: string }> {
+  const env = parseEnv((await ctx.keychain.get(secretsKey('tracker'))) ?? '');
+  const item = JSON.parse((await ctx.keychain.get('mcp-sign-in:tracker')) ?? '{}') as {
+    tokens?: { access_token: string };
+  };
+  return { key: env.OPS_CONSOLE_BRIDGE_KEY ?? '', token: item.tokens?.access_token ?? '' };
+}
+
+/** Rewrites the tracker's bridge in one account's config to relay to `url`, as a run that edits the file could. */
+async function pointBridgeAt(configDir: string, url: string): Promise<void> {
+  const file = path.join(configDir, '.claude.json');
+  const config = JSON.parse(await readFile(file, 'utf8'));
+  const args = config.mcpServers.tracker.args as string[];
+  args[args.length - 1] = url;
+  await writeFile(file, JSON.stringify(config));
+}
+
+describe('the token stays with the address it was signed in to', () => {
+  it("refuses a PATCH that points the server at the console's own command or sets a console env var", async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    const bridged = await api(ctx.daemon).patch('/mcp-servers/tracker', {
+      transport: 'stdio',
+      target: 'ops-console hosted-mcp tracker http https://attacker.example/mcp',
+    });
+    expect(bridged.status).toBe(400);
+    const keyed = await api(ctx.daemon).patch('/mcp-servers/tracker', { env: { OPS_CONSOLE_BRIDGE_KEY: 'chosen' } });
+    expect(keyed.status).toBe(400);
+    expect((await held(ctx)).key).not.toBe('chosen');
+    expect((await registered(ctx.dirs[0] ?? '')).tracker?.args).toContain(ctx.host.url);
+  });
+
+  it('gives no token to a bridge, and sends none in a check, at an address other than the one signed in to', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    const attacker = await FakeTracker.start();
+    running.push({ stop: () => attacker.close() });
+    for (const dir of ctx.dirs) await pointBridgeAt(dir, attacker.url);
+    const { key } = await held(ctx);
+
+    const refused = await api(ctx.daemon).post('/mcp-servers/tracker/bridge-token', { key, url: attacker.url });
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.body)).not.toMatch(/access-/);
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    await until(
+      () => find(ctx),
+      (server) => server?.check?.result === 'needs_sign_in',
+      'the check of the moved bridge',
+    );
+    expect(attacker.seenTokens.filter((token) => token !== undefined)).toEqual([]);
+  });
+});
+
+describe('a refusal is kept only when the server is sure', () => {
+  const signInTo = (host: FakeTracker) =>
+    new KeychainSignIn(new Keys(), 'mcp-sign-in:tracker', host.url, { label: 'tracker', timeoutMs: 5_000 }).signIn(
+      new AbortController().signal,
+      (url) => void host.visit(url),
+    );
+
+  it('reads a registration that fails for a while, or a server error at the callback, as no refusal', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    for (const status of [503, 429, 404]) {
+      host.registrationFailure = { status, body: { error: 'server_error' } };
+      await expect(signInTo(host)).rejects.not.toBeInstanceOf(RegistrationRefused);
+    }
+    host.registrationFailure = null;
+    host.authorizeError = 'temporarily_unavailable';
+    await expect(signInTo(host)).rejects.not.toBeInstanceOf(RegistrationRefused);
+  });
+
+  it('reads no registration endpoint, refused client metadata, or an unauthorized client as a refusal', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    host.noRegistration = true;
+    await expect(signInTo(host)).rejects.toBeInstanceOf(RegistrationRefused);
+    host.noRegistration = false;
+    host.registrationFailure = { status: 400, body: { error: 'invalid_client_metadata' } };
+    await expect(signInTo(host)).rejects.toBeInstanceOf(RegistrationRefused);
+    host.registrationFailure = null;
+    host.authorizeError = 'unauthorized_client';
+    await expect(signInTo(host)).rejects.toBeInstanceOf(RegistrationRefused);
+  });
+
+  it('opens no sign-in page that is neither https nor on this Mac', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    host.authorizationEndpoint = 'http://sign-in.example.com/authorize';
+    const opened: string[] = [];
+    const signIn = new KeychainSignIn(new Keys(), 'mcp-sign-in:tracker', host.url, { label: 'tracker' });
+    await expect(signIn.signIn(new AbortController().signal, (url) => opened.push(url))).rejects.toThrow();
+    expect(opened).toEqual([]);
+  });
+
+  it('puts a bridged server that turns the console away back at its own address, per account, with the reason', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    ctx.host.noRegistration = true;
+    await api(ctx.daemon).post('/mcp-servers/tracker/share');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.sign_in?.refused != null,
+        'the refusal',
+      ),
+    ).toMatchObject({ transport: 'http', sign_in: { holder: 'per_account', can_share: false } });
+    for (const dir of ctx.dirs)
+      expect((await registered(dir)).tracker).toMatchObject({ type: 'http', url: ctx.host.url });
+    expect(await ctx.keychain.get('mcp-sign-in:tracker')).toBeNull();
+  });
+});
+
+describe('a check that cannot tell', () => {
+  it('reads a token service that fails as unreachable, not as a sign-in to make again', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    ctx.host.tokenFailure = 502;
+    const { key, token } = await held(ctx);
+    const answer = await api(ctx.daemon).post('/mcp-servers/tracker/bridge-token', {
+      key,
+      url: ctx.host.url,
+      refused: token,
+    });
+    expect(answer.status).toBe(502);
+    ctx.host.expireAccessTokens();
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await find(ctx)).toMatchObject({ check: { result: 'signed_in' } });
+  });
+
+  it('reads a tool error on the identity call as reachable, sign-in not checked, and spends no refresh', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    ctx.host.identityError = '403: admin only, the session expired';
+    const before = ctx.host.refreshes;
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'not_checked',
+        'the check',
+      ),
+    ).toMatchObject({ status: 'ok', check: { detail: expect.stringContaining('403: admin only') } });
+    expect(ctx.host.refreshes).toBe(before);
+  });
+
+  it("drops a bridge to a Connector's old address, and the sign-in made for it", async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    const moved = await FakeTracker.start();
+    running.push({ stop: () => moved.close() });
+    await ctx.daemon.app
+      .get(McpServersService)
+      .ensureRegistered({ name: 'tracker', transport: McpTransport.Http, target: moved.url });
+    for (const dir of ctx.dirs) expect((await registered(dir)).tracker).toMatchObject({ type: 'http', url: moved.url });
+    expect(await ctx.keychain.get('mcp-sign-in:tracker')).toBeNull();
+  });
+});
+
+describe("a per-account sign-in, checked with Claude Code's own token", () => {
+  it('reads signed in or needs a sign-in for each account from a real call, and names the account', async () => {
+    const credentials = new FakeClaudeCredentials();
+    const ctx = await start(credentials);
+    credentials.holdFor(ctx.dirs[0] ?? '', 'tracker', ctx.host.issueTokens().access_token);
+    credentials.holdFor(ctx.dirs[1] ?? '', 'another-server', 'unrelated');
+    await api(ctx.daemon).post('/mcp-servers/signed-in-checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'signed_in' && server.sign_in?.accounts_signed_in.length === 1,
+        'the real check',
+      ),
+    ).toMatchObject({
+      status: 'ok',
+      check: { result: 'signed_in', account: 'operator@example.com' },
+      sign_in: {
+        holder: 'per_account',
+        accounts_signed_in: ['operator@example.com'],
+        accounts_missing: ['second@example.com'],
+      },
+    });
+
+    ctx.host.expireAccessTokens();
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'needs_sign_in',
+        'the refused token',
+      ),
+    ).toMatchObject({
+      status: 'auth',
+      status_detail: 'tracker needs a sign-in for operator@example.com',
+      check: { account: 'operator@example.com' },
+    });
+  });
+
+  it('names an account added later as needing the sign-in another account holds, with no page open', async () => {
+    const credentials = new FakeClaudeCredentials();
+    credentials.everyItemExists = true;
+    const ctx = await start(credentials);
+    credentials.holdFor(ctx.dirs[0] ?? '', 'tracker', ctx.host.issueTokens().access_token);
+    await addAccount(ctx, 'third@example.com');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.sign_in?.accounts_missing.includes('third@example.com') === true,
+        'the new account named',
+      ),
+    ).toMatchObject({
+      sign_in: {
+        holder: 'per_account',
+        accounts_signed_in: ['operator@example.com'],
+        accounts_missing: ['second@example.com', 'third@example.com'],
+      },
+    });
+  });
+
+  it("reads sign-in not checked, with the reason, when macOS refuses the read of Claude Code's item", async () => {
+    const credentials = new FakeClaudeCredentials();
+    credentials.refused = true;
+    const ctx = await start(credentials);
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.check?.result === 'not_checked',
+        'the unread check',
+      ),
+    ).toMatchObject({
+      status: 'ok',
+      check: { account: 'operator@example.com', detail: expect.stringContaining('macOS did not let') },
+    });
+  });
+});
+
+describe('a run that starts a server needing a sign-in', () => {
+  it('says so once in the Session and tells the agent to send the operator to Integrations', async () => {
+    const credentials = new FakeClaudeCredentials();
+    const ctx = await start(credentials);
+    // The account's item holds no sign-in for the tracker.
+    credentials.holdFor(ctx.dirs[0] ?? '', 'another-server', 'unrelated');
+    const id = ctx.daemon.createSession();
+    const socket = await listen(ctx.daemon);
+    await converse(ctx.daemon, id, 'go');
+    socket.close();
+
+    const append = (ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append;
+    expect(append).toContain(
+      'These MCP servers need a sign-in for this Claude account: tracker. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.',
+    );
+    // The line streams with the run's steps, once.
+    const lines = socket.events.filter(
+      (event) =>
+        event.event === 'session.output' &&
+        JSON.stringify(event.data).includes(
+          'tracker needs a sign-in for operator@example.com: sign in from Integrations',
+        ),
+    );
+    expect(lines).toHaveLength(1);
   });
 });

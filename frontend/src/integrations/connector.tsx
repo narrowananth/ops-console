@@ -7,6 +7,7 @@ import {
   type HealthItem,
   HealthStatus,
   isGoogleConnector,
+  type McpServer,
 } from '@ops-console/shared';
 import { useState } from 'react';
 import { BrandIcon, CONNECTOR_BRAND } from '../components/ui/brand-icon';
@@ -18,7 +19,7 @@ import {
   useDisconnectConnector,
   useMcpServers,
 } from '../lib/queries';
-import { SignInSection } from '../mcp/sign-in-section';
+import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { LogFolderStep, savedFolder } from './log-folder';
@@ -262,7 +263,19 @@ function lineSuffix(connector: Connector): string {
 }
 
 /** A Connector in the Integrations list. Off reads "not connected": a Connector is never disabled. */
-export function ConnectorAction({ connector, onOpen }: { connector: Connector; onOpen: () => void }) {
+export function ConnectorAction({
+  connector,
+  hosted,
+  onOpen,
+}: {
+  connector: Connector;
+  /** The hosted server it signs in to, when it has one. */
+  hosted?: McpServer;
+  onOpen: () => void;
+}) {
+  if (connector.status === HealthStatus.Ok && accountsToSignIn(hosted).length > 0 && hosted) {
+    return <SignInOthersButton server={hosted} className={rowActionAttention} />;
+  }
   // A log source, and Render and Terraform with their keys, sign in again from the pane's Reconnect.
   const reconnects =
     LOG_SOURCES.includes(connector.id) || connector.id === ConnectorId.Render || connector.id === ConnectorId.Terraform;
@@ -284,27 +297,35 @@ export function ConnectorAction({ connector, onOpen }: { connector: Connector; o
 
 export function ConnectorRow({
   connector,
+  hosted,
   health,
   selected,
   onOpen,
 }: {
   connector: Connector;
+  /** The hosted server it signs in to, when it has one. */
+  hosted?: McpServer;
   health?: HealthItem;
   selected: boolean;
   onOpen: () => void;
 }) {
   const status = connectorStatus(connector);
+  const missing = accountsToSignIn(hosted);
   return (
     <IntegrationRow
       label={CONNECTOR_NAMES[connector.id]}
       brand={CONNECTOR_BRAND[connector.id]}
       name={connector.name}
-      line={logSetupLine(connector) ?? `${connector.via}${lineSuffix(connector)}`}
+      line={
+        logSetupLine(connector) ??
+        `${connector.via}${lineSuffix(connector)}${missing.length > 0 ? ` · needs a sign-in for ${missing.join(', ')}` : ''}`
+      }
+      alert={missing.length > 0}
       status={status}
       health={health}
       selected={selected}
       onOpen={onOpen}
-      action={<ConnectorAction connector={connector} onOpen={onOpen} />}
+      action={<ConnectorAction connector={connector} hosted={hosted} onOpen={onOpen} />}
     />
   );
 }

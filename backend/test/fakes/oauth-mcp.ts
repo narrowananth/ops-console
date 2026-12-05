@@ -44,6 +44,18 @@ export abstract class FakeMcpHost {
   rotateRefreshTokens = false;
   /** How many times a refresh token was spent. */
   refreshes = 0;
+  /** Registration answers with this status and body instead of a client. */
+  registrationFailure: { status: number; body: unknown } | null = null;
+  /** The authorization page sends the browser back with this `error`, as `deny` sends `access_denied`. */
+  authorizeError: string | null = null;
+  /** A refresh is answered with this status, as a token service that is down. */
+  tokenFailure: number | null = null;
+  /** The authorization page the metadata names, when not the fake's own. */
+  authorizationEndpoint: string | null = null;
+  /** A refused request whose body holds this text gets its 401 late, after the others. */
+  slowRefusal: string | null = null;
+  /** The bearer of every MCP request, accepted or not. */
+  readonly seenTokens: (string | undefined)[] = [];
   /** A token that lists tools is refused on every tool call, as a sign-in the service revoked behind a cached session. */
   refuseToolCalls = false;
   /** Every MCP request is refused with 401, or its connection is cut. */
@@ -124,7 +136,7 @@ export abstract class FakeMcpHost {
       if (url.pathname === '/.well-known/oauth-authorization-server') {
         reply(response, 200, {
           issuer: this.origin,
-          authorization_endpoint: `${this.origin}/oauth/authorize`,
+          authorization_endpoint: this.authorizationEndpoint ?? `${this.origin}/oauth/authorize`,
           token_endpoint: `${this.origin}/oauth/token`,
           ...(this.noRegistration ? {} : { registration_endpoint: `${this.origin}/oauth/register` }),
           response_types_supported: ['code'],
@@ -148,8 +160,12 @@ export abstract class FakeMcpHost {
     }
     const header = request.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    this.seenTokens.push(token);
     const calling = this.refuseToolCalls && body.includes('"tools/call"');
     if (this.refuse === 'unauthorized' || calling || token === undefined || !this.accepted.has(token)) {
+      if (this.slowRefusal !== null && body.includes(this.slowRefusal)) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
       response.writeHead(401, {
         'content-type': 'application/json',
         'www-authenticate': `Bearer resource_metadata="${this.origin}/.well-known/oauth-protected-resource"`,
@@ -182,6 +198,10 @@ export abstract class FakeMcpHost {
   }
 
   private register(body: string, response: ServerResponse): void {
+    if (this.registrationFailure) {
+      reply(response, this.registrationFailure.status, this.registrationFailure.body);
+      return;
+    }
     const asked = JSON.parse(body) as { redirect_uris?: string[]; client_name?: string };
     const clientId = `client-${randomBytes(6).toString('hex')}`;
     this.clients.set(clientId, { redirectUris: asked.redirect_uris ?? [] });
@@ -205,8 +225,8 @@ export abstract class FakeMcpHost {
     const back = new URL(redirect);
     const state = url.searchParams.get('state');
     if (state !== null) back.searchParams.set('state', state);
-    if (this.deny) {
-      back.searchParams.set('error', 'access_denied');
+    if (this.deny || this.authorizeError) {
+      back.searchParams.set('error', this.authorizeError ?? 'access_denied');
     } else {
       const code = randomBytes(8).toString('hex');
       this.grants.set(code, { challenge: url.searchParams.get('code_challenge') ?? '', redirect, clientId });
@@ -244,6 +264,10 @@ export abstract class FakeMcpHost {
       return;
     }
     const refresh = form.get('refresh_token') ?? '';
+    if (this.tokenFailure !== null) {
+      reply(response, this.tokenFailure, { error: 'server_error' });
+      return;
+    }
     if (form.get('grant_type') !== 'refresh_token' || !this.refreshTokens.has(refresh)) {
       reply(response, 400, { error: 'invalid_grant' });
       return;

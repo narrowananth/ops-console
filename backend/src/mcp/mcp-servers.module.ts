@@ -3,6 +3,7 @@ import { HOSTED_CONFIG, HostedSignIns } from './hosted-sign-ins';
 import { McpServersController } from './mcp-servers.controller';
 import { ConnectionServers, MCP_CONFIG, type McpConfig, McpServersService } from './mcp-servers.service';
 import { PROBE } from './probe';
+import { SIGN_IN_CHECKS } from './sign-in-checks';
 
 /** The MCP Servers in Settings › Integrations: the list across every Claude account, and add, edit, authenticate, disable and remove. */
 @Module({})
@@ -19,8 +20,9 @@ export class McpServersModule {
         HostedSignIns,
         ConnectionServers,
         McpServersService,
+        { provide: SIGN_IN_CHECKS, useExisting: McpServersService },
       ],
-      exports: [McpServersService, ConnectionServers, MCP_CONFIG],
+      exports: [McpServersService, ConnectionServers, MCP_CONFIG, SIGN_IN_CHECKS],
     };
   }
 }
