@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '../button';
+import { ZoomText } from './zoom-text';
 
 type Mode = 'first' | 'all' | 'none';
 
@@ -77,24 +78,28 @@ function Node({
   );
 }
 
-/** A JSON value as a tree: its first level open, each branch a click, and keys, strings, numbers and nulls in their own colours. */
+/** A JSON value as a tree, zoomable: its first level open, each branch a click, and keys, strings, numbers and nulls in their own colours. */
 export function JsonTree({ value, lines = false }: { value: unknown; lines?: boolean }) {
   // A new key remounts the tree, so every branch takes the new mode.
   const [state, setState] = useState<{ mode: Mode; version: number }>({ mode: 'first', version: 0 });
   const set = (mode: Mode) => setState({ mode, version: state.version + 1 });
   return (
-    <div className="flex w-full flex-col self-start">
-      <div className="sticky top-0 z-10 flex gap-2 border-b border-line bg-bg px-4 py-2">
-        <Button className="px-2.5 py-1 text-xs" onClick={() => set('all')}>
-          Expand all
-        </Button>
-        <Button className="px-2.5 py-1 text-xs" onClick={() => set('none')}>
-          Collapse all
-        </Button>
-      </div>
-      <div className="overflow-auto p-4 font-mono text-xs leading-relaxed">
+    <ZoomText
+      label="JSON"
+      buttons={
+        <div className="ml-auto flex gap-2">
+          <Button className="px-2.5 py-1 text-xs" onClick={() => set('all')}>
+            Expand all
+          </Button>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => set('none')}>
+            Collapse all
+          </Button>
+        </div>
+      }
+    >
+      <div className="p-4 font-mono text-xs leading-relaxed">
         <Node key={state.version} name={null} value={value} depth={0} mode={state.mode} lines={lines} />
       </div>
-    </div>
+    </ZoomText>
   );
 }

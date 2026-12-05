@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import { FencedBlock } from '../fenced-block';
 import { type Block, type Inline, parseMarkdown } from './markdown';
+import { ZoomText } from './zoom-text';
 
 const HEADING_CLASS = [
   'text-xl font-semibold',
@@ -143,12 +144,14 @@ function Blocks({ blocks, tight = false }: { blocks: Block[]; tight?: boolean })
   });
 }
 
-/** A Markdown file drawn as text and elements: no HTML runs and no remote address loads. */
+/** A Markdown file drawn as text and elements, zoomable: no HTML runs and no remote address loads. */
 export function MarkdownView({ source }: { source: string }) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
   return (
-    <article className="flex w-full max-w-3xl flex-col gap-3 self-start p-6 text-sm leading-relaxed">
-      <Blocks blocks={blocks} />
-    </article>
+    <ZoomText label="Markdown">
+      <article className="flex w-full max-w-3xl flex-col gap-3 p-6 text-sm leading-relaxed">
+        <Blocks blocks={blocks} />
+      </article>
+    </ZoomText>
   );
 }
