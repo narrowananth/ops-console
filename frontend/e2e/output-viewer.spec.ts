@@ -68,6 +68,18 @@ const FILES: Record<string, Served> = {
   'graph.dot': { body: 'digraph G { api -> db; api -> cache; cache -> db }', modified_at: T1 },
   'bad.dot': { body: 'digraph G { api -> }', modified_at: T1 },
   'page.html': { body: '<h1>Page</h1><script>window.parent.__ran = 1</script>', modified_at: T1 },
+  // Its scripts would change the heading and the title, so a changed heading shows one ran.
+  'live.html': {
+    body: [
+      '<!doctype html><title>Static title</title><h1 id="t">Static</h1>',
+      '<script>document.getElementById("t").textContent = "Inline ran"; document.title = "Inline ran";</script>',
+      '<script src="data:text/javascript,document.getElementById(%22t%22).textContent=%22External%20ran%22"></script>',
+      "<p onmouseover=\"document.getElementById('t').textContent = 'Handler ran'\">hover me</p>",
+      // A refresh would move the frame to a page whose own script runs; the Viewer makes it inert.
+      '<meta http-equiv="refresh" content="0;url=data:text/html,%3Ch1%3EMoved%3C%2Fh1%3E">',
+    ].join('\n'),
+    modified_at: T1,
+  },
   // Twice as wide as the Viewer's box, so it opens scaled down.
   'shape.svg': {
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000" viewBox="0 0 2000 1000"><rect width="2000" height="1000" fill="#38c"/><circle cx="1000" cy="500" r="300" fill="#fc3"/></svg>',
@@ -468,7 +480,9 @@ test('a pinch zooms a diagram, and Copy as SVG and Copy as PNG fill the clipboar
     .toBe(true);
 });
 
-test('an HTML file scales from its zoom bar, reflowing in the frame, with its sandbox unchanged', async ({ page }) => {
+test('an HTML file scales from its zoom bar and from a pinch inside the page, reflowing in the frame', async ({
+  page,
+}) => {
   await open(page);
   await chip(page, 'page.html').click();
   const viewer = page.getByRole('dialog', { name: 'page.html' });
@@ -489,8 +503,18 @@ test('an HTML file scales from its zoom bar, reflowing in the frame, with its sa
   await page.keyboard.press('0');
   await expect.poll(laidOut).toBeCloseTo(before, 0);
   await expect(viewer.getByRole('button', { name: 'Actual size' })).toHaveCount(0);
-  await expect(frame).toHaveAttribute('sandbox', '');
-  await expect(frame).toHaveAttribute('csp', /default-src 'none'/);
+
+  // A pinch inside the page is a Ctrl wheel its own document gets; the forwarder hands it to the console.
+  const heading = viewer.frameLocator('iframe').getByRole('heading', { name: 'Page' });
+  await heading.dispatchEvent('wheel', { ctrlKey: true, deltaY: -50, bubbles: true, cancelable: true });
+  await expect.poll(laidOut).toBeLessThan(before * 0.8);
+  await heading.dispatchEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true });
+  await expect.poll(laidOut).toBeGreaterThan(before * 0.9);
+  // A wheel without Ctrl is the page's own scroll: nothing is forwarded.
+  const scrolled = await laidOut();
+  await heading.dispatchEvent('wheel', { deltaY: -50, bubbles: true, cancelable: true });
+  await page.waitForTimeout(150);
+  expect(await laidOut()).toBe(scrolled);
 });
 
 test('a Mermaid block in a Markdown file has Expand, which opens the diagram over the file', async ({ page }) => {
@@ -535,17 +559,39 @@ test('the drawing code loads only when a Mermaid or Graphviz file opens, each wi
   expect(loaded.length).toBeGreaterThan(afterMermaid);
 });
 
-test('HTML stays in a frame with no allow token and runs no script', async ({ page }) => {
+test('HTML stays in a frame that may only run the console’s own script, and its own scripts do not run', async ({
+  page,
+}) => {
   await open(page);
   await chip(page, 'page.html').click();
   const viewer = page.getByRole('dialog', { name: 'page.html' });
   const frame = viewer.locator('iframe');
-  await expect(frame).toHaveAttribute('sandbox', '');
-  await expect(frame).toHaveAttribute('csp', /default-src 'none'/);
+  // `allow-scripts` alone: no `allow-same-origin`, so the page keeps an opaque origin and cannot reach the console.
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  expect(await frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
+  // The CSP admits one script by its hash: no `unsafe-inline`, no `unsafe-eval`, no host.
+  const csp = ((await frame.getAttribute('csp')) ?? '').split(';').map((directive) => directive.trim());
+  expect(csp).toContain("default-src 'none'");
+  expect(csp.find((directive) => directive.startsWith('script-src'))).toMatch(/^script-src 'sha256-[A-Za-z0-9+/]+=*'$/);
   expect(await page.evaluate(() => (window as unknown as { __ran?: number }).__ran)).toBeUndefined();
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('iframe')).toHaveCount(0);
   await expect(viewer.locator('pre')).toContainText('<h1>Page</h1>');
+  // Download saves the file as it is, not the copy the frame loads.
+  await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'page.html');
+  await page.keyboard.press('Escape');
+
+  // A page whose inline script, external script and event handler would each change the heading shows it unchanged.
+  await chip(page, 'live.html').click();
+  const live = page.getByRole('dialog', { name: 'live.html' });
+  const inside = live.frameLocator('iframe');
+  await expect(inside.getByRole('heading', { name: 'Static' })).toBeVisible();
+  await inside.getByText('hover me').hover();
+  await page.waitForTimeout(300);
+  await expect(inside.getByRole('heading', { name: 'Static' })).toBeVisible();
+  await expect(inside.locator('body')).not.toContainText(/ran/i);
+  await expect(inside.getByRole('heading', { name: 'Moved' })).toHaveCount(0);
+  expect(await live.locator('iframe').evaluate((el: HTMLIFrameElement) => el.contentDocument)).toBeNull();
 });
 
 test('a file over 2 MB, and other text over 256 KB, show their first 256 KB as source with a note', async ({

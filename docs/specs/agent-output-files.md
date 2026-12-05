@@ -20,7 +20,7 @@ steered run could write there too, and the operator would see no card. The agent
 3. A file the agent writes in the output folder shows in the Session's transcript as a chip with its name and size, on
    the message of the turn that wrote it. A file rewritten in a later turn shows on that later turn's message only.
 4. A chip opens the file in the Viewer, as an attached file does: an image or PDF as itself, text as text, HTML and SVG in
-   a frame that runs no script and reaches no network, a type the Viewer draws (Markdown, JSON, CSV, Mermaid, Graphviz) as
+   a frame where the file's own script never runs and which reaches no network, a type the Viewer draws (Markdown, JSON, CSV, Mermaid, Graphviz) as
    drawn ([output-viewer](output-viewer.md)), any other type (spreadsheet, zip, document) as a Download. Nothing the agent
    wrote ever renders as a page or script in the console.
 5. Download keeps the file's own name.

@@ -29,8 +29,8 @@ opened at all.
    charts. A diagram that does not parse shows the parser's message and the source.
 7. **Graphviz** (`.dot`, `.gv`): the graph drawn as an image. A graph that does not parse shows the message and the
    source.
-8. **HTML, SVG, images, PDF, video, audio and other text** show as they do now. HTML and SVG run no script and reach no
-   network. A type with no preview offers Download.
+8. **HTML, SVG, images, PDF, video, audio and other text** show as they do now. HTML and SVG never run
+   the file's script and reach no network. A type with no preview offers Download.
 9. A file larger than 2 MB shows its first 256 KB as source with a note, and Download has the rest, as now. A rendered
    type never half-parses a cut file.
 10. A fenced block in an agent message with the language `json`, `jsonl`, `csv`, `tsv`, `markdown`, `md`, `mermaid`, `dot`,
@@ -69,9 +69,10 @@ opened at all.
 ## Safety
 
 The Viewer renders only what the daemon serves from the Session's output folder, or text already in a message. Nothing it
-draws runs script or loads a remote address: the HTML frame keeps no `allow-*` token and a CSP that blocks every request,
-Markdown drops raw HTML and remote images, Mermaid and Graphviz draw to an image. A link needs the operator's click. No
-change to the agent's reach, the daemon's routes or any Connection.
+draws runs the file's script or loads a remote address: the HTML frame allows script only through a CSP that admits the
+console's own pinch forwarder (`viewer-pinch-zoom`) and blocks every request, Markdown drops raw HTML and remote images,
+Mermaid and Graphviz draw to an image. A link needs the operator's click. No change to the agent's reach, the daemon's
+routes or any Connection.
 
 ## API
 

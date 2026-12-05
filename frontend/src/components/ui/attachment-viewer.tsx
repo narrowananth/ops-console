@@ -5,11 +5,11 @@ import { copyLabel, useCopy } from '../../lib/clipboard';
 import { Button } from './button';
 import { CodeBlock } from './code-block';
 import { DiagramView } from './viewer/diagram-view';
+import { HtmlView } from './viewer/html-view';
 import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
 import { DRAWN, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
-import { ScaledFrame } from './viewer/scaled-frame';
 import { TableView } from './viewer/table-view';
 import { ZoomableImage } from './viewer/zoomable-image';
 
@@ -40,8 +40,6 @@ export type Viewed =
   | { name: string; address: string }
   | { name: string; text: string };
 
-const FRAME_CSP =
-  "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:";
 const BODY = 'max-h-[calc(100vh-120px)]';
 
 /** What the daemon or the page holds for a Viewed, as bytes. */
@@ -200,19 +198,8 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
           <ZoomableImage key={url} src={url} alt={viewed.name} />
         ) : kind === 'pdf' ? (
           <iframe title={viewed.name} src={url} className="h-[calc(100vh-120px)] w-full border-0" />
-        ) : kind === 'html' && !source ? (
-          // No `allow-*` token: no script, no form, no top navigation, and the page gets an opaque origin. The page's
-          // own `csp` also blocks every request it would make, so it cannot call the daemon or any host.
-          <ScaledFrame>
-            <iframe
-              title={viewed.name}
-              src={url}
-              sandbox=""
-              // @ts-expect-error `csp` is not in React's iframe attributes yet
-              csp={FRAME_CSP}
-              className="size-full border-0 bg-white"
-            />
-          </ScaledFrame>
+        ) : kind === 'html' && !source && blob ? (
+          <HtmlView file={blob} name={viewed.name} />
         ) : kind === 'video' ? (
           // biome-ignore lint/a11y/useMediaCaption: an operator's file has no caption track
           <video src={url} controls className={`${BODY} max-w-full`} />
