@@ -71,13 +71,25 @@ _Avoid_: proxy mode, account manager
 
 **Auto-switch**:
 With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the
-threshold, or no weekly quota left), carrying each Session's conversation over. A run cut off by a
-limit moves on to the next account with room, then the next, until one takes it.
+threshold, no weekly quota left, signed out, or its sign-in refused), carrying each Session's
+conversation over. A run cut off by a limit moves on to the next account with room, then the next,
+until one takes it. Before an account counts as used up or is picked, a live usage read checks it.
 
 **Smart usage**:
 Ranking Claude accounts by weekly quota left per day until the weekly reset, so quota that would go
-unused is used first, and moving to the top pick on its own while it is on. It leaves the Held
-account alone until that account is used up.
+unused is used first, and moving to the top pick on its own while it is on. It checks accounts live,
+moves cut-off runs and makes the second pass as Auto-switch does, and leaves the Held account alone
+until that account is used up.
+
+**Threshold**:
+The share of an account's 5-hour window (50 to 100%, set on the Accounts page) at which Auto-switch
+and Smart usage move away from it while another account is under it.
+
+**Second pass**:
+What Auto-switch and Smart usage do once every account is past the threshold: spend each to 100%. A
+cut-off run takes the account with the most room left; the active account stays until it is spent,
+then the one with the most room follows. Only when every account is spent does a run stop and wait
+for Resume at reset.
 
 **Held account**:
 The Claude account the operator picked with Use when it was not the Smart pick. Smart usage and
@@ -87,8 +99,8 @@ _Avoid_: pinned account, manual mode
 
 **Resume at reset**:
 A run that stopped because every Claude account was used up starts again on its own a minute after
-the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it; it is on
-unless the operator turns off "Resume runs when an account frees up". Not through CLIProxy.
+the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it; it works
+while Auto-switch or Smart usage is on. Not through CLIProxy.
 _Avoid_: auto-retry, scheduled resume
 
 **Access mode**:
