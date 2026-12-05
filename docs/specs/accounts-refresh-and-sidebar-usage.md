@@ -29,10 +29,15 @@ Account card
 Sidebar
 
 12. The open sidebar shows one button in the footer, styled like the agent runs button. It names the active account by its short name (the email before the `@`, or the whole email when two accounts share it), gives its 5-hour and weekly percent, and counts the accounts: "ops 76 · 58 4 accounts". A dot takes the accent colour from 90% of the 5-hour window. With no active account it reads "No active account". With no account at all the button is absent.
-13. Clicking the button opens a popover beside the sidebar, like the agent runs one: it starts 8px past the sidebar's edge and never overlaps it. The header reads "Claude accounts", the count, Refresh all (spinner, then "Read just now") and a link to Accounts & Privacy. Escape, a click outside and moving to another page close it, and Escape returns focus to the button. A confirm question inside takes the Escape first.
+13. Clicking the button opens a popover beside the sidebar, like the agent runs one: it starts 8px past the sidebar's edge and never overlaps it. The header is one row: "Claude accounts" with the count, then Refresh all (spinner while it reads) and an icon link to Accounts & Privacy. A slim line under it says "Reading…", "Read 2m ago", the error, or, before any read, "Usage seen 2m ago". Escape, a click outside and moving to another page close the popover, and Escape returns focus to the button. A confirm question inside takes the Escape first.
 14. The popover lists every account, however many, in a list that scrolls under the fixed header: the active account first, then the Smart pick, then the rest A to Z. A row shows the label, the plan, ACTIVE, PICK or DISABLED, the 5-hour and weekly bars with percent and reset, the smart note and when usage was seen, and why the last read failed, as the card does. Its icon buttons are Refresh (this account), Use (not for the active account, disabled for a disabled one) and the Enable switch, which asks first when it would disable the active account. A signed-out account says "Not signed in" with a Sign in link to Accounts & Privacy; an account signing in says so, with a link to Open Accounts.
-15. With the sidebar collapsed the button is a gauge icon whose dot takes the colour of the active account's 5-hour level, and it opens the same popover beside the rail.
-16. With CLIProxy on, the open button reads "CLIProxy" with its status in place of the numbers, and the collapsed dot shows the status. The popover says CLIProxy picks the account and tracks the quota; Refresh all, Use, Refresh and every switch are dimmed with "CLIProxy picks the account".
+15. With the sidebar collapsed the button is a gauge icon, an arc with a needle drawn like the other rail icons, with a dot at its corner. The dot takes the bars' colours: dark, and the accent once the active account's 5-hour window is at 90% or its weekly window at 80%. The tooltip gives the active account's numbers and resets and the count. A click opens the same popover beside the rail.
+16. With CLIProxy on, the open button reads "CLIProxy" with its status in place of the numbers, and the collapsed dot shows the status, accent when CLIProxy does not answer. The popover's status line says CLIProxy picks the account and tracks the quota; Refresh all, Use, Refresh and every switch are dimmed with "CLIProxy picks the account".
+
+Auto-switch threshold
+
+17. The threshold is a whole number from 1 to 100. The input takes digits only: no minus sign, decimal point or exponent, typed or pasted. While the number is outside 1 to 100 the input shows "The threshold must be a whole number from 1 to 100." Blur or Enter clamps it into range and saves it; an empty box goes back to the saved value and sends nothing. The hover hint says "1 to 100".
+18. `PATCH /settings` refuses any other threshold, such as 0, 101, 95.5 or a string, with `validation_failed` and a message that names the setting and the threshold. The saved value stays.
 
 ## Settled
 
@@ -42,7 +47,8 @@ Sidebar
 - **Failure text**: the console cannot see why Claude Code failed beyond its text. A text naming a 401, "unauthorized", "not logged in", a `/login` hint, or a token, session or credential as expired, revoked or invalid reads as an expired sign-in. A bare "expired" does not: a TLS failure says "certificate has expired". Anything else reads as a failed read.
 - **Memory**: the failure and the read times are kept in memory. Nothing is stored; no migration.
 - **Short name**: the email before the `@`; the full email when two accounts share it.
-- **Colour**: the sidebar uses the Accounts page's thresholds, not the Auto-switch threshold.
+- **Colour**: the sidebar uses the Accounts page's marks (90% and 80%), not the Auto-switch threshold. The rail dot uses the bars' colours too.
+- **Threshold**: 1 to 100, whole numbers; the range was 50 to 100.
 - **Popover**: shared with the agent runs tray, which it makes start 8px past the sidebar's edge as well; before, the tray began 6px inside it.
 - **Remove**: asks first. It did not before.
 
@@ -84,7 +90,7 @@ Unchanged payload. It also fires when a read fails, so each tab reads the accoun
 
 - **Accounts & Privacy, Claude Code accounts**: the header holds Refresh all (with "Read just now" beside it), then the two add buttons. The card follows Behavior 9 to 11. Loading, empty and error states are the page's own.
 - **Sidebar**: the Claude accounts button, a pill open and a gauge collapsed, and its popover.
-- **Popover**: the header holds the title, the count, Refresh all and the link; the list holds a row per account, in the card's states: signing in, signed out, signed in, disabled, a failed read, CLIProxy. Loading and error follow the account list's own.
+- **Popover**: the header is one row with the title, the count, Refresh all and the link out, and a status line under it; the list holds a row per account, in the card's states: signing in, signed out, signed in, disabled, a failed read, CLIProxy. Loading and error follow the account list's own.
 
 ## Rejected
 
@@ -101,8 +107,8 @@ Unchanged payload. It also fires when a read fails, so each tab reads the accoun
 
 ## Seams
 
-- **Daemon** (`backend/test/agent-accounts.test.ts`, `backend/test/usage-failure.test.ts`): 1 to 7, 8 (the failure is on the listed account). Behavior 5's run going is pinned by the existing test "leaves an account alone while its run goes".
-- **Browser** (`frontend/e2e/accounts.spec.ts`, `frontend/e2e/sidebar-usage.spec.ts`): 1, 6, 7, 9 to 16.
+- **Daemon** (`backend/test/agent-accounts.test.ts`, `backend/test/usage-failure.test.ts`): 1 to 7, 18, 8 (the failure is on the listed account). Behavior 5's run going is pinned by the existing test "leaves an account alone while its run goes".
+- **Browser** (`frontend/e2e/accounts.spec.ts`, `frontend/e2e/sidebar-usage.spec.ts`): 1, 6, 7, 9 to 17.
 
 ## Out of scope
 
