@@ -31,6 +31,7 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
+import { ConsoleRelay, HOME_ID } from '../accounts/console-relay';
 import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from '../claude-cli/claude-cli';
 import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
@@ -149,6 +150,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     @Inject(KEYCHAIN_HANDOVER) private readonly handover: KeychainHandoverTracker,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(HostedSignIns) private readonly hosted: HostedSignIns,
+    @Optional() @Inject(ConsoleRelay) private readonly relay?: ConsoleRelay,
     @Optional() @Inject(ReposService) private readonly repos?: ReposService,
   ) {
     // The new account gets every server, and the per-account sign-ins are read again so their rows name it.
@@ -517,7 +519,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
    */
   private async registerIn(id: string): Promise<void> {
     const local = await this.localDir();
-    const all = this.accounts.all();
+    const all = this.accountList();
     const account = all.find((item) => item.id === id);
     if (!account) return;
     const have = new Set(
@@ -578,7 +580,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** The active account, else the first signed in. */
   private activeAccounts(): Account[] {
-    const all = this.accounts.all().filter((account) => account.signedIn);
+    // Through the Console relay every run works in the shared home: its sign-ins serve every account.
+    if (this.relay?.on()) return [this.relay.homeAccount()];
+    const all = this.accountList().filter((account) => account.signedIn);
     const active = all.find((account) => account.id === this.accounts.activeId()) ?? all[0];
     return active ? [active] : [];
   }
@@ -603,7 +607,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const reads = this.accountReads.get(server.name);
       const unread =
         server.sign_in.holder === SignInHolder.PerAccount &&
-        this.accounts.all().some((account) => account.signedIn && !reads?.has(account.id));
+        this.accountList().some((account) => account.signedIn && !reads?.has(account.id));
       if (!unread && last && Date.now() - Date.parse(last.checked_at) < SIGNED_IN_TTL_MS) continue;
       void this.checkSignedIn(server.name, 'every')
         .then(() => this.answered(server.name))
@@ -625,7 +629,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const checked = Promise.all(due.map((server) => this.checkSignedIn(server.name, 'active'))).catch(() => {});
       await Promise.race([checked, new Promise((resolve) => setTimeout(resolve, waitMs).unref())]);
     }
-    const label = this.accounts.all().find((account) => account.id === accountId)?.label;
+    const label = this.accountList().find((account) => account.id === accountId)?.label;
     return servers.flatMap((server) => {
       // A name a config file holds reaches the run's system prompt: only a plain one does.
       if (!createMcpServerSchema.shape.name.safeParse(server.name).success) return [];
@@ -699,8 +703,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       url: entry.url ?? '',
     } as const;
     const targets =
-      accounts === 'every'
-        ? [active, ...this.accounts.all().filter((item) => item.signedIn && item.id !== active.id)]
+      accounts === 'every' && !this.relay?.on()
+        ? [active, ...this.accountList().filter((item) => item.signedIn && item.id !== active.id)]
         : [active];
     for (const account of targets) {
       const reading = await this.accountCheck(server, label, account, account.id === active.id, accounts === 'every');
@@ -1028,7 +1032,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     registered: { account: Account; entry: RegisteredServer }[],
     repo: { id: string; path: string } | null,
   ): Promise<void> {
-    const signedOut = repo ? this.accounts.all() : registered.map(({ account }) => account);
+    const signedOut = repo ? this.accountList() : registered.map(({ account }) => account);
     // Project scope is one file in the Repo, so one `claude mcp remove` removes it for every account.
     const removeIn = repo ? registered.slice(0, 1) : registered;
     let failure: string | null = null;
@@ -1104,7 +1108,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
-      const [first, ...others] = repo ? this.accounts.all().slice(0, 1) : this.registrationOrder();
+      const [first, ...others] = repo ? this.accountList().slice(0, 1) : this.registrationOrder();
       if (first) {
         const where = await this.target(first, repo);
         const old = previous?.find((item) => item.account.id === first.id) ?? (repo ? previous?.[0] : undefined);
@@ -1152,9 +1156,14 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
+  /** Every Claude account's folder, and with the Console relay on the shared home first. */
+  private accountList(): Account[] {
+    return this.relay?.on() ? [this.relay.homeAccount(), ...this.accounts.all()] : this.accounts.all();
+  }
+
   /** Every account, the active one first: it is registered through `claude mcp` and the rest copy its entry. */
   private registrationOrder(): Account[] {
-    const all = this.accounts.all();
+    const all = this.accountList();
     const active = all.find((account) => account.id === this.accounts.activeId());
     return active ? [active, ...all.filter((account) => account !== active)] : all;
   }
@@ -1257,7 +1266,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   private async registered(): Promise<RegisteredServer[]> {
     const local = await this.localDir();
-    return (await Promise.all(this.accounts.all().map((account) => readRegistered(account.configDir, local)))).flat();
+    return (await Promise.all(this.accountList().map((account) => readRegistered(account.configDir, local)))).flat();
   }
 
   /** Registers a Connection's server in every account, replacing the one there. The env vars go to the Keychain. */
@@ -1306,7 +1315,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Reads the config files only: the Probe takes seconds and says nothing about where a server is registered. */
   private async registrations(name: string): Promise<{ account: Account; entry: RegisteredServer }[]> {
-    const accounts = this.accounts.all();
+    const accounts = this.accountList();
     for (const repo of this.repos?.folders() ?? []) {
       const entry = (await readProject(repo.path)).find((item) => item.name === name);
       if (entry && accounts[0]) return [{ account: accounts[0], entry }];
@@ -1329,7 +1338,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const local = await this.localDir();
     const active = this.activeAccounts()[0]?.id;
     return Promise.all(
-      this.accounts.all().map(async (account) => {
+      this.accountList().map(async (account) => {
         const entries = new Map((await readRegistered(account.configDir, local)).map((entry) => [entry.name, entry]));
         const probed = account.signedIn ? await this.probeOf(account, local, [...entries.keys()], read) : null;
         return {
@@ -1442,7 +1451,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** The servers in each Repo's `.mcp.json`, with each signed-in account's reading. A name a user or local server holds wins. */
   private async projectItems(read: Read) {
-    const accounts = this.accounts.all();
+    const accounts = this.accountList();
     const items: { name: string; entry: RegisteredServer; repoId: string; file: string; states: Reading[] }[] = [];
     for (const repo of this.repos?.folders() ?? []) {
       const entries = await readProject(repo.path);
@@ -1615,7 +1624,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const reads = this.accountReads.get(name);
     const signedIn: string[] = [];
     const missing: string[] = [];
-    for (const view of views.filter((item) => item.account.signedIn)) {
+    // Through the Console relay one home holds the sign-in for every account.
+    const relayed = this.relay?.on() === true;
+    for (const view of views.filter((item) => item.account.signedIn && (!relayed || item.account.id === HOME_ID))) {
       const read = reads?.get(view.account.id) ?? view.state(name)?.status === HealthStatus.Ok;
       (read ? signedIn : missing).push(view.account.label);
     }

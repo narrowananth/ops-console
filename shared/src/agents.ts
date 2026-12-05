@@ -911,6 +911,14 @@ export const cliProxySettingSchema = z.object({
 
 export type CliProxySetting = z.infer<typeof cliProxySettingSchema>;
 
+/**
+ * How runs sign in to Claude when CLIProxy is off. `relay`: the Console relay, one shared Claude Code home for every run
+ * and the account picked per request; `folders`: each Claude account's own folder, as before the relay.
+ */
+export const accountHubSettingSchema = z.object({ mode: z.enum(['relay', 'folders']) });
+
+export type AccountHubSetting = z.infer<typeof accountHubSettingSchema>;
+
 export enum CliProxyStatus {
   /** Answered with the saved key. */
   Connected = 'connected',

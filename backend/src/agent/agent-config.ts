@@ -1,3 +1,4 @@
+import type { RelayConfig } from '../accounts/console-relay';
 import type { UsageSource } from '../accounts/usage-source';
 import type { AgentSdk } from './agent-sdk';
 
@@ -11,4 +12,6 @@ export type AgentConfig = {
   jobRunLimit?: number;
   /** How long a spare Claude Code process waits for its message before it is closed. */
   warmTtlMs?: number;
+  /** The Console relay; left out, runs use each account's own folder unless CLIProxy is on. */
+  relay?: RelayConfig;
 };

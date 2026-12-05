@@ -47,6 +47,7 @@ import {
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { ActionLogService } from '../action-log/action-log.service';
 import { type ApprovalRequest, ApprovalsService, type Decision } from '../action-log/approvals.service';
 import { classifyCall, mcpTool } from '../action-log/classify';
@@ -439,6 +440,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(StartupRecovery) recovery: StartupRecovery,
     @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -803,7 +805,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
     const { sdkSessionId, accountId } = session;
     if (sdkSessionId === null || accountId === null) throw notLast;
-    const configDir = this.accounts.configDir(this.accounts.get(accountId));
+    const configDir = this.relay.runDir(accountId);
     const workingDir = kind.workingDir(session);
     const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
     const prompts = toMessages(entries, undefined, kind.serverLabel).filter((message) => message.role === 'user');
@@ -1118,7 +1120,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const kind = this.kinds.get(session.kind);
     let messages: Message[] = [];
     if (session.sdkSessionId !== null && session.accountId !== null && kind) {
-      const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+      const configDir = this.relay.runDir(session.accountId);
       const transcript = await this.transcripts.messages(
         session.sdkSessionId,
         kind.workingDir(session),
@@ -1386,7 +1388,8 @@ export class AgentRuntime implements OnModuleDestroy {
           const info = rateLimitInfoSchema.safeParse(message.rate_limit_info);
           if (info.success) {
             // Through CLIProxy the numbers are of whichever account CLIProxy picked, not this one.
-            if (!this.cliProxy.enabled()) this.accounts.recordUsage(account.id, info.data);
+            // Through the Console relay the relay reads each answer's numbers for the account that served it.
+            if (!this.cliProxy.enabled() && !this.relay.on()) this.accounts.recordUsage(account.id, info.data);
             rejected ||= info.data.status === 'rejected';
             if (info.data.status === 'rejected') this.noteLimit(run, info.data.resetsAt);
           }
@@ -1432,6 +1435,8 @@ export class AgentRuntime implements OnModuleDestroy {
     } finally {
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
+      // Through the Console relay the run counts for the account that served most of its requests.
+      run.accountId = (this.relay.on() ? this.relay.servedMost(run.sessionId) : null) ?? run.accountId;
       // Saved even when the query threw: a run the limit cut off still used what it used.
       this.steps.addUsage(
         run,
@@ -1468,11 +1473,12 @@ export class AgentRuntime implements OnModuleDestroy {
     unsigned: { label: string }[];
   }> {
     const kind = this.kinds.get(session.kind);
-    const configDir = this.accounts.configDir(account);
+    // Through the Console relay every run works in the one shared home, which already holds the transcript.
+    const configDir = this.relay.runDir(account.id);
     let resume = session.sdkSessionId;
     if (resume !== null) {
       // The conversation carries over: its transcript moves into the account the run uses (Behavior 23).
-      if (session.accountId !== null && session.accountId !== account.id) {
+      if (!this.relay.on() && session.accountId !== null && session.accountId !== account.id) {
         const from = this.accounts.configDir(this.accounts.get(session.accountId));
         await this.transcripts.copy(resume, from, configDir);
       }
@@ -1570,6 +1576,7 @@ export class AgentRuntime implements OnModuleDestroy {
       env: {
         ...claudeEnv(configDir),
         ...(await this.cliProxy.env()),
+        ...(await this.relay.envFor(session.id)),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
@@ -1912,6 +1919,8 @@ export class AgentRuntime implements OnModuleDestroy {
   private finish(run: Run, result: RunResult): void {
     this.flushOutput(run);
     this.runs.remove(run.sessionId);
+    // The run's relay key is refused from now on.
+    this.relay.end(run.sessionId);
     if (this.closing) return;
     this.sessions.setFailure(run.sessionId, run.failure);
     // A run the operator stopped ends `idle`, like one that finished; the job that started it still sees it fail.
@@ -2005,7 +2014,7 @@ export class AgentRuntime implements OnModuleDestroy {
       const session = this.sessions.get(sessionId);
       if (session.title !== autoTitle) return;
       if (session.sdkSessionId === null || session.accountId === null) continue;
-      const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+      const configDir = this.relay.runDir(session.accountId);
       const title = await this.transcripts.aiTitle(session.sdkSessionId, configDir);
       if (title === null) continue;
       if (this.sessions.get(sessionId).title === autoTitle)

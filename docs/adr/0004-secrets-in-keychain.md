@@ -24,6 +24,12 @@ choosing. It does not stop someone who can already replace the installed app. It
 which changes with every Node. The previous app's version is its folder's name, as trustworthy as whoever can write
 there.
 
+The Console relay reads each Claude account's own item, `Claude Code-credentials-<first 8 hex of the SHA-256 of the
+account's folder>`, for the Claude sign-in (`claudeAiOauth`) it sends that account's requests with. It holds the access
+token in memory, never writes the item, and has Claude Code refresh a token near its end by reading the account's usage
+under the account's folder. The relay keys it hands runs are made per run, kept in memory only, and refused once the run
+ends; they reach nothing but the relay.
+
 The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, for the access token Claude Code
 stored for New Relic's MCP server, and each Claude account's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the
 account's folder>`, for the Signed-in check of a server Claude Code signs in to per account. The token is held in memory for the call. The console never writes it to the

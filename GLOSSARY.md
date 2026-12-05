@@ -65,10 +65,22 @@ console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
-What signs the agent in to Claude: the console's own Claude accounts, or CLIProxy. With CLIProxy,
+What signs the agent in to Claude: the Console relay (the default), CLIProxy, or Per-account folders. With CLIProxy,
 runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
-tracks the quota; Auto-switch and Smart usage pause.
+tracks the quota; Auto-switch and Smart usage pause. With Per-account folders each run works in its Claude account's own
+folder and every integration signs in per account.
 _Avoid_: proxy mode, account manager
+
+**Console relay**:
+The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
+sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
+moves a request a usage limit refused to the next account with room. Every run then works in one Claude Code home, so an
+integration signed in once serves every Claude account.
+_Avoid_: built-in proxy, gateway
+
+**Claude Code home**:
+The one Claude Code folder every run shares through the Console relay: its MCP servers, their sign-ins and the
+transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage.
 
 **Auto-switch**:
 With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the

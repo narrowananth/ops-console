@@ -33,7 +33,21 @@ Judgment work runs as agent sessions. The agent writes a pull request's text; th
 the pull request through the Git host's CLI, since a run's sandbox cannot reach the operator's keys or sign-ins.
 The same limit reaches the agent's own use of those CLIs: a chat run asks the console to run one through its `run_integration` tool, and the daemon runs it as the operator ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
 
+Claude Code keeps an MCP server's OAuth sign-in in the Keychain item of the Claude Code folder it runs with, and each
+Claude account has a folder of its own. So by default every run works in one shared folder, the Claude Code home, and
+signs in to Claude through the Console relay: a daemon endpoint on `127.0.0.1` that runs reach as their Anthropic API
+with a key made per run. The relay sends each request to Anthropic with the OAuth token of the Claude account the
+switching rules pick for it, read from that account's own Claude Code item and never written, and moves a request a usage
+limit refused to the next account with room, as CLIProxy does. An integration signed in once in the home, Slack and New
+Relic included, serves every account, one added later and an account switch mid-run alike. CLIProxy, and each account's
+own folder, stay as choices of the Claude account hub.
+
 ## Consequences
+
+The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this Mac and
+is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages` and `/v1/models`
+alone, caps a request at 64 MB and compares keys in constant time. It depends on Anthropic accepting an account's OAuth
+token with Claude Code's own requests, as CLIProxy does.
 
 The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
 The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
@@ -91,6 +105,8 @@ console shows.
 - **MCP servers and CLIs only, with no direct API client**: kept every integration behind Claude Code, and left New Relic
   unreachable for an organization whose administrator turned off its MCP server. The key route is the one exception because
   New Relic's own API is the only way in there.
+- **CLIProxy as the only way to share one folder**: it works, but it is another program to install and keep running,
+  and it hides which account served a run from the console's usage and switching.
 - **Copying `mcpOAuth` between Claude Code's Keychain items**, so each Claude account holds the same MCP sign-ins: the
   console must never write those items ([ADR 0004](0004-secrets-in-keychain.md)), and a server that rotates its refresh
   token breaks every copy at the first refresh.

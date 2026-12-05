@@ -34,6 +34,11 @@ export interface ClaudeCredentials {
   mcpToken(name: string, url: string): Promise<StoredToken | null>;
   /** The same, from the item of the Claude account whose folder is `configDir`, with why it could not be read. */
   mcpSignIn(name: string, url: string, configDir: string): Promise<StoredSignIn>;
+  /**
+   * The Claude sign-in Claude Code keeps for the account whose folder is `configDir`: its OAuth access token and when it
+   * ends. `null` when there is none or macOS refused the read. Read only; Claude Code alone refreshes it.
+   */
+  claudeToken(configDir: string): Promise<StoredToken | null>;
 }
 
 const entrySchema = z.object({
@@ -43,6 +48,9 @@ const entrySchema = z.object({
   expiresAt: z.number().optional(),
 });
 const itemSchema = z.object({ mcpOAuth: z.record(z.string(), entrySchema).optional() });
+const claudeSchema = z.object({
+  claudeAiOauth: z.object({ accessToken: z.string().min(1), expiresAt: z.number().optional() }),
+});
 
 /** A stored expiry is milliseconds; a value that small is seconds. */
 const asMilliseconds = (at: number): number => (at < 1e11 ? at * 1000 : at);
@@ -60,22 +68,35 @@ export class MacClaudeCredentials implements ClaudeCredentials {
     return this.read(name, url, configDir);
   }
 
+  async claudeToken(configDir: string): Promise<StoredToken | null> {
+    const raw = await this.item(configDir);
+    if (typeof raw !== 'string') return null;
+    const item = claudeSchema.safeParse(safeJson(raw));
+    if (!item.success) return null;
+    const { accessToken, expiresAt } = item.data.claudeAiOauth;
+    return { accessToken, expiresAt: expiresAt ? asMilliseconds(expiresAt) : null };
+  }
+
   private async read(name: string, url: string, configDir: string | null): Promise<StoredSignIn> {
+    const raw = await this.item(configDir);
+    return typeof raw === 'string' ? signInOf(raw, name, url) : raw;
+  }
+
+  /** The item's text, or why it could not be read. */
+  private async item(configDir: string | null): Promise<string | { unread: string }> {
     if (process.platform !== 'darwin') return { unread: 'only macOS keeps Claude Code sign-ins in the Keychain' };
-    let raw: string;
     try {
       const { stdout } = await run('security', ['find-generic-password', '-s', credentialsItem(configDir), '-w'], {
         timeout: 60_000,
         maxBuffer: 10 * 1024 * 1024,
       });
-      raw = stdout;
+      return stdout;
     } catch (error) {
       // 44 is `security`'s "not found"; anything else is the operator refusing the prompt or the Keychain locked.
       return (error as { code?: unknown }).code === 44
         ? { unread: 'Claude Code keeps no sign-in item for this account' }
         : { unread: "macOS did not let the console read Claude Code's sign-in" };
     }
-    return signInOf(raw, name, url);
   }
 }
 

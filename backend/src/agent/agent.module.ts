@@ -3,6 +3,7 @@ import { AccountsController } from '../accounts/accounts.controller';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
+import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
 import { USAGE_SOURCE } from '../accounts/usage-source';
 import { ActionLogController, ApprovalsController } from '../action-log/action-log.controller';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -64,6 +65,8 @@ export class AgentModule {
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
         { provide: USAGE_SOURCE, useValue: config.usage },
+        ...(config.relay ? [{ provide: RELAY_CONFIG, useValue: config.relay }] : []),
+        ConsoleRelay,
         RunRegistry,
         SessionKinds,
         MessageInterceptors,
@@ -97,6 +100,7 @@ export class AgentModule {
       exports: [
         RunRegistry,
         CliProxyService,
+        ConsoleRelay,
         SessionKinds,
         MessageInterceptors,
         ConnectionLookup,

@@ -9,6 +9,7 @@ import { ProdWriteRule } from '../src/agent/prod-write-rule';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { type NewSession, SessionsService } from '../src/agent/sessions.service';
 import { repos } from '../src/db/schema';
+import type { RelayConfig } from '../src/accounts/console-relay';
 import { STORE, type Store } from '../src/db/store';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
@@ -89,6 +90,8 @@ export async function startAgentDaemon(
     keychainHandover?: KeychainHandoverTracker;
     jobRunLimit?: number;
     warmTtlMs?: number;
+    /** The Console relay, pointed at a stand-in for Anthropic. */
+    relay?: RelayConfig;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -106,6 +109,7 @@ export async function startAgentDaemon(
         usage,
         ...(options.jobRunLimit === undefined ? {} : { jobRunLimit: options.jobRunLimit }),
         ...(options.warmTtlMs === undefined ? {} : { warmTtlMs: options.warmTtlMs }),
+        ...(options.relay === undefined ? {} : { relay: options.relay }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

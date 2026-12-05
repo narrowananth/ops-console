@@ -149,7 +149,11 @@ const daemon = await startDaemon({
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
   modules: [
-    AgentModule.forRoot({ sdk: new ClaudeAgentSdk(), usage: new SdkUsageSource() }),
+    AgentModule.forRoot({
+      sdk: new ClaudeAgentSdk(),
+      usage: new SdkUsageSource(),
+      relay: { upstream: 'https://api.anthropic.com', credentials: new MacClaudeCredentials() },
+    }),
     ReposModule.forRoot(),
     WorkspaceModule.forRoot(),
     MonitorModule.forRoot(),

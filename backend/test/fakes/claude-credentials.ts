@@ -29,6 +29,13 @@ export class FakeClaudeCredentials implements ClaudeCredentials {
     this.accounts.set(configDir, held);
   }
 
+  /** Claude sign-ins by account folder, as each account's item holds them. */
+  readonly claude = new Map<string, StoredToken>();
+
+  async claudeToken(configDir: string): Promise<StoredToken | null> {
+    return this.refused ? null : (this.claude.get(configDir) ?? null);
+  }
+
   async mcpToken(name: string, url: string): Promise<StoredToken | null> {
     this.reads.push({ name, url });
     return this.refused ? null : (this.tokens.get(name) ?? null);
