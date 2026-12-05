@@ -431,7 +431,8 @@ button {
 
 /* The install command, as a terminal window. */
 .terminal {
-  max-width: 46rem;
+  /* Wide enough for the whole install command on a desktop; narrower screens scroll it. */
+  max-width: 50rem;
   margin: 0 auto;
   text-align: left;
   background: var(--code);
