@@ -60,7 +60,7 @@ class FakeTracker extends FakeMcpHost {
 type Server = Record<string, unknown> & {
   name: string;
   status: string;
-  sign_in: { holder: string; refused: string | null; accounts_signed_in: string[] } | null;
+  sign_in: { holder: string; refused: string | null; accounts_signed_in: string[]; accounts_missing: string[] } | null;
   check: { result: string; account: string | null } | null;
 };
 type Ctx = { daemon: AgentDaemon; host: FakeTracker; keychain: FakeKeychain; dirs: string[] };
