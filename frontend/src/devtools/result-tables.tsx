@@ -1,6 +1,7 @@
 import type { Cell, Connection, Part } from '@ops-console/shared';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
-import { PROD_TIP, TYPE_LABELS } from './fields';
+import { ProdTag } from './connection-row';
+import { TYPE_LABELS } from './fields';
 
 type ResultPart = Extract<Part, { kind: 'result' }>;
 type ComparisonPart = Extract<Part, { kind: 'comparison' }>;
@@ -30,7 +31,7 @@ function CopyJson({ value }: { value: unknown }) {
       type="button"
       title={copied === 'failed' ? COPY_FAILED : 'Copy these rows as JSON to the clipboard'}
       onClick={() => copy(JSON.stringify(value, null, 2))}
-      className="cursor-pointer border border-neutral-700 bg-transparent px-1.5 font-mono text-xs text-neutral-400 hover:text-neutral-100"
+      className="cursor-pointer border border-divider bg-transparent px-1.5 font-mono text-xs text-neutral-700 hover:text-text"
     >
       {copyLabel(copied, 'Copy JSON')}
     </button>
@@ -51,7 +52,7 @@ function Table({ head, rows, marked }: { head: string[]; rows: Cell[][]; marked?
               <th
                 // biome-ignore lint/suspicious/noArrayIndexKey: two columns may share a name
                 key={index}
-                className="border-b border-neutral-600 py-0.5 pr-4 text-left align-bottom font-semibold whitespace-nowrap text-neutral-300"
+                className="border-b border-divider py-0.5 pr-4 text-left align-bottom font-semibold whitespace-nowrap text-neutral-700"
               >
                 {column}
               </th>
@@ -63,7 +64,7 @@ function Table({ head, rows, marked }: { head: string[]; rows: Cell[][]; marked?
             <tr
               // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id of their own
               key={rowIndex}
-              className={`border-b border-neutral-800 hover:bg-neutral-800/60 ${marked?.[rowIndex] ? 'text-accent-400' : ''}`}
+              className={`border-b border-line hover:bg-neutral-200/60 ${marked?.[rowIndex] ? 'text-accent-700' : ''}`}
             >
               {row.map((value, index) => (
                 <td
@@ -109,18 +110,14 @@ export function ResultView({
           ── {part.connection}
           {connection && ` · ${TYPE_LABELS[connection.type]}`}
         </span>
-        {connection?.is_prod && (
-          <span title={PROD_TIP} className="bg-accent px-1 text-xs font-semibold text-neutral-900">
-            PROD
-          </span>
-        )}
+        {connection?.is_prod && <ProdTag />}
         <span className="ml-auto flex gap-1.5">
           {onExpand && (
             <button
               type="button"
               onClick={onExpand}
               title="Open this table in the Viewer"
-              className="cursor-pointer border border-neutral-700 bg-transparent px-1.5 font-mono text-xs text-neutral-400 hover:text-neutral-100"
+              className="cursor-pointer border border-divider bg-transparent px-1.5 font-mono text-xs text-neutral-700 hover:text-text"
             >
               Expand
             </button>
@@ -128,9 +125,9 @@ export function ResultView({
           <CopyJson value={json} />
         </span>
       </div>
-      {part.query && <div className="pl-4 whitespace-pre-wrap text-neutral-500">{part.query}</div>}
+      {part.query && <div className="pl-4 whitespace-pre-wrap text-neutral-600">{part.query}</div>}
       {part.rows.length === 0 ? (
-        <div className="pl-4 text-neutral-500">· no matches</div>
+        <div className="pl-4 text-neutral-600">· no matches</div>
       ) : (
         <>
           {part.rows.length === 1 && part.columns.length > WIDE ? (
@@ -141,7 +138,7 @@ export function ResultView({
           ) : (
             <Table head={part.columns} rows={part.rows} />
           )}
-          <div className="pl-4 text-neutral-500">
+          <div className="pl-4 text-neutral-600">
             ✓ {total} {total === 1 ? 'row' : 'rows'}
             {total > part.rows.length && ` · showing ${part.rows.length}`}
             {part.ms !== null && ` · ${part.ms}ms`}
@@ -174,7 +171,7 @@ export function ComparisonView({ part }: { part: ComparisonPart }) {
         rows={part.rows.map((row) => [row.field, ...row.values])}
         marked={part.rows.map((row) => row.differs)}
       />
-      <div className="pl-4 text-neutral-500">
+      <div className="pl-4 text-neutral-600">
         {differing === 0 ? 'Every shared field agrees.' : `${differing} of ${part.rows.length} fields differ.`}
       </div>
     </section>
