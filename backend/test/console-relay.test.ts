@@ -50,6 +50,10 @@ class FakeAnthropic {
   readonly refused = new Map<string, { status: number; body: unknown }>();
   /** Usage the answers report, as Anthropic's unified headers do. */
   fiveHour = 0.42;
+  /** Every answer waits for this before it starts, as a slow first token does. */
+  slowStart: Promise<void> | null = null;
+  /** Answers cut before they ended: the relay closed the request. */
+  cut = 0;
   /** The answer's second event waits for this. */
   private release: (() => void) | null = null;
   private held: Promise<void> | null = null;
@@ -83,8 +87,12 @@ class FakeAnthropic {
     response: import('node:http').ServerResponse,
   ): Promise<void> {
     this.seen.push({ path: url, headers, body });
+    response.once('close', () => {
+      if (!response.writableEnded) this.cut += 1;
+    });
     const token = (headers.authorization ?? '').replace('Bearer ', '');
     const reset = String(Math.floor(Date.now() / 1000) + 3600);
+    await this.slowStart;
     const refusal = this.refused.get(token);
     if (refusal) {
       response.writeHead(refusal.status, { 'content-type': 'application/json' });
@@ -299,6 +307,41 @@ describe('the Console relay', () => {
       accountsService.lockedRead(id, work()),
     ]);
     expect(most).toBe(1);
+  });
+
+  it("stops Anthropic's answer when Claude Code goes away mid-stream", async () => {
+    const ctx = await start();
+    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    // Claude Code goes away while Anthropic has not answered yet, and again once it streams.
+    let begin: () => void = () => {};
+    ctx.upstream.slowStart = new Promise((resolve) => {
+      begin = resolve;
+    });
+    const early = new AbortController();
+    const asked = fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`, 'content-type': 'application/json' },
+      body: '{}',
+      signal: early.signal,
+    }).catch(() => null);
+    await expect.poll(() => ctx.upstream.seen.length).toBe(1);
+    early.abort();
+    await asked;
+    await expect.poll(() => ctx.upstream.cut).toBe(1);
+    begin();
+    ctx.upstream.slowStart = null;
+
+    ctx.upstream.hold();
+    const late = new AbortController();
+    const answer = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`, 'content-type': 'application/json' },
+      body: '{}',
+      signal: late.signal,
+    });
+    await (answer.body as ReadableStream<Uint8Array>).getReader().read();
+    late.abort();
+    await expect.poll(() => ctx.upstream.cut).toBe(2);
   });
 
   it('refuses the key of a spare process once the spare is closed unused', async () => {

@@ -12,6 +12,7 @@ import { request as httpsRequest } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   Inject,
   Injectable,
@@ -70,6 +71,8 @@ const HOP = new Set([
 /** `token` is the access token the request went with. */
 type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage; token: string };
 
+/** A request to Anthropic that moves no byte for this long is given up; a long thought still streams its pings. */
+const IDLE_MS = 5 * 60_000;
 /** How long runs on an account Anthropic refused through the relay use its own folder before the relay is tried again. */
 const COOL_OFF_MS = 60 * 60_000;
 /** A token is used from memory this long when its end is unknown or far, then read from the item again. */
@@ -135,6 +138,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (!this.config) return;
     const server = createServer((request, response) => {
       void this.handle(request, response).catch((error: unknown) => {
+        // Claude Code went away: nothing to answer, nothing to report.
+        if (response.destroyed) return;
         this.logger.warn(`relay request failed: ${error instanceof Error ? error.message : String(error)}`);
         if (!response.headersSent) deny(response, 502, 'api_error', 'the relay could not reach Anthropic');
         else response.destroy();
@@ -239,6 +244,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
         { 'anthropic-version': '2023-06-01' },
         new URL('http://relay/v1/models?limit=1'),
         Buffer.alloc(0),
+        AbortSignal.timeout(30_000),
       );
       const refused = await this.refusal(answer);
       if (refused === null) {
@@ -355,6 +361,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    // Claude Code going away at any point ends the request to Anthropic too.
+    const gone = new AbortController();
+    response.once('close', () => {
+      if (!response.writableFinished) gone.abort();
+    });
     const url = new URL(request.url ?? '/', 'http://relay');
     if (!PATHS.some((allowed) => url.pathname === allowed || url.pathname.startsWith(`${allowed}/`))) {
       return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
@@ -371,11 +382,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     const method = request.method ?? 'POST';
     let answer: Answer;
     try {
-      answer = await this.send(account, method, headers, url, body);
+      answer = await this.send(account, method, headers, url, body, gone.signal);
       if (answer.status === 401) {
         // Anthropic refused the token: Claude Code refreshes it once, and the request goes again with the new one.
         await drain(answer.body);
-        answer = await this.send(account, method, headers, url, body, answer.token);
+        answer = await this.send(account, method, headers, url, body, gone.signal, answer.token);
       }
     } catch (error) {
       if (!(error instanceof Unreadable)) throw error;
@@ -395,13 +406,13 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       const next = await this.accounts.switchAfterRejection(new Set([account.id])).catch(() => null);
       if (next === null || next.id === account.id) return replay(response, answer, limited);
       account = next;
-      answer = await this.send(account, method, headers, url, body);
+      answer = await this.send(account, method, headers, url, body, gone.signal);
     }
     this.noteUsage(account.id, answer.headers);
     session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
     response.writeHead(answer.status, passOn(answer.headers));
-    answer.body.pipe(response);
-    response.once('close', () => answer.body.destroy());
+    // An upstream failure ends the answer, and an answer that ends early closes the upstream.
+    await pipeline(answer.body, response).catch(() => {});
   }
 
   /**
@@ -481,6 +492,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     given: Record<string, string | string[] | undefined>,
     url: URL,
     body: Buffer,
+    signal: AbortSignal,
     rejected?: string,
   ): Promise<Answer> {
     const token = await this.token(account, rejected);
@@ -499,7 +511,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     headers['content-length'] = String(body.length);
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     return new Promise<Answer>((resolve, reject) => {
-      const outgoing = send(target, { method, headers }, (incoming) =>
+      const outgoing = send(target, { method, headers, signal }, (incoming) =>
         resolve({
           status: incoming.statusCode ?? 502,
           headers: incoming.headers,
@@ -508,6 +520,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
         }),
       );
       outgoing.once('error', reject);
+      // An answer that stalls this long, with no byte either way, is given up.
+      outgoing.setTimeout(IDLE_MS, () => outgoing.destroy(new Error('Anthropic stopped answering')));
       outgoing.end(body);
     });
   }
