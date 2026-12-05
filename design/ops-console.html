@@ -89,7 +89,7 @@
   .up-icon { display: none; position: relative; width: 100%; height: 34px; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
   .up-icon .up-lvl { position: absolute; top: 4px; right: 10px; box-shadow: 0 0 0 2px var(--card); }
   /* The footer pads 14px, so 22px clears the sidebar's edge by 8px. */
-  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 85vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
+  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
   .up-pop.on { display: flex; }
   .up-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
   .up-h b { font-size: 14px; }
@@ -107,8 +107,20 @@
   .up-r.off .up-id, .up-r.off .up-bars { opacity: .55; }
   .up-bars { display: flex; flex-direction: column; gap: 5px; }
   .up-act { display: flex; flex: none; align-items: center; gap: 6px; }
-  .collapsed .up-pill { display: none; }
+  .collapsed .up-wrap:not(.rt) .up-pill { display: none; }
   .collapsed .up-icon { display: flex; }
+  .up-h.bd { border-bottom: 1px solid var(--line); }
+  .up-pop.wide { width: 740px; }
+  .up-tabs { display: flex; flex: none; align-items: center; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  .up-tabs button { border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--n800); padding: 2px 12px; font-size: 12px; cursor: pointer; }
+  .up-tabs button .mono { font-size: 10.5px; opacity: .7; }
+  .up-tabs button.on { border-color: var(--text); background: var(--text); color: var(--card); font-weight: 600; }
+  .up-sec { padding: 12px 16px 4px; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--n700); }
+  .up-lvl.live { background: var(--accent); animation: up-pulse 1.4s ease-in-out infinite; }
+  @keyframes up-pulse { 50% { opacity: .4; } }
+  .collapsed .rt .up-pill { display: flex; justify-content: center; }
+  .collapsed .rt .up-pill .nm { flex: none; }
+  .collapsed .rt .up-pill .rest { display: none; }
   .foot-row { display: flex; gap: 8px; }
   .foot-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); font-size: 12px; }
   .foot-btn:hover { background: var(--n200); }
@@ -525,6 +537,14 @@
       </button>
     </nav>
     <div class="foot">
+      <div class="up-wrap rt">
+        <button class="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Running agents" title="1 agent run going, 1 waiting on you, 1 ended"><span class="up-lvl live"></span><span class="nm"><b>1</b><span class="rest"> running · 1 ended</span></span></button>
+        <div class="up-pop wide" role="dialog" aria-label="Agent runs">
+          <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. A run's Session stays.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+          <div class="up-tabs" role="tablist" aria-label="Filter runs"><button class="on" role="tab" aria-selected="true">All <span class="mono">3</span></button><button role="tab">Going <span class="mono">2</span></button><button role="tab">Needs you <span class="mono">1</span></button><button role="tab">Ended <span class="mono">1</span></button><span style="flex:1"></span><span class="mono xs muted">48k tokens · $0.42 today</span></div>
+          <ul class="up-l" aria-label="Agent runs"><li class="up-sec">Needs you</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Drop the old index</strong></a><span class="pill acc x">needs you</span></div><div class="up-act"><span class="mono xs muted">4m 10s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/drop-old-index · approve the migration</div></li><li class="up-sec">Going</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Add a retry to the invoice job</strong></a><span class="pill ok x">working</span></div><div class="up-act"><span class="mono xs muted">2m 14s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/invoice-retry · 2 subagents (1 working)</div></li><li class="up-sec">Ended · kept until you dismiss</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Pull request #7</strong></a><span class="pill x" style="background:var(--n200);color:var(--n700)">stopped</span></div><div class="up-act"><span class="mono xs muted">took 6m 02s</span><button class="btn icon" aria-label="Play" title="Carry this run on" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg></button><button class="btn icon" aria-label="Dismiss" title="Dismiss this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div><div class="mono xs muted">checkout-api · feat/price-cache</div></li></ul>
+        </div>
+      </div>
       <div class="up-wrap">
         <!-- CLIProxy on: the pill reads "CLIProxy" with its status in place of the numbers; the popover's header says CLIProxy picks the account and tracks the quota, and Refresh all, Use and every switch are dimmed with "CLIProxy picks the account". -->
         <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="4 accounts. ops is active: 5-hour 76%, weekly 58%."><span class="up-lvl"></span><span class="nm">ops</span><span class="v">76 · 58</span><span class="c">4 accounts</span></button>
@@ -1508,11 +1528,21 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
     msg.focus();
   }));
 
-  const upPop = $('#up-pop');
-  const upButtons = [$('#up-pill'), $('#up-icon')];
-  const upClose = () => { upPop.classList.remove('on'); upButtons.forEach((b) => b.setAttribute('aria-expanded', 'false')); };
-  upButtons.forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); const on = upPop.classList.toggle('on'); upButtons.forEach((x) => x.setAttribute('aria-expanded', on)); }));
-  document.addEventListener('click', (e) => { if (!upPop.contains(e.target)) upClose(); });
+  const upWraps = [...document.querySelectorAll('.up-wrap')];
+  const upShut = (w) => { w.querySelector('.up-pop').classList.remove('on'); w.querySelectorAll('[aria-haspopup]').forEach((b) => b.setAttribute('aria-expanded', 'false')); };
+  const upClose = () => upWraps.forEach(upShut);
+  upWraps.forEach((w) => {
+    const pop = w.querySelector('.up-pop');
+    w.querySelectorAll('[aria-haspopup]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      upWraps.filter((o) => o !== w).forEach(upShut);
+      const on = pop.classList.toggle('on');
+      w.querySelectorAll('[aria-haspopup]').forEach((x) => x.setAttribute('aria-expanded', on));
+    }));
+    // A link inside closes the popover, even one to the page already open.
+    pop.addEventListener('click', (e) => { if (e.target.closest('a[href]')) upShut(w); });
+  });
+  document.addEventListener('click', (e) => upWraps.forEach((w) => { if (!w.contains(e.target)) upShut(w); }));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') upClose(); });
   $('#collapse').addEventListener('click', (e) => {
     upClose();
