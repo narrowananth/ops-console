@@ -305,6 +305,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     await Promise.all(this.readyListeners.map((listener) => listener(id)));
   }
 
+  /** Usage reads and token refreshes under way, by account: Claude Code refreshes the token as it reads usage. */
+  private readonly accountLocks = new Map<string, Promise<unknown>>();
+
+  /** Runs `work` once no other usage read or token refresh of the account is under way, so two never race. */
+  lockedRead<T>(accountId: string, work: () => Promise<T>): Promise<T> {
+    const before = this.accountLocks.get(accountId) ?? Promise.resolve();
+    const run = before.then(work, work);
+    const tail = run.catch(() => {});
+    this.accountLocks.set(accountId, tail);
+    void tail.then(() => {
+      if (this.accountLocks.get(accountId) === tail) this.accountLocks.delete(accountId);
+    });
+    return run;
+  }
+
   /** A new config dir under the data directory; the operator signs in with Anthropic's own flow. */
   async add(): Promise<{ account: ClaudeAccount; sign_in_command: string }> {
     const id = crypto.randomUUID();
@@ -648,7 +663,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       asked++;
       this.usageReadAt.set(row.id, Date.now());
       try {
-        const reading = await this.usageSource.read(this.configDir(row));
+        const reading = await this.lockedRead(row.id, () => this.usageSource.read(this.configDir(row)));
         if (!reading) continue;
         // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
         if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {

@@ -67,10 +67,14 @@ const HOP = new Set([
   'x-api-key',
 ]);
 
-type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage };
+/** `token` is the access token the request went with. */
+type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMessage; token: string };
 
 /** How long runs on an account Anthropic refused through the relay use its own folder before the relay is tried again. */
 const COOL_OFF_MS = 60 * 60_000;
+/** A token is used from memory this long when its end is unknown or far, then read from the item again. */
+const fresh = (token: StoredToken, at: number) =>
+  token.expiresAt === null ? Date.now() - at < REFRESH_BEFORE_MS : token.expiresAt - REFRESH_BEFORE_MS > Date.now();
 /** A 400 that is about the sign-in, not the request. */
 const AUTH_WORDS = /auth|oauth|token|credential|beta/i;
 const errorSchema = z.object({ error: z.object({ type: z.string(), message: z.string().optional() }) });
@@ -100,7 +104,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   /** Live keys, each with its Session and how many requests each account served for it. */
   private readonly keys = new Map<string, { sessionId: string; served: Map<string, number> }>();
   private readonly bySession = new Map<string, string>();
-  private readonly tokens = new Map<string, StoredToken>();
+  private readonly tokens = new Map<string, { token: StoredToken; at: number }>();
+  /** When Claude Code was last asked to refresh each account's token, and the token it held then. */
+  private readonly refreshed = new Map<string, { at: number; token: string | null }>();
   private readonly refreshing = new Map<string, Promise<StoredToken | null>>();
   private migrated: Promise<void> | null = null;
   /** Accounts Anthropic refused through the relay, until when, and why. */
@@ -367,10 +373,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     try {
       answer = await this.send(account, method, headers, url, body);
       if (answer.status === 401) {
-        // The kept token ended early: Claude Code refreshes it once, and the request goes again.
+        // Anthropic refused the token: Claude Code refreshes it once, and the request goes again with the new one.
         await drain(answer.body);
-        this.tokens.delete(account.id);
-        answer = await this.send(account, method, headers, url, body, true);
+        answer = await this.send(account, method, headers, url, body, answer.token);
       }
     } catch (error) {
       if (!(error instanceof Unreadable)) throw error;
@@ -437,11 +442,14 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The account's OAuth token, kept in memory; near its end Claude Code refreshes it through a usage read first. */
-  private token(account: AccountRow, stale = false): Promise<StoredToken | null> {
+  /**
+   * The account's OAuth token, kept in memory (one with no end for five minutes at most). Near its end, or when Anthropic
+   * just refused it (`rejected`), Claude Code refreshes it through a usage read under the account's own lock, at most
+   * once in five minutes for a token that did not change; the console never writes the item.
+   */
+  private token(account: AccountRow, rejected?: string): Promise<StoredToken | null> {
     const kept = this.tokens.get(account.id);
-    if (!stale && kept && (kept.expiresAt === null || kept.expiresAt - REFRESH_BEFORE_MS > Date.now())) {
-      return Promise.resolve(kept);
-    }
+    if (rejected === undefined && kept && fresh(kept.token, kept.at)) return Promise.resolve(kept.token);
     const running = this.refreshing.get(account.id);
     if (running) return running;
     const work = (async () => {
@@ -450,11 +458,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       const dir = this.accounts.configDir(account);
       let read = await credentials.claudeToken(dir);
       const ending = read !== null && read.expiresAt !== null && read.expiresAt - REFRESH_BEFORE_MS <= Date.now();
-      if (read === null || ending || (stale && read.accessToken === kept?.accessToken)) {
-        await this.usage.read(dir).catch(() => null);
+      const refused = read !== null && read.accessToken === rejected;
+      const last = this.refreshed.get(account.id);
+      const tried = last !== undefined && Date.now() - last.at < REFRESH_BEFORE_MS && last.token === read?.accessToken;
+      if ((read === null || ending || refused) && !tried) {
+        this.refreshed.set(account.id, { at: Date.now(), token: read?.accessToken ?? null });
+        await this.accounts.lockedRead(account.id, () => this.usage.read(dir)).catch(() => null);
         read = await credentials.claudeToken(dir);
       }
-      if (read) this.tokens.set(account.id, read);
+      if (read) this.tokens.set(account.id, { token: read, at: Date.now() });
       else this.tokens.delete(account.id);
       return read;
     })().finally(() => this.refreshing.delete(account.id));
@@ -469,9 +481,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     given: Record<string, string | string[] | undefined>,
     url: URL,
     body: Buffer,
-    stale = false,
+    rejected?: string,
   ): Promise<Answer> {
-    const token = await this.token(account, stale);
+    const token = await this.token(account, rejected);
     if (token === null) throw new Unreadable('its Claude sign-in could not be read from the Keychain');
     const target = new URL(`${url.pathname}${url.search}`, this.config?.upstream);
     const headers: Record<string, string | string[]> = {};
@@ -488,7 +500,12 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
     return new Promise<Answer>((resolve, reject) => {
       const outgoing = send(target, { method, headers }, (incoming) =>
-        resolve({ status: incoming.statusCode ?? 502, headers: incoming.headers, body: incoming }),
+        resolve({
+          status: incoming.statusCode ?? 502,
+          headers: incoming.headers,
+          body: incoming,
+          token: token.accessToken,
+        }),
       );
       outgoing.once('error', reject);
       outgoing.end(body);

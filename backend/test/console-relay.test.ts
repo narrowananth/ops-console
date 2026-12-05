@@ -3,6 +3,7 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service';
 import { ConsoleRelay } from '../src/accounts/console-relay';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
@@ -254,6 +255,50 @@ describe('the Console relay', () => {
     expect(envs[0]?.ANTHROPIC_AUTH_TOKEN).not.toBe(envs[1]?.ANTHROPIC_AUTH_TOKEN);
     // A finished run's key is refused.
     expect((await ask(envs[0] as Record<string, string>)).status).toBe(401);
+  });
+
+  it('has Claude Code refresh a token Anthropic refused, once, and sends the request again with the new one', async () => {
+    const ctx = await start();
+    ctx.upstream.refused.set('tok-one-account', {
+      status: 401,
+      body: { type: 'error', error: { type: 'authentication_error', message: 'OAuth token has expired' } },
+    });
+    // Claude Code refreshes the account's token as it reads the account's usage.
+    const read = ctx.daemon.usage.read.bind(ctx.daemon.usage);
+    ctx.daemon.usage.read = async (dir) => {
+      if (dir === ctx.daemon.home) ctx.credentials.claude.set(dir, { accessToken: 'tok-one-fresh', expiresAt: null });
+      return read(dir);
+    };
+    const answer = await ask(
+      await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? ''),
+    );
+    expect(answer.status).toBe(200);
+    await answer.text();
+    expect(ctx.upstream.seen.map((request) => request.headers.authorization)).toEqual([
+      'Bearer tok-one-account',
+      'Bearer tok-one-fresh',
+    ]);
+    expect((await api(ctx.daemon).get('/relay')).body.data.fallbacks).toEqual([]);
+  });
+
+  it("reads an account's usage and refreshes its token one at a time, never side by side", async () => {
+    const ctx = await start();
+    const accountsService = ctx.daemon.app.get(AccountsService);
+    let running = 0;
+    let most = 0;
+    const work = () => async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      running -= 1;
+    };
+    const id = (await accounts(ctx))[0]?.id ?? '';
+    await Promise.all([
+      accountsService.lockedRead(id, work()),
+      accountsService.lockedRead(id, work()),
+      accountsService.lockedRead(id, work()),
+    ]);
+    expect(most).toBe(1);
   });
 
   it('refuses the key of a spare process once the spare is closed unused', async () => {
