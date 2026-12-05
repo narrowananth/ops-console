@@ -30,3 +30,12 @@ jobs:
           path: frontend/public/devtools-frontend
           key: devtools-frontend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/devtools-frontend.json') }}
       - run: pnpm check
+      # A failed e2e test leaves its trace and the page as it was in frontend/test-results; the runner keeps nothing.
+      - name: e2e traces of the failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results-${{ github.run_attempt }}
+          path: frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
