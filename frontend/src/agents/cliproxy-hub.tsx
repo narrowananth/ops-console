@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
-import { useAgentSettings, useCliProxyAction, usePatchSettings } from '../lib/queries';
+import { useAgentSettings, useCliProxyAction, useConsoleRelay, usePatchSettings, useRetryRelay } from '../lib/queries';
 
 const STATUS: Record<CliProxyStatus, { label: string; dot: string; text: string }> = {
   [CliProxyStatus.Connected]: { label: 'Connected', dot: 'bg-ok', text: 'text-ok' },
@@ -37,8 +37,10 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   // Turning on waits for CLIProxy to answer with the key; turning off never waits.
   const answered = hub.status === CliProxyStatus.Connected;
   const blocked = !hub.enabled && !answered;
-  const error = patch.error ?? action.error;
   const settings = useAgentSettings();
+  const relay = useConsoleRelay().data?.data;
+  const retry = useRetryRelay();
+  const error = patch.error ?? action.error ?? retry.error;
   const mode = hub.enabled ? 'cliproxy' : (settings.data?.data.account_hub?.mode ?? 'relay');
   const choose = (next: 'relay' | 'folders') =>
     patch.mutate({
@@ -52,6 +54,18 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
       sub="Who signs the agent in to Claude: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
     >
       <div className="divide-y divide-line">
+        {mode === 'relay' &&
+          relay?.fallbacks.map((fallback) => (
+            <div key={fallback.account_id} role="alert" className="flex items-center gap-4 bg-accent-100 px-5 py-3">
+              <div className="flex-1 text-xs text-accent-900">
+                Console relay could not use {fallback.label}: {fallback.reason}. Using that account's own folder;
+                integrations there need their own sign-in.
+              </div>
+              <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+                Try relay again
+              </Button>
+            </div>
+          ))}
         <div className="flex items-center gap-4 px-5 py-4">
           <div className="flex-1">
             <div className="font-semibold">How runs sign in</div>
@@ -62,6 +76,13 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
                   ? "Per-account folders: each run works in its account's own folder, and integrations sign in in each account."
                   : 'CLIProxy: runs go through CLIProxy, which picks the account.'}
             </div>
+            {mode === 'relay' && relay && relay.check.status !== 'unchecked' && (
+              <div className={`mt-1 text-xs ${relay.check.status === 'working' ? 'text-ok' : 'text-accent-700'}`}>
+                {relay.check.status === 'working'
+                  ? 'Relay: working'
+                  : `Relay: fell back (${relay.check.detail ?? 'Anthropic refused the account'})`}
+              </div>
+            )}
           </div>
           <div role="radiogroup" aria-label="How runs sign in" className="flex gap-1.5">
             <Button

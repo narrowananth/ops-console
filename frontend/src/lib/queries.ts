@@ -41,6 +41,7 @@ import {
   connectionTestResultSchema,
   connectorListSchema,
   connectorSchema,
+  consoleRelaySchema,
   type DeleteSessions,
   deletedPromptSchema,
   deletedSessionsSchema,
@@ -159,6 +160,7 @@ export const queryKeys = {
   runInsights: ['run-insights'] as const,
   healthWatch: ['health-watch'] as const,
   cliProxy: ['cliproxy'] as const,
+  relay: ['relay'] as const,
   approvals: ['approvals'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
@@ -319,6 +321,7 @@ export function usePatchSettings() {
     // Turning CLIProxy on or off, or moving it, changes what `/cliproxy` answers.
     onSettled: (_settings, _error, patch) => {
       if (patch.cliproxy) void client.invalidateQueries({ queryKey: queryKeys.cliProxy });
+      if (patch.cliproxy || patch.account_hub) void client.invalidateQueries({ queryKey: queryKeys.relay });
     },
   });
 }
@@ -385,6 +388,23 @@ export function useCliProxy(poll = false) {
     queryKey: queryKeys.cliProxy,
     queryFn: () => apiGet('/cliproxy', cliProxyResponse),
     refetchInterval: poll ? ACCOUNTS_POLL_MS : ACCOUNTS_IDLE_MS,
+  });
+}
+
+/** The Console relay: its self-check and the accounts it fell back for. */
+export function useConsoleRelay() {
+  return useQuery({
+    queryKey: queryKeys.relay,
+    queryFn: () => apiGet('/relay', z.object({ data: consoleRelaySchema })),
+  });
+}
+
+/** Try relay again: every account goes back to the relay, and it checks itself anew. */
+export function useRetryRelay() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/relay/retry', undefined, z.object({ data: consoleRelaySchema })),
+    onSuccess: (answer) => client.setQueryData(queryKeys.relay, answer),
   });
 }
 
