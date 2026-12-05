@@ -29,12 +29,13 @@ The tokens, estimated cost, runs and subagents the console recorded for each Cla
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
 console can name (from before it was recorded) count as Not attributed. The four figures, cost per
 day and the By account table come from the Usage history and go back to the first day it holds. By
-work, By subagent type and Top spenders come from the run detail, kept 90 days.
+work, By subagent type and Top spenders come from the run detail, kept 90 days, and All time does not show
+them.
 
 **Usage history**:
 The tokens, estimated cost, runs and subagents of ended runs, added up per day, account, work,
-model, subagent type and outcome as each run ends, with the cost priced then. It is kept forever:
-deleting Sessions, the daily clean-up and retention never touch it.
+model, subagent type and outcome as each run ends, with the cost priced then. It is kept on this Mac
+for as long as Ops Console runs here: deleting Sessions, the daily clean-up and retention never touch it.
 _Avoid_: analytics, rollups
 
 **Run outcome**:

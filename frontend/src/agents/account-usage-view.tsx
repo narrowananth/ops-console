@@ -101,6 +101,18 @@ function failuresPath(type: string, range: UsageRange, account: string | null): 
 const rangeOf = (value: string | null): UsageRange => RANGES.find((one) => one.id === value)?.id ?? UsageRange.Week;
 
 /** `Thu 6`, from a local `YYYY-MM-DD`. */
+/** The first day of the Usage history, `Tue 1 Dec`, with the year when it is not this one. */
+function sinceLabel(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const at = new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+  return at.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+  });
+}
+
 /** Ranges longer than this name the month under a bar, not the weekday. */
 const LONG_RANGE_DAYS = 120;
 
@@ -684,8 +696,8 @@ export function AccountUsageView({
         ? 'CLIProxy'
         : (list.find((one) => one.id === id)?.label ?? 'Removed account');
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
-  // By work, By subagent type and Top spenders read the run detail, which is kept 90 days.
-  const detailNote = current === UsageRange.All ? ' · the last 90 days' : '';
+  // By work, By subagent type and Top spenders read the run detail, which is kept 90 days: All time has none.
+  const allTime = current === UsageRange.All;
   const one = list.find((candidate) => candidate.id === picked);
 
   return (
@@ -754,6 +766,12 @@ export function AccountUsageView({
         </fieldset>
       </div>
 
+      {allTime && report && (
+        <p className="mt-2 mb-0 px-1 text-xs text-neutral-700">
+          Usage history is kept on this Mac for as long as Ops Console runs here, since {sinceLabel(report.from)}.
+          Deleting Sessions never removes it.
+        </p>
+      )}
       {one && <AccountHeader account={one} />}
       {picked === CLIPROXY_ACCOUNT_ID && (
         <div className={`${card} mt-4 px-4 py-3 text-[13px]`}>
@@ -832,59 +850,75 @@ export function AccountUsageView({
               <AccountTable report={report} order={order} activeId={accounts.data?.meta.active_account_id ?? null} />
             </Block>
           )}
-          <Block title="By work" sub={`what the agents were doing${detailNote}`}>
-            <Bars
-              paint="bg-neutral-800"
-              total={report.work.reduce((sum, entry) => sum + entry.cost_usd, 0)}
-              rows={report.work.map((entry) => ({
-                key: entry.work,
-                label: workLabel(entry.work),
-                cost: entry.cost_usd,
-                text: workText(entry.work),
-                detail: `${plural(entry.runs, 'run')} · ${money(entry.runs === 0 ? 0 : entry.cost_usd / entry.runs)} per run · ${tokens(
-                  entry.runs === 0 ? 0 : Math.round(entry.tokens / entry.runs),
-                )} tok per run · ${(entry.runs === 0 ? 0 : entry.subagents / entry.runs).toFixed(1)} subagents per run`,
-              }))}
-            />
-          </Block>
-          <Block title="By subagent type" sub={`who did the work${detailNote}`}>
-            <Bars
-              paint="bg-accent"
-              total={report.subagent_types.reduce((sum, entry) => sum + entry.cost_usd, 0)}
-              rows={report.subagent_types.map((type) => ({
-                key: `${type.main}:${type.type}`,
-                label: type.main ? 'Main agent' : (type.type ?? 'Type not kept (earlier runs)'),
-                cost: type.cost_usd,
-                text: type.main ? "The run's own work, outside any subagent" : undefined,
-                detail: (
-                  <>
-                    {plural(type.agents, 'agent')} ·{' '}
-                    {type.failed > 0 && type.type !== null ? (
-                      <Link
-                        to={failuresPath(type.type, current, picked)}
-                        title={`List the ${type.type} subagents that failed, with why`}
-                        className="font-semibold text-accent-700"
-                      >
-                        {type.failed} failed
-                      </Link>
-                    ) : (
-                      <span className={type.failed > 0 ? 'font-semibold text-accent-700' : ''}>
-                        {type.failed} failed
-                      </span>
-                    )}
-                    {type.avg_ms !== null && ` · avg ${duration(type.avg_ms)}`}
-                    {` · ${money(type.agents === 0 ? 0 : type.cost_usd / type.agents)} per agent`}
-                  </>
-                ),
-              }))}
-            />
-          </Block>
-          <Block
-            title={picked === null ? 'Top spenders' : 'Runs on this account'}
-            sub={`${picked === null ? 'runs, most cost first · a row opens to its agents' : 'most cost first'}${detailNote}`}
-          >
-            <TopRuns report={report} oneAccount={picked !== null} accountLabel={labelOf} />
-          </Block>
+          {allTime ? (
+            <section aria-label="Run detail" className={`${card} mt-6 px-4 py-3 text-[13px]`}>
+              By work, By subagent type and Top spenders cover the last 90 days. Pick{' '}
+              <button
+                type="button"
+                onClick={() => onChange({ range: UsageRange.Quarter })}
+                className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent-700 underline"
+              >
+                90 days
+              </button>{' '}
+              or less to see them.
+            </section>
+          ) : (
+            <>
+              <Block title="By work" sub="what the agents were doing">
+                <Bars
+                  paint="bg-neutral-800"
+                  total={report.work.reduce((sum, entry) => sum + entry.cost_usd, 0)}
+                  rows={report.work.map((entry) => ({
+                    key: entry.work,
+                    label: workLabel(entry.work),
+                    cost: entry.cost_usd,
+                    text: workText(entry.work),
+                    detail: `${plural(entry.runs, 'run')} · ${money(entry.runs === 0 ? 0 : entry.cost_usd / entry.runs)} per run · ${tokens(
+                      entry.runs === 0 ? 0 : Math.round(entry.tokens / entry.runs),
+                    )} tok per run · ${(entry.runs === 0 ? 0 : entry.subagents / entry.runs).toFixed(1)} subagents per run`,
+                  }))}
+                />
+              </Block>
+              <Block title="By subagent type" sub="who did the work">
+                <Bars
+                  paint="bg-accent"
+                  total={report.subagent_types.reduce((sum, entry) => sum + entry.cost_usd, 0)}
+                  rows={report.subagent_types.map((type) => ({
+                    key: `${type.main}:${type.type}`,
+                    label: type.main ? 'Main agent' : (type.type ?? 'Type not kept (earlier runs)'),
+                    cost: type.cost_usd,
+                    text: type.main ? "The run's own work, outside any subagent" : undefined,
+                    detail: (
+                      <>
+                        {plural(type.agents, 'agent')} ·{' '}
+                        {type.failed > 0 && type.type !== null ? (
+                          <Link
+                            to={failuresPath(type.type, current, picked)}
+                            title={`List the ${type.type} subagents that failed, with why`}
+                            className="font-semibold text-accent-700"
+                          >
+                            {type.failed} failed
+                          </Link>
+                        ) : (
+                          <span className={type.failed > 0 ? 'font-semibold text-accent-700' : ''}>
+                            {type.failed} failed
+                          </span>
+                        )}
+                        {type.avg_ms !== null && ` · avg ${duration(type.avg_ms)}`}
+                        {` · ${money(type.agents === 0 ? 0 : type.cost_usd / type.agents)} per agent`}
+                      </>
+                    ),
+                  }))}
+                />
+              </Block>
+              <Block
+                title={picked === null ? 'Top spenders' : 'Runs on this account'}
+                sub={picked === null ? 'runs, most cost first · a row opens to its agents' : 'most cost first'}
+              >
+                <TopRuns report={report} oneAccount={picked !== null} accountLabel={labelOf} />
+              </Block>
+            </>
+          )}
         </>
       )}
       {proxied && (
