@@ -513,17 +513,36 @@ test('the sidebar counts failing items in red on Connections and Integrations, a
   await expect(nav.getByTitle(/failing their automatic check/)).toHaveCount(0);
 });
 
-/** A browser that allows alerts, and records each one it is asked to show. */
+type Shown = { title: string; body: string; tag: string };
+type Stubbed = {
+  shown: Shown[];
+  made: { onclick: ((event: Event) => void) | null }[];
+  focused: number;
+  closed: number;
+};
+
+/** A browser that allows alerts and is not in front. It records each alert, and what a click on one does. */
 const STUB_ALERTS = () => {
-  const shown: { title: string; body: string }[] = [];
-  (window as unknown as { shown: typeof shown }).shown = shown;
+  const stub = window as unknown as Stubbed;
+  stub.shown = [];
+  stub.made = [];
+  stub.focused = 0;
+  stub.closed = 0;
   document.hasFocus = () => false;
+  window.focus = () => {
+    stub.focused++;
+  };
   Object.defineProperty(window, 'Notification', {
     value: class {
       static permission = 'granted';
       static requestPermission = async () => 'granted';
-      constructor(title: string, options?: { body?: string }) {
-        shown.push({ title, body: options?.body ?? '' });
+      onclick: ((event: Event) => void) | null = null;
+      constructor(title: string, options?: { body?: string; tag?: string }) {
+        stub.shown.push({ title, body: options?.body ?? '', tag: options?.tag ?? '' });
+        stub.made.push(this);
+      }
+      close() {
+        stub.closed++;
       }
     },
   });
@@ -536,7 +555,27 @@ const changed = (data: Record<string, unknown>) =>
     data: { area: 'connections', target: 'connection', id: 'c2', name: 'mongo-prod', ...data },
   });
 
-test('a desktop alert shows when a connection starts failing and when it recovers, only with the switch on', async ({
+/** An MCP server the operator added, as `/mcp-servers` lists it. */
+const SENTRY = {
+  name: 'sentry-tools',
+  scope: 'user',
+  repo_id: null,
+  transport: 'http',
+  target: 'https://mcp.example.com/mcp',
+  config_file: '~/.claude.json',
+  auth: 'oauth',
+  status: 'auth',
+  status_detail: 'sign in',
+  tools: ['search'],
+  tool_count: 1,
+  env_keys: [],
+  has_headers: false,
+  enabled: true,
+  registered: true,
+  used_by: null,
+};
+
+test('a desktop alert shows when a connection starts failing and when it recovers, only with the switch on, and a click opens what it is about', async ({
   page,
 }) => {
   await page.addInitScript(STUB_ALERTS);
@@ -545,9 +584,19 @@ test('a desktop alert shows when a connection starts failing and when it recover
     socket = ws;
   });
   await mock(page, overview(FAILING));
+  await page.route('**/api/mcp-servers', (route) =>
+    route.fulfill({ json: { data: [SENTRY], meta: { next_cursor: null, connection_server_count: 0 } } }),
+  );
   await open(page);
   await expect.poll(() => socket !== undefined).toBe(true);
-  const shown = () => page.evaluate(() => (window as unknown as { shown: unknown[] }).shown);
+  const shown = () => page.evaluate(() => (window as unknown as Stubbed).shown);
+  const clicks = () =>
+    page.evaluate(() => ({
+      focused: (window as unknown as Stubbed).focused,
+      closed: (window as unknown as Stubbed).closed,
+    }));
+  const click = (index: number) =>
+    page.evaluate((at) => (window as unknown as Stubbed).made[at]?.onclick?.(new Event('click')), index);
   const failing = changed({
     status: 'fail',
     detail: 'connection timed out',
@@ -566,16 +615,26 @@ test('a desktop alert shows when a connection starts failing and when it recover
     {
       title: 'Connection failing: mongo-prod',
       body: expect.stringMatching(/^connection timed out\. Failing since \d\d:\d\d$/),
+      tag: expect.any(String),
     },
   ]);
   socket?.send(changed({ status: 'ok', detail: null, since: null, recovered: true }));
-  await expect.poll(async () => ((await shown()) as unknown[]).length).toBe(2);
-  expect(((await shown()) as unknown[])[1]).toEqual({ title: 'Recovered: mongo-prod', body: 'Answers again.' });
+  await expect.poll(async () => (await shown()).length).toBe(2);
+  const [down, back] = await shown();
+  // Same tag: the recovery takes the failing alert's place.
+  expect(back).toEqual({ title: 'Recovered: mongo-prod', body: 'Answers again.', tag: down?.tag });
+
+  // A click brings the tab to the front, opens the Connection and closes the alert.
+  await click(1);
+  await expect(page).toHaveURL(/\/connections\?connection=c2$/);
+  await expect(page.getByRole('main').getByText('mongo-prod', { exact: true })).toBeVisible();
+  expect(await clicks()).toEqual({ focused: 1, closed: 1 });
 
   socket?.send(
     changed({
       area: 'integrations',
       target: 'mcp_server',
+      id: 'sentry-tools',
       name: 'sentry-tools',
       status: 'auth',
       detail: 'sign in',
@@ -583,9 +642,29 @@ test('a desktop alert shows when a connection starts failing and when it recover
       recovered: false,
     }),
   );
-  await expect
-    .poll(async () => ((await shown()) as { title: string }[]).at(-1)?.title)
-    .toBe('Integration failing: sentry-tools');
+  await expect.poll(async () => (await shown()).at(-1)?.title).toBe('Integration failing: sentry-tools');
+  expect((await shown()).at(-1)?.tag).not.toBe(down?.tag);
+  await click(2);
+  await expect(page).toHaveURL(/\/integrations\?open=mcp%3Asentry-tools$/);
+  await expect(page.getByRole('complementary', { name: 'Integration' })).toContainText('sentry-tools');
+
+  socket?.send(
+    changed({
+      area: 'integrations',
+      target: 'connector',
+      id: 'github',
+      name: 'GitHub',
+      status: 'auth',
+      detail: 'signed out',
+      since: '2026-11-06T14:05:00.000Z',
+      recovered: false,
+    }),
+  );
+  await expect.poll(async () => (await shown()).at(-1)?.title).toBe('Integration failing: GitHub');
+  await click(3);
+  await expect(page).toHaveURL(/\/integrations\?open=connector%3Agithub$/);
+  await expect(page.getByRole('complementary', { name: 'Integration' })).toContainText('GitHub');
+  expect(await clicks()).toEqual({ focused: 3, closed: 3 });
 });
 
 test('a health.changed event refetches the overview', async ({ page }) => {
