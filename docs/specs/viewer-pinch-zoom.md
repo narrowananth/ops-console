@@ -22,9 +22,10 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 5. A zoom bar above the view shows `−`, the zoom in percent, `+`, Fit and 100%. A view opens at Fit: all of it in the box,
    never larger than its own size. A box that changes size, as in full screen, keeps Fit at Fit and keeps a zoom inside
    the box.
-6. An HTML file has the zoom bar with `−`, the percent, `+` and Fit, and the same keys. A pinch inside the page cannot
-   reach the console, so the bar is the way in. The page lays out as in a window narrower by the zoom, and the whole is
-   scaled to fill the box: it reads larger and reflows. The frame keeps no `allow-*` token and its CSP.
+6. An HTML file has the zoom bar with `−`, the percent, `+` and Fit, and the same keys. A pinch inside the page zooms it
+   too: a trackpad pinch over the page changes the zoom as it does on an image. The page lays out as in a window narrower
+   by the zoom, and the whole is scaled to fill the box: it reads larger and reflows. A page's own script, inline or
+   external, and its event handlers never run, as before.
 7. A PDF keeps the browser's own zoom.
 8. A diagram has Copy as SVG and Copy as PNG beside the zoom bar. The SVG is the drawing's text. The PNG is the drawing at
    twice its size on a white background. Each button shows Copied or Not copied for 1.5 seconds, as the other Copy
@@ -42,7 +43,13 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 - **Pinch events**: Ctrl wheel zooms by `exp(-deltaY / 100)`, with one wheel step capped, so a mouse wheel with Ctrl held
   moves in firm notches and a trackpad pinch stays smooth. Safari's gesture events zoom from the view the gesture began on.
 - **HTML scaling**: the frame sits in a wrapper that is scaled, and the frame is sized to the box divided by the zoom.
-  Nothing is added to the page the agent wrote.
+  The zoom is a reflow, as a browser's page zoom is, so no point under the cursor is held; the forwarder sends no position.
+- **HTML pinch**: a pinch inside the frame goes to the frame's own document, so the console puts one small script at the top
+  of the page the frame loads. It listens for a Ctrl wheel and Safari's gesture events, stops their default and posts the
+  wheel's `deltaY` and `deltaMode`, or the gesture's `scale`, to the console. The console zooms only on a message from that
+  frame's own window, in one of those two shapes, with the numbers clamped by the same pinch factor and range as an image.
+- **The frame loads a copy**: the file with that script and its CSP in front. Download and Source use the file as it is.
+  A page with no doctype draws in standards mode, because the copy opens with `<!doctype html>`.
 - **Fit never enlarges**: a small image opens at its own size, centred.
 - **Zoom is not kept**: a file opens at Fit each time.
 - **An SVG with no size of its own** is drawn in an 800 by 600 box and fitted from there.
@@ -50,7 +57,7 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 
 ## Not required
 
-- **Pinch inside an HTML page**: the sandbox keeps the page's events from the console. The zoom bar stands in.
+- **A held point under the cursor in an HTML page**: the page reflows, and its scroll position is the page's own.
 - **Two-finger pinch on a touch screen**: a one-finger drag pans; the zoom bar and buttons zoom.
 - **Zoom for PDF, video and audio**: a PDF has the browser's own; the others have none.
 - **Full screen where the browser has no Fullscreen API**: the button is absent.
@@ -58,13 +65,24 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 
 ## Safety
 
-No change. The HTML frame keeps an empty `sandbox` and its CSP. Copy as SVG and Copy as PNG put the drawing already on the
-page on the clipboard, on the operator's click. The agent's reach is the same.
+The frame's `sandbox` goes from empty to `allow-scripts`, and nothing else is added: never `allow-same-origin`. The page
+keeps an opaque origin, so no script in it can reach the console's page, the daemon, the token or any storage, and it has
+no form and no top navigation. A script runs only if the frame's CSP admits it, and the CSP admits one: `script-src` is the
+SHA-256 of the forwarder's exact text, with no `unsafe-inline`, no `unsafe-eval` and no host. The page's own inline scripts,
+external scripts and event handlers match no hash and are blocked, as is every request, since `default-src 'none'` and
+the other directives are as they were. The CSP is given twice: as the frame's `csp` attribute, which Chrome and Edge
+enforce, and as a `<meta>` in front of the file's first byte, which every browser enforces; a CSP the file adds can only
+narrow it. The forwarder reads a wheel's or a gesture's numbers and posts them. It takes no input, and a page that cannot
+run script cannot make it say more. The console takes a message only from that frame's window, reads it with a schema, and
+uses it for a zoom level and nothing else. Copy as SVG and Copy as PNG put the drawing already on the page on the clipboard,
+on the operator's click. The agent's reach is the same.
 
 ## UI
 
 - **Viewer**: images, SVG and diagrams fill the body with a zoom bar over a box that holds the drawing. A grab cursor shows
-  where the view can be dragged. The focused box has an outline. HTML has the zoom bar over its frame.
+  where the view can be dragged. The focused box has an outline. HTML has the zoom bar over its frame, and a pinch over the
+  frame zooms it.
+- States: HTML also shows Opening while the frame's copy is made, and an error line if the browser cannot make it.
 - **Diagram bar**: Copy as SVG, Copy as PNG and Full screen at the right end of the zoom bar.
 - States: Opening, Drawing, Could not draw (message with source, no bar), Could not open (error line).
 
@@ -73,7 +91,11 @@ page on the clipboard, on the operator's click. The agent's reach is the same.
 - **A pan and zoom library**: a dependency for under a hundred lines of math.
 - **Zooming by resizing the image in a scrolling box**, as diagram zoom did: keeping the cursor spot fixed needs scroll
   arithmetic, and the browser's scroll fights a drag.
-- **A script in the HTML page that forwards its pinch**: it needs `allow-scripts`, which the Viewer never grants.
+- **Zoom bar only for HTML**: the first version. A pinch is how the operator zooms everywhere else, and a bar alone feels broken.
+- **`allow-same-origin` with the forwarder, or the file's own scripts allowed**: lets the page reach the console. The
+  Viewer never grants it.
+- **A hash-less `script-src 'unsafe-inline'`**: lets every inline script of the file run.
+- **Putting the pinch on an overlay above the frame**: it would take the page's own clicks and scroll.
 
 ## Glossary
 
