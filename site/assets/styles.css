@@ -409,8 +409,9 @@ button {
   font: 800 clamp(2.375rem, 1.5rem + 4.4vw, 4.5rem) / 1.04 var(--display);
   letter-spacing: -0.035em;
 }
+/* The fill colour: the brand red sits too close to 3:1 on the hero's accent glow in light. */
 .hero h1 .accent {
-  color: var(--accent);
+  color: var(--fill);
 }
 .lead {
   margin: 0 auto 2.25rem;

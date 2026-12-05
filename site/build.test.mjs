@@ -91,9 +91,17 @@ test('markdown turns headings, lists, tables, code and links into HTML, and esca
       '```',
       '<script>',
       '```',
+      '',
+      '### Names',
+      '',
+      '### Names',
     ].join('\n'),
   );
-  assert.deepEqual(headings, [{ level: 1, id: 'title-x', text: 'Title x' }]);
+  assert.deepEqual(headings, [
+    { level: 1, id: 'title-x', text: 'Title x' },
+    { level: 3, id: 'names', text: 'Names' },
+    { level: 3, id: 'names-2', text: 'Names' },
+  ]);
   assert.match(html, /<h1 id="title-x">Title <code>x<\/code><\/h1>/);
   assert.match(
     html,

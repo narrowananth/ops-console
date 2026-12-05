@@ -117,13 +117,15 @@ const cells = (line) =>
     .map((cell) => cell.trim());
 
 /**
- * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes and rules. Headings get ids.
+ * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes and rules. Headings get ids, a
+ * repeated one with `-2`, `-3` after it, so every anchor finds its own heading.
  * Returns the HTML and the headings found.
  */
 export function markdown(source, href = (target) => target) {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const html = [];
   const headings = [];
+  const used = new Map();
   let i = 0;
   while (i < lines.length) {
     const line = lines[i] ?? '';
@@ -146,7 +148,10 @@ export function markdown(source, href = (target) => target) {
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
       const level = heading[1].length;
-      const id = slugify(heading[2]);
+      const base = slugify(heading[2]);
+      const seen = (used.get(base) ?? 0) + 1;
+      used.set(base, seen);
+      const id = seen === 1 ? base : `${base}-${seen}`;
       headings.push({ level, id, text: heading[2].replace(/`/g, '') });
       html.push(`<h${level} id="${id}">${inline(heading[2], href)}</h${level}>`);
       i += 1;
@@ -440,7 +445,7 @@ export async function build() {
       title: 'Docs',
       description: indexSummary.description,
       url: '/docs/',
-      body: docsBody('', `<p class="kicker">Documentation</p>${rendered.html}${cards}`, [
+      body: docsBody('', `${rendered.html}${cards}`, [
         ...rendered.headings,
         ...GROUPS.map(({ group, id }) => ({ level: 2, id, text: group })),
       ]),

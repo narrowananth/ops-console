@@ -2,7 +2,7 @@
 
 The agent runs on a Claude account. The console keeps several, moves work between them, and signs each run in through the Claude account hub you pick on the Accounts tab: the Console relay, CLIProxy or Per-account folders.
 
-## Claude accounts
+## Add an account
 
 A Claude account is one Claude subscription signed in on this Mac, named by its email, with its own 5-hour and weekly usage windows. Add each account once, on the Accounts tab of Accounts & Privacy, in one of two ways:
 
