@@ -1205,7 +1205,7 @@ export class AgentRuntime implements OnModuleDestroy {
         const next = this.cliProxy.enabled()
           ? null
           : result === ErrorCode.RateLimited
-            ? this.accounts.switchAfterRejection(tried)
+            ? await this.accounts.switchAfterRejection(tried)
             : result === ErrorCode.Unauthorized
               ? this.accounts.signInFailed(account.id)
               : null;

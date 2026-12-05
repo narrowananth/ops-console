@@ -124,6 +124,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
         this.cancel(sessionId);
         continue;
       }
+      await this.accounts.liveCheck();
       if (this.accounts.roomAt(now) === null) {
         const next = this.accounts.firstFree(now);
         if (next !== null && next.at > entry.resets_at) {
