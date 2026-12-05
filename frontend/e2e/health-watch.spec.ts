@@ -518,7 +518,8 @@ type Stubbed = {
   shown: Shown[];
   made: { onclick: ((event: Event) => void) | null }[];
   focused: number;
-  closed: number;
+  // Not `closed`: that is the window's own, read only.
+  alertsClosed: number;
 };
 
 /** A browser that allows alerts and is not in front. It records each alert, and what a click on one does. */
@@ -527,7 +528,7 @@ const STUB_ALERTS = () => {
   stub.shown = [];
   stub.made = [];
   stub.focused = 0;
-  stub.closed = 0;
+  stub.alertsClosed = 0;
   document.hasFocus = () => false;
   window.focus = () => {
     stub.focused++;
@@ -542,7 +543,7 @@ const STUB_ALERTS = () => {
         stub.made.push(this);
       }
       close() {
-        stub.closed++;
+        stub.alertsClosed++;
       }
     },
   });
@@ -593,7 +594,7 @@ test('a desktop alert shows when a connection starts failing and when it recover
   const clicks = () =>
     page.evaluate(() => ({
       focused: (window as unknown as Stubbed).focused,
-      closed: (window as unknown as Stubbed).closed,
+      closed: (window as unknown as Stubbed).alertsClosed,
     }));
   const click = (index: number) =>
     page.evaluate((at) => (window as unknown as Stubbed).made[at]?.onclick?.(new Event('click')), index);
