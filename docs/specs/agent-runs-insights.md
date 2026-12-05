@@ -14,7 +14,7 @@ The Agent runs page says "Failed 2", and Accounts & Privacy › Usage says "gene
 3. Failures lists every failed run and failed subagent the console kept, newest first, 25 at a time with Show more. A row shows when it failed, the Session, the account, the Failure class as a badge, the first line of the exact error, the tool of the last failed step, the subagent (type and id), whether a Retry may work and, for a usage limit, when it resets.
 4. The Session in a row opens that Session. A row whose Session was deleted reads "Deleted Session" with no link, keeps its other cells, and shows the title it had in a tooltip.
 5. The error shows its first line. A longer error opens to the whole text, which the console keeps redacted and cut to 500 characters. An error the console kept no text for says so.
-6. Failures filters by range (Today, 7 days, 30 days, 90 days; 7 by default), by account (each account, CLIProxy, Not attributed) and by class (each class, or Any error). A subagent type, set by a link, shows as a chip that removes it. A filter that matches nothing says so, and an empty range says no run or subagent failed in it.
+6. Failures filters by range (Today, 7 days, 30 days, 90 days; 7 by default), by account (each account, CLIProxy, Not attributed) and by class (each class, or Any error). Account and class are the console's own dropdown, never the operating system's menu: its arrow keys open it on the ticked item, Escape closes it, and the chosen item carries a check. A subagent type, set by a link, shows as a chip that removes it. A filter that matches nothing says so, and an empty range says no run or subagent failed in it.
 7. A failed run's card and its tray row show the Failure class and the first line of its error, with whether a Retry may work and, for a usage limit, when it resets, without opening anything. A run that ended before the console kept Run outcomes shows its health line only.
 8. A failed subagent's row, in an opened run and in the tray's list of subagents, shows its Failure class and the first line of why it failed, under the row.
 9. In Usage, a subagent type's "N failed" is a link. It opens Failures for subagents of that type, in the Usage range (All time reads as 90 days) and for the account picked there.
@@ -25,6 +25,8 @@ The Agent runs page says "Failed 2", and Accounts & Privacy › Usage says "gene
 14. An opened run adds to its facts: the account it ran on (the Session may use another account now, and the fact says so), the models it used with each one's share of its cost, its purpose, effort, the skill its message named, the Playbook, the Approvals it asked for and the Sessions its agent spawned, each a link. A run with no model mix, purpose, skill, Playbook or spawned Session leaves that row out.
 15. Insights and Failures show loading, empty and error states, and refresh every 30 seconds while open. An error offers Try again.
 16. For a range, the runs, tokens and cost in Insights equal the Usage page's totals for the same range, since both read the Usage history.
+17. An opened run's timeline has a sticky time axis with a tick and a gridline at regular intervals (seconds or minutes, by how far it is zoomed) that stays in view while the lanes scroll, and a lane for each agent: the main agent first, then each subagent with its type and short id, and its description under them. The lane names sit in a fixed column that stays while the lanes scroll sideways. A bar for each stretch of a lane takes its phase's colour from "Where the time went", has rounded ends, and has the width of its time.
+18. Hovering or focusing a bar shows its phase, the call it is, when it starts and how long it lasts, and the error of a failed call. Clicking a bar that is one call opens that step. A stretch in which no lane did anything folds into a striped band across the lanes that reads, horizontally, how long it idled, such as "21s idle"; a click opens it, and Fold puts it back. A run going draws a now line at its right edge. Fit shows the whole run; 1m and 5m put that much time across the view at the newest end; the plus and minus buttons and a trackpad pinch (or ctrl and the wheel) zoom around the pointer; a sideways scroll or a drag moves along the run. A run with no call says so. In the tray's popover the lanes are compact: one line of name and a bar of about half the height.
 
 ## Settled
 
@@ -34,6 +36,8 @@ The Agent runs page says "Failed 2", and Accounts & Privacy › Usage says "gene
 - **Repo** is the Repo of the run's Session today. A Session deleted since has no Repo and counts under Deleted Sessions.
 - **Effort** is the Session's effort now; the console does not keep it per run.
 - **Failed tile** keeps counting the runs on the page, which is what the operator can act on. The table is the history.
+- **Timeline scale**: widths are time, in pixels per millisecond; Fit solves it so the run fills the view, and the others fix it. A folded band is a fixed width whatever it hides. The old drag-to-select zoom is gone: a drag pans.
+- **No OS controls**: the console draws its own menus. Number inputs keep their box and lose the browser's spinner, and search boxes their clear button.
 - **Order**: named lists run A to Z (`CODING_STANDARDS`), so the tables do not sort by cost. The cost is a column.
 - **Class filter** takes several classes, so Error is one request.
 - **Subagent type filter** matches a failed subagent of that type, and a failed run whose last failed step ran in one. A link from Usage also sets the source to subagents, so its count and the rows agree.
@@ -98,6 +102,7 @@ Agent runs, as the design draws it: the summary on top, then a Runs, Insights an
 - **A separate Failures page**: the operator asked for it on Agent runs, where the Failed tile and the cards already point at it.
 - **The Failed tile counting history**: it would stop being the count of runs to act on.
 - **Sorting tables by cost**: `CODING_STANDARDS` lists tools and Repos A to Z.
+- **A native select for the filters**: it opens the operating system's menu, which looks and behaves unlike every other menu in the console.
 - **A new column for each run's effort**: a migration for one fact the Session already shows.
 
 ## Glossary
@@ -107,7 +112,7 @@ Agent runs, as the design draws it: the summary on top, then a Runs, Insights an
 ## Seams
 
 - **Daemon** (`backend/test/agent-runs-insights.test.ts`): 3 and 6 (the filters and cursor of the list), 7, 8, 10 to 14 and 16 (what the endpoints return).
-- **Browser** (`frontend/e2e/agent-runs.spec.ts`): 1 to 8, 10, 11, 13 to 15.
+- **Browser** (`frontend/e2e/agent-runs.spec.ts`): 1 to 8, 10, 11, 13 to 15, 17 and 18.
 - **By hand**: 9 from the Usage page, and the look of the chart and tables.
 
 ## Out of scope

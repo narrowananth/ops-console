@@ -50,9 +50,8 @@ one browser tab, so no other view can show it.
    operator, and waiting on the usage limit. The total equals the elapsed time in the run's header, read from one clock.
    Percentages add up to 100 by largest remainder. A phase of 0s draws no segment; under one second reads "<1s". The
    headline names the largest phase, one command over half the run, or "62% waiting on 12 subagents". A table lists each
-   subagent by duration with its own split, tokens and cost; a row filters the steps. The timeline draws thinking on
-   every lane, folds a stretch with no call in any lane over a fifth of the width into a marker the operator can open,
-   and zooms to Fit, 1m, 5m or a dragged range. Time accounting lives in `shared/src/run-time.ts`.
+   subagent by duration with its own split, tokens and cost; a row filters the steps. The timeline is drawn as
+   `agent-runs-insights` describes (17 and 18). Time accounting lives in `shared/src/run-time.ts`.
 10. Every tool call of a run is kept with its time, outcome and error for 90 days. A run that ended before this
     shipped has none, and its detail says so.
 11. A run's tokens are kept as raw counts per agent and model (input, output, cache read, cache write), each message

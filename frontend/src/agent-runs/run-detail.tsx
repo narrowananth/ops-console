@@ -59,7 +59,16 @@ function QueueBox({ run }: { run: AgentRun }) {
 }
 
 /** The analytics of one run: where it is, why it is slow or ended, where its time went, every call. */
-export function RunAnalytics({ run, detail }: { run: AgentRun; detail: RunDetail }) {
+export function RunAnalytics({
+  run,
+  detail,
+  compact = false,
+}: {
+  run: AgentRun;
+  detail: RunDetail;
+  /** In the tray's narrow popover. */
+  compact?: boolean;
+}) {
   const live = detail.run;
   const clockOfRun = useRunClock(live, detail.steps);
   const [agent, setAgent] = useState<string | null>(null);
@@ -83,9 +92,7 @@ export function RunAnalytics({ run, detail }: { run: AgentRun; detail: RunDetail
             onFilter={setAgent}
             errors={detail.facts.subagent_errors}
           />
-          {(detail.steps.length > 0 || live.subagents.length > 0) && (
-            <Timeline run={live} clock={clockOfRun} steps={detail.steps} onJump={jump} />
-          )}
+          <Timeline run={live} clock={clockOfRun} steps={detail.steps} onJump={jump} compact={compact} />
         </>
       )}
       <Steps run={live} clock={clockOfRun} steps={detail.steps} agent={agent} onAgent={setAgent} reveal={reveal} />

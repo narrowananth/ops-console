@@ -246,7 +246,7 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
       )}
       {detail.data && (
         <div className="px-1">
-          <RunAnalytics run={run} detail={detail.data} />
+          <RunAnalytics run={run} detail={detail.data} compact />
         </div>
       )}
       {run.subagents.length > 0 && (
