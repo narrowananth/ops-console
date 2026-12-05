@@ -76,7 +76,8 @@ narrow it. The forwarder reads a wheel's or a gesture's numbers and posts them. 
 run script cannot make it say more. The console takes a message only from that frame's window, reads it with a schema, and
 uses it for a zoom level and nothing else. A `<meta http-equiv="refresh">` in the file is made inert in the copy
 the frame loads, since a page the frame moved to on its own would run its own script; a link the operator clicks still
-opens in the frame, as before. Copy as SVG and Copy as PNG put the drawing already on the page on the clipboard,
+opens in the frame, and that page may run its own script there, inside the same sandbox: an opaque origin with no
+way to the console, its storage or the daemon. Copy as SVG and Copy as PNG put the drawing already on the page on the clipboard,
 on the operator's click. The agent's reach is the same.
 
 ## UI
