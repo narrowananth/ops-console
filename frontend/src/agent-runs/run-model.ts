@@ -12,7 +12,7 @@ import { useNow } from '../components/ui/elapsed';
 
 const ms = (iso: string) => Date.parse(iso);
 
-export const timedStepOf = (step: RunStep): TimedStep => ({
+const timedStepOf = (step: RunStep): TimedStep => ({
   id: step.id,
   agentId: step.agent_id,
   tool: step.tool,

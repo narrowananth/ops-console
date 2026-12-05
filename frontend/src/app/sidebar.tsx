@@ -18,7 +18,7 @@ import { SidebarUsage } from './sidebar-usage';
 import { useUi } from './ui-store';
 import { UpdateCard, VersionLine } from './updates';
 
-export function Logo({ size = 28 }: { size?: number }) {
+function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -80,7 +80,7 @@ const ICONS = {
 };
 
 /** Where every view lives, in sidebar order. */
-export const PAGES = [
+const PAGES = [
   { group: 'Operate', path: '/sessions', label: 'Sessions', icon: ICONS.sessions },
   { group: 'Operate', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
   { group: 'Operate', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },

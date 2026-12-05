@@ -13,7 +13,7 @@ const NONE: Answer = { picked: [], custom: '' };
 const answerOf = (answer: Answer): string => answer.custom.trim() || answer.picked.join(', ');
 
 /** The message that answers every question. One question: just the answer. */
-export function answersText(questions: Question[], answers: Answer[]): string {
+function answersText(questions: Question[], answers: Answer[]): string {
   const [only] = questions;
   if (questions.length === 1 && only) return answerOf(answers[0] ?? NONE);
   return questions.map((question, at) => `${question.text}\n→ ${answerOf(answers[at] ?? NONE)}`).join('\n\n');

@@ -12,7 +12,7 @@ const held = new Map<string, unknown>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 /** Writes every stored value still waiting. Reads call it first, and the page does when it hides or closes. */
-export function flushStored(): void {
+function flushStored(): void {
   if (timer) clearTimeout(timer);
   timer = null;
   const writes = [...queued.values()];

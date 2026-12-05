@@ -26,10 +26,6 @@ export const TRIGGER_TIPS: Record<PlaybookTrigger, string> = {
     'Each message you send in a Session. The agent follows these rules; steps never run on a chat.',
 };
 
-/** "Monitor · Verify". */
-export const triggerName = (trigger: PlaybookTrigger) =>
-  `${TRIGGER_LABELS[trigger].tab} · ${TRIGGER_LABELS[trigger].label}`;
-
 /** "Fix", "Fix and Ask", "Verify, Fix and Ask". */
 export function inWords(words: string[]): string {
   if (words.length < 2) return words.join('');

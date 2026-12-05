@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
  * enough to scroll that writes its scroll position into the same barcode. The barcode is 16 cells of 3vw along the top:
  * a frame at any scale decodes to the same number.
  */
-export const LAB_PAGE = `<!doctype html><title>Lab</title><style>
+const LAB_PAGE = `<!doctype html><title>Lab</title><style>
 html, body { margin: 0; height: 100%; background: #2e7d32; font: 16px system-ui }
 #bar { position: fixed; left: 0; top: 0; width: 100vw; height: 6vh }
 #bar i { position: absolute; top: 0; width: 3vw; height: 6vh; background: #fff }
@@ -61,9 +61,9 @@ export type Draw = {
   /** Whether the frame's pixels are the stage's size, within Chrome's rounding. */
   fits: boolean;
 };
-export type Stamp = { t: number; type: string; n: number };
-export type FrameIn = { t: number; w: number; h: number; bytes: number };
-export type Sent = { t: number; type: string; width?: number; height?: number };
+type Stamp = { t: number; type: string; n: number };
+type FrameIn = { t: number; w: number; h: number; bytes: number };
+type Sent = { t: number; type: string; width?: number; height?: number };
 
 export type ProbeData = {
   draws: Draw[];
@@ -209,7 +209,7 @@ export function installProbe(): void {
   }, 1000);
 }
 
-export const percentile = (values: number[], p: number): number => {
+const percentile = (values: number[], p: number): number => {
   if (values.length === 0) return Number.NaN;
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))] ?? Number.NaN;

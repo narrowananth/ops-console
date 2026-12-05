@@ -11,7 +11,7 @@ export const volumeSchema = z.number().min(0).max(100);
 export const DEFAULT_VOLUME = 100;
 
 /** The loudest point of each note: half of full scale at volume 100, in proportion below. */
-export const peakGain = (volume: number): number => 0.5 * (Math.min(Math.max(volume, 0), 100) / 100);
+const peakGain = (volume: number): number => 0.5 * (Math.min(Math.max(volume, 0), 100) / 100);
 
 let context: AudioContext | null = null;
 

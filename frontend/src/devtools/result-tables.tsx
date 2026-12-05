@@ -1,7 +1,7 @@
 import type { Cell, Connection, Part } from '@ops-console/shared';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
-import { ProdTag } from './connection-row';
 import { TYPE_LABELS } from './fields';
+import { ProdTag } from './prod-tag';
 
 type ResultPart = Extract<Part, { kind: 'result' }>;
 type ComparisonPart = Extract<Part, { kind: 'comparison' }>;

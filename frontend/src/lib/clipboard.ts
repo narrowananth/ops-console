@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
  * Puts `text` on the clipboard. Chrome's Clipboard API refuses while the page lacks focus, as on the click that brings
  * the window forward, so the older copy command runs then; the click is still a user gesture, so the browser allows it.
  */
-export async function copyText(text: string): Promise<void> {
+async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
     return;

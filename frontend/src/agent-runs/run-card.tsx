@@ -9,7 +9,7 @@ import { RunDetailPanel } from './run-detail';
 import { ACCESS_NAME, clock, HEALTH, MODEL_NAME, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
 
 /** The time a run spent in each phase, as one strip. */
-export function PhaseStrip({ run }: { run: AgentRun }) {
+function PhaseStrip({ run }: { run: AgentRun }) {
   const total = run.split.reduce((sum, part) => sum + part.ms, 0);
   if (total <= 0) return null;
   return (

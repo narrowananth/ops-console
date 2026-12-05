@@ -80,7 +80,7 @@ export const listedAsSaved = (files: UnpackedMessage['files']): Attachment[] =>
   }));
 
 /** Takes every chip of the file `name` out of `text`, with the space after it. */
-export const withoutFile = (text: string, name: string) =>
+const withoutFile = (text: string, name: string) =>
   text
     .split(`${fileToken(name)} `)
     .join('')

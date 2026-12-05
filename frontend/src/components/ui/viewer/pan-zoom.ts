@@ -9,8 +9,8 @@ export type View = { scale: number; x: number; y: number };
 export type Stage = { box: Size; content: Size };
 export type ZoomAction = 'in' | 'out' | 'fit' | 'actual';
 
-export const MIN_SCALE = 0.1;
-export const MAX_SCALE = 8;
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 8;
 /** One press of a + or − button or key. */
 export const STEP = 1.25;
 const MARGIN = 16;
@@ -41,7 +41,7 @@ export const framedScale = (scale: number, action: ZoomAction) =>
   action === 'in' ? clampScale(scale * STEP) : action === 'out' ? clampScale(scale / STEP) : 1;
 
 /** Keeps the content in the box: centred on an axis where it is smaller, edge to edge where it is larger. */
-export function settle(view: View, { box, content }: Stage): View {
+function settle(view: View, { box, content }: Stage): View {
   const axis = (offset: number, room: number, length: number) => {
     const shown = length * view.scale;
     return shown <= room ? (room - shown) / 2 : Math.min(0, Math.max(room - shown, offset));
@@ -50,20 +50,20 @@ export function settle(view: View, { box, content }: Stage): View {
 }
 
 /** All of the content in the box with a margin, and never larger than its own size. */
-export function fitView(stage: Stage): View {
+function fitView(stage: Stage): View {
   const { box, content } = stage;
   const scale = Math.min(1, (box.width - 2 * MARGIN) / content.width, (box.height - 2 * MARGIN) / content.height);
   return settle({ scale: clampScale(scale), x: 0, y: 0 }, stage);
 }
 
 /** `view` zoomed by `factor`, with the content point under `at` (box coordinates) staying under it. */
-export function zoomAt(view: View, factor: number, at: Point, stage: Stage): View {
+function zoomAt(view: View, factor: number, at: Point, stage: Stage): View {
   const scale = clampScale(view.scale * factor);
   const ratio = scale / view.scale;
   return settle({ scale, x: at.x - (at.x - view.x) * ratio, y: at.y - (at.y - view.y) * ratio }, stage);
 }
 
-export const panBy = (view: View, dx: number, dy: number, stage: Stage): View =>
+const panBy = (view: View, dx: number, dy: number, stage: Stage): View =>
   settle({ ...view, x: view.x + dx, y: view.y + dy }, stage);
 
 /** Safari's pinch events. `scale` is the change since `gesturestart`. */

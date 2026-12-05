@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { resetText } from './run-ended';
 
 /** How a Failure class reads, and in one line what it means. */
-export const CLASS: Record<FailureClass, { label: string; tone: string; tip: string }> = {
+const CLASS: Record<FailureClass, { label: string; tone: string; tip: string }> = {
   [FailureClass.UsageLimit]: {
     label: 'Usage limit',
     tone: 'bg-warn/14 text-warn',
@@ -52,7 +52,7 @@ export const CLASS: Record<FailureClass, { label: string; tone: string; tip: str
 };
 
 /** Failure classes grouped as the Failed tile and the Class filter name them. `errors` is every class that is not another group. */
-export const ERROR_CLASSES = [
+const ERROR_CLASSES = [
   FailureClass.ProviderError,
   FailureClass.TransportError,
   FailureClass.PermissionError,

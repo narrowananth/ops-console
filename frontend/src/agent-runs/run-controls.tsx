@@ -47,7 +47,7 @@ export function HealthIcon({ health, running }: { health: RunHealth; running: bo
 }
 
 /** A control on a run: pause, stop, play, retry, dismiss. Round on the page, rounded square in the tray. */
-export function RoundButton({
+function RoundButton({
   title,
   onClick,
   disabled = false,

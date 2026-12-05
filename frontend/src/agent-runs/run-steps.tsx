@@ -32,7 +32,7 @@ const tookMs = (step: RunStep, now: number) =>
 const subjectOf = (step: RunStep) => baseName(step.summary.replace(/^\S+\s/, ''));
 
 /** The commands of a compound shell line, split on `;` and `&&` outside quotes. */
-export function commandsOf(command: string): string[] {
+function commandsOf(command: string): string[] {
   const out: string[] = [];
   let quote: string | null = null;
   let current = '';
@@ -57,7 +57,7 @@ export function commandsOf(command: string): string[] {
 }
 
 /** The calls in the order made, with a run of reads or of edits by one agent joined into one row. */
-export function rowsOf(steps: RunStep[], now: number): Row[] {
+function rowsOf(steps: RunStep[], now: number): Row[] {
   const rows: Row[] = [];
   let group: RunStep[] = [];
   const flush = () => {

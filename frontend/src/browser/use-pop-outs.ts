@@ -4,7 +4,7 @@ const WINDOW_FEATURES = 'popup=yes,width=1280,height=860';
 const CLOSED_CHECK_MS = 500;
 
 /** The address of a tab's own window. It names the Session and the tab; the token stays in local storage. */
-export const browserWindowPath = (sessionId: string, tabId: string) => `/browser-window/${sessionId}/${tabId}`;
+const browserWindowPath = (sessionId: string, tabId: string) => `/browser-window/${sessionId}/${tabId}`;
 
 /**
  * The tabs of this panel that sit in a window of their own. A window has no event for its closing, so it is checked

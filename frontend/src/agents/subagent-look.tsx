@@ -15,7 +15,7 @@ export const SUBAGENT_WORD: Record<SubagentStatus, string> = {
 };
 
 /** `claude-sonnet-5-5` as `Sonnet 5.5`; an id of another shape shows as it is. */
-export function modelName(id: string): string {
+function modelName(id: string): string {
   const found = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
   const family = found?.[1];
   if (!found || !family) return id;

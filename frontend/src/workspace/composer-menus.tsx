@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
 import { FolderIcon } from '../components/ui/icons';
-import { ProdTag } from '../devtools/connection-row';
+import { ProdTag } from '../devtools/prod-tag';
 import { useConnections, useFileMenu, useSkillMenu } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';

@@ -20,7 +20,7 @@ export function threadsOf(pr: PullRequestDetail): ThreadData[] {
 }
 
 /** The time a thread last moved. */
-export const threadTime = (thread: ThreadData) => lastOf(thread.root, thread.replies).created_at;
+const threadTime = (thread: ThreadData) => lastOf(thread.root, thread.replies).created_at;
 
 /** The agent started the thread or replied in it. */
 export const agentInThread = (thread: ThreadData) =>

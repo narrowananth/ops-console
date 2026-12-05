@@ -12,7 +12,7 @@ export type Inline =
   | { t: 'link'; href: string; children: Inline[] }
   | { t: 'image'; alt: string; src: string };
 
-export type ListItem = { checked: boolean | null; children: Block[] };
+type ListItem = { checked: boolean | null; children: Block[] };
 export type Block =
   | { t: 'heading'; level: number; children: Inline[] }
   | { t: 'paragraph'; children: Inline[] }
@@ -158,7 +158,7 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
 }
 
 /** Text with `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, images and bare addresses read out of it. */
-export function parseInline(text: string): Inline[] {
+function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
   const scan: Scan = { failed: new Map(), runs: null, middle: null, addressSkip: 0 };
   const push = (node: Inline) => {

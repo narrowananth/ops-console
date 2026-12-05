@@ -15,7 +15,7 @@ export type Picked = z.infer<typeof pickedSchema>;
 const LABEL_CHARS = 60;
 
 /** `button#sign-in: Sign in`: the tag, its id or first class, and what it says. */
-export function pickLabel(capture: Omit<ElementCapture, 'crop'>): string {
+function pickLabel(capture: Omit<ElementCapture, 'crop'>): string {
   const mark = capture.id ? `#${capture.id}` : capture.classes[0] ? `.${capture.classes[0]}` : '';
   const said = capture.text || capture.name;
   const label = `${capture.tag}${mark}${said ? `: ${said}` : ''}`.replace(/[\r\n/\\\]]+/g, ' ');
@@ -27,7 +27,7 @@ function cropFile(base64: string, name: string): File {
   return new File([bytes], `${name}.jpg`, { type: 'image/jpeg' });
 }
 
-export const pickedListSchema = z.array(pickedSchema);
+const pickedListSchema = z.array(pickedSchema);
 
 /** Where a Session's composer keeps its picked elements. */
 export const draftPicksKey = (sessionId: string) => `workspace.element-picks.${sessionId}`;

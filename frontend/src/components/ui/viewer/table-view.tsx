@@ -3,7 +3,7 @@ import { parseDelimited, type SortDirection, sortRows } from './csv';
 import { ZoomText } from './zoom-text';
 
 /** Rows past this many are left out of the table; Download has them all. */
-export const ROWS_SHOWN = 1000;
+const ROWS_SHOWN = 1000;
 
 const NEXT: Record<string, SortDirection | null> = { none: 'asc', asc: 'desc', desc: null };
 
