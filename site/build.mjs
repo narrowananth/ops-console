@@ -211,6 +211,10 @@ const FOOTER = [
   },
 ];
 
+/** The app's logo. Its colours come from the theme, as in the app's sidebar, so it changes with the theme button. */
+const LOGO =
+  '<svg class="logo" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect class="logo-tile" width="32" height="32" rx="7"/><path class="logo-chevron" d="M8 9.5l7 6.5-7 6.5"/><rect class="logo-mark" x="17" y="20" width="8" height="3.2"/><rect class="logo-mark" x="25" y="4" width="3" height="3"/></svg>';
+
 /** One full page around `body`. `url` is the page's path, such as `/docs/install/`. */
 export function layout({ title, description, url, body, bodyClass = '' }) {
   const full =
@@ -233,7 +237,8 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <title>${escapeHtml(full)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <link rel="canonical" href="${ORIGIN}${url}">
-<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
 <script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/styles.css">
 <meta property="og:title" content="${escapeHtml(full)}">
@@ -247,9 +252,9 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="/"><img src="/assets/logo.png" alt="" width="28" height="28"><span>Ops Console</span></a>
+    <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
     <nav class="nav" aria-label="Main">${nav}</nav>
-    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch between light and dark">
+    <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">
       <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
     </button>
@@ -262,7 +267,7 @@ ${body}
 <footer class="foot">
   <div class="wrap foot-grid">
     <div class="foot-about">
-      <a class="brand" href="/"><img src="/assets/logo.png" alt="" width="28" height="28"><span>Ops Console</span></a>
+      <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
       <p>A local console on top of Claude Code. It runs on your Mac, shows how your services are doing, and lets the agent change code only after you approve.</p>
     </div>
     ${columns}

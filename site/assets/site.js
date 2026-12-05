@@ -1,14 +1,4 @@
-// Three small jobs: the theme button, the copy button on the install command, and the release list on /releases/.
-const toggle = document.querySelector('[data-theme-toggle]');
-toggle?.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  if (next === 'dark') document.documentElement.dataset.theme = 'dark';
-  else delete document.documentElement.dataset.theme;
-  try {
-    localStorage.setItem('theme', next);
-  } catch {}
-});
-
+// Two small jobs: the copy button on the install command, and the release list on /releases/. theme.js runs the theme button.
 for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', async () => {
     try {

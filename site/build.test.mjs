@@ -3,9 +3,73 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { build, DOCS, markdown, siteHref } from './build.mjs';
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+
+/**
+ * Runs theme.js against the smallest page it can work on: the two icon links of the built head, a theme button, the
+ * OS colour scheme and localStorage. Returns what a visitor sees: the theme, the tab's icon and the button's state.
+ */
+async function themePage({ osDark = false, stored = null } = {}) {
+  const source = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'theme.js'), 'utf8');
+  const listeners = {};
+  const schemeListeners = [];
+  const storage = new Map(stored === null ? [] : [['theme', stored]]);
+  const links = [];
+  const head = {
+    append(link) {
+      link.remove = () => links.splice(links.indexOf(link), 1);
+      links.push(link);
+    },
+  };
+  const button = {
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    closest: (selector) => (selector === '[data-theme-toggle]' ? button : null),
+  };
+  class Element {}
+  Object.setPrototypeOf(button, Element.prototype);
+  for (const [href, media] of [
+    ['/assets/favicon.svg', '(prefers-color-scheme: light)'],
+    ['/assets/favicon-dark.svg', '(prefers-color-scheme: dark)'],
+  ]) {
+    head.append({ rel: 'icon', type: 'image/svg+xml', href, media });
+  }
+  const document = {
+    documentElement: { dataset: {} },
+    head,
+    querySelectorAll: (selector) =>
+      selector === 'link[rel="icon"]' ? links.filter((link) => link.rel === 'icon') : [button],
+    createElement: () => ({}),
+    addEventListener: (type, listener) => {
+      listeners[type] = listener;
+    },
+  };
+  const scheme = { matches: osDark, addEventListener: (_type, listener) => schemeListeners.push(listener) };
+  const localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  };
+  vm.runInNewContext(source, { document, localStorage, Element, window: { matchMedia: () => scheme } });
+  listeners.DOMContentLoaded?.();
+  const seen = () => ({
+    theme: document.documentElement.dataset.theme,
+    icons: links.map((link) => link.href),
+    pressed: button.attributes['aria-pressed'],
+    stored: storage.get('theme') ?? null,
+  });
+  return {
+    seen,
+    click: () => listeners.click({ target: button }),
+    osTurns: (dark) => {
+      for (const listener of schemeListeners) listener({ matches: dark });
+    },
+  };
+}
 
 test('markdown turns headings, lists, tables, code and links into HTML, and escapes the rest', () => {
   const { html, headings } = markdown(
@@ -251,4 +315,42 @@ test('the install page has the Homebrew trust step between tap and install', asy
   const at = (start) => lines.findIndex((line) => line.includes(start));
   assert.ok(at('brew trust narrowananth/ops-console') > at('brew tap'), 'trust comes after tap');
   assert.ok(at('brew trust narrowananth/ops-console') < at('brew install ops-console'), 'trust comes before install');
+});
+
+test('the theme follows the OS until the visitor picks one, and the favicon follows the theme', async () => {
+  const light = await themePage();
+  assert.deepEqual(light.seen(), { theme: 'light', icons: ['/assets/favicon.svg'], pressed: 'false', stored: null });
+  light.osTurns(true);
+  assert.deepEqual(light.seen().icons, ['/assets/favicon-dark.svg'], 'the OS turning dark swaps the icon');
+  assert.equal(light.seen().theme, 'dark');
+
+  const dark = await themePage({ osDark: true });
+  assert.deepEqual(dark.seen(), { theme: 'dark', icons: ['/assets/favicon-dark.svg'], pressed: 'true', stored: null });
+  dark.click();
+  assert.deepEqual(dark.seen(), { theme: 'light', icons: ['/assets/favicon.svg'], pressed: 'false', stored: 'light' });
+  dark.osTurns(true);
+  assert.equal(dark.seen().theme, 'light', 'a choice the visitor made outlasts an OS change');
+
+  const chosen = await themePage({ osDark: false, stored: 'dark' });
+  assert.deepEqual(chosen.seen(), {
+    theme: 'dark',
+    icons: ['/assets/favicon-dark.svg'],
+    pressed: 'true',
+    stored: 'dark',
+  });
+});
+
+test('every page offers both favicons by colour scheme before theme.js runs, so a page without JavaScript still picks one', async () => {
+  const pages = await build();
+  for (const page of pages) {
+    const html = await readFile(path.join(dist, page, page.endsWith('/') ? 'index.html' : ''), 'utf8');
+    const head = html.slice(0, html.indexOf('</head>'));
+    const light = head.indexOf('href="/assets/favicon.svg" media="(prefers-color-scheme: light)"');
+    const dark = head.indexOf('href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)"');
+    const script = head.indexOf('<script src="/assets/theme.js"></script>');
+    assert.ok(light > -1 && dark > -1, `${page} has both favicons`);
+    assert.ok(script > Math.max(light, dark), `${page} runs theme.js after the icon links it swaps`);
+  }
+  const icon = await readFile(path.join(dist, 'assets', 'favicon-dark.svg'), 'utf8');
+  assert.match(icon, /<svg/);
 });

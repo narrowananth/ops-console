@@ -1,33 +1,74 @@
-/* Colours match the app's theme (frontend/src/styles/theme.css). System fonts: the site loads nothing from a third party. */
+/*
+ * Colours are the app's theme tokens (frontend/src/styles/theme.css): the light set in hex, the dark set in the same
+ * OKLCH values, each with its hex beside it. Text keeps WCAG AA (4.5:1) on every surface it sits on. Buttons fill with
+ * accent-600 in light, where white text reads at 4.7:1 (the brand #ec3013 gives 4.2:1), and the accent in dark.
+ */
 :root {
+  color-scheme: light;
   --bg: #f3f2f2;
   --surface: #ebe9e8;
   --card: #fbfafa;
+  --hover: #eae7e7; /* neutral-200 */
   --text: #201e1d;
-  --muted: #605d5d;
+  --text-2: #444141; /* neutral-800 */
+  --muted: #605d5d; /* neutral-700: 5.8:1 on the page */
+  --line: color-mix(in srgb, #201e1d 11%, transparent);
+  --divider: color-mix(in srgb, #201e1d 18%, transparent);
   --accent: #ec3013;
-  --accent-strong: #ae1800;
-  --accent-soft: #fff2ef;
-  --line: color-mix(in srgb, #201e1d 12%, transparent);
-  --code-bg: #2d2b2b;
-  --code-text: #f3f2f2;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-  --radius: 12px;
-  color-scheme: light;
+  --accent-soft: #fff2ef; /* accent-100 */
+  --accent-tint: #ffe0d9; /* accent-200 */
+  --accent-text: #ae1800; /* accent-700: links, 6.4:1 on the page */
+  --accent-deep: #7c1405; /* accent-800: hovered links */
+  --fill: #dd2b0f; /* accent-600 */
+  --fill-hover: #ae1800; /* accent-700 */
+  --on-fill: #fff;
+  --code: #2d2b2b;
+  --code-text: #f8f4f4;
+  --code-muted: #bab6b6; /* neutral-400 on the code colour: 7:1 */
+  --code-accent: #ff9783; /* accent-400 on the code colour: 6.7:1 */
+  --ok: #2f7d3b;
+  --shadow-sm:
+    0 1px 2px color-mix(in srgb, #2d2b2b 8%, transparent), 0 1px 1px color-mix(in srgb, #2d2b2b 4%, transparent);
+  --shadow-md: 0 4px 14px color-mix(in srgb, #2d2b2b 10%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #2d2b2b 22%, transparent);
+  --shadow-cta: 0 1px 2px rgb(236 48 19 / 0.25), 0 2px 8px rgb(236 48 19 / 0.18);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --display: "Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --radius: 14px;
 }
 :root[data-theme="dark"] {
-  --bg: #181716;
-  --surface: #141312;
-  --card: #1f1d1c;
-  --text: #ecebea;
-  --muted: #a8a4a2;
-  --accent: #ff563c;
-  --accent-strong: #ff9783;
-  --accent-soft: #2e1714;
-  --line: color-mix(in srgb, #ecebea 13%, transparent);
-  --code-bg: #0f0e0d;
   color-scheme: dark;
+  --bg: oklch(0.22 0.006 48); /* #1d1a18 */
+  --surface: oklch(0.24 0.006 48); /* #221e1d */
+  --card: oklch(0.26 0.006 48); /* #272322 */
+  --hover: oklch(0.325 0.006 48); /* #373331, neutral-200 */
+  --text: oklch(0.925 0.004 48); /* #e9e5e4: 13.9:1 on the page */
+  --text-2: oklch(0.835 0.004 48); /* #cbc8c7, neutral-800 */
+  --muted: oklch(0.77 0.005 48); /* #b7b3b1, neutral-700: 7.5:1 on a card */
+  --line: oklch(0.925 0.004 48 / 0.08);
+  --divider: oklch(0.925 0.004 48 / 0.12);
+  --accent: oklch(0.7 0.145 35); /* #ea7a5e */
+  --accent-soft: oklch(0.3 0.035 35); /* #3d2722, accent-100 */
+  --accent-tint: oklch(0.34 0.05 35); /* #4f2e26, accent-200 */
+  --accent-text: oklch(0.78 0.105 35); /* #f29f8a, accent-700: 8.3:1 on the page */
+  --accent-deep: oklch(0.85 0.07 35); /* #f8beaf, accent-800 */
+  --fill: oklch(0.7 0.145 35); /* #ea7a5e, the accent */
+  --fill-hover: oklch(0.74 0.125 35); /* #ee8d74, accent-600 */
+  --on-fill: oklch(0.2 0.01 35); /* #1a1413: 6.4:1 on the accent */
+  --code: oklch(0.195 0.006 48); /* #171413 */
+  --code-text: oklch(0.88 0.004 48); /* #dad7d5 */
+  --code-muted: oklch(0.695 0.005 48); /* #a09c9a, neutral-600: 6.7:1 on the code colour */
+  --code-accent: oklch(0.7 0.145 35); /* #ea7a5e: 6.5:1 on the code colour */
+  --ok: oklch(0.76 0.11 150); /* #7cc58c */
+  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3);
+  --shadow-md: 0 4px 14px oklch(0 0 0 / 0.35);
+  --shadow-lg: 0 12px 32px oklch(0 0 0 / 0.5);
+  --shadow-cta: 0 1px 2px oklch(0 0 0 / 0.3);
 }
 * {
   box-sizing: border-box;
@@ -44,7 +85,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 a {
-  color: var(--accent-strong);
+  color: var(--accent-text);
   text-underline-offset: 3px;
 }
 a:hover {
@@ -104,8 +145,21 @@ pre {
 .brand:hover {
   color: var(--text);
 }
-.brand img {
-  border-radius: 7px;
+.logo {
+  display: block;
+  flex: none;
+}
+.logo-tile {
+  fill: var(--accent);
+}
+.logo-chevron {
+  fill: none;
+  stroke: var(--on-fill);
+  stroke-width: 3.2;
+  stroke-linecap: square;
+}
+.logo-mark {
+  fill: var(--on-fill);
 }
 .nav {
   display: flex;
@@ -161,8 +215,8 @@ pre {
   border: 1px solid var(--accent);
 }
 .button:hover {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  background: var(--accent-text);
+  border-color: var(--accent-text);
   color: #fff;
 }
 .button.small {
@@ -189,7 +243,7 @@ pre {
   font: 600 0.8rem / 1 var(--mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--accent-strong);
+  color: var(--accent-text);
   background: var(--accent-soft);
   padding: 0.45rem 0.7rem;
   border-radius: 999px;
@@ -211,7 +265,7 @@ pre {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  background: var(--code-bg);
+  background: var(--code);
   color: var(--code-text);
   border-radius: var(--radius);
   padding: 0.9rem 1rem;
@@ -400,7 +454,7 @@ a.card:hover {
   font-size: 0.88em;
 }
 .prose pre {
-  background: var(--code-bg);
+  background: var(--code);
   color: var(--code-text);
   padding: 1rem 1.1rem;
   border-radius: var(--radius);
@@ -498,7 +552,7 @@ tr:last-child td {
   background: var(--surface);
 }
 .docs-side a[aria-current="page"] {
-  color: var(--accent-strong);
+  color: var(--accent-text);
   background: var(--accent-soft);
   font-weight: 600;
 }
