@@ -24,7 +24,11 @@ test('the hub choice sends the mode, and a relay fallback shows the notice with 
   const sent: unknown[] = [];
   let relay = {
     mode: 'relay',
-    check: { status: 'fell_back', detail: `ops@example.com: ${FALLBACK.reason}`, at: '2026-12-01T10:00:00.000Z' },
+    check: {
+      status: 'fell_back',
+      detail: `ops@example.com: ${FALLBACK.reason}` as string | null,
+      at: '2026-12-01T10:00:00.000Z',
+    },
     fallbacks: [FALLBACK],
   };
   await page.route('**/api/cliproxy**', (route) => route.fulfill({ json: { data: HUB } }));
