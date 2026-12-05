@@ -15,6 +15,7 @@ import {
   CONNECTOR_SERVERS,
   type ConnectorId,
   type CreateMcpServer,
+  createMcpServerSchema,
   ErrorCode,
   HealthStatus,
   McpAuth,
@@ -46,7 +47,7 @@ import { configFile, type RegisteredServer, readEntry, readProject, readRegister
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
-import { launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
+import { argvKey, launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -160,9 +161,27 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Starts the first Probe, so the list has a reading before Settings opens; it waits for the Keychain handover. */
   onApplicationBootstrap(): void {
+    this.startup.add('bind launcher items to their commands', () =>
+      this.bindLaunched().catch((error) => this.logger.warn(`binding launcher items failed: ${String(error)}`)),
+    );
     this.startup.add('first Probe', () =>
       this.servers().catch((error) => this.logger.warn(`first Probe failed: ${String(error)}`)),
     );
+  }
+
+  /**
+   * An item stored before its values were bound to a command gets the command its server is registered with, so the
+   * launcher keeps starting it.
+   */
+  private async bindLaunched(): Promise<void> {
+    const done = new Set<string>();
+    for (const entry of await this.registered()) {
+      if (done.has(entry.name) || unwrapLauncher(this.config.launcher, entry.command, entry.args) === null) continue;
+      done.add(entry.name);
+      if ((await this.keychain.get(secretsKey(entry.name))) === null) continue;
+      if ((await this.keychain.get(argvKey(entry.name))) !== null) continue;
+      await this.keychain.set(argvKey(entry.name), JSON.stringify(entry.args.slice(3)));
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -400,7 +419,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     } catch (error) {
       if (!(error instanceof RegistrationRefused)) throw error;
       await this.unbridge(name, target);
-      this.hosted.refuse(name, error.message);
+      if (error.lasting) this.hosted.refuse(name, error.message);
       return this.signIn(name, await fallBack(), signal);
     }
     if (signal.aborted) return this.get(name);
@@ -608,6 +627,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
     const label = this.accounts.all().find((account) => account.id === accountId)?.label;
     return servers.flatMap((server) => {
+      // A name a config file holds reaches the run's system prompt: only a plain one does.
+      if (!createMcpServerSchema.shape.name.safeParse(server.name).success) return [];
       const check = this.checks.get(server.name);
       const forRun = check && (check.account === null || check.account === label);
       return forRun && check.result === SignedInResult.NeedsSignIn
@@ -1077,7 +1098,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const touched: Account[] = [];
     const local = await this.localDir();
     try {
-      if (Object.keys(env).length > 0) await this.saveEnv(name, env);
+      // A launcher server's values are bound to the command registered here, word for word.
+      if (Object.keys(env).length > 0)
+        await this.saveEnv(name, env, spec.transport === 'stdio' ? spec.args.slice(3) : []);
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
@@ -1166,13 +1189,15 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return { ...(await this.storedEnv(name)), ...nonBlank(changes) };
   }
 
-  private async saveEnv(name: string, env: Record<string, string>): Promise<void> {
+  private async saveEnv(name: string, env: Record<string, string>, argv: string[]): Promise<void> {
     await this.keychain.set(secretsKey(name), JSON.stringify(env));
+    await this.keychain.set(argvKey(name), JSON.stringify(argv));
     this.envs.set(name, env);
   }
 
   private async dropEnv(name: string): Promise<void> {
     await this.keychain.delete(secretsKey(name));
+    await this.keychain.delete(argvKey(name));
     this.envs.set(name, {});
   }
 

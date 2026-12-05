@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { z } from 'zod';
 
@@ -52,6 +53,10 @@ export abstract class FakeMcpHost {
   tokenFailure: number | null = null;
   /** The authorization page the metadata names, when not the fake's own. */
   authorizationEndpoint: string | null = null;
+  /** The server publishes no OAuth metadata: discovery finds nothing, though tokens it issued still work. */
+  noMetadata = false;
+  /** Open SSE sessions, by id. */
+  private readonly sse = new Map<string, SSEServerTransport>();
   /** A refused request whose body holds this text gets its 401 late, after the others. */
   slowRefusal: string | null = null;
   /** The bearer of every MCP request, accepted or not. */
@@ -81,6 +86,11 @@ export abstract class FakeMcpHost {
   /** The MCP endpoint. */
   get url(): string {
     return `${this.origin}/mcp`;
+  }
+
+  /** The same tools over the older SSE transport. */
+  get sseUrl(): string {
+    return `${this.origin}/sse`;
   }
 
   /** The operator in the browser: opens the authorization page, which sends the code back to the redirect address. */
@@ -125,7 +135,8 @@ export abstract class FakeMcpHost {
       request.on('end', () => resolve(data));
     });
     if (url.pathname === '/mcp') return this.mcp(request, response, body);
-    if (this.oauth) {
+    if (url.pathname === '/sse' || url.pathname === '/messages') return this.overSse(request, response, body, url);
+    if (this.oauth && !(this.noMetadata && url.pathname.startsWith('/.well-known/'))) {
       if (
         url.pathname === '/.well-known/oauth-protected-resource' ||
         url.pathname === '/.well-known/oauth-protected-resource/mcp'
@@ -182,6 +193,35 @@ export abstract class FakeMcpHost {
     });
     await server.connect(transport);
     await transport.handleRequest(request, response, body === '' ? undefined : JSON.parse(body));
+  }
+
+  private async overSse(request: IncomingMessage, response: ServerResponse, body: string, url: URL): Promise<void> {
+    const header = request.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+    this.seenTokens.push(token);
+    if (token === undefined || !this.accepted.has(token)) {
+      response.writeHead(401, {
+        'content-type': 'application/json',
+        'www-authenticate': `Bearer resource_metadata="${this.origin}/.well-known/oauth-protected-resource"`,
+      });
+      response.end(JSON.stringify({ error: 'invalid_token' }));
+      return;
+    }
+    if (url.pathname === '/messages') {
+      const transport = this.sse.get(url.searchParams.get('sessionId') ?? '');
+      if (!transport) {
+        response.writeHead(404).end();
+        return;
+      }
+      await transport.handlePostMessage(request, response, JSON.parse(body));
+      return;
+    }
+    const transport = new SSEServerTransport('/messages', response);
+    this.sse.set(transport.sessionId, transport);
+    response.on('close', () => this.sse.delete(transport.sessionId));
+    const server = new McpServer({ name: 'fake-hosted', version: '1.0.0' });
+    this.registerTools(server, token);
+    await server.connect(transport);
   }
 
   private registerTools(server: McpServer, token: string): void {

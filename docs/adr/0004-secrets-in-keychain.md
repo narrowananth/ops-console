@@ -1,7 +1,8 @@
 # Secrets in the Keychain
 
 Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
-`ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, the GitHub
+`ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
+registered for that server, the only one the launcher hands the values to, the GitHub
 Connector's `gh` token, the Render and Terraform Connectors' API keys and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the

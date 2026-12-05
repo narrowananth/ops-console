@@ -75,16 +75,21 @@ export class MacClaudeCredentials implements ClaudeCredentials {
         ? { unread: 'Claude Code keeps no sign-in item for this account' }
         : { unread: "macOS did not let the console read Claude Code's sign-in" };
     }
-    const item = itemSchema.safeParse(safeJson(raw));
-    if (!item.success) return { unread: "Claude Code's sign-in item reads in a form the console does not know" };
-    const entry = Object.values(item.data.mcpOAuth ?? {}).find(
-      (found) => found.serverName === name && found.serverUrl !== undefined && sameUrl(found.serverUrl, url),
-    );
-    if (entry?.accessToken === undefined || entry.accessToken === '') return { none: true };
-    return {
-      token: { accessToken: entry.accessToken, expiresAt: entry.expiresAt ? asMilliseconds(entry.expiresAt) : null },
-    };
+    return signInOf(raw, name, url);
   }
+}
+
+/** What Claude Code's item says of the server registered under `name` at `url`: its name and address both must match. */
+export function signInOf(raw: string, name: string, url: string): StoredSignIn {
+  const item = itemSchema.safeParse(safeJson(raw));
+  if (!item.success) return { unread: "Claude Code's sign-in item reads in a form the console does not know" };
+  const entry = Object.values(item.data.mcpOAuth ?? {}).find(
+    (found) => found.serverName === name && found.serverUrl !== undefined && sameUrl(found.serverUrl, url),
+  );
+  if (entry?.accessToken === undefined || entry.accessToken === '') return { none: true };
+  return {
+    token: { accessToken: entry.accessToken, expiresAt: entry.expiresAt ? asMilliseconds(entry.expiresAt) : null },
+  };
 }
 
 function safeJson(text: string): unknown {

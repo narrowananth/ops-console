@@ -390,6 +390,15 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
  * permission callback, the abort signal and the in-process tool servers belong to a run and are left out; the tools
  * they offer come in as `tools`.
  */
+/** The servers needing a sign-in, as far as a check says within 3 seconds; one that fails or hangs holds up no run. */
+function signInsWithin(checks: SignInChecks, accountId: string, except: string[]): Promise<{ label: string }[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ label: string }[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), 3_000);
+  });
+  return Promise.race([checks.needsSignIn(accountId, except).catch(() => []), late]).finally(() => clearTimeout(timer));
+}
+
 function optionsKey(options: Options, tools: string[]): string {
   const { hooks, canUseTool, abortController, mcpServers, ...rest } = options;
   const text = JSON.stringify([rest, tools], (_key, value: unknown) => (typeof value === 'function' ? null : value));
@@ -1508,7 +1517,7 @@ export class AgentRuntime implements OnModuleDestroy {
       : CLASSED_SERVERS.filter((name) => connected.includes(name) && !deniedServers.includes(name)).map(toolNote);
     // A server the run starts that the last Signed-in check found signed out for this account: the agent says so.
     const unsigned =
-      scope.none || !this.signInChecks ? [] : await this.signInChecks.needsSignIn(account.id, deniedServers);
+      scope.none || !this.signInChecks ? [] : await signInsWithin(this.signInChecks, account.id, deniedServers);
     const signInNote =
       unsigned.length === 0
         ? ''
