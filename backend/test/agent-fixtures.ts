@@ -89,11 +89,17 @@ export async function startAgentDaemon(
     keychainHandover?: KeychainHandoverTracker;
     jobRunLimit?: number;
     warmTtlMs?: number;
+    /** Waits before automatic retries; none unless a test asks, since the real ones last seconds to minutes. */
+    retryDelaysMs?: number[];
+    silenceMs?: number;
+    /** Runs scripted before the daemon starts, for a run it starts on its own at start-up. */
+    scripts?: Step[][];
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
   WORKING_DIR ||= await tempDir('ops-console-repo-');
   const sdk = new FakeAgentSdk(dataDir);
+  for (const steps of options.scripts ?? []) sdk.script(...steps);
   const usage = new FakeUsageSource();
   const daemon = await startTestDaemon({
     dataDir,
@@ -106,6 +112,8 @@ export async function startAgentDaemon(
         usage,
         ...(options.jobRunLimit === undefined ? {} : { jobRunLimit: options.jobRunLimit }),
         ...(options.warmTtlMs === undefined ? {} : { warmTtlMs: options.warmTtlMs }),
+        retryDelaysMs: options.retryDelaysMs ?? [],
+        ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

@@ -140,6 +140,8 @@ export class AgentRunsController {
 }
 
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
+const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
+
 @Controller('sessions')
 export class SessionsController {
   constructor(
@@ -266,6 +268,14 @@ export class SessionsController {
   @HttpCode(202)
   async resume(@Param() params: unknown): Promise<{ data: { message_id: string } }> {
     return { data: await this.runtime.resumeRun(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** Resume on one interrupted subagent: a message that has the agent resume it by its id. */
+  @Post(':id/subagents/:taskId/resume')
+  @HttpCode(202)
+  resumeSubagent(@Param() params: unknown): { data: { message_id: string } } {
+    const { id, taskId } = parseInput(subagentParams, params, 'params');
+    return { data: this.runtime.resumeSubagent(id, taskId) };
   }
 
   @Get(':id/messages')

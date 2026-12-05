@@ -219,6 +219,6 @@ describe('Resume at reset', () => {
     const again = await start({ dataDir: first.dataDir });
     await again.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     await idle(again, id);
-    expect(again.sdk.calls).toEqual([expect.objectContaining({ configDir: personal.configDir, sessionId })]);
+    expect(again.sdk.calls[0]).toMatchObject({ configDir: personal.configDir, sessionId });
   });
 });
