@@ -60,7 +60,7 @@ function Dropdown({
       {open && (
         <div
           role="menu"
-          className={`absolute top-full z-30 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-divider bg-card shadow-lg left-0 ${width}`}
+          className={`absolute top-full z-30 mt-1 max-h-[70vh] overflow-y-auto rounded-lg border border-divider bg-popover shadow-lg left-0 ${width}`}
         >
           {children(() => setOpen(false))}
         </div>

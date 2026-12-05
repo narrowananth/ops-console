@@ -371,7 +371,7 @@ export function Timeline({
                           title={`${lane.label} failed: ${marker.error ?? 'a call failed'}`}
                           aria-label={`${lane.label} failed. Show the step`}
                           onClick={() => !dragged.current && onJump(marker.id)}
-                          className="absolute top-0 z-10 flex size-5 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-accent p-0 text-[11px] font-bold text-white"
+                          className="absolute top-0 z-10 flex size-5 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-accent p-0 text-[11px] font-bold text-on-fill"
                           style={{ left: `${pct(markerAt)}%` }}
                         >
                           !

@@ -35,7 +35,7 @@ export function Stepper({ stages }: { stages: RunDetail['stages'] }) {
                 stopped
                   ? `${stopped.ring} shadow-[0_0_0_4px] shadow-current/10`
                   : one.state === 'done'
-                    ? 'border-ok bg-ok text-white'
+                    ? 'border-ok bg-ok text-on-fill'
                     : one.state === 'now'
                       ? 'border-warn bg-card text-warn shadow-[0_0_0_4px] shadow-warn/15'
                       : one.state === 'skipped'

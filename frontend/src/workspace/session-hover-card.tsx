@@ -153,7 +153,7 @@ function Placed({ anchor, children }: { anchor: HTMLElement; children: ReactNode
       ref={box}
       role="tooltip"
       style={place ?? { left: 0, top: 0, visibility: 'hidden' }}
-      className="pointer-events-none fixed z-[1000] flex max-h-[calc(100vh-16px)] w-80 flex-col gap-1.5 overflow-hidden rounded-lg border border-line bg-card px-3 py-2.5 text-left text-xs text-text shadow-lg"
+      className="pointer-events-none fixed z-[1000] flex max-h-[calc(100vh-16px)] w-80 flex-col gap-1.5 overflow-hidden rounded-lg border border-line bg-popover px-3 py-2.5 text-left text-xs text-text shadow-lg"
     >
       {children}
     </div>

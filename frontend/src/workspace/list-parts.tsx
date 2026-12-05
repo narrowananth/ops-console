@@ -74,7 +74,7 @@ export function FilterTabs<T extends string>({
               <>
                 {' '}
                 <span
-                  className={`rounded-full px-1.25 font-mono text-[10px] leading-4 font-medium ${hot ? 'bg-accent text-white' : on ? 'bg-neutral-200 text-text' : 'text-neutral-600'}`}
+                  className={`rounded-full px-1.25 font-mono text-[10px] leading-4 font-medium ${hot ? 'bg-accent text-on-fill' : on ? 'bg-neutral-200 text-text' : 'text-neutral-600'}`}
                 >
                   {count}
                 </span>

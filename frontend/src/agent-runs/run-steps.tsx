@@ -202,7 +202,7 @@ function StepRow({
           {row.error && <p className="m-0 mb-1 text-[11.5px] break-words text-accent-700">{row.error}</p>}
           <CodeBlock
             text={row.raw}
-            className="m-0 max-h-60 overflow-auto rounded-md bg-neutral-900 py-2 pl-3 font-mono text-[11px] break-all whitespace-pre-wrap text-neutral-100"
+            className="m-0 max-h-60 overflow-auto rounded-md bg-code py-2 pl-3 font-mono text-[11px] break-all whitespace-pre-wrap text-code-text"
           />
         </div>
       )}

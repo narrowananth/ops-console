@@ -102,7 +102,7 @@ const UnifiedRow = memo(function UnifiedRow({
               aria-label={`Comment on line ${row.new}`}
               title="Add a comment on this line"
               onClick={() => onAdd(row.new as number)}
-              className="absolute top-1/2 left-0.5 z-10 hidden size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-diff-hunk-text p-0 font-body text-sm leading-none font-semibold text-white shadow-sm group-hover:flex hover:scale-110"
+              className="absolute top-1/2 left-0.5 z-10 hidden size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border-0 bg-diff-hunk-text p-0 font-body text-sm leading-none font-semibold text-on-fill shadow-sm group-hover:flex hover:scale-110"
             >
               +
             </button>

@@ -16,7 +16,7 @@ export function SignInHandoff({ signIn, label }: { signIn: NonNullable<Connector
           href={signIn.url}
           target="_blank"
           rel="noreferrer"
-          className="ml-auto inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 font-heading text-sm font-semibold text-white no-underline shadow-sm hover:bg-accent-600 hover:text-white"
+          className="ml-auto inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 font-heading text-sm font-semibold text-on-fill no-underline shadow-sm hover:bg-accent-600 hover:text-on-fill"
         >
           Open {label} ↗
         </a>

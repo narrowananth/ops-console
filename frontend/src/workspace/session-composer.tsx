@@ -192,7 +192,7 @@ export function SessionComposer({
                 }
                 disabled={empty || queued !== null || uploading || send.isPending || queue.queue.isPending}
                 onClick={submit}
-                className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-white shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
+                className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
               >
                 <svg
                   width="20"

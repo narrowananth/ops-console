@@ -4,7 +4,7 @@ import { COPY_FAILED, type CopyState, useCopy } from '../../lib/clipboard';
 const iconButton =
   'flex size-7 cursor-pointer items-center justify-center rounded-md border opacity-0 transition-opacity group-focus-within/code:opacity-100 group-hover/code:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100';
 const TONES = {
-  dark: 'border-white/20 bg-neutral-800/90 text-neutral-100 hover:bg-neutral-700',
+  dark: 'border-code-text/20 bg-code text-code-text hover:bg-code-text/15',
   light: 'border-line bg-card text-neutral-800 hover:bg-neutral-200',
 };
 

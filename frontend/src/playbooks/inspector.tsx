@@ -243,7 +243,7 @@ function TriggerPanel({
                     <span
                       key={trigger}
                       title={mine ? undefined : `Replaced by ${other?.name}`}
-                      className={`rounded-full border px-2.5 py-1 text-xs ${mine ? 'border-accent bg-accent text-white' : 'border-divider text-neutral-700'}`}
+                      className={`rounded-full border px-2.5 py-1 text-xs ${mine ? 'border-accent bg-accent text-on-fill' : 'border-divider text-neutral-700'}`}
                     >
                       {label}
                       {!mine && <small className="ml-1.5 text-neutral-600">replaced</small>}
@@ -264,7 +264,7 @@ function TriggerPanel({
                     }
                     onClick={() => onToggleTrigger(trigger)}
                     className={`cursor-pointer rounded-full border px-2.5 py-1 text-xs ${
-                      mine ? 'border-accent bg-accent text-white' : 'border-divider bg-card hover:border-accent-300'
+                      mine ? 'border-accent bg-accent text-on-fill' : 'border-divider bg-card hover:border-accent-300'
                     }`}
                   >
                     {mine ? '✓ ' : ''}

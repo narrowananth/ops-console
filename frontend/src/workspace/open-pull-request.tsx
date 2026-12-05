@@ -66,7 +66,7 @@ export function OpenPullRequestForm({
       onClick={(event) => {
         if (event.target === event.currentTarget && !open.isPending) onClose();
       }}
-      className="m-auto w-[min(640px,calc(100vw-32px))] rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/35"
+      className="m-auto w-[min(640px,calc(100vw-32px))] rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <form
         aria-label="Open pull request"

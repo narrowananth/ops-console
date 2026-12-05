@@ -62,7 +62,7 @@ const workText = (work: string) => WORK[work]?.text;
 
 /** What a mark is painted with: a Tailwind class, or a style for the hatched grey of runs with no account. */
 type Paint = { className?: string; style?: CSSProperties };
-const PALETTE = ['bg-neutral-800', 'bg-accent', 'bg-warn', 'bg-info', 'bg-ok', 'bg-accent-2'];
+const PALETTE = ['bg-neutral-800', 'bg-accent', 'bg-warn', 'bg-info', 'bg-ok', 'bg-skill'];
 const HATCHED: Paint = {
   style: {
     backgroundImage:
