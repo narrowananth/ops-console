@@ -46,6 +46,17 @@ with no word about them. The agent starts that work again from scratch.
     clears it.
 15. Must not regress: one resume on the next account when that one works, the run on a disabled account, CLIProxy
     (no switching), and a Session with no subagents.
+16. Resume at reset: a run that ends `rate_limited` with every account used up waits for the first reset. A minute
+    past it, the run starts again as Retry does, on the account that freed up, its interrupted subagents named. It
+    counts toward the cap of 3 automatic resumes in 5 minutes.
+17. The tray and the Agent runs card read "Resumes at 14:05 when `<account>` frees up", with Resume now (Retry at once)
+    and Don't resume (the run stays ended).
+18. A new message in the Session, a dismiss, a run going, the setting turned off, or a reset more than a day overdue
+    drops the resume. With every account still used up at the reset, it waits for the next reset, only ever a later
+    one; with none known, it is dropped.
+19. A waiting resume survives a daemon restart.
+20. Through CLIProxy no resume is armed, and the tray says the run does not resume on its own.
+21. "Resume runs when an account frees up" on the Accounts page turns it on or off; it is on by default.
 
 ## Settled
 
@@ -59,6 +70,11 @@ with no word about them. The agent starts that work again from scratch.
 - **The cap counts every automatic resume**: a run whose accounts all read as having room but refuse it reaches the
   fourth account it tries, then stops.
 - **Env var after a stop only**: following t3code, a turn that ended on a failed request is not re-run by Claude Code.
+  A resume at reset follows a refused request, so it does not set it either.
+- **Resume at reset in settings**: `pending_resumes` maps a Session to its reset, the run it belongs to and the account
+  that frees up; `resume_at_reset` is the switch. The daemon looks every 30 seconds, so a restart picks them up.
+- **When it resumes**: a minute past the reset the Session's `run_limit_resets_at` names. That is the earliest of the
+  accounts' resets and the run's own limit, and the one `run_outcomes.resets_at` copies.
 
 ## Not required
 
@@ -85,7 +101,12 @@ INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
 ## API
 
 `GET /agent-runs` adds `retry`: `{ attempt, max_retries, retry_at }` or null. `subagents[].status` gains
-`interrupted`. `GET /settings` lists `agent_account_hold`.
+`interrupted`. `GET /settings` lists `agent_account_hold`, `resume_at_reset` (boolean) and `pending_resumes`.
+
+`GET /agent-runs` adds `resume`: `{ at, account }` or null. `at` is when the run starts again, null through CLIProxy;
+`account` is the email of the account that frees up, null when not known.
+
+`DELETE /agent-runs/:id/resume` is Don't resume: 204, and the run stays ended. 404 for a Session that does not exist.
 
 ## UI
 
@@ -103,13 +124,16 @@ INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
 ## Glossary
 
 - **Held account**: added.
+- **Resume at reset**: added.
 - **Auto-switch**, **Smart usage**, **Subagent**: changed.
 
 ## Seams
 
 - **Daemon + SQLite, accounts** (`backend/test/agent-accounts.test.ts`): 1 to 6, 11, 12, 15.
 - **Daemon + SQLite, runs** (`backend/test/agent-sessions.test.ts`): 7 to 10, 13, 14.
-- **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7 and 14.
+- **Daemon + SQLite, resume at reset** (`backend/test/resume-at-reset.test.ts`, `backend/test/cliproxy.test.ts`): 16, 18
+  to 20.
+- **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7, 14 and 17.
 
 ## Out of scope
 

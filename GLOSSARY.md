@@ -85,6 +85,12 @@ Auto-switch keep it active until it is used up or a run on it hits a limit, then
 the Smart pick, or a change to the Smart usage, Auto-switch or threshold setting, ends the hold.
 _Avoid_: pinned account, manual mode
 
+**Resume at reset**:
+A run that stopped because every Claude account was used up starts again on its own a minute after
+the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it; it is on
+unless the operator turns off "Resume runs when an account frees up". Not through CLIProxy.
+_Avoid_: auto-retry, scheduled resume
+
 **Access mode**:
 What the agent may do in a Session without asking: supervised, accept edits, auto or full. A PROD
 write asks in every mode. Full asks about nothing else: the console's own tools (integration writes,
