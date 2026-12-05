@@ -26,7 +26,8 @@ no reason why.
    socket, in every Access mode. [open-run-sandbox](open-run-sandbox.md) holds the full list.
 3. A run's commands cannot read the login Keychain folder (`~/Library/Keychains`) or the installed app
    (`~/.ops-console`). They cannot write the git control files the daemon's `git` reads outside the sandbox.
-   The data folder, `~/.ssh`, `~/.aws` and `~/.config/gcloud` are readable, so a run can read `runtime.json`.
+   They cannot read the data folder's `runtime.json`, which holds the session token. The rest of the data folder,
+   `~/.ssh`, `~/.aws` and `~/.config/gcloud` are readable.
 4. A read-only run (a review of pull request text, an answer in a thread) cannot change its working folder.
 5. When the Run sandbox is unavailable, the run fails before its first command, and the Session shows why.
    No command ever runs outside the sandbox: the agent cannot ask to leave it in any Access mode, and

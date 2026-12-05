@@ -48,7 +48,7 @@ Auto-switch threshold
 - **Memory**: the failure and the read times are kept in memory. Nothing is stored; no migration.
 - **Short name**: the email before the `@`; the full email when two accounts share it.
 - **Colour**: the sidebar uses the Accounts page's marks (90% and 80%), not the Auto-switch threshold. The rail dot uses the bars' colours too.
-- **Threshold**: 1 to 100, whole numbers; the range was 50 to 100.
+- **Threshold**: 1 to 100, whole numbers.
 - **Popover**: shared with the agent runs tray, which it makes start 8px past the sidebar's edge as well; before, the tray began 6px inside it.
 - **Remove**: asks first. It did not before.
 

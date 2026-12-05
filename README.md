@@ -27,30 +27,37 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   Results and a Comparison.
 - **Playbooks and Skills.** Write the rules and steps the agent follows for each Trigger, copy and edit the built-in
   ones, and attach Skills: built-in packs, your own, or a Repo's.
-- **Integrations, Connections and MCP Servers.** Sixteen Connectors sign in once (Datadog, Jira, GitHub, GitLab,
-  Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, and the four log sources besides
-  Datadog). Connections are the databases the agent may use, each with an Environment and an Access Level. Scheduled
+- **Integrations, Connections and MCP Servers.** Twenty-one Connectors sign in once, for every Claude account through the Console relay (Datadog,
+  Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
+  sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Environment and an Access Level. Scheduled
   health checks say when any of them breaks.
 - **Anonymous Sessions.** A Session with no Repo can also add Connections, MCP Servers and Connectors from what you type,
   after you approve each one, and asks for a password in a masked field the agent never sees. Accounts & Privacy shows
   whether Full Disk Access, Start at login and the Run sandbox work.
-- **Agent runs.** See each run's health, why it was slow or ended, where its time went and every call it made.
-- **Accounts & Privacy.** Add several Claude accounts, see each one's tokens and cost, and let Auto-switch or Smart usage
-  move work between them. CLIProxy can sign the agent in instead.
+- **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
+  made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
+  Session. A run cut by a passing failure retries after 5 s, 30 s and 2 min, and one a restart cut off carries on while Auto-switch or Smart
+  usage is on.
+- **Accounts & Privacy.** Add several Claude accounts, see each one's usage in the sidebar and its tokens and cost, and
+  let Auto-switch or Smart usage move work between them, then spend each to 100% and resume at the first reset. Runs
+  reach Anthropic through the Console relay, which picks the account per request; CLIProxy or each account's own folder
+  can sign the agent in instead. Usage history stays on the Mac; run detail is kept 90 days.
 
 ## How it keeps the agent safe
 
 - **Run sandbox.** Every run's shell commands run in the macOS sandbox. It is open to the network and to writes, as your
-  own terminal is, and closed to the login Keychain folder, the installed app and git control files. It has no switch,
+  own terminal is, and closed to the login Keychain folder, the installed app, the session token's file and git control
+  files. It has no switch,
   and a run fails when the sandbox is unavailable. See [ADR 0006](docs/adr/0006-agent-runs-sandboxed-by-the-os.md).
 - **Approvals.** The Access mode decides which edits and commands ask you first. A write to a PROD Connection asks in
-  every mode.
+  every mode, and so does a Crucial operation: a sign-in or sign-out, a credential change or a delete of the console's
+  data, shown as a red card with Deny first.
 - **PROD is read-only** for the agent unless you set write access on that Connection and approve the action. A command
   that writes to prod is yours to run.
 - **It never merges.** Every run denies the merge commands and tools. The console, not the agent, pushes branches and
   posts replies. Merge is your button.
-- **Local only.** The server listens on 127.0.0.1 with a session token, and secrets stay in the macOS Keychain. Nothing
-  goes to a server the project runs.
+- **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the macOS Keychain. The
+  agent's requests go from your Mac to Anthropic; nothing goes to a server the project runs.
 
 ## Install
 

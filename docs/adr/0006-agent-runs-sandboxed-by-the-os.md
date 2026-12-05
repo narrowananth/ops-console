@@ -47,7 +47,7 @@ by its words, default deny: a read runs at once, a write (a comment, a create, a
 every Access mode but full unless the operator chose "Don't ask again this Session" for that CLI (kept on the Session until it is deleted, one CLI at a time), and a run that is not a chat writes nothing. A PR action Session's Git host CLIs read only. Sign-in, tokens, config, extensions,
 aliases, a flag that passes a secret or another server, a merge by any spelling, and every command no list names are
 refused; a sign-in or sign-out asks as a Crucial operation instead (below). An argument that names a file outside the run's own folders (its working folder, output folder, opened Repos,
-its account's Claude config folder, temp and tool caches) is refused too, since the CLI runs with the operator's sign-in. The CLI gets its home folder and
+its Claude config folder, which is the Claude Code home through the Console relay, temp and tool caches) is refused too, since the CLI runs with the operator's sign-in. The CLI gets its home folder and
 PATH and nothing of the daemon's environment; its output is redacted and cut at 100,000 characters; each call is an
 Action Log row. The tool exists only in a run that has an output folder.
 
