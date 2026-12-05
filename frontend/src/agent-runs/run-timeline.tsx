@@ -19,15 +19,23 @@ import { Heading, plural, shown } from './run-parts';
 /** Subagent lanes the timeline draws before "Show more". */
 const LANES_SHOWN = 8;
 const MIN_PX = 2;
+/** The idle badge's height, so it sits in the middle of the first lane. */
+const IDLE_BADGE = 22;
 const MERGE_PX = 3;
-/** Under this width the timeline draws its compact lanes, as it does in the tray whatever the width. */
+/** Under this width the timeline draws its narrower name column, as it does in the tray whatever the width. */
 const COMPACT_BELOW = 520;
 
-/** Pixel sizes of the two densities: a lane's height, its bar, the name column, the axis, and how tall the box grows. */
+/**
+ * Pixel sizes of the two densities: a lane's height, its bar, the name column, the axis, how tall the box grows, an idle
+ * band's width and the least room between ticks. Both draw everything: two lines per name and per tick, and a row and a
+ * band that hold the idle badge whole; the compact one only has a narrower name column.
+ */
 const SIZE = {
-  full: { row: 36, bar: 14, names: 196, axis: 34, tall: 360, gap: 76, tick: 100 },
-  compact: { row: 22, bar: 10, names: 108, axis: 30, tall: 260, gap: 60, tick: 84 },
+  full: { row: 48, bar: 20, names: 220, axis: 44, tall: 560, gap: 96, tick: 116 },
+  compact: { row: 44, bar: 18, names: 168, axis: 44, tall: 460, gap: 92, tick: 108 },
 };
+/** Room after the run's end, so the last tick's label and the now label show whole. */
+const END_ROOM = 72;
 
 /** Tick spacings the axis picks from, in milliseconds: the smallest that keeps its labels a tick width apart. */
 const TICK_MS = [1e3, 2e3, 5e3, 10e3, 15e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 7200e3];
@@ -131,7 +139,7 @@ export function Timeline({
   clock: RunClock;
   steps: RunStep[];
   onJump: (stepId: string) => void;
-  /** The tray's narrow popover: lanes a little over half the height. */
+  /** The tray's narrow popover: a narrower name column. */
   compact?: boolean;
 }) {
   const [zoom, setZoom] = useState<Zoom>({ kind: 'fit' });
@@ -164,7 +172,7 @@ export function Timeline({
   const size = compact ? SIZE.compact : SIZE.full;
   const { start, end } = clock;
   const span = Math.max(1, end - start);
-  const viewWidth = Math.max(120, boxWidth - size.names - 2);
+  const viewWidth = Math.max(120, boxWidth - size.names - END_ROOM - 2);
 
   const gaps = useMemo(
     () =>
@@ -424,14 +432,14 @@ export function Timeline({
                 ))}
               </div>
             ) : (
-              <div className="relative" style={{ width: size.names + innerWidth }}>
+              <div className="relative" style={{ width: size.names + innerWidth + END_ROOM }}>
                 <div
                   data-testid="timeline-axis"
                   className="sticky top-0 z-30 flex border-b border-divider bg-card"
                   style={{ height: size.axis }}
                 >
                   <div
-                    className="sticky left-0 z-31 flex flex-none items-end border-r border-line bg-card px-2.5 pb-1 text-[10px] font-bold tracking-wider text-neutral-700 uppercase"
+                    className="sticky left-0 z-31 flex flex-none items-end border-r border-line bg-card px-3 pb-1.5 text-[11px] font-bold tracking-wider text-neutral-700 uppercase"
                     style={{ width: size.names }}
                   >
                     Agent
@@ -441,11 +449,11 @@ export function Timeline({
                       <span
                         key={tick.at}
                         data-tick=""
-                        className="absolute inset-y-0 border-l border-divider pl-1 font-mono text-[10px] leading-tight whitespace-nowrap text-neutral-800"
+                        className="absolute inset-y-0 border-l border-divider pl-1.5 font-mono text-[11.5px] leading-snug whitespace-nowrap text-neutral-800"
                         style={{ left: layout.x(tick.at) }}
                       >
-                        <span className="block pt-0.5">{tick.clock}</span>
-                        {!compact && <span className="block text-neutral-600">{tick.elapsed}</span>}
+                        <span className="block pt-1">{tick.clock}</span>
+                        <span className="block text-neutral-700">{tick.elapsed}</span>
                       </span>
                     ))}
                     {opened.map((gap) => (
@@ -454,7 +462,7 @@ export function Timeline({
                         type="button"
                         title="Fold this stretch again"
                         onClick={() => setOpen(open.filter((one) => one !== gap.start))}
-                        className="absolute bottom-0.5 z-10 cursor-pointer rounded border border-dashed border-neutral-400 bg-card px-1 font-mono text-[10px] text-neutral-800"
+                        className="absolute bottom-1 z-10 cursor-pointer rounded border border-dashed border-neutral-400 bg-card px-1.5 font-mono text-[11px] text-neutral-800"
                         style={{ left: layout.x(gap.start) + 2 }}
                       >
                         Fold {legendMs(gap.end - gap.start)} idle
@@ -463,7 +471,7 @@ export function Timeline({
                     {live && (
                       <span
                         data-testid="now-label"
-                        className="absolute top-1 z-10 -translate-x-full rounded-full bg-accent px-1.5 font-mono text-[10px] text-on-fill"
+                        className="absolute top-1 z-10 -translate-x-1/2 rounded-full bg-accent px-2 py-px font-mono text-[11px] text-on-fill"
                         style={{ left: innerWidth }}
                       >
                         now
@@ -505,7 +513,10 @@ export function Timeline({
                           background: hatch('color-mix(in srgb, var(--color-neutral-400) 45%, transparent)'),
                         }}
                       >
-                        <span className="mt-1.5 h-fit rounded-full border border-neutral-500 bg-card px-2 py-0.5 font-mono text-[10.5px] whitespace-nowrap text-neutral-800">
+                        <span
+                          className="h-fit rounded-full border border-neutral-500 bg-card px-2 py-0.5 font-mono text-[11.5px] leading-tight whitespace-nowrap text-neutral-800"
+                          style={{ marginTop: (size.row - IDLE_BADGE) / 2 }}
+                        >
                           {legendMs(gap.end - gap.start)} idle
                         </span>
                       </button>
@@ -534,24 +545,22 @@ export function Timeline({
                         <div
                           data-lane-label={lane.id ?? 'main'}
                           title={`${lane.label}${lane.type && lane.id !== null ? ` (${lane.type})` : ''}`}
-                          className="sticky left-0 z-20 flex min-w-0 flex-none items-center gap-1.5 border-r border-line bg-card px-2.5"
+                          className="sticky left-0 z-20 flex min-w-0 flex-none items-center gap-2 border-r border-line bg-card px-3"
                           style={{ width: size.names, paddingLeft: 10 + Math.max(0, lane.depth - 1) * 8 }}
                         >
                           <StatusIcon status={lane.status} running={run.running} />
                           <span className="flex min-w-0 flex-col leading-tight">
                             <span className="flex min-w-0 items-baseline gap-1.5">
-                              <span className="truncate text-[11.5px] font-semibold">{name}</span>
+                              <span className="truncate text-[13px] font-semibold">{name}</span>
                               {lane.id !== null && (
-                                <span className="flex-none font-mono text-[10px] text-neutral-700">
+                                <span className="flex-none font-mono text-[11px] text-neutral-700">
                                   {shortId(lane.id)}
                                 </span>
                               )}
                             </span>
-                            {!compact && (
-                              <span className="truncate text-[10.5px] text-neutral-700">
-                                {lane.id === null ? plural(lane.steps, 'call') : lane.label}
-                              </span>
-                            )}
+                            <span className="truncate text-[11.5px] text-neutral-700">
+                              {lane.id === null ? plural(lane.steps, 'call') : lane.label}
+                            </span>
                           </span>
                         </div>
                         <div

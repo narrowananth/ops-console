@@ -443,11 +443,22 @@ test('the tray lists three going runs, Show all and Show less fold the rest, and
   await expect(tray.getByText('The command reaches the network.')).toBeVisible();
   await expect(tray.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
 
-  // In the narrow popover the lanes are compact: a name on one line and a bar of half the height.
+  // The narrow popover hides nothing: each lane says its calls, each tick its time since the start, and the last tick
+  // shows whole inside the box.
   const lane = tray.locator('[data-lane="main"]');
   await expect(lane).toBeVisible();
-  expect((await lane.boundingBox())?.height).toBeLessThanOrEqual(24);
+  expect((await lane.boundingBox())?.height).toBeGreaterThanOrEqual(40);
   await expect(tray.locator('[data-lane-label="main"]')).toContainText('Main agent');
+  await expect(tray.locator('[data-lane-label="main"]')).toContainText(/\d+ calls?/);
+  const ticks = tray.getByTestId('timeline-axis').locator('[data-tick]');
+  await expect(ticks.first()).toContainText(/\+\d/);
+  const box = await tray.getByTestId('timeline').locator('div.overflow-auto').first().boundingBox();
+  const end = await ticks.last().evaluate((node) => {
+    const label = node.getBoundingClientRect();
+    const text = [...node.children].map((child) => child.getBoundingClientRect().right);
+    return Math.max(label.right, ...text);
+  });
+  expect(end).toBeLessThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
 });
 
 // ---- A Session that ended on a usage limit after fanning out to 12 subagents, with a long quiet stretch. ----
@@ -1360,6 +1371,11 @@ test('the timeline says what a bar is when it is hovered, and folds a stretch of
   const lanes = await timeline.locator('[data-lane]').first().boundingBox();
   expect(band?.width).toBeGreaterThan(40);
   expect(band?.height).toBeGreaterThan((lanes?.height ?? 0) * 5);
+  // The badge sits whole inside the band and inside the first lane.
+  const badge = await gap.locator('span').boundingBox();
+  expect(badge?.x ?? 0).toBeGreaterThanOrEqual(band?.x ?? 0);
+  expect((badge?.x ?? 0) + (badge?.width ?? 0)).toBeLessThanOrEqual((band?.x ?? 0) + (band?.width ?? 0) + 0.5);
+  expect((badge?.y ?? 0) + (badge?.height ?? 0)).toBeLessThanOrEqual((lanes?.y ?? 0) + (lanes?.height ?? 0) + 0.5);
   await gap.click();
   await expect(gap).toHaveCount(0);
   await timeline.getByRole('button', { name: 'Fold 3m 00s idle' }).click();
