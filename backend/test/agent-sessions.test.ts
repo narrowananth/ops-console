@@ -649,6 +649,36 @@ describe('deleting the last prompt', () => {
     expect(daemon.sdk.calls.at(-1)?.options.resume).toBeUndefined();
   });
 
+  it('takes the stopped run with it: out of the tray, no Play, no held message, no cut subagents', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'first');
+    const hold = gate();
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { wait: hold.promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'second' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'working',
+      'the run to start',
+    );
+    await api(daemon).put(`/sessions/${id}/queue`, { text: 'then this' });
+    await api(daemon).post(`/sessions/${id}/stop`);
+    const runOf = async () =>
+      (await api(daemon).get('/agent-runs')).body.data.find(
+        (run: { session: { id: string } }) => run.session.id === id,
+      );
+    await until(runOf, (run) => run?.outcome === 'stopped', 'the stopped run in the tray');
+    hold.open();
+
+    expect((await remove(daemon, id, await lastPrompt(daemon, id))).status).toBe(200);
+    expect(await runOf()).toBeUndefined();
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data).toMatchObject({
+      state: 'idle',
+      queued_message: null,
+      subagents: [],
+    });
+  });
+
   it('is refused while a run goes, for an older prompt and for one the Session does not have', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });

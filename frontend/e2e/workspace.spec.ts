@@ -530,6 +530,35 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
       },
     }),
   );
+  // The prompt's run was stopped: the tray lists it with Play until the prompt is deleted.
+  await page.route('**/api/agent-runs', (route) =>
+    route.fulfill({
+      json: {
+        data: deleted
+          ? []
+          : [
+              {
+                session: session('s1', 'r1', 'engage platform'),
+                running: false,
+                outcome: 'stopped',
+                started_at: NOW,
+                finished_at: NOW,
+                can_resume: true,
+                can_retry: true,
+                subagents: [],
+                health: 'stopped',
+                health_reason: 'Stopped',
+                activity: null,
+                cost_usd: null,
+                tokens: null,
+                usage: null,
+                limit: null,
+                split: [],
+              },
+            ],
+      },
+    }),
+  );
   await page.route('**/api/sessions/s1/messages/u2', (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted = 'u2';
@@ -541,6 +570,8 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await expect(mine).toHaveCount(2);
+  const play = page.getByRole('button', { name: 'Play' });
+  await expect(play).toBeVisible();
   await expect(mine.first().getByRole('button', { name: 'Delete prompt' })).toHaveCount(0);
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
@@ -552,6 +583,8 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
 
   await expect(mine).toHaveCount(1);
   await expect(page.getByText('Stopped.')).toHaveCount(0);
+  // The stopped run went with its prompt: nothing to play.
+  await expect(play).toHaveCount(0);
   expect(deleted).toBe('u2');
   const note = page.getByRole('status').filter({ hasText: 'Put back 1 file' });
   await expect(note).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);

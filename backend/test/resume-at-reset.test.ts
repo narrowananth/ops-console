@@ -77,6 +77,23 @@ describe('Resume at reset', () => {
     expect(await runOf(daemon, id)).toBeUndefined();
   });
 
+  it("drops the resume and the tray entry when the run's prompt is deleted", async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+    expect((await runOf(daemon, id)).resume).not.toBeNull();
+
+    const prompt = (await api(daemon).get(`/sessions/${id}/messages`)).body.data.findLast(
+      (message: { role: string }) => message.role === 'user',
+    );
+    expect((await api(daemon).delete(`/sessions/${id}/messages/${prompt.id}`)).status).toBe(200);
+    expect(await runOf(daemon, id)).toBeUndefined();
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
   it('waits for the next reset when every account is still used up at the first', async () => {
     const daemon = await start();
     const personal = await addSignedIn(daemon, 'personal');
