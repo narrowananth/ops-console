@@ -50,7 +50,10 @@ export class SettingsService {
       const definition = this.registry.get(key);
       if (!definition) throw validationFailed(`unknown setting: ${key}`);
       const parsed = definition.schema.safeParse(raw);
-      if (!parsed.success) throw validationFailed(`invalid value for setting: ${key}`);
+      if (!parsed.success) {
+        const why = parsed.error.issues.map((issue) => `${issue.path.join('.') || key} ${issue.message}`).join('; ');
+        throw validationFailed(`invalid value for setting: ${key} (${why})`);
+      }
       values.push({ key, value: JSON.stringify(parsed.data) });
     }
     this.cached = null;

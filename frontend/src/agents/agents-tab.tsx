@@ -1,9 +1,9 @@
 import {
   type AgentAccountsSetting,
-  agentAccountsSettingSchema,
   type ClaudeAccount,
   type SessionDefaults,
   SignInVia,
+  THRESHOLD_RULE,
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -330,10 +330,17 @@ function Switches({
     latest.current = { ...latest.current, ...change };
     onChange(latest.current);
   };
+  // Empty is nothing typed yet; a number outside 1 to 100 shows the rule until blur or Enter clamps it.
+  const typed = threshold === '' ? null : Number(threshold);
+  const outOfRange = typed !== null && (typed < 1 || typed > 100);
   const commitThreshold = () => {
-    const value = agentAccountsSettingSchema.shape.threshold.safeParse(Number(threshold));
-    if (value.success) save({ threshold: value.data });
-    else setThreshold(String(setting.threshold));
+    if (typed === null) {
+      setThreshold(String(latest.current.threshold));
+      return;
+    }
+    const clamped = Math.min(100, Math.max(1, typed));
+    setThreshold(String(clamped));
+    if (clamped !== latest.current.threshold) save({ threshold: clamped });
   };
   return (
     <>
@@ -347,21 +354,43 @@ function Switches({
           </div>
         </div>
         {setting.auto_switch && (
-          <label className="flex items-center gap-1 font-mono text-xs">
-            <input
-              aria-label="Auto-switch threshold"
-              title="At this share of the 5-hour window, Sessions move to the next account. 50 to 100."
-              type="number"
-              min={50}
-              max={100}
-              value={threshold}
-              onChange={(event) => setThreshold(event.target.value)}
-              onBlur={commitThreshold}
-              onKeyDown={(event) => event.key === 'Enter' && commitThreshold()}
-              className="w-16 border border-divider bg-card px-2 py-1.25 text-right text-text"
-            />
-            %
-          </label>
+          <div className="flex flex-col items-end gap-1">
+            <label className="flex items-center gap-1 font-mono text-xs">
+              <input
+                aria-label="Auto-switch threshold"
+                aria-invalid={outOfRange}
+                aria-describedby={outOfRange ? 'threshold-rule' : undefined}
+                title="At this share of the 5-hour window, Sessions move to the next account. 1 to 100."
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100}
+                step={1}
+                value={threshold}
+                // Whole numbers only: no sign, no decimal point, no exponent, however it gets in.
+                onKeyDown={(event) => {
+                  if (['-', '+', '.', ',', 'e', 'E'].includes(event.key)) event.preventDefault();
+                  else if (event.key === 'Enter') commitThreshold();
+                }}
+                onChange={(event) =>
+                  setThreshold(
+                    event.target.value
+                      .replace(/[^\d.]/g, '')
+                      .split('.')[0]
+                      ?.slice(0, 3) ?? '',
+                  )
+                }
+                onBlur={commitThreshold}
+                className={`w-16 border bg-card px-2 py-1.25 text-right text-text ${outOfRange ? 'border-accent' : 'border-divider'}`}
+              />
+              %
+            </label>
+            {outOfRange && (
+              <span id="threshold-rule" role="alert" className="text-xs text-accent-700">
+                The threshold {THRESHOLD_RULE}.
+              </span>
+            )}
+          </div>
         )}
         <Toggle
           label="Auto-switch accounts"

@@ -411,3 +411,54 @@ test("Remove asks first, and only the dialog's Remove deletes the account", asyn
   await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
   await expect.poll(() => sent).toEqual([{ method: 'DELETE', path: '/agent-accounts/a2', body: null }]);
 });
+
+test('the Auto-switch threshold takes whole numbers from 1 to 100, says the rule when it is out, and keeps the saved value', async ({
+  page,
+}) => {
+  await listAccounts(page, [signedIn('a1', 'ops@example.com', { is_active: true })], 'a1');
+  const sent: unknown[] = [];
+  let kept: { data: { agent_accounts: Record<string, unknown> } } | null = null;
+  await page.route('**/api/settings', async (route) => {
+    const request = route.request();
+    if (request.method() === 'PATCH') {
+      const body = request.postDataJSON() as { agent_accounts: Record<string, unknown> };
+      sent.push(body.agent_accounts.threshold);
+      const reply = (await (await route.fetch({ method: 'GET' })).json()) as NonNullable<typeof kept>;
+      kept = { data: { ...reply.data, agent_accounts: { ...reply.data.agent_accounts, ...body.agent_accounts } } };
+    }
+    return kept ? route.fulfill({ json: kept }) : route.fallback();
+  });
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+
+  const input = page.getByRole('spinbutton', { name: 'Auto-switch threshold' });
+  await expect(input).toHaveAttribute('min', '1');
+  await expect(input).toHaveAttribute('max', '100');
+  await expect(input).toHaveAttribute('step', '1');
+  await expect(input).toHaveAttribute('title', /1 to 100\.$/);
+
+  // No minus sign, decimal point or exponent gets in.
+  await input.fill('');
+  await input.pressSequentially('-5.5e');
+  await expect(input).toHaveValue('55');
+
+  await input.fill('150');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'The threshold must be a whole number from 1 to 100.' }),
+  ).toBeVisible();
+  await input.press('Tab');
+  await expect(input).toHaveValue('100');
+  await expect(page.getByText('The threshold must be a whole number')).toHaveCount(0);
+  await expect.poll(() => sent).toEqual([100]);
+
+  await input.fill('0');
+  await expect(page.getByText('The threshold must be a whole number')).toBeVisible();
+  await input.press('Enter');
+  await expect(input).toHaveValue('1');
+  await expect.poll(() => sent).toEqual([100, 1]);
+
+  // Nothing typed keeps the saved value, and sends nothing.
+  await input.fill('');
+  await input.press('Tab');
+  await expect(input).toHaveValue('1');
+  expect(sent).toEqual([100, 1]);
+});
