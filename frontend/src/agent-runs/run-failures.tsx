@@ -1,6 +1,7 @@
 import { CLIPROXY_ACCOUNT_ID, type RunFailure, UsageRange } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
 import { useAgentAccounts, useRunFailures } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
@@ -25,8 +26,8 @@ function when(iso: string, now = Date.now()): string {
 
 const th = 'px-3 py-2 text-left text-[10px] font-bold tracking-wide text-neutral-700 uppercase whitespace-nowrap';
 const td = 'px-3 py-2 align-top text-xs';
-const select =
-  'cursor-pointer rounded-lg border border-divider bg-card px-2.5 py-1.5 text-xs text-text shadow-sm hover:bg-neutral-200';
+/** The account filter's value for every account; the address holds none. */
+const ALL_ACCOUNTS = 'all';
 const chip =
   'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-text bg-text px-3 py-1 text-xs font-semibold text-card';
 
@@ -103,33 +104,32 @@ export function FailuresView() {
   return (
     <section aria-label="Failures">
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
-        <select
-          aria-label="Account"
-          value={address.account ?? ''}
-          onChange={(event) => setAddress({ account: event.target.value || null })}
-          className={select}
-        >
-          <option value="">All accounts</option>
-          {ascending(accounts, (one) => one.email ?? one.label).map((one) => (
-            <option key={one.id} value={one.id}>
-              {one.email ?? one.label}
-            </option>
-          ))}
-          <option value={CLIPROXY_ACCOUNT_ID}>CLIProxy</option>
-          <option value="none">Not attributed</option>
-        </select>
-        <select
-          aria-label="Class"
+        <Dropdown
+          label="Account"
+          compact
+          className="w-48"
+          listClassName="w-64"
+          value={address.account ?? ALL_ACCOUNTS}
+          options={[
+            { value: ALL_ACCOUNTS, label: 'All accounts' },
+            ...ascending(accounts, (one) => one.email ?? one.label).map((one) => ({
+              value: one.id,
+              label: one.email ?? one.label,
+            })),
+            { value: CLIPROXY_ACCOUNT_ID, label: 'CLIProxy' },
+            { value: 'none', label: 'Not attributed' },
+          ]}
+          onChange={(value) => setAddress({ account: value === ALL_ACCOUNTS ? null : value })}
+        />
+        <Dropdown
+          label="Class"
+          compact
+          className="w-44"
+          listClassName="w-56"
           value={classId}
-          onChange={(event) => setAddress({ class: event.target.value === 'all' ? null : event.target.value })}
-          className={select}
-        >
-          {CLASS_FILTERS.map((one) => (
-            <option key={one.id} value={one.id}>
-              {one.label}
-            </option>
-          ))}
-        </select>
+          options={CLASS_FILTERS.map((one) => ({ value: one.id, label: one.label }))}
+          onChange={(value) => setAddress({ class: value === 'all' ? null : value })}
+        />
         {address.type !== null && (
           <button
             type="button"

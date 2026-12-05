@@ -201,6 +201,12 @@ export function Dropdown<T extends string>({
         title={title}
         disabled={disabled}
         onClick={toggle}
+        // As a native select opens on the arrow keys.
+        onKeyDown={(event) => {
+          if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+          event.preventDefault();
+          toggle();
+        }}
         className={
           chip
             ? `flex max-w-full min-w-0 cursor-pointer items-center gap-1.25 rounded-full border px-2.5 py-1 text-xs text-text transition-colors hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-50 ${

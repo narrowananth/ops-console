@@ -716,6 +716,17 @@ test('a queued message on the Agent runs page can be deleted from the opened run
   await expect.poll(cleared).toEqual(['/api/sessions/ok/queue']);
 });
 
+/** The button of one of the console's own dropdown filters. */
+const filterButton = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
+
+/** Opens a dropdown filter and picks one option from its list. */
+async function pickFilter(page: Page, label: string, option: string) {
+  await filterButton(page, label).click();
+  const list = page.getByRole('listbox', { name: label });
+  await list.getByRole('option', { name: option, exact: true }).click();
+  await expect(list).toHaveCount(0);
+}
+
 const routeAccounts = (page: Page) =>
   page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
@@ -949,7 +960,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
 
   await parts.getByRole('button', { name: 'Limit 1' }).click();
   await expect(page).toHaveURL(/view=failures/);
-  await expect(page.getByLabel('Class')).toHaveValue('usage_limit');
+  await expect(filterButton(page, 'Class')).toHaveText('Usage limit');
   await expect(page.getByTestId('failure-row')).toHaveCount(1);
   await expect(page.getByTestId('failure-row')).toContainText("You've hit your limit");
   expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
@@ -957,7 +968,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
   // Every class that is not a limit, a sign-in or a restart is an error.
   await page.getByRole('tab', { name: 'Runs' }).click();
   await parts.getByRole('button', { name: 'Error 1' }).click();
-  await expect(page.getByLabel('Class')).toHaveValue('errors');
+  await expect(filterButton(page, 'Class')).toHaveText('Any error');
   expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
     ['permission_error', 'provider_error', 'sandbox', 'tool_error', 'transport_error', 'unknown'].sort(),
   );
@@ -1002,19 +1013,38 @@ test('the failures table links each row to its Session, filters, pages, and show
   await expect(gone).toContainText('Not attributed');
   await expect(page.getByRole('button', { name: 'Show more' })).toHaveCount(0);
 
-  await page.getByLabel('Class').selectOption('usage_limit');
+  // The filters are the console's own dropdowns, never the OS menu: the arrow keys open one on the ticked option.
+  await expect(page.locator('select')).toHaveCount(0);
+  await filterButton(page, 'Class').focus();
+  await page.keyboard.press('ArrowDown');
+  const list = page.getByRole('listbox', { name: 'Class' });
+  await expect(list.getByRole('option', { name: 'All classes', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(list.getByRole('option', { name: 'All classes', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('option', { name: 'Usage limit', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(filterButton(page, 'Class')).toBeFocused();
+
+  await pickFilter(page, 'Class', 'Usage limit');
   await expect(rows).toHaveCount(1);
   await expect(page).toHaveURL(/class=usage_limit/);
   expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
+  await filterButton(page, 'Class').click();
+  await expect(
+    page.getByRole('listbox', { name: 'Class' }).getByRole('option', { name: 'Usage limit', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
 
-  await page.getByLabel('Class').selectOption('sandbox');
+  await pickFilter(page, 'Class', 'Sandbox');
   await expect(page.getByText(/No failures match these filters in the last 7 days/)).toBeVisible();
-  await page.getByLabel('Class').selectOption('all');
-  await page.getByLabel('Account', { exact: true }).selectOption('none');
+  await pickFilter(page, 'Class', 'All classes');
+  await expect(filterButton(page, 'Account')).toHaveText('All accounts');
+  await pickFilter(page, 'Account', 'Not attributed');
   await expect(rows).toHaveCount(1);
   expect(requests.at(-1)?.searchParams.get('account')).toBe('none');
 
-  await page.getByLabel('Account', { exact: true }).selectOption('');
+  await pickFilter(page, 'Account', 'All accounts');
   await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get('range')).toBe('30d');
 });
