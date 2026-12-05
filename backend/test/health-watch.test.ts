@@ -28,9 +28,10 @@ const PG = {
 
 async function start() {
   const tester = new FakeConnectionTester();
+  const probe = new FakeProbe();
   const daemon = await startAgentDaemon({
     modules: [
-      McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
+      McpServersModule.forRoot({ probe, launcher: '/opt/ops-console/bin/ops-console' }),
       ConnectionsModule.forRoot({ tester, launchDir: LAUNCH_DIR }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
       HealthWatchModule.forRoot(),
@@ -43,7 +44,7 @@ async function start() {
   await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
   const created = await api(daemon).post('/connections', PG);
   await daemon.app.get(ConnectionsService).settled();
-  return { daemon, tester, id: created.body.data.id as string, watch: daemon.app.get(HealthWatch) };
+  return { daemon, tester, probe, id: created.body.data.id as string, watch: daemon.app.get(HealthWatch) };
 }
 
 type Overview = {
@@ -56,6 +57,7 @@ type Overview = {
     name: string;
     target: string;
     status: string;
+    detail: string | null;
     failing_since: string | null;
     recovered_at: string | null;
     history: { status: string }[];
@@ -290,5 +292,40 @@ describe('automatic checks', () => {
     expect(never.every((one) => one.status === 'off' && one.failing_since === null)).toBe(true);
     expect(changes(events).filter((one) => one.target === 'connector')).toEqual([]);
     close();
+  });
+
+  it('lists an MCP Server its Connector stands for once, as that Connector, and fails the Connector when it fails', async () => {
+    const { daemon, probe, watch } = await start();
+    const connected = async (id: string) => {
+      await api(daemon).post(`/connectors/${id}/connect`, {});
+      await until(
+        async () => (await api(daemon).get('/connectors')).body.data.find((one: { id: string }) => one.id === id),
+        (row) => row?.status === 'ok' && row.sign_in === null,
+        `${id} connected`,
+      );
+    };
+    await connected('github');
+    await connected('shopify');
+    await watch.run(HealthArea.Integrations);
+    const servers = (read: Overview) => read.items.filter((one) => one.target === 'mcp_server').map((one) => one.id);
+    expect(servers(await overview(daemon))).not.toContain('github');
+    expect(servers(await overview(daemon))).not.toContain('shopify');
+
+    // gh still signs in, but the server runs reach GitHub through stops answering.
+    probe.set(daemon.home, 'github', { status: 'failed', error: 'github-mcp-server exited' });
+    await watch.run(HealthArea.Integrations);
+    await until(
+      () => itemOf(daemon, 'github'),
+      (item) => item?.status === 'fail',
+      'the GitHub item failing',
+    );
+    const read = await overview(daemon);
+    expect(read.items.find((one) => one.target === 'connector' && one.id === 'github')).toMatchObject({
+      status: 'fail',
+      detail: 'MCP Server github: operator@example.com: github-mcp-server exited',
+    });
+    expect(servers(read)).not.toContain('github');
+    const failing = read.items.filter((one) => one.target !== 'connection' && ['fail', 'auth'].includes(one.status));
+    expect(failing.map((one) => one.id)).toEqual(['github']);
   });
 });

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
   CheckTarget,
+  CONNECTOR_SERVERS,
   ConnectionEnv,
   ConnectorId,
   ErrorCode,
@@ -13,6 +14,7 @@ import {
   HealthStatus,
   healthChecksSettingSchema,
   isFailing,
+  type McpServer,
   type WsEvent,
 } from '@ops-console/shared';
 import { and, desc, eq, inArray, max } from 'drizzle-orm';
@@ -367,43 +369,58 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
         ),
       );
     }
+    const servers = (await this.mcp.list({ probe: false })).data.filter((server) => server.registered);
+    const serverItem = (server: McpServer) =>
+      this.item(
+        {
+          target: CheckTarget.McpServer,
+          id: server.name,
+          name: server.name,
+          kind: 'mcp',
+          is_prod: false,
+          status: server.enabled ? server.status : HealthStatus.Off,
+          detail: server.status_detail,
+          latency_ms: null,
+          last_checked_at: null,
+        },
+        now,
+      );
     for (const connector of (await this.connectors.list()).data) {
+      const own = this.item(
+        {
+          target: CheckTarget.Connector,
+          id: connector.id,
+          name: connector.name,
+          kind: connector.id,
+          is_prod: false,
+          status: connector.status,
+          detail: connector.status_detail,
+          latency_ms: null,
+          last_checked_at: connector.last_checked_at,
+        },
+        now,
+      );
+      // A Connector's card stands for its MCP Server, as Integrations shows it: a server that fails while the
+      // Connector's own check passes is that Connector's failure, listed once. One that rides only on its server
+      // already reads as it.
+      const rider = servers.find((server) => server.name === CONNECTOR_SERVERS[connector.id]?.name);
+      const ridden = rider && connector.status === HealthStatus.Ok && !checkedWithConnector(connector.id);
+      const read = ridden ? serverItem(rider) : null;
       items.push(
-        this.item(
-          {
-            target: CheckTarget.Connector,
-            id: connector.id,
-            name: connector.name,
-            kind: connector.id,
-            is_prod: false,
-            status: connector.status,
-            detail: connector.status_detail,
-            latency_ms: null,
-            last_checked_at: connector.last_checked_at,
-          },
-          now,
-        ),
+        read && isFailing(read.status) && !isFailing(own.status)
+          ? {
+              ...own,
+              status: read.status,
+              detail: `MCP Server ${read.name}: ${read.detail ?? 'not answering'}`,
+              failing_since: read.failing_since ?? own.last_checked_at ?? new Date(now).toISOString(),
+              recovered_at: null,
+              history: read.history,
+            }
+          : own,
       );
     }
-    for (const server of (await this.mcp.list({ probe: false })).data) {
-      if (!server.registered) continue;
-      items.push(
-        this.item(
-          {
-            target: CheckTarget.McpServer,
-            id: server.name,
-            name: server.name,
-            kind: 'mcp',
-            is_prod: false,
-            status: server.enabled ? server.status : HealthStatus.Off,
-            detail: server.status_detail,
-            latency_ms: null,
-            last_checked_at: null,
-          },
-          now,
-        ),
-      );
-    }
+    // A server a Connector stands for is not listed on its own.
+    for (const server of servers) if (server.used_by === null) items.push(serverItem(server));
     const area = (which: HealthArea): HealthAreaState => {
       const every = INTERVAL_MS[setting[which]];
       const last = this.lastRun.get(which);

@@ -20,6 +20,10 @@ A Connection that loses its password, a Connector that signs out or an MCP serve
 9. When a check turns a working item into a failing one, and when it turns a failing one back, the daemon sends `health.changed` once. An item that stays down sends nothing more until it recovers. A Connection that fails at its first check counts as a break. A Connector or MCP server that has never answered is not set up: it reads as off, counts as failing nowhere and sends nothing. A burst of events for one answer is one check.
 10. With "Alert when a connection or integration breaks" on in Notifications, the page shows a desktop alert for each `health.changed`, under the same rules as run alerts: only when the console is open in a tab that is not in front and the browser allowed alerts. Clicking it brings the console's tab to the front and opens the Connection or the integration it names.
 11. An MCP server that a Connection registers for itself is not an Integration: its checks count under the Connection.
+12. An MCP server a Connector stands for is not an item of its own, as Integrations gives it no row. A server-only
+    Connector already reads as its server. A server that fails while its Connector's own check passes (a CLI, a Google
+    sign-in) fails that Connector's item with "MCP Server <name>: <reason>", and the Connector's pane names it too. The
+    banner, the sidebar count and Needs attention then count the same items.
 
 ## Settled
 
