@@ -11,7 +11,7 @@ Deleting a Session deleted every step, subagent and cost line of its runs, and r
 
 1. Deleting Sessions (one, ended, all, the daily clean-up, a Repo removed with its Sessions) deletes no row of the Usage history (`usage_daily`, `run_daily`) and no row of the run detail (`run_steps`, `run_agents`, `run_usage`, `run_outcomes`). The Usage tab's totals and accounts read the same after the delete; Top spenders names a run whose Session is gone "Deleted Session".
 2. Removing a Repo with its Sessions deletes each Session the way one is deleted, so its worktree and conversation go too.
-3. Retention deletes run detail past 90 days, Run outcomes included, and never deletes the Usage history.
+3. Retention deletes run detail past 90 days, Run outcomes included, and never deletes the Usage history. Nothing else deletes either: dismissing a run, deleting a prompt, a fork and its rollback, clearing leftovers and compacting the Monitor leave both whole. A prune that leaves 5% of the file's pages or 20 MB free rebuilds the database file, once no agent run is going, and logs what it freed; with a run going the next daily pass looks again.
 4. Each run that ends adds itself to the Usage history in the same transaction as its Run outcome: tokens and cost per model and agent type, each agent with how it ended and how long it took, and the run with its subagents. The cost is priced when written and kept with the price version. The run counts for the account it ended on, as its usage row says.
 5. A run that used no tokens counts: in the totals, its account, its work and the day total of the run tray.
 6. A run the daemon's restart cut off is recorded at the next start, as interrupted, and counted once. It ends at the last thing it saved (a step, a subagent or its usage), not at the restart, and its open steps and subagents close at that time.
@@ -19,7 +19,7 @@ Deleting a Session deleted every step, subagent and cost line of its runs, and r
 8. Every failed run keeps its exact error, redacted and cut to 500 characters, in its Run outcome: the SDK's result text, the words of an API error with its code, or what was thrown. A run retried on another account keeps the error and code of the attempt that ended it. A failed subagent keeps the SDK's summary; one the run's end cut off, with no error of its own, is not counted as failed in the Usage history.
 9. The failure class is read from the outcome first (usage limit, signed out, interrupted), then the error code, then the error's words, then the last failed step (tool error). It says whether a Retry may work, and for a usage limit when it resets.
 10. `GET /agent-runs/failures` lists failed runs and failed subagents, newest first, a page at a time, filtered by range, account and failure class. A row stays after its Session is deleted, with the title copied when the run ended and `session_exists` false.
-11. Privacy's delete rows say usage and run history stay.
+11. Privacy says under its delete actions: "Usage history is never deleted here. Run details are kept 90 days, then cleared automatically."
 
 ## Settled
 
@@ -113,7 +113,7 @@ CREATE TABLE run_daily (
 
 ## UI
 
-Usage: All time in the range control. On All time a quiet line under the picker reads "Usage history is kept on this Mac for as long as Ops Console runs here, since Tue 1 Dec. Deleting Sessions never removes it.", and one note card stands in for By work, By subagent type and Top spenders: "By work, By subagent type and Top spenders cover the last 90 days. Pick 90 days or less to see them.", with 90 days a button. Ranges of 90 days or less are as before. A range over 120 days labels bars by date. Privacy: the delete rows say usage and run history stay.
+Usage: All time in the range control. On All time a quiet line under the picker reads "Usage history is kept on this Mac for as long as Ops Console runs here, since Tue 1 Dec. Deleting Sessions never removes it.", and one note card stands in for By work, By subagent type and Top spenders: "By work, By subagent type and Top spenders cover the last 90 days. Pick 90 days or less to see them.", with 90 days a button. Ranges of 90 days or less are as before. A range over 120 days labels bars by date. Privacy: under the delete actions, "Usage history is never deleted here. Run details are kept 90 days, then cleared automatically."
 
 ## Glossary
 
@@ -121,10 +121,10 @@ Usage: All time in the range control. On All time a quiet line under the picker 
 
 ## Seams
 
-- **Daemon** (`backend/test/usage-history.test.ts`): 1, 2, 5, 6, 8, 9, 10.
+- **Daemon** (`backend/test/usage-history.test.ts`): 1, 2, 3, 5, 6, 8, 9, 10.
 - **Daemon** (`backend/test/account-usage.test.ts`, `backend/test/retention.test.ts`): 3, 4, 7.
 - **Migration** (`backend/test/store.test.ts`): 4, backfill.
-- **Browser** (`frontend/e2e/account-usage.spec.ts`): 7, 11 by hand.
+- **Browser** (`frontend/e2e/account-usage.spec.ts`, `frontend/e2e/privacy.spec.ts`): 7, 11.
 
 ## Out of scope
 
