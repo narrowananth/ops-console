@@ -293,7 +293,11 @@ _Avoid_: console sign-in
 The stdio MCP Server the console registers in every Claude account in place of a hosted server it holds the Daemon sign-in for. It relays the server's tools, resources and prompts, and asks the daemon for each access token, so it holds no refresh token and the daemon is the only one that refreshes.
 
 **Signed-in check**:
-A check that the sign-in the agent uses still works. It reads signed in only after a read-only call that needs the sign-in worked; needs sign-in when the server refused it, with its reason; reachable, sign-in not checked when the server answered and no safe call checks it. It names the Claude account it ran for, or every account for a sign-in they share.
+A read-only check that the sign-in the agent uses still works: an authenticated initialize and tool list with the token
+runs would use, the console's own or the one Claude Code keeps. It reads signed in once the server listed its tools for
+that token, and names who through an identity tool the server marks read-only; needs sign-in on a 401 or an auth error,
+with the reason; reachable, sign-in not checked only when no token can be read. It names the Claude account it ran for,
+or every account for a sign-in they share.
 
 **Log folder**:
 The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.

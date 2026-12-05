@@ -40,11 +40,13 @@ refuses on a real call still read green, and a run on another account met a sign
 7. A server still on a per-account sign-in that may register the console offers Use for every account, which runs
    Behavior 1 and 2. A working per-account sign-in is never replaced until a Daemon sign-in has finished; one that fails
    or is cancelled leaves the server as it was.
-8. The Signed-in check of a Daemon sign-in is one read-only identity call (`atlassianUserInfo`, `notion-get-self`,
-   `get_me`, `whoami`, `get_whoami`, `users-get-current`, `get_current_user`, `list_workspaces`: the first the server
-   offers that takes no argument) through the console's own client. It reads signed in only once that call worked.
-   A 401 gets one refresh and one more try; still refused, it reads needs sign-in with the reason, even when listing
-   tools worked. A server with no identity call reads reachable, sign-in not checked.
+8. The Signed-in check of a Daemon sign-in is an authenticated initialize and tool list through the console's own
+   client, with the token runs would use. It reads signed in once the server listed its tools for that token, read only
+   by construction. As a bonus, the first identity tool the server offers (`atlassianUserInfo`, `notion-get-self`,
+   `get_me`, `whoami`, `get_whoami`, `users-get-current`, `get_current_user`, `list_workspaces`,
+   `slack_read_user_profile`) that its annotations mark `readOnlyHint` and that takes no argument names who is signed
+   in. A 401 or an auth error gets one refresh and one more try; still refused, it reads needs sign-in with the reason.
+   A tool's own error loses only the name.
 9. The Signed-in check of a per-account sign-in reads the token Claude Code keeps for the server in that Claude
    account's own Keychain item and makes the identity call of Behavior 8 with it: signed in for that account once it
    worked, needs a sign-in for that account on a 401 or when the item holds no sign-in for the server. A token past its

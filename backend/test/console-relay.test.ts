@@ -7,7 +7,32 @@ import { ConsoleRelay } from '../src/accounts/console-relay';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
+import { FakeMcpHost, json, type ToolDef } from './fakes/oauth-mcp';
 import { FakeProbe } from './fakes/probe';
+
+/** A hosted server that signs in per Claude Code folder, with a read-only identity tool. */
+class Tracker extends FakeMcpHost {
+  private constructor() {
+    super(true);
+  }
+
+  static async start(): Promise<Tracker> {
+    const host = new Tracker();
+    await host.listen();
+    return host;
+  }
+
+  protected tools(): ToolDef[] {
+    return [
+      {
+        name: 'whoami',
+        inputSchema: {},
+        annotations: { readOnlyHint: true },
+        run: () => json({ email: 'operator@example.com' }),
+      },
+    ];
+  }
+}
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
 
@@ -104,7 +129,7 @@ async function start(): Promise<Ctx> {
   const probe = new FakeProbe();
   const daemon = await startAgentDaemon({
     relay: { upstream: upstream.url, credentials },
-    modules: [McpServersModule.forRoot({ probe, launcher: LAUNCHER })],
+    modules: [McpServersModule.forRoot({ probe, launcher: LAUNCHER, claudeCredentials: credentials })],
   });
   running.push(daemon);
   const added = await api(daemon).post('/agent-accounts');
@@ -261,5 +286,39 @@ describe('the Console relay', () => {
     expect(await readFile(path.join(relay.home, 'projects', '-work-repo', 'sdk-1.jsonl'), 'utf8')).toBe(
       '{"type":"user"}\n',
     );
+  });
+});
+
+describe('the signed-in check through the Console relay', () => {
+  it("checks a hosted server once, for every account, with the token Claude Code keeps in the home's item", async () => {
+    const ctx = await start();
+    const host = await Tracker.start();
+    running.push({ stop: () => host.close() });
+    await ctx.relay.prepareHome();
+    await api(ctx.daemon).post('/mcp-servers', { name: 'tracker', transport: 'http', target: host.url, scope: 'user' });
+    ctx.credentials.holdFor(ctx.relay.home, 'tracker', host.issueTokens().access_token);
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    const find = async () =>
+      (
+        (await api(ctx.daemon).get('/mcp-servers')).body.data as {
+          name: string;
+          status: string;
+          check: unknown;
+          sign_in: unknown;
+        }[]
+      ).find((server) => server.name === 'tracker');
+    await expect
+      .poll(async () => (await find())?.check, { timeout: 10_000 })
+      .toMatchObject({
+        result: 'signed_in',
+        account: 'every account',
+        detail: 'signed in as operator@example.com',
+      });
+    expect(await find()).toMatchObject({ sign_in: { accounts_signed_in: ['every account'], accounts_missing: [] } });
+
+    host.expireAccessTokens();
+    await api(ctx.daemon).post('/mcp-servers/tracker/checks');
+    await expect.poll(async () => (await find())?.status, { timeout: 10_000 }).toBe('auth');
+    expect((await find())?.check).toMatchObject({ result: 'needs_sign_in', account: 'every account' });
   });
 });
