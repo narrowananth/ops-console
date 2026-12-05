@@ -305,9 +305,22 @@ function QueuedNote({
   );
 }
 
-/** What editing or deleting the last prompt did to the files: the ones put back, or why none were. */
+/** How long the note of what an edit or a delete put back stays before it hides. */
+const REVERT_NOTE_MS = 3000;
+
+/**
+ * What editing or deleting the last prompt did to the files: the ones put back, or why none were. It hides on its own
+ * after a few seconds; its × closes it at once.
+ */
 function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reverted; onClose: () => void }) {
   const { reverted } = result;
+  const close = useRef(onClose);
+  close.current = onClose;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new note starts its own three seconds
+  useEffect(() => {
+    const timer = setTimeout(() => close.current(), REVERT_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [result]);
   return (
     <div
       role="status"

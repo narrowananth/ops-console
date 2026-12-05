@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { AccountsService } from '../src/accounts/accounts.service';
-import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import { PENDING_RESUMES, ResumeAtReset } from '../src/agent/resume-at-reset';
+import { SettingsService } from '../src/settings/settings.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -74,6 +76,40 @@ describe('Resume at reset', () => {
     expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: cut?.sessionId });
     expect(resumed?.prompt).toContain('Try again');
     expect(resumed?.prompt).toContain('- `t1` (general-purpose): Run the tests');
+    expect(await runOf(daemon, id)).toBeUndefined();
+  });
+
+  it("drops the resume and the tray entry when the run's prompt is deleted", async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+    expect((await runOf(daemon, id)).resume).not.toBeNull();
+
+    const prompt = (await api(daemon).get(`/sessions/${id}/messages`)).body.data.findLast(
+      (message: { role: string }) => message.role === 'user',
+    );
+    expect((await api(daemon).delete(`/sessions/${id}/messages/${prompt.id}`)).status).toBe(200);
+    expect(await runOf(daemon, id)).toBeUndefined();
+    await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('forgets the resume of a Session that is deleted', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    await usedUntil(daemon, personal.configDir, hoursFromNow(1));
+    const id = await limitedRun(daemon);
+    const pending = () => daemon.app.get(SettingsService).get(PENDING_RESUMES, z.record(z.string(), z.unknown()));
+    expect(Object.keys(pending())).toEqual([id]);
+
+    expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
+    await until(
+      () => Object.keys(pending()).length,
+      (count) => count === 0,
+      'the resume to go',
+    );
     expect(await runOf(daemon, id)).toBeUndefined();
   });
 

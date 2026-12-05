@@ -67,6 +67,32 @@ export function writeStored<T>(key: string, value: T, fallback: T): void {
   for (const watcher of watchers) watcher(key);
 }
 
+/** Every key stored by the console, without its prefix, with those storage refused. */
+export function storedKeys(): string[] {
+  flushStored();
+  let kept: string[] = [];
+  try {
+    kept = Object.keys(localStorage)
+      .filter((key) => key.startsWith(PREFIX))
+      .map((key) => key.slice(PREFIX.length));
+  } catch {
+    // Storage blocked: only the values held on this page are known.
+  }
+  return [...new Set([...kept, ...held.keys()])];
+}
+
+/** Drops the value under `key`, written or waiting: its readers get their fallback. */
+export function dropStored(key: string): void {
+  queued.delete(key);
+  held.delete(key);
+  try {
+    localStorage.removeItem(PREFIX + key);
+  } catch {
+    // Storage blocked: nothing was written.
+  }
+  for (const watcher of watchers) watcher(key);
+}
+
 /** The value last set under `key` on this page, written or not; else the stored one. */
 function latestStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
   // Only `setStored` and `writeStored` hold a value, both under the type its key is read with.

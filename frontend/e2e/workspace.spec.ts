@@ -347,6 +347,47 @@ test('Stop ends a run waiting on the operator, and Delete waits until it has', a
   await expect(card.getByRole('button', { name: 'Delete' })).toBeEnabled();
 });
 
+test('deleting a Session forgets its Draft, files, picks and edits in this browser, and leaves other Sessions’', async ({
+  page,
+}) => {
+  await repoRoutes(
+    page,
+    [repo('r1', 'apis', 2)],
+    [session('s1', 'r1', 'engage platform'), session('s2', 'r1', 'other')],
+  );
+  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/sessions/s1', (route) =>
+    route.request().method() === 'DELETE' ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
+  const file = [{ name: 'shot.png', path: '/data/attachments/s1/a.png', size: 3, type: 'image/png' }];
+  const kept: Record<string, unknown> = {
+    'workspace.draft.session.s1': 'half a thought',
+    'workspace.attachments.s1': file,
+    'workspace.element-picks.s1': [],
+    'browser.element-picks.s1': [],
+    'workspace.edit.s1.u1': { text: 'edited', skills: [], carried: [], error: null },
+    'workspace.edit-attachments.s1.u1': file,
+    'workspace.edit-picks.s1.u1': [],
+    'workspace.draft.session.s2': 'keep me',
+  };
+  await page.addInitScript((values) => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    for (const [key, value] of Object.entries(values))
+      localStorage.setItem(`ops-console:${key}`, JSON.stringify(value));
+  }, kept);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const card = page.getByRole('complementary', { name: 'Session' });
+  await card.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete this Session?' }).getByRole('button', { name: 'Delete' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => Object.keys(localStorage).filter((key) => /^ops-console:.*\.s[12](\.|$)/.test(key))),
+    )
+    .toEqual(['ops-console:workspace.draft.session.s2']);
+});
+
 test('every message the operator sent copies; the last one edits, reverts the files and runs again', async ({
   page,
   context,
@@ -481,6 +522,8 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
   await box.press('End');
   await box.pressSequentially(' $p');
   await expect(page.getByRole('listbox')).toContainText('pr');
+  // The edit box sits near the top of the conversation: the menu opens where it has room and shows whole.
+  await expect(page.getByRole('listbox')).toBeInViewport({ ratio: 1 });
   await box.press('Escape');
   for (let n = 0; n < 3; n++) await box.press('Backspace');
   await box.pressSequentially(' in dark mode');
@@ -528,6 +571,35 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
       },
     }),
   );
+  // The prompt's run was stopped: the tray lists it with Play until the prompt is deleted.
+  await page.route('**/api/agent-runs', (route) =>
+    route.fulfill({
+      json: {
+        data: deleted
+          ? []
+          : [
+              {
+                session: session('s1', 'r1', 'engage platform'),
+                running: false,
+                outcome: 'stopped',
+                started_at: NOW,
+                finished_at: NOW,
+                can_resume: true,
+                can_retry: true,
+                subagents: [],
+                health: 'stopped',
+                health_reason: 'Stopped',
+                activity: null,
+                cost_usd: null,
+                tokens: null,
+                usage: null,
+                limit: null,
+                split: [],
+              },
+            ],
+      },
+    }),
+  );
   await page.route('**/api/sessions/s1/messages/u2', (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted = 'u2';
@@ -539,6 +611,8 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await expect(mine).toHaveCount(2);
+  const play = page.getByRole('button', { name: 'Play' });
+  await expect(play).toBeVisible();
   await expect(mine.first().getByRole('button', { name: 'Delete prompt' })).toHaveCount(0);
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
@@ -550,8 +624,13 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
 
   await expect(mine).toHaveCount(1);
   await expect(page.getByText('Stopped.')).toHaveCount(0);
+  // The stopped run went with its prompt: nothing to play.
+  await expect(play).toHaveCount(0);
   expect(deleted).toBe('u2');
-  await expect(page.getByRole('status')).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);
+  const note = page.getByRole('status').filter({ hasText: 'Put back 1 file' });
+  await expect(note).toHaveText(/Put back 1 file \(\+3 −9\): src\/engage\.ts/);
+  // The note hides on its own after three seconds.
+  await expect(note).toHaveCount(0, { timeout: 6000 });
 });
 
 test('files picked, pasted or dropped on the message box upload, sit in the text as chips and go with the message', async ({

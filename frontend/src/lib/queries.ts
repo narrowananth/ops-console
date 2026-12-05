@@ -72,6 +72,7 @@ import {
   type OpenPullRequest,
   openedPullRequestSchema,
   outputFileSchema,
+  PAGE_LIMIT_MAX,
   type Part,
   type PatchTabBody,
   type PlaybookPatch,
@@ -90,7 +91,7 @@ import {
   pullRequestDraftSchema,
   pullRequestListSchema,
   pushedSessionSchema,
-  type RemovedRepoSessions,
+  RemovedRepoSessions,
   type Repo,
   type ReposSetting,
   type ReviewAlert,
@@ -144,6 +145,7 @@ import { useEffect } from 'react';
 import { z } from 'zod';
 import { apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
 import { sessionToken } from './session';
+import { forgetSessions } from './session-storage';
 
 export const queryKeys = {
   health: ['health'] as const,
@@ -1040,8 +1042,12 @@ export function useCloneFolder(): string | null {
 export function useRemoveRepo() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, sessions }: { id: string; sessions?: RemovedRepoSessions }) =>
-      apiSend('DELETE', `/repos/${id}${sessions ? `?sessions=${sessions}` : ''}`, undefined, z.undefined()),
+    mutationFn: ({ id, sessions }: { id: string; sessions?: RemovedRepoSessions }) => {
+      const remove = () =>
+        apiSend('DELETE', `/repos/${id}${sessions ? `?sessions=${sessions}` : ''}`, undefined, z.undefined());
+      // Sessions kept with the Repo come back with it, so only deleted ones are forgotten.
+      return sessions === RemovedRepoSessions.Delete ? forgettingDeleted(remove) : remove();
+    },
     onSuccess: () => {
       client.invalidateQueries({ queryKey: queryKeys.repos });
       client.invalidateQueries({ queryKey: queryKeys.sessions });
@@ -1299,7 +1305,9 @@ export function useCreateRepoSession() {
 export function useDeleteSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()),
+    // What this browser kept for the Session goes with it: its Draft, files, picks and edits.
+    mutationFn: (id: string) =>
+      apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()).then(() => forgetSessions((one) => one === id)),
     onSuccess: (_none, id) => {
       client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
         list?.filter((session) => session.id !== id),
@@ -2332,6 +2340,33 @@ export function useStorage() {
 }
 
 /** After a cleanup the Sessions, their runs and the sizes all change. */
+/** The ids of every Session the daemon lists: not those kept hidden with a removed Repo. */
+async function listedSessionIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page: { data: { id: string }[]; meta: { next_cursor: string | null } } = await apiGet(
+      `/sessions?limit=${PAGE_LIMIT_MAX}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      z.object({
+        data: z.array(z.object({ id: z.string() })),
+        meta: z.object({ next_cursor: z.string().nullable() }),
+      }),
+    );
+    for (const one of page.data) ids.add(one.id);
+    cursor = page.meta.next_cursor;
+  } while (cursor !== null);
+  return ids;
+}
+
+/** Runs a delete of many Sessions, then forgets what this browser kept for each one listed before and gone after. */
+async function forgettingDeleted<T>(remove: () => Promise<T>): Promise<T> {
+  const before = await listedSessionIds();
+  const result = await remove();
+  const after = await listedSessionIds();
+  forgetSessions((id) => before.has(id) && !after.has(id));
+  return result;
+}
+
 function useAfterCleanup() {
   const client = useQueryClient();
   return () => {
@@ -2347,8 +2382,10 @@ export function useDeleteSessions() {
   const after = useAfterCleanup();
   return useMutation({
     mutationFn: (body: DeleteSessions) =>
-      apiSend('POST', '/privacy/sessions/delete', body, z.object({ data: deletedSessionsSchema })).then(
-        (result) => result.data,
+      forgettingDeleted(() =>
+        apiSend('POST', '/privacy/sessions/delete', body, z.object({ data: deletedSessionsSchema })).then(
+          (result) => result.data,
+        ),
       ),
     onSuccess: after,
   });

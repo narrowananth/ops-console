@@ -446,9 +446,11 @@ export class AgentRuntime implements OnModuleDestroy {
     resumes.use(async (sessionId) => {
       if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
     });
-    // The conversation goes with its Session, from every account folder it was copied to.
+    // The conversation goes with its Session, from every account folder it was copied to, and so does a resume at the
+    // reset waiting for its run.
     sessions.onRemoved(async (id, row) => {
       this.dropWarm(id);
+      this.resumes.cancel(id);
       if (row.sdkSessionId === null) return;
       await this.transcripts.remove(
         row.sdkSessionId,
@@ -772,10 +774,17 @@ export class AgentRuntime implements OnModuleDestroy {
       'deleted',
     );
     const cut = await this.transcripts.cutBefore(sdkSessionId, workingDir, configDir, messageId);
-    // The failure belonged to the run of the deleted prompt.
+    // The run of the deleted prompt goes with it: its failure, its place in the tray and its Play, a resume at the
+    // reset, the subagents it cut and the message held for it. Its history rows stay.
     this.sessions.setFailure(sessionId, null);
+    this.resumes.cancel(sessionId);
     this.sessions.write(sessionId, {
       sdkSessionId: cut,
+      runOutcome: null,
+      runSubagents: null,
+      runLimitSince: null,
+      runLimitResetsAt: null,
+      queuedText: null,
       ...(session.state === SessionState.Failed ? { state: SessionState.Idle } : {}),
     });
     return { reverted, revert_error };
