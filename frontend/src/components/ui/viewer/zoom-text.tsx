@@ -9,7 +9,8 @@ const clampText = (scale: number) => Math.min(TEXT_MAX, Math.max(TEXT_MIN, scale
 /**
  * Zoom for text that reflows: the CSS `zoom` of the content, so it re-lays out at the new size and stays sharp, from 50% to
  * 300%. The scroll box keeps the spot under the pinch where it was. A plain wheel scrolls the box itself. Put `ref` on
- * the scroll box (always rendered) and `bind` beside it.
+ * the scroll box (always rendered) and `bind` beside it; the box turns off the browser's scroll anchoring, which would
+ * move the scroll a second time.
  */
 export function useTextZoom() {
   const ref = useRef<HTMLElement>(null);
@@ -87,7 +88,7 @@ export function ZoomText({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll box takes focus so the keys + − 0 zoom it
         tabIndex={0}
         aria-label={`${label}, zoom with pinch, scroll or + and −`}
-        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-info"
+        className="min-h-0 flex-1 [overflow-anchor:none] overflow-auto outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-info"
       >
         <div style={{ zoom: scale }}>{children}</div>
       </section>
