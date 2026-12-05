@@ -75,7 +75,8 @@ describe('deleting Sessions keeps the Usage history and the run detail', () => {
     expect(counts(store)).toEqual(kept);
     const after = await allTime(daemon);
     expect([after.totals, after.accounts]).toEqual([before.totals, before.accounts]);
-    expect(after.runs.map((run: { title: string }) => run.title)).toEqual([
+    const quarter = (await api(daemon).get('/agent-accounts/usage?range=90d')).body.data;
+    expect(quarter.runs.map((run: { title: string }) => run.title)).toEqual([
       'Deleted Session',
       'Deleted Session',
       'Deleted Session',
