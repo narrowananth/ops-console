@@ -46,7 +46,7 @@ import { configFile, type RegisteredServer, readEntry, readProject, readRegister
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
-import { launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
+import { bindArgv, boundArgv, launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -160,9 +160,27 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Starts the first Probe, so the list has a reading before Settings opens; it waits for the Keychain handover. */
   onApplicationBootstrap(): void {
+    this.startup.add('bind launcher items to their commands', () =>
+      this.bindLaunched().catch((error) => this.logger.warn(`binding launcher items failed: ${String(error)}`)),
+    );
     this.startup.add('first Probe', () =>
       this.servers().catch((error) => this.logger.warn(`first Probe failed: ${String(error)}`)),
     );
+  }
+
+  /**
+   * An item stored before its values were bound to a command gets the command its server is registered with, so the
+   * launcher keeps starting it.
+   */
+  private async bindLaunched(): Promise<void> {
+    const done = new Set<string>();
+    for (const entry of await this.registered()) {
+      if (done.has(entry.name) || unwrapLauncher(this.config.launcher, entry.command, entry.args) === null) continue;
+      done.add(entry.name);
+      const stored = await this.keychain.get(secretsKey(entry.name));
+      if (stored === null || boundArgv(stored) !== null) continue;
+      await this.keychain.set(secretsKey(entry.name), JSON.stringify(bindArgv(parseEnv(stored), entry.args.slice(3))));
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -1077,7 +1095,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const touched: Account[] = [];
     const local = await this.localDir();
     try {
-      if (Object.keys(env).length > 0) await this.saveEnv(name, env);
+      // A launcher server's values are bound to the command registered here, word for word.
+      if (Object.keys(env).length > 0)
+        await this.saveEnv(name, env, spec.transport === 'stdio' ? spec.args.slice(3) : []);
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
@@ -1166,8 +1186,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return { ...(await this.storedEnv(name)), ...nonBlank(changes) };
   }
 
-  private async saveEnv(name: string, env: Record<string, string>): Promise<void> {
-    await this.keychain.set(secretsKey(name), JSON.stringify(env));
+  private async saveEnv(name: string, env: Record<string, string>, argv: string[]): Promise<void> {
+    await this.keychain.set(secretsKey(name), JSON.stringify(bindArgv(env, argv)));
     this.envs.set(name, env);
   }
 

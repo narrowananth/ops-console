@@ -106,16 +106,18 @@ so Claude Code stays the only one that does. macOS asks for the login password t
 
 The sign-in item keeps the address it was made for, and a token goes to that address only: the token route refuses a
 bridge that names another, and the Signed-in check calls nowhere else. A run's commands can read `runtime.json` and call
-the API as the operator (ADR 0006), but the token route also wants the bridge's key, and the API refuses an MCP Server
-that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var, so a run cannot register a command that the
-launcher would hand that key to.
+the API as the operator (ADR 0006), and the token route also wants the bridge's key. The key sits in the launcher's
+Keychain item with the exact command the console registered for the server, and the launcher hands the item's values to
+that command, word for word, and to no other: a server a run adds or edits through the API, or writes into a Claude
+config file, that wraps the launcher in a shell, `env` or another path gets nothing. The same holds for every
+Keychain-backed server, the Google bridge's refresh token and a Connection's password included. The launcher and the
+bridges drop `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*` before they start, so no loader variable runs code beside the
+values. The API also refuses an MCP Server that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var.
 
-A run's commands can still write an account's Claude config file directly, and the launcher hands a server's Keychain
-values to whatever command that file names for the server. A run that rewrites it can get the bridge's key, then an
-access token for the server's own address, as it could already get the Google bridge's refresh token or a Connection's
-password. With the Sign-in guard of the full release, the agent's writes to `.claude.json`, `.credentials.json` and
-`settings*.json` are refused; that guard is a list of paths and commands it denies, not a wall, and a command it does
-not foresee still writes the file.
+What stays open: a run that can write an account's Claude config may still start the registered bridge itself and use
+the server through it, as the agent can through its own tools. With the Sign-in guard of the full release, the agent's
+writes to `.claude.json`, `.credentials.json` and `settings*.json` are refused; that guard is a list of paths and
+commands it denies, not a wall, and a command it does not foresee still writes the file.
 
 ## Database
 

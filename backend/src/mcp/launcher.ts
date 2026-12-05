@@ -18,13 +18,48 @@ export async function storedEnvVar(keychain: Keychain, server: string, name: str
   return stored === null ? null : (parseEnv(stored)[name] ?? null);
 }
 
-/** The env vars stored under `mcp:<name>`; anything unreadable is no env vars. */
+/**
+ * Stored beside a server's env vars: the exact command and arguments the console registered for it, as JSON. The
+ * launcher hands the values to that command and no other, so a config file a run rewrote cannot borrow them.
+ */
+export const ARGV_KEY = '@argv';
+
+/** A server's env vars with the command they belong to, as the item stores them. */
+export function bindArgv(env: Record<string, string>, argv: string[]): Record<string, string> {
+  return { ...env, [ARGV_KEY]: JSON.stringify(argv) };
+}
+
+/** The env vars stored under `mcp:<name>`, without the command they are bound to; anything unreadable is none. */
 export function parseEnv(stored: string): Record<string, string> {
   try {
-    return envSchema.parse(JSON.parse(stored));
+    const { [ARGV_KEY]: _bound, ...env } = envSchema.parse(JSON.parse(stored));
+    return env;
   } catch {
     return {};
   }
+}
+
+/** The command an item's values are bound to; `null` when it names none. */
+export function boundArgv(stored: string): string[] | null {
+  try {
+    const bound = envSchema.parse(JSON.parse(stored))[ARGV_KEY];
+    return bound === undefined ? null : z.array(z.string()).parse(JSON.parse(bound));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the launcher may hand an item's values to `argv`: only the very command the console registered. */
+export function handsTo(stored: string, argv: string[]): boolean {
+  const bound = boundArgv(stored);
+  return bound !== null && bound.length === argv.length && bound.every((word, index) => word === argv[index]);
+}
+
+/** Variables that make Node or the dynamic loader run code of the caller's choosing in a process holding secrets. */
+export function withoutLoaderVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([key]) => key !== 'NODE_OPTIONS' && key !== 'NODE_PATH' && !key.startsWith('DYLD_')),
+  );
 }
 
 export const LAUNCHER_COMMAND = 'mcp-exec';
@@ -111,7 +146,9 @@ export function unwrapLauncher(
 
 /**
  * `ops-console mcp-exec <name> -- <command> [args]`: starts the command with the server's env vars from the
- * Keychain, so secrets reach that process and nothing else. Prints nothing: stdout belongs to the MCP protocol.
+ * Keychain, so secrets reach that process and nothing else. They are handed only to the command the console registered
+ * for the server, word for word; any other command gets nothing and the launcher exits 2. The environment loses
+ * `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`, which would run code of the caller's choosing beside the secrets. Prints nothing: stdout belongs to the MCP protocol.
  * While a start moves the Keychain items it waits for that, since an item the old app still holds would ask for the
  * password and one in between would read as missing. An `npx -y <package>@latest` command runs the package from its
  * installed version (`npm-packages.ts`). A server that dies within seconds for a missing module has that install
@@ -130,11 +167,17 @@ export async function runMcpExec(
   if (!name || dash !== 1 || !command) return 2;
   await waitForHandover(flag, HANDOVER_LIMIT_MS);
   const stored = await keychain.get(secretsKey(name));
+  if (stored !== null && !handsTo(stored, argv.slice(dash + 1))) {
+    process.stderr.write(
+      `mcp-exec: ${name}'s Keychain values are for the command Ops Console registered, not this one\n`,
+    );
+    return 2;
+  }
   const ready = await materialize(stored === null ? {} : parseEnv(stored), argv.slice(dash + 2), base);
   // Every run starts every Connection's server; asking the npm registry each time costs CPU and a round trip per
   // server. Cached packages are used as they are, and a missing one is still fetched.
   const quiet = { npm_config_prefer_offline: 'true', npm_config_update_notifier: 'false', npm_config_fund: 'false' };
-  const env = { ...quiet, ...process.env, ...ready.env };
+  const env = { ...quiet, ...withoutLoaderVars(process.env), ...ready.env };
   let prepared = await packages.prepare(command, ready.args);
   let result = await start(prepared, env);
   if (result.code !== 0 && result.ms < QUICK_FAIL_MS && isModuleMissing(result.stderr)) {

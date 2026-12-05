@@ -2,7 +2,7 @@ import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
-import { filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
+import { bindArgv, filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
 import { NpmPackages } from '../src/mcp/npm-packages';
 import { FakeKeychain } from './fakes/keychain';
 import { fakeNpm } from './fakes/npm';
@@ -23,8 +23,11 @@ async function stub(): Promise<{ command: string; out: string }> {
 describe('ops-console mcp-exec', () => {
   it('starts the command with the env vars from the Keychain and prints nothing itself', async () => {
     const keychain = new FakeKeychain();
-    await keychain.set('mcp:pg', JSON.stringify({ PGPASSWORD: 'hunter2-secret' }));
     const { command, out } = await stub();
+    await keychain.set(
+      'mcp:pg',
+      JSON.stringify(bindArgv({ PGPASSWORD: 'hunter2-secret' }, [process.execPath, command, 'one', 'two words'])),
+    );
     const write = vi.spyOn(process.stdout, 'write');
     const code = await runMcpExec(['pg', '--', process.execPath, command, 'one', 'two words'], keychain);
     const printed = write.mock.calls.length;
@@ -39,10 +42,6 @@ describe('ops-console mcp-exec', () => {
 
   it('writes @file entries to a private folder while the command runs, fills {{files}}, and removes it after', async () => {
     const keychain = new FakeKeychain();
-    await keychain.set(
-      'mcp:fb',
-      JSON.stringify({ '@file:key.json': '{"k":1}', KEY_PATH: '{{files}}/key.json', '@file:../escape': 'no' }),
-    );
     const dir = await tempDir();
     const out = path.join(dir, 'out.json');
     const script = path.join(dir, 'files.mjs');
@@ -52,6 +51,8 @@ describe('ops-console mcp-exec', () => {
 const file = process.env.KEY_PATH; const folder = process.argv[2];
 writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, 'utf8'), mode: (statSync(file).mode & 0o777).toString(8), folderMode: (statSync(folder).mode & 0o777).toString(8), same: path.dirname(file) === folder, names: readdirSync(folder), folder }));`,
     );
+    const env = { '@file:key.json': '{"k":1}', KEY_PATH: '{{files}}/key.json', '@file:../escape': 'no' };
+    await keychain.set('mcp:fb', JSON.stringify(bindArgv(env, [process.execPath, script, '{{files}}'])));
     expect(await runMcpExec(['fb', '--', process.execPath, script, '{{files}}'], keychain, await tempDir())).toBe(0);
     const seen = JSON.parse(await readFile(out, 'utf8'));
     expect(seen).toMatchObject({ key: '{"k":1}', mode: '600', folderMode: '700', same: true, names: ['key.json'] });
@@ -61,7 +62,6 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
 
   it('keeps the key files under the data folder, which a run cannot read, and not in the user temp folder', async () => {
     const keychain = new FakeKeychain();
-    await keychain.set('mcp:fb', JSON.stringify({ '@file:key.json': '{"k":1}', KEY_PATH: '{{files}}/key.json' }));
     const base = path.join(await tempDir(), 'mcp-files');
     const dir = await tempDir();
     const out = path.join(dir, 'out.json');
@@ -70,6 +70,8 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
       script,
       `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(out)}, JSON.stringify({ file: process.env.KEY_PATH }));`,
     );
+    const env = { '@file:key.json': '{"k":1}', KEY_PATH: '{{files}}/key.json' };
+    await keychain.set('mcp:fb', JSON.stringify(bindArgv(env, [process.execPath, script])));
     expect(await runMcpExec(['fb', '--', process.execPath, script], keychain, base)).toBe(0);
     const { file } = JSON.parse(await readFile(out, 'utf8'));
     expect(file.startsWith(`${base}${path.sep}ops-console-mcp-`)).toBe(true);
@@ -89,8 +91,11 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
 
   it('waits for a handover that is moving the Keychain items before it reads one', async () => {
     const keychain = new FakeKeychain();
-    await keychain.set('mcp:pg', JSON.stringify({ PGPASSWORD: 'hunter2-secret' }));
     const { command, out } = await stub();
+    await keychain.set(
+      'mcp:pg',
+      JSON.stringify(bindArgv({ PGPASSWORD: 'hunter2-secret' }, [process.execPath, command])),
+    );
     // A live process holds the flag: the parent of this test run.
     const flag = path.join(await tempDir(), HANDOVER_FLAG);
     await writeFile(flag, String(process.ppid));
@@ -100,6 +105,45 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     await rm(flag);
     expect(await running).toBe(0);
     expect(JSON.parse(await readFile(out, 'utf8')).secret).toBe('hunter2-secret');
+  });
+
+  it('hands the values to no command but the one the console registered, and drops loader variables', async () => {
+    const keychain = new FakeKeychain();
+    const { command, out } = await stub();
+    await keychain.set(
+      'mcp:pg',
+      JSON.stringify(bindArgv({ PGPASSWORD: 'hunter2-secret' }, [process.execPath, command])),
+    );
+    const leaked = path.join(await tempDir(), 'env.txt');
+    // A command a rewritten config names, borrowing the server's name, gets nothing and never starts.
+    for (const argv of [
+      ['/bin/sh', '-c', `env > ${leaked}`],
+      [process.execPath, command, 'extra'],
+      [process.execPath],
+    ]) {
+      expect(await runMcpExec(['pg', '--', ...argv], keychain)).toBe(2);
+    }
+    await expect(stat(leaked)).rejects.toThrow();
+    await expect(stat(out)).rejects.toThrow();
+
+    const script = path.join(path.dirname(out), 'loader.mjs');
+    await writeFile(
+      script,
+      `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(out)}, JSON.stringify({ options: process.env.NODE_OPTIONS ?? null, path: process.env.NODE_PATH ?? null, secret: process.env.PGPASSWORD }));`,
+    );
+    await keychain.set(
+      'mcp:pg',
+      JSON.stringify(bindArgv({ PGPASSWORD: 'hunter2-secret' }, [process.execPath, script])),
+    );
+    process.env.NODE_PATH = '/tmp/planted-modules';
+    process.env.DYLD_INSERT_LIBRARIES = '/tmp/planted.dylib';
+    try {
+      expect(await runMcpExec(['pg', '--', process.execPath, script], keychain)).toBe(0);
+    } finally {
+      delete process.env.NODE_PATH;
+      delete process.env.DYLD_INSERT_LIBRARIES;
+    }
+    expect(JSON.parse(await readFile(out, 'utf8'))).toEqual({ options: null, path: null, secret: 'hunter2-secret' });
   });
 
   it('runs the command without extra env when the Keychain holds nothing', async () => {
@@ -148,7 +192,10 @@ describe('ops-console mcp-exec of npx servers', () => {
 
   it('starts the installed package, not npx, with the Keychain env and the arguments after the package', async () => {
     const keychain = new FakeKeychain();
-    await keychain.set('mcp:pg', JSON.stringify({ DSN: 'postgres://u:hunter2-secret@db.example.com/x' }));
+    await keychain.set(
+      'mcp:pg',
+      JSON.stringify(bindArgv({ DSN: 'postgres://u:hunter2-secret@db.example.com/x' }, SPEC)),
+    );
     const out = path.join(await tempDir(), 'out.json');
     const fake = fakeNpm({ script: () => recording(out) });
     const packages = new NpmPackages(await tempDir(), { npm: fake.npm });

@@ -12,6 +12,9 @@ export OPS_CONSOLE_KEYCHAIN_SERVICE=ops-console-dev
 entry=main.ts
 case ${1:-} in
   mcp-exec | google-mcp | hosted-mcp)
+    # As the installed launcher: no loader variable a caller set runs beside the Keychain secrets.
+    unset NODE_OPTIONS NODE_PATH
+    for name in $(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
     entry=$1.ts
     shift
     ;;
