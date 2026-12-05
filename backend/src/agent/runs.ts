@@ -49,6 +49,8 @@ export type Run = {
   toolRows: Map<string, string>;
   /** The subagent that made each tool call, for the calls a subagent made. */
   toolAgents: Map<string, string>;
+  /** Where the last tool result this run read came from, for a crucial operation's Approval; null before any. */
+  lastRead: string | null;
   /**
    * The agent's text blocks as it wrote them, for the run's summary. Parts split fences out for display, which would
    * cut a JSON answer whose string holds a fenced block of its own.

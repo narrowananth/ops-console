@@ -73,6 +73,7 @@ describe('Run sandbox on agent runs', () => {
       expect(sandboxOf(daemon).filesystem?.denyRead).toEqual([
         path.join(home, '.ops-console'),
         path.join(home, 'Library', 'Keychains'),
+        path.join(daemon.dataDir, 'runtime.json'),
       ]);
       // The agent's own web tools are open too.
       expect(daemon.sdk.calls.at(-1)?.options.disallowedTools).not.toContain('WebFetch');
@@ -242,9 +243,9 @@ describe('Run sandbox: what a run cannot change or read (ADR 0006)', () => {
     expect(worktreeGitDirs(repo)).toBeNull();
   });
 
-  it('denies reading the installed app and the login Keychain folder, and nothing else', () => {
-    const fs = runSandbox({ workingDir: '/work/repo', home: '/home/op' }).filesystem;
-    expect(fs?.denyRead).toEqual(['/home/op/.ops-console', '/home/op/Library/Keychains']);
+  it('denies reading the installed app, the login Keychain folder and the session token, and nothing else', () => {
+    const fs = runSandbox({ workingDir: '/work/repo', home: '/home/op', dataDir: '/data' }).filesystem;
+    expect(fs?.denyRead).toEqual(['/home/op/.ops-console', '/home/op/Library/Keychains', '/data/runtime.json']);
   });
 
   it('closes the git control files of an extra Repo like the working folder', () => {
@@ -271,7 +272,7 @@ describe('Run sandbox: what a run cannot change or read (ADR 0006)', () => {
     expect(readOnly.filesystem?.denyWrite).toEqual(expect.arrayContaining(['/work/repo', '/repo/.git']));
   });
 
-  it('denies the file tools the Keychain folder, the installed app and the git control files, in every Access mode', async () => {
+  it('denies the file tools the Keychain folder, the installed app, the session token and the git control files, in every Access mode', async () => {
     const daemon = await start();
     for (const mode of Object.values(AccessMode)) {
       await converse(daemon, daemon.createSession({ access_mode: mode }), 'go');
@@ -280,13 +281,14 @@ describe('Run sandbox: what a run cannot change or read (ADR 0006)', () => {
         expect.arrayContaining([
           `Read(/${path.join(home, 'Library', 'Keychains', '**')})`,
           `Read(/${path.join(home, '.ops-console', '**')})`,
+          `Read(/${path.join(daemon.dataDir, 'runtime.json')})`,
           `Edit(/${path.join(WORKING_DIR, '.git', 'config')})`,
           `Edit(/${path.join(WORKING_DIR, '.git', 'hooks')})`,
         ]),
       );
-      // The credential folders and the data folder are no longer closed to the file tools.
+      // The credential folders and the rest of the data folder stay open to the file tools.
       expect(denied).not.toContain(`Read(/${path.join(home, '.ssh', '**')})`);
-      expect(denied).not.toContain(`Read(/${path.join(daemon.dataDir, 'runtime.json')})`);
+      expect(denied).not.toContain(`Read(/${path.join(daemon.dataDir, '**')})`);
     }
   });
 

@@ -156,6 +156,11 @@ export enum ApprovalKind {
   ProdWrite = 'prod_write',
   Command = 'command',
   Edit = 'edit',
+  /**
+   * A crucial operation: it asks in every Access mode and offers no "Don't ask again". The summary's first line says what
+   * it does; a line after it names the tool result the request may have come from.
+   */
+  Crucial = 'crucial',
 }
 
 export enum ApprovalStatus {

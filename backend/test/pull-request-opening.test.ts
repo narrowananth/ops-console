@@ -475,18 +475,28 @@ describe('Pull request opening', () => {
       );
     });
 
-    it('refuses a merge and a sign-in with no Approval, and runs nothing', async () => {
-      for (const [cli, args] of [
-        ['gh', ['pr', 'merge', '12']],
-        ['pup', ['auth', 'login']],
-      ] as const) {
-        const ctx = await start();
-        const id = ctx.daemon.createSession({ access_mode: AccessMode.Full, repoId: ctx.repoId, branch: 'work' });
-        ctx.daemon.sdk.script(CALL(cli, [...args]));
-        await converse(ctx.daemon, id, 'do it');
-        expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-        expect(ctx.daemon.sdk.ran).toEqual([]);
-      }
+    it('refuses a merge with no Approval, asks about a sign-in as a crucial operation, and runs neither', async () => {
+      const ctx = await start();
+      const id = ctx.daemon.createSession({ access_mode: AccessMode.Full, repoId: ctx.repoId, branch: 'work' });
+      ctx.daemon.sdk.script(CALL('gh', ['pr', 'merge', '12']));
+      await converse(ctx.daemon, id, 'do it');
+      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+
+      ctx.daemon.sdk.script(CALL('pup', ['auth', 'login']));
+      await ctx.http.post(`/sessions/${id}/messages`, { text: 'sign in' });
+      const [approval] = await until(
+        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; kind: string }[],
+        (list) => list.length === 1,
+        'the crucial Approval',
+      );
+      expect(approval?.kind).toBe('crucial');
+      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
+      await until(
+        async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
+        (state) => state === 'idle',
+        'the run to end',
+      );
+      expect(ctx.daemon.sdk.ran).toEqual([]);
     });
   });
 
