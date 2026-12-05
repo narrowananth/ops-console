@@ -1,7 +1,17 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  auth,
+  discoverOAuthServerInfo,
+  type OAuthClientProvider,
+  refreshAuthorization,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  InvalidClientError,
+  InvalidGrantError,
+  UnauthorizedClientError,
+} from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import {
   OAuthClientInformationFullSchema,
   type OAuthClientInformationMixed,
@@ -26,11 +36,34 @@ const itemSchema = z.object({
   tokens: OAuthTokensSchema.optional(),
   /** When `tokens` arrived, in ms since the epoch: `expires_in` counts from then. */
   obtained_at: z.number().optional(),
+  /** The server the sign-in was made for: its tokens go to that address and no other. */
+  url: z.string().optional(),
 });
 type Item = z.infer<typeof itemSchema>;
 
 /** The server will not let the console register a client of its own: it keeps Claude Code's per-account sign-in. */
 export class RegistrationRefused extends Error {}
+
+/** A registration answer that turns the console's client away for good; any other failure is worth a retry. */
+const REFUSING = new Set(['invalid_client_metadata', 'unapproved_software_statement', 'invalid_redirect_uri']);
+/** A callback `error` that says the server will not take the console's client. */
+const REFUSED_AT_CALLBACK = new Set(['unauthorized_client', 'invalid_client']);
+
+/** A sign-in page the browser may open: https anywhere, or http on this Mac. */
+export function openable(page: string): boolean {
+  try {
+    const url = new URL(page);
+    return (
+      url.protocol === 'https:' ||
+      (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Two addresses of one server, with or without the closing slash. */
+const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
 /** The sign-in item in the Keychain, read and written at the moment of use. */
 class Store {
@@ -74,7 +107,11 @@ class Provider implements OAuthClientProvider {
     private readonly label: string,
     private readonly scope: string | undefined,
     private readonly interactive: Interactive | null,
-  ) {}
+    private readonly url?: string,
+    preset?: OAuthClientInformationMixed,
+  ) {
+    this.client = preset;
+  }
 
   get redirectUrl(): string {
     return this.interactive?.redirect ?? 'http://127.0.0.1/callback';
@@ -111,11 +148,19 @@ class Provider implements OAuthClientProvider {
   async saveTokens(tokens: OAuthTokens): Promise<void> {
     this.tokensNow = tokens;
     const client = this.client ? OAuthClientInformationFullSchema.safeParse(this.client) : null;
-    await this.store.write({ tokens, obtained_at: Date.now(), ...(client?.success ? { client: client.data } : {}) });
+    await this.store.write({
+      tokens,
+      obtained_at: Date.now(),
+      ...(this.url === undefined ? {} : { url: this.url }),
+      ...(client?.success ? { client: client.data } : {}),
+    });
   }
 
   redirectToAuthorization(url: URL): void {
     if (!this.interactive) throw new HostedAuthError(`${this.label} needs signing in again`);
+    if (!openable(url.toString())) {
+      throw new ApiError(409, ErrorCode.InvalidState, `${this.label} sent a sign-in page that is not https`);
+    }
     this.interactive.onUrl(url.toString());
   }
 
@@ -134,19 +179,20 @@ const PAGE = (message: string) =>
 const base64url = (data: Buffer) => data.toString('base64url');
 
 /**
- * One Daemon sign-in to a hosted MCP server, kept in one Keychain item (ADR 0004): the client the console registered
- * and its tokens. The sign-in runs the MCP SDK's OAuth client to a loopback page on this Mac that lives for one
- * callback (ADR 0003). The daemon is the only writer of the item: every refresh goes through `accessToken`, one at a
- * time, so a refresh token the server rotates is never spent twice.
+ * One Daemon sign-in to a hosted MCP server, kept in one Keychain item (ADR 0004): the client the console registered,
+ * its tokens and the address they belong to. The sign-in runs the MCP SDK's OAuth client to a loopback page on this Mac
+ * that lives for one callback (ADR 0003). The daemon is the only writer of the item: every refresh goes through
+ * `accessToken`, one at a time, so a refresh token the server rotates is never spent twice.
  */
 export class KeychainSignIn {
   private readonly store: Store;
   private refreshing: Promise<string> | null = null;
 
+  /** `serverUrl` is where a sign-in goes when `signIn` names none; tokens always go where the item says. */
   constructor(
     keychain: Keychain,
     key: string,
-    private readonly serverUrl: string,
+    private readonly serverUrl: string | null,
     private readonly options: { label: string; scope?: string; timeoutMs?: number },
   ) {
     this.store = new Store(keychain, key);
@@ -156,9 +202,21 @@ export class KeychainSignIn {
     return (await this.store.read()).tokens !== undefined;
   }
 
+  /** The address the sign-in was made for; `null` with none held. */
+  async url(): Promise<string | null> {
+    const item = await this.store.read();
+    return item.tokens === undefined ? null : (item.url ?? this.serverUrl);
+  }
+
+  /** Whether the sign-in held was made for `url`: its tokens go nowhere else. */
+  async boundTo(url: string): Promise<boolean> {
+    const held = await this.url();
+    return held !== null && sameAddress(held, url);
+  }
+
   /** The client the MCP SDK reads with and refreshes the token through: it never opens a browser. */
   provider(): OAuthClientProvider {
-    return new Provider(this.store, this.options.label, this.options.scope, null);
+    return new Provider(this.store, this.options.label, this.options.scope, null, this.serverUrl ?? undefined);
   }
 
   /** Deletes the item: the console no longer holds a sign-in for this server. */
@@ -168,8 +226,8 @@ export class KeychainSignIn {
 
   /**
    * An access token the server should take now. `refused` is one the server just answered 401 to: unless the item
-   * already holds another, it is refreshed. Throws `HostedAuthError` when there is no sign-in or the server will not
-   * refresh it, `HostedUnreachable` when the server does not answer.
+   * already holds another, it is refreshed. Throws `HostedAuthError` when there is no sign-in or the server refuses to
+   * refresh it, `HostedUnreachable` when the server or its token service does not answer or fails.
    */
   async accessToken(refused?: string): Promise<string> {
     const { tokens, obtained_at: obtained } = await this.store.read();
@@ -183,30 +241,48 @@ export class KeychainSignIn {
     return this.refreshing;
   }
 
+  /** The refresh, done here and not through `auth`, which reads a failing token service as a sign-in to make again. */
   private async refresh(): Promise<string> {
+    const { label } = this.options;
+    const item = await this.store.read();
+    const url = item.url ?? this.serverUrl;
+    const refreshToken = item.tokens?.refresh_token;
+    if (!url || !item.client || !refreshToken) throw new HostedAuthError(`${label} needs signing in again`);
+    let tokens: OAuthTokens;
     try {
-      // With a refresh token the SDK refreshes and saves; without one it asks for a browser, which the read provider refuses.
-      await auth(this.provider(), {
-        serverUrl: this.serverUrl,
-        ...(this.options.scope ? { scope: this.options.scope } : {}),
+      const found = await discoverOAuthServerInfo(url);
+      const resource = found.resourceMetadata?.resource;
+      tokens = await refreshAuthorization(found.authorizationServerUrl, {
+        metadata: found.authorizationServerMetadata,
+        clientInformation: item.client,
+        refreshToken,
+        ...(resource ? { resource: new URL(resource) } : {}),
       });
     } catch (error) {
-      if (error instanceof HostedAuthError) throw error;
-      if (error instanceof TypeError) throw new HostedUnreachable(reasonOf(error));
-      throw new HostedAuthError(`${this.options.label} refused the sign-in`);
+      // Only the server's own word that the grant or the client is no good ends the sign-in.
+      if (
+        error instanceof InvalidGrantError ||
+        error instanceof InvalidClientError ||
+        error instanceof UnauthorizedClientError
+      ) {
+        throw new HostedAuthError(`${label} refused the sign-in`);
+      }
+      throw new HostedUnreachable(error instanceof TypeError ? reasonOf(error) : 'its token service failed');
     }
-    const tokens = (await this.store.read()).tokens;
-    if (tokens === undefined) throw new HostedAuthError(`${this.options.label} needs signing in`);
+    await this.store.write({ tokens, obtained_at: Date.now() });
     return tokens.access_token;
   }
 
   /**
-   * Registers a client, opens the server's sign-in through `onUrl`, and ends with the tokens in the Keychain when the
-   * operator finishes, or rejects: `RegistrationRefused` when the server will not register the console (nothing is
-   * stored), `invalid_state` when the sign-in fails or times out, an abort on `signal`.
+   * Registers a client, opens the server's sign-in through `onUrl`, and ends with the tokens in the Keychain, bound to
+   * `url`, when the operator finishes. Rejects with `RegistrationRefused` only when the server said for sure that it
+   * will not take the console's client (no registration endpoint, refused client metadata, an unauthorized client at
+   * the callback); nothing is stored then. A server that fails or does not answer rejects with an error worth a retry,
+   * as do a decline, a timeout (`invalid_state`) and an abort on `signal`.
    */
-  async signIn(signal: AbortSignal, onUrl: (url: string) => void): Promise<void> {
+  async signIn(signal: AbortSignal, onUrl: (url: string) => void, url: string | null = this.serverUrl): Promise<void> {
     const { label, scope } = this.options;
+    if (url === null) throw new Error(`${label} has no address to sign in to`);
     const state = base64url(randomBytes(16));
     const server = createServer();
     await new Promise<void>((resolve, reject) => {
@@ -216,31 +292,32 @@ export class KeychainSignIn {
     const redirect = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
     let timer: NodeJS.Timeout | undefined;
     let stop = () => {};
+    const failed = (reason: string) => new ApiError(502, ErrorCode.UpstreamFailed, `${label} ${reason}`);
     try {
       let done = false;
       const code = new Promise<string>((resolve, reject) => {
         server.on('request', (request, response) => {
-          const url = new URL(request.url ?? '/', redirect);
+          const page = new URL(request.url ?? '/', redirect);
           const reply = (status: number, message: string) => {
             response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
             response.end(PAGE(message));
           };
           // The browser also asks for an icon; only the server's redirect carries the state.
-          if (done || url.pathname !== '/callback' || url.searchParams.get('state') !== state) {
+          if (done || page.pathname !== '/callback' || page.searchParams.get('state') !== state) {
             return reply(404, 'Not a sign-in for Ops Console.');
           }
           done = true;
-          const given = url.searchParams.get('code');
-          const error = url.searchParams.get('error');
+          const given = page.searchParams.get('code');
+          const error = page.searchParams.get('error');
           if (error !== null || given === null) {
             reply(400, `${label} did not sign you in. You can close this tab.`);
-            // Any answer but the operator's own decline is the server turning the console's client away.
-            if (error !== null && error !== 'access_denied') {
+            if (error !== null && REFUSED_AT_CALLBACK.has(error)) {
               return reject(
                 new RegistrationRefused(`${label} turned Ops Console's sign-in away: it signs in per Claude account`),
               );
             }
-            return reject(new ApiError(409, ErrorCode.InvalidState, `${label} did not sign you in`));
+            const why = error === null || error === 'access_denied' ? '' : ` (${error.slice(0, 60)})`;
+            return reject(new ApiError(409, ErrorCode.InvalidState, `${label} did not sign you in${why}`));
           }
           reply(200, 'Signed in. You can close this tab and go back to Ops Console.');
           resolve(given);
@@ -255,19 +332,17 @@ export class KeychainSignIn {
       });
       // A timeout or a decline while `auth` still runs is picked up by the await below, not left unhandled.
       code.catch(() => {});
-      const provider = new Provider(this.store, label, scope, { redirect, state, onUrl });
-      const started = await auth(provider, { serverUrl: this.serverUrl, ...(scope ? { scope } : {}) }).catch(
-        (error: unknown) => {
-          if (signal.aborted) throw signal.reason ?? error;
-          // No answer at all is for the operator to retry; any other failure before the browser opens is the server
-          // turning the console's client away: no registration endpoint, or a registration it refused.
-          if (error instanceof TypeError) throw new HostedUnreachable(reasonOf(error));
-          throw new RegistrationRefused(`${label} does not let Ops Console register: it signs in per Claude account`);
-        },
-      );
+      const client = await this.register(url, redirect, signal);
+      const provider = new Provider(this.store, label, scope, { redirect, state, onUrl }, url, client);
+      const started = await auth(provider, { serverUrl: url, ...(scope ? { scope } : {}) }).catch((error: unknown) => {
+        if (signal.aborted) throw signal.reason ?? error;
+        if (error instanceof ApiError) throw error;
+        if (error instanceof TypeError) throw new HostedUnreachable(reasonOf(error));
+        throw failed('did not start the sign-in');
+      });
       if (started !== 'REDIRECT') throw new ApiError(409, ErrorCode.InvalidState, `${label} did not ask for a sign-in`);
       const finished = await auth(provider, {
-        serverUrl: this.serverUrl,
+        serverUrl: url,
         authorizationCode: await code,
         ...(scope ? { scope } : {}),
       });
@@ -279,5 +354,60 @@ export class KeychainSignIn {
       server.close();
       server.closeAllConnections();
     }
+  }
+
+  /**
+   * Dynamic client registration, done here so only a definite answer reads as a refusal: a 401, a 403 or a refused
+   * client metadata. A 5xx, a 429, a 404 or no answer is worth a retry.
+   */
+  private async register(url: string, redirect: string, signal: AbortSignal): Promise<OAuthClientInformationMixed> {
+    const { label, scope } = this.options;
+    const refused = () =>
+      new RegistrationRefused(`${label} does not let Ops Console register: it signs in per Claude account`);
+    let found: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
+    try {
+      found = await discoverOAuthServerInfo(url);
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? error;
+      throw error instanceof TypeError
+        ? new HostedUnreachable(reasonOf(error))
+        : new ApiError(502, ErrorCode.UpstreamFailed, `${label} did not answer its sign-in metadata`);
+    }
+    const metadata = found.authorizationServerMetadata;
+    if (metadata === undefined) {
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} publishes no sign-in metadata`);
+    }
+    if (!metadata.registration_endpoint) throw refused();
+    const asked = scope ?? found.resourceMetadata?.scopes_supported?.join(' ');
+    let answer: Response;
+    try {
+      answer = await fetch(metadata.registration_endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          client_name: 'Ops Console',
+          redirect_uris: [redirect],
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+          ...(asked ? { scope: asked } : {}),
+        }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      });
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? error;
+      throw new HostedUnreachable(reasonOf(error));
+    }
+    const body: unknown = await answer.json().catch(() => null);
+    if (answer.ok) {
+      const client = OAuthClientInformationFullSchema.safeParse(body);
+      if (client.success) return client.data;
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} answered the registration in a form it cannot read`);
+    }
+    const code = z.object({ error: z.string() }).safeParse(body);
+    if (answer.status === 401 || answer.status === 403 || (code.success && REFUSING.has(code.data.error))) {
+      throw refused();
+    }
+    throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} could not register Ops Console: HTTP ${answer.status}`);
   }
 }

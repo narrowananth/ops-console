@@ -89,7 +89,8 @@ export async function runHostedBridge(
       {
         method: 'POST',
         headers: { authorization: `Bearer ${runtime.token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ key, ...(refused === undefined ? {} : { refused }) }),
+        // The daemon hands a token only to a bridge for the address the sign-in was made for.
+        body: JSON.stringify({ key, url, ...(refused === undefined ? {} : { refused }) }),
         signal: AbortSignal.timeout(60_000),
       },
     ).catch(() => {
@@ -111,9 +112,11 @@ export async function runHostedBridge(
       return fetch(address, { ...init, headers });
     };
     current ??= await token();
-    let response = await send(current);
+    // Another request may swap `current` meanwhile: the daemon is told the token this one sent.
+    const used = current;
+    let response = await send(used);
     if (response.status === 401) {
-      current = await token(current);
+      current = await token(used);
       response = await send(current);
     }
     return response;

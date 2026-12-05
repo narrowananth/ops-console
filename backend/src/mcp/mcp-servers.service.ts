@@ -35,7 +35,7 @@ import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
-import { HostedAuthError } from '../connectors/hosted-mcp';
+import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
 import { disabledMcpServers, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
@@ -187,6 +187,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   async create(body: CreateMcpServer): Promise<McpServer> {
+    this.assertNotConsole(body.transport, body.target, body.env);
     const repo = this.repoFor(body.scope, body.repo_id);
     const existing = await this.servers();
     if (existing.some((server) => server.name === body.name) || this.connectionNames().has(body.name)) {
@@ -207,6 +208,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   async update(name: string, body: UpdateMcpServer): Promise<McpServer> {
     const current = this.require(await this.servers(), name);
+    this.assertNotConsole(body.transport ?? current.transport, body.target, body.env);
     if (body.enabled !== undefined) this.setEnabled(name, body.enabled);
     const changesConfig = [body.transport, body.target, body.scope, body.env, body.headers].some(
       (v) => v !== undefined,
@@ -334,6 +336,25 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /**
+   * A server added or edited from the API never runs the console's own command nor sets its env vars: the launcher would
+   * hand that command the Keychain secrets of another server, such as a Hosted bridge's key.
+   */
+  private assertNotConsole(
+    transport: McpTransport,
+    target: string | undefined,
+    env: Record<string, string> | undefined,
+  ): void {
+    if (Object.keys(env ?? {}).some((key) => key.startsWith('OPS_CONSOLE_'))) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'OPS_CONSOLE_ env vars belong to the console');
+    }
+    if (transport !== McpTransport.Stdio || target === undefined) return;
+    const [command = ''] = splitCommand(target);
+    if (command === this.config.launcher || path.basename(command) === 'ops-console') {
+      throw new ApiError(400, ErrorCode.ValidationFailed, "a server cannot run the console's own ops-console command");
+    }
+  }
+
+  /**
    * The http or sse address of a server the console may sign in to itself: OAuth with no pinned client, the
    * Daemon sign-in configured, and no refusal kept. `null` for the rest.
    */
@@ -359,14 +380,19 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     onUrl?: (url: string) => void,
   ): Promise<McpServer> {
     try {
-      await this.hosted.of(name, target.url, labelOf(name)).signIn(signal, (url) => {
-        onUrl?.(url);
-        void this.hosted.openPage(url).catch(() => {
-          // The Connector pane shows the page's link.
-        });
-      });
+      await this.hosted.of(name, labelOf(name)).signIn(
+        signal,
+        (url) => {
+          onUrl?.(url);
+          void this.hosted.openPage(url).catch(() => {
+            // The Connector pane shows the page's link.
+          });
+        },
+        target.url,
+      );
     } catch (error) {
       if (!(error instanceof RegistrationRefused)) throw error;
+      await this.unbridge(name, target);
       this.hosted.refuse(name, error.message);
       return this.signIn(name, await fallBack(), signal);
     }
@@ -375,6 +401,21 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.checks.delete(name);
     this.accountReads.delete(name);
     return this.checkOne(name);
+  }
+
+  /**
+   * Puts a bridged server back at its own address, as Claude Code signs in to it, and drops the Daemon sign-in: a
+   * server that turned the console away is signed in per account from then on.
+   */
+  private async unbridge(name: string, target: { transport: 'http' | 'sse'; url: string }): Promise<void> {
+    const previous = await this.registrations(name);
+    if (previous.some((item) => this.bridgeOf(item.entry) !== null)) {
+      const scope = previous[0]?.entry.scope === McpScope.Local ? McpScope.Local : McpScope.User;
+      const transport = target.transport === 'sse' ? McpTransport.Sse : McpTransport.Http;
+      await this.register(name, scope, transport, target.url, {}, {}, previous);
+    }
+    await this.hosted.forget(name);
+    this.checks.delete(name);
   }
 
   /** Whether the server is on a Daemon sign-in the last reading does not say needs signing in again. */
@@ -413,15 +454,22 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
    * An access token for a Hosted bridge: `key` must be the one the launcher handed it. The daemon is the one writer of
    * the sign-in, so a bridge never refreshes; `refused` names the token the server just turned away.
    */
-  async bridgeToken(name: string, key: string, refused?: string): Promise<string> {
-    const entry = (await this.registrations(name)).find((item) => this.bridgeOf(item.entry) !== null)?.entry;
-    const target = entry ? this.bridgeOf(entry) : null;
-    if (!target || !HostedSignIns.sameKey(key, (await this.storedEnv(name))[BRIDGE_ENV.key])) {
+  async bridgeToken(name: string, key: string, url: string, refused?: string): Promise<string> {
+    const bridged = (await this.registrations(name)).some((item) => this.bridgeOf(item.entry) !== null);
+    if (!bridged || !HostedSignIns.sameKey(key, (await this.storedEnv(name))[BRIDGE_ENV.key])) {
       throw new ApiError(403, ErrorCode.Unauthorized, `${name} is not a bridge of this console`);
     }
+    const signIn = this.hosted.of(name, labelOf(name));
+    // A token goes only to the address it was signed in for, whatever a config file now names.
+    if (!(await signIn.boundTo(url))) {
+      throw new ApiError(403, ErrorCode.Unauthorized, `${name}'s sign-in is not for ${url}`);
+    }
     try {
-      return await this.hosted.of(name, target.url, labelOf(name)).accessToken(refused);
+      return await signIn.accessToken(refused);
     } catch (error) {
+      if (error instanceof HostedUnreachable) {
+        throw new ApiError(502, ErrorCode.UpstreamFailed, `${labelOf(name)} ${error.message}`);
+      }
       if (!(error instanceof HostedAuthError)) throw error;
       // A run found the sign-in gone before any check did: the row says so at once.
       this.keepCheck(name, { result: SignedInResult.NeedsSignIn, detail: error.message }, null);
@@ -565,14 +613,21 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const label = labelOf(name);
     const bridged = this.bridgeOf(entry);
     if (bridged) {
-      const signIn = this.hosted.of(name, bridged.url, label);
+      const signIn = this.hosted.of(name, label);
+      const bound = await signIn.url();
+      if (bound === null || !(await signIn.boundTo(bridged.url))) {
+        const detail = bound === null ? `${label} needs signing in` : `${label}'s bridge names another address`;
+        this.keepCheck(name, { result: SignedInResult.NeedsSignIn, detail: `${detail}: sign in again` }, null);
+        return;
+      }
       let reading: IdentityReading;
       try {
+        // Only the address the sign-in was made for gets the token.
         let token = await signIn.accessToken();
-        reading = await this.hosted.identity(bridged.url, token, label);
+        reading = await this.hosted.identity(bound, bridged.transport, token, label);
         if (reading.result === SignedInResult.NeedsSignIn) {
           token = await signIn.accessToken(token);
-          reading = await this.hosted.identity(bridged.url, token, label);
+          reading = await this.hosted.identity(bound, bridged.transport, token, label);
         }
       } catch (error) {
         if (!(error instanceof HostedAuthError)) return;
@@ -731,10 +786,19 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const oauth = spec.oauth ?? null;
     const sameOAuth = previous.every((item) => JSON.stringify(item.entry.oauth) === JSON.stringify(oauth));
     // A hosted server moved to another address, as Atlassian's did from v1 to v2, registers again at the new one.
+    const addressOf = (entry: RegisteredServer) => entry.url ?? this.bridgeOf(entry)?.url ?? null;
     const sameAddress =
       spec.transport !== McpTransport.Http ||
-      previous.every((item) => item.entry.url === null || trimSlash(item.entry.url) === trimSlash(spec.target));
+      previous.every((item) => {
+        const at = addressOf(item.entry);
+        return at === null || trimSlash(at) === trimSlash(spec.target);
+      });
     if (found?.registered && same && sameOAuth && sameAddress) return false;
+    // A bridge to the old address goes, with the sign-in made for it: the new address is signed in to again.
+    if (!sameAddress && previous.some((item) => this.bridgeOf(item.entry) !== null)) {
+      await this.hosted.forget(spec.name);
+      this.checks.delete(spec.name);
+    }
     await this.register(
       spec.name,
       McpScope.User,

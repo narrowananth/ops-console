@@ -5,7 +5,7 @@ import { parseInput } from '../common/errors';
 import { McpServersService } from './mcp-servers.service';
 
 const nameParams = z.object({ name: z.string().min(1) });
-const bridgeTokenBody = z.object({ key: z.string().min(1), refused: z.string().optional() });
+const bridgeTokenBody = z.object({ key: z.string().min(1), url: z.string().min(1), refused: z.string().optional() });
 
 @Controller('mcp-servers')
 export class McpServersController {
@@ -65,8 +65,8 @@ export class McpServersController {
   @HttpCode(200)
   async bridgeToken(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { access_token: string } }> {
     const { name } = parseInput(nameParams, params, 'params');
-    const { key, refused } = parseInput(bridgeTokenBody, body, 'body');
-    return { data: { access_token: await this.servers.bridgeToken(name, key, refused) } };
+    const { key, url, refused } = parseInput(bridgeTokenBody, body, 'body');
+    return { data: { access_token: await this.servers.bridgeToken(name, key, url, refused) } };
   }
 
   @Delete(':name/credentials')
