@@ -1,7 +1,17 @@
 import path from 'node:path';
-import { FailureClass, PRIVACY_SETTING, RunPhase, SessionState, SubagentStatus } from '@ops-console/shared';
+import {
+  FailureClass,
+  PRIVACY_SETTING,
+  RunPhase,
+  SessionKind,
+  SessionState,
+  SubagentStatus,
+} from '@ops-console/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Retention } from '../src/agent/retention';
+import { SessionKinds } from '../src/agent/session-kinds';
+import { SessionsService } from '../src/agent/sessions.service';
 import { runAgents, runOutcomes, runSteps, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { PrivacyModule } from '../src/privacy/privacy.module';
@@ -23,11 +33,6 @@ async function start() {
 /** The Usage history, then the run detail. */
 const TABLES = ['usage_daily', 'run_daily', 'run_outcomes', 'run_usage', 'run_steps', 'run_agents'] as const;
 
-const counts = (store: Store) =>
-  Object.fromEntries(
-    TABLES.map((table) => [table, store.db.get<{ c: number }>(sql`select count(*) c from ${sql.identifier(table)}`).c]),
-  );
-
 /** A finished run with a tool call, a subagent and usage, so each table holds some of it. */
 async function finishedRun(daemon: AgentDaemon): Promise<string> {
   const id = daemon.createSession();
@@ -44,17 +49,60 @@ async function finishedRun(daemon: AgentDaemon): Promise<string> {
 
 const allTime = async (daemon: AgentDaemon) => (await api(daemon).get('/agent-accounts/usage?range=all')).body.data;
 
-describe('deleting Sessions keeps the Usage history and the run detail', () => {
-  it('one Session, the daily clean-up, ended, all, and a Repo removed with its Sessions delete no usage row', async () => {
+/** Every row of a table, as it is: the Usage history must not change at all, the run detail only lose rows. */
+const rowsOf = (store: Store, table: string) =>
+  store.db.all<Record<string, unknown>>(sql`select * from ${sql.identifier(table)} order by 1, 2, 3`);
+const snapshot = (store: Store) => Object.fromEntries(TABLES.map((table) => [table, rowsOf(store, table)]));
+
+describe('the Usage history and the run detail are kept apart from everything that deletes', () => {
+  it('no delete, dismiss, prompt delete, fork, clean-up or compaction removes a row; only the 90-day prune clears old run detail', async () => {
     const { daemon, store } = await start();
-    const [one, stale, ended] = [await finishedRun(daemon), await finishedRun(daemon), await finishedRun(daemon)];
-    const kept = counts(store);
-    for (const table of TABLES) expect(kept[table], table).toBeGreaterThan(0);
+    const sessionsService = daemon.app.get(SessionsService);
+    const handler = daemon.app.get(SessionKinds).get(SessionKind.Repo);
+    if (handler) {
+      handler.create = (body) => {
+        const input = body as { repo_id: string; branch: string };
+        return sessionsService.view(
+          sessionsService.create({ kind: SessionKind.Repo, repoId: input.repo_id, branch: input.branch }),
+        );
+      };
+    }
+    const [kept, one, stale, ended] = [
+      await finishedRun(daemon),
+      await finishedRun(daemon),
+      await finishedRun(daemon),
+      await finishedRun(daemon),
+    ];
+    const failed = daemon.createSession();
+    daemon.sdk.script({ crash: 'Claude Code process exited with code 1' });
+    await converse(daemon, failed, 'go');
+    const first = snapshot(store);
+    for (const table of TABLES) expect(first[table], table).not.toHaveLength(0);
+    const unchanged = (step: string) => expect(snapshot(store), step).toEqual(first);
     const before = await allTime(daemon);
-    expect(before.totals.runs).toBe(3);
+
+    expect((await api(daemon).delete(`/agent-runs/${failed}`)).status).toBe(204);
+    unchanged('dismiss one');
+    expect((await api(daemon).delete('/agent-runs')).status).toBe(200);
+    unchanged('dismiss all');
+
+    const messages = (await api(daemon).get(`/sessions/${kept}/messages`)).body.data as { id: string; role: string }[];
+    const prompt = messages.findLast((message) => message.role === 'user');
+    expect((await api(daemon).delete(`/sessions/${kept}/messages/${prompt?.id}`)).status).toBe(200);
+    unchanged('prompt delete');
+
+    const answer = (await api(daemon).get(`/sessions/${ended}/messages`)).body.data.find(
+      (message: { role: string }) => message.role === 'agent',
+    );
+    const fork = await api(daemon).post(`/sessions/${ended}/messages/${answer.id}/fork`);
+    expect(fork.status).toBe(201);
+    unchanged('fork');
+    // A fork whose set-up fails is taken back through the same removal.
+    sessionsService.remove(fork.body.data.id);
+    unchanged('fork rollback');
 
     expect((await api(daemon).delete(`/sessions/${one}`)).status).toBe(204);
-    expect(counts(store)).toEqual(kept);
+    unchanged('delete one Session');
 
     store.write((tx) =>
       tx
@@ -64,31 +112,31 @@ describe('deleting Sessions keeps the Usage history and the run detail', () => {
         .run(),
     );
     await api(daemon).patch('/settings', {
-      [PRIVACY_SETTING]: { delete_ended_sessions_after_days: 30, clear_resolved_alert_samples_after_days: null },
+      [PRIVACY_SETTING]: { delete_ended_sessions_after_days: 30, clear_resolved_alert_samples_after_days: 1 },
     });
     await daemon.app.get(PrivacyService, { strict: false }).cleanUp();
     expect((await api(daemon).get(`/sessions/${stale}`)).status).toBe(404);
-    expect(counts(store)).toEqual(kept);
+    unchanged('daily clean-up');
 
-    expect((await api(daemon).post('/privacy/sessions/delete', { scope: 'ended' })).body.data.deleted).toBe(1);
-    expect((await api(daemon).get(`/sessions/${ended}`)).status).toBe(404);
-    expect(counts(store)).toEqual(kept);
+    expect((await api(daemon).post('/privacy/leftovers/clean')).status).toBe(200);
+    unchanged('clear leftovers');
+    expect((await api(daemon).post('/privacy/monitor/compact', { older_than_days: 0 })).status).toBe(200);
+    unchanged('compact the Monitor');
+
+    expect((await api(daemon).post('/privacy/sessions/delete', { scope: 'ended' })).body.data.deleted).toBe(3);
+    unchanged('delete ended');
     const after = await allTime(daemon);
     expect([after.totals, after.accounts]).toEqual([before.totals, before.accounts]);
     const quarter = (await api(daemon).get('/agent-accounts/usage?range=90d')).body.data;
-    expect(quarter.runs.map((run: { title: string }) => run.title)).toEqual([
-      'Deleted Session',
-      'Deleted Session',
-      'Deleted Session',
-    ]);
+    expect(new Set(quarter.runs.map((run: { title: string }) => run.title))).toEqual(new Set(['Deleted Session']));
 
     await finishedRun(daemon);
-    const withFourth = counts(store);
+    const withSixth = snapshot(store);
     expect((await api(daemon).post('/privacy/sessions/delete', { scope: 'all' })).body.data.deleted).toBe(1);
-    expect(counts(store)).toEqual(withFourth);
+    expect(snapshot(store), 'delete all').toEqual(withSixth);
 
     const inRepo = await finishedRun(daemon);
-    const withFifth = counts(store);
+    const withSeventh = snapshot(store);
     const repoId = store.db
       .select({ repoId: sessions.repoId })
       .from(sessions)
@@ -96,8 +144,48 @@ describe('deleting Sessions keeps the Usage history and the run detail', () => {
       .get()?.repoId;
     expect((await api(daemon).delete(`/repos/${repoId}?sessions=delete`)).status).toBe(204);
     expect((await api(daemon).get(`/sessions/${inRepo}`)).status).toBe(404);
-    expect(counts(store)).toEqual(withFifth);
-    expect((await allTime(daemon)).totals.runs).toBe(5);
+    expect(snapshot(store), 'Repo removal').toEqual(withSeventh);
+    expect((await allTime(daemon)).totals.runs).toBe(7);
+
+    // Rows past 90 days: the prune clears the run detail of them and keeps the Usage history whole.
+    const old = new Date(Date.now() - 120 * 86_400_000).toISOString();
+    store.write((tx) => {
+      for (const table of ['run_steps', 'run_agents', 'run_usage', 'run_outcomes'] as const) {
+        const copy = (first[table]?.[0] ?? {}) as Record<string, unknown>;
+        const row: Record<string, unknown> = { ...copy, id: `old-${table}`, run_started_at: old };
+        for (const column of ['started_at', 'finished_at', 'ended_at']) if (column in row) row[column] = old;
+        if ('task_id' in row) row.task_id = 'old-task';
+        const columns = Object.keys(row);
+        tx.run(
+          sql`insert into ${sql.identifier(table)} (${sql.join(
+            columns.map((column) => sql.identifier(column)),
+            sql`, `,
+          )}) values (${sql.join(
+            columns.map((column) => sql`${row[column] as string | number | null}`),
+            sql`, `,
+          )})`,
+        );
+      }
+    });
+    store.write((tx) => {
+      tx.run(
+        sql`insert into usage_daily (day, account_id, model, purpose, session_kind, agent_type, price_version, tokens, cost_usd)
+            values ('2025-01-01', '', 'claude-sonnet-5-5', 'chat', 'repo', '', 1, 10, 1)`,
+      );
+      tx.run(
+        sql`insert into run_daily (day, account_id, purpose, session_kind, outcome, runs, subagents)
+            values ('2025-01-01', '', 'chat', 'repo', 'done', 1, 0)`,
+      );
+    });
+    const beforePrune = snapshot(store);
+    await daemon.app.get(Retention).run({ pauseMs: 0 });
+    const pruned = snapshot(store);
+    for (const table of TABLES) {
+      const expected = (beforePrune[table] ?? []).filter((row) => row.id !== `old-${table}`);
+      expect(pruned[table], `prune: ${table}`).toEqual(expected);
+    }
+    expect(pruned.usage_daily).toHaveLength((withSeventh.usage_daily ?? []).length + 1);
+    expect(pruned.run_daily).toHaveLength((withSeventh.run_daily ?? []).length + 1);
   });
 });
 

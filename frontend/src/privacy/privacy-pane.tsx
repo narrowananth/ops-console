@@ -191,10 +191,7 @@ export function PrivacyPane() {
         )}
       </Section>
 
-      <Section
-        title="Clean up now"
-        sub="Each asks first. Deleted Sessions and files cannot be brought back. Usage history and run analytics stay."
-      >
+      <Section title="Clean up now" sub="Each asks first. Deleted Sessions and files cannot be brought back.">
         <div className="divide-y divide-line">
           <Row
             title="Clear what no Session holds"
@@ -238,7 +235,7 @@ export function PrivacyPane() {
           </Row>
           <Row
             title="Delete Sessions that have ended"
-            text="Each Session with no run going goes with its worktree, conversation and files. A Session with a run going stays. Its usage and run history stay."
+            text="Each Session with no run going goes with its worktree, conversation and files. A Session with a run going stays."
           >
             <Button
               className="px-3 py-1.25 text-xs"
@@ -250,7 +247,7 @@ export function PrivacyPane() {
           </Row>
           <Row
             title="Delete every Session"
-            text="Stops each run that is going, then deletes every Session, live or ended, with its worktree, conversation and files. Usage and run history stay."
+            text="Stops each run that is going, then deletes every Session, live or ended, with its worktree, conversation and files."
           >
             <Button
               className="px-3 py-1.25 text-xs text-accent-700"
@@ -261,6 +258,9 @@ export function PrivacyPane() {
             </Button>
           </Row>
         </div>
+        <p className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
+          Usage history is never deleted here. Run details are kept 90 days, then cleared automatically.
+        </p>
         {done && (
           <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
             {done}

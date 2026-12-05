@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BATCH_ROWS, KEEP_DAYS, Retention } from '../src/agent/retention';
 import { STORE, type Store } from '../src/db/store';
-import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, gate, startAgentDaemon } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -125,5 +125,50 @@ describe('keeping 90 days of runs', () => {
     expect(second).toBe(first);
     expect(await first).toBe(0);
     expect(count(store, 'run_steps')).toBe(5);
+  });
+});
+
+describe('giving the pruned space back', () => {
+  const pages = (store: Store) => ({
+    total: store.db.get<{ n: number }>(sql`select page_count n from pragma_page_count()`).n,
+    free: store.db.get<{ n: number }>(sql`select freelist_count n from pragma_freelist_count()`).n,
+  });
+  /** Old steps with long summaries, so their delete frees a good share of the file. */
+  const fillOld = (daemon: AgentDaemon, store: Store) => {
+    const old = new Date(Date.now() - 120 * DAY).toISOString();
+    const id = daemon.createSession();
+    store.write((tx) => {
+      for (let i = 0; i < 3000; i++) {
+        tx.run(
+          sql`insert into run_steps (id, session_id, run_started_at, tool, summary, phase, started_at, waited_ms)
+              values (${`big-${i}`}, ${id}, ${old}, 'Bash', ${'x'.repeat(1000)}, 'commands', ${old}, 0)`,
+        );
+      }
+    });
+  };
+
+  it('rebuilds the file after a prune that freed a good share of it, so it shrinks', async () => {
+    const { daemon, store, retention } = await start();
+    fillOld(daemon, store);
+    const before = pages(store);
+
+    await retention.run({ pauseMs: 0 });
+
+    const after = pages(store);
+    expect(after.free).toBe(0);
+    expect(after.total).toBeLessThan(before.total / 2);
+  });
+
+  it('leaves the free pages for the next daily pass while an agent run goes', async () => {
+    const { daemon, store, retention } = await start();
+    fillOld(daemon, store);
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise });
+    await api(daemon).post(`/sessions/${daemon.createSession()}/messages`, { text: 'work' });
+
+    await retention.run({ pauseMs: 0 });
+
+    expect(pages(store).free).toBeGreaterThan(0);
+    hold.open();
   });
 });
