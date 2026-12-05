@@ -8,19 +8,75 @@ const root = path.join(here, '..');
 export const ORIGIN = 'https://opsconsole.org';
 export const REPO = 'https://github.com/narrowananth/ops-console';
 
-/** The docs pages, in the order the sidebar lists them. */
+/** The docs pages, in the order the sidebar lists them, each with its sidebar group and its line on the docs home. */
 export const DOCS = [
-  { slug: 'install', title: 'Install and update' },
-  { slug: 'quick-start', title: 'Quick start' },
-  { slug: 'sessions', title: 'Sessions and Access modes' },
-  { slug: 'monitor', title: 'Monitor and Playbooks' },
-  { slug: 'connectors', title: 'Connectors' },
-  { slug: 'google', title: 'Google Docs, Sheets and Drive' },
-  { slug: 'claude-accounts', title: 'Claude accounts and CLIProxy' },
-  { slug: 'data-flow', title: 'Data flow' },
-  { slug: 'safety', title: 'Safety' },
-  { slug: 'troubleshooting', title: 'Troubleshooting' },
-  { slug: 'develop', title: 'Run from source' },
+  {
+    slug: 'install',
+    title: 'Install and update',
+    group: 'Get started',
+    blurb: 'The installer or Homebrew, start at login, the commands, and where the console keeps its files.',
+  },
+  {
+    slug: 'quick-start',
+    title: 'Quick start',
+    group: 'Get started',
+    blurb: 'From a fresh install to a first Session with the agent.',
+  },
+  {
+    slug: 'sessions',
+    title: 'Sessions and Access modes',
+    group: 'Use the console',
+    blurb:
+      'Worktrees, Access modes, the Browser panel and Terminals, pull request review, and runs that carry on by themselves.',
+  },
+  {
+    slug: 'monitor',
+    title: 'Monitor and Playbooks',
+    group: 'Use the console',
+    blurb: 'From a failing log line to a pull request, the Playbooks that steer the agent, and the Agent runs page.',
+  },
+  {
+    slug: 'connectors',
+    title: 'Connectors',
+    group: 'Use the console',
+    blurb: 'The twenty-one Connectors, the programs on your Mac, and how each log source is read.',
+  },
+  {
+    slug: 'google',
+    title: 'Google Docs, Sheets and Drive',
+    group: 'Use the console',
+    blurb: 'One Google sign-in for every Claude account, what the agent may do with your files, and how to revoke it.',
+  },
+  {
+    slug: 'claude-accounts',
+    title: 'Claude accounts',
+    group: 'Use the console',
+    blurb: 'Several accounts and their usage, Auto-switch and Smart usage, and the Console relay or CLIProxy.',
+  },
+  {
+    slug: 'data-flow',
+    title: 'Data flow',
+    group: 'Safety and data',
+    blurb: "What moves between your Mac, Anthropic's API and each Connector, and what your Mac keeps.",
+  },
+  {
+    slug: 'safety',
+    title: 'Safety',
+    group: 'Safety and data',
+    blurb: 'The limits that hold in every Access mode, and the approvals nothing turns off.',
+  },
+  {
+    slug: 'troubleshooting',
+    title: 'Troubleshooting',
+    group: 'Help',
+    blurb: 'The messages people meet between install and a first run, with what causes each and what to do.',
+  },
+  {
+    slug: 'develop',
+    title: 'Run from source',
+    group: 'Help',
+    blurb: 'Build and run the console from the repository, beside an installed copy.',
+  },
 ];
 
 const escapeHtml = (text) =>
@@ -32,6 +88,13 @@ export const slugify = (text) =>
     .replace(/`/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+
+/** The sidebar groups, in order, each with its pages. */
+const GROUPS = [...new Set(DOCS.map((doc) => doc.group))].map((group) => ({
+  group,
+  id: slugify(group),
+  docs: DOCS.filter((doc) => doc.group === group),
+}));
 
 /** Inline Markdown: code, links and bold. `href` rewrites a link target. */
 function inline(text, href) {
@@ -54,13 +117,15 @@ const cells = (line) =>
     .map((cell) => cell.trim());
 
 /**
- * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes and rules. Headings get ids.
+ * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes and rules. Headings get ids, a
+ * repeated one with `-2`, `-3` after it, so every anchor finds its own heading.
  * Returns the HTML and the headings found.
  */
 export function markdown(source, href = (target) => target) {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const html = [];
   const headings = [];
+  const used = new Map();
   let i = 0;
   while (i < lines.length) {
     const line = lines[i] ?? '';
@@ -83,7 +148,10 @@ export function markdown(source, href = (target) => target) {
     const heading = /^(#{1,4})\s+(.*)$/.exec(line);
     if (heading) {
       const level = heading[1].length;
-      const id = slugify(heading[2]);
+      const base = slugify(heading[2]);
+      const seen = (used.get(base) ?? 0) + 1;
+      used.set(base, seen);
+      const id = seen === 1 ? base : `${base}-${seen}`;
       headings.push({ level, id, text: heading[2].replace(/`/g, '') });
       html.push(`<h${level} id="${id}">${inline(heading[2], href)}</h${level}>`);
       i += 1;
@@ -187,8 +255,9 @@ const FOOTER = [
     heading: 'Product',
     links: [
       ['Overview', '/'],
+      ['Monitor', '/docs/monitor/'],
+      ['Claude accounts', '/docs/claude-accounts/'],
       ['Connectors', '/docs/connectors/'],
-      ['Google Workspace', '/docs/google/'],
       ['Safety', '/docs/safety/'],
     ],
   },
@@ -196,7 +265,8 @@ const FOOTER = [
     heading: 'Resources',
     links: [
       ['Docs home', '/docs/'],
-      ['Install the CLI', '/docs/install/'],
+      ['Install', '/docs/install/'],
+      ['Troubleshooting', '/docs/troubleshooting/'],
       ['Release notes', '/releases/'],
       ['Source code', REPO],
     ],
@@ -210,6 +280,15 @@ const FOOTER = [
     ],
   },
 ];
+
+/** The app's logo. Its colours come from the theme, as in the app's sidebar, so it changes with the theme button. */
+const LOGO =
+  '<svg class="logo" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect class="logo-tile" width="32" height="32" rx="7"/><path class="logo-chevron" d="M8 9.5l7 6.5-7 6.5"/><rect class="logo-mark" x="17" y="20" width="8" height="3.2"/><rect class="logo-mark" x="25" y="4" width="3" height="3"/></svg>';
+
+const SUN =
+  '<svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const MOON =
+  '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 /** One full page around `body`. `url` is the page's path, such as `/docs/install/`. */
 export function layout({ title, description, url, body, bodyClass = '' }) {
@@ -233,8 +312,10 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <title>${escapeHtml(full)}</title>
 <meta name="description" content="${escapeHtml(description)}">
 <link rel="canonical" href="${ORIGIN}${url}">
-<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
 <script src="/assets/theme.js"></script>
+<link rel="preload" href="/assets/fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/styles.css">
 <meta property="og:title" content="${escapeHtml(full)}">
 <meta property="og:description" content="${escapeHtml(description)}">
@@ -243,17 +324,16 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <meta property="og:image" content="${ORIGIN}/assets/logo.png">
 <script src="/assets/site.js" defer></script>
 </head>
-<body class="${bodyClass}">
+<body${bodyClass ? ` class="${bodyClass}"` : ''}>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="/"><img src="/assets/logo.png" alt="" width="28" height="28"><span>Ops Console</span></a>
+    <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
     <nav class="nav" aria-label="Main">${nav}</nav>
-    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch between light and dark">
-      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    </button>
-    <a class="button small" href="/docs/install/">Install</a>
+    <div class="top-actions">
+      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">${SUN}${MOON}</button>
+      <a class="button primary small" href="/docs/install/">Install</a>
+    </div>
   </div>
 </header>
 <main id="main">
@@ -262,12 +342,15 @@ ${body}
 <footer class="foot">
   <div class="wrap foot-grid">
     <div class="foot-about">
-      <a class="brand" href="/"><img src="/assets/logo.png" alt="" width="28" height="28"><span>Ops Console</span></a>
+      <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
       <p>A local console on top of Claude Code. It runs on your Mac, shows how your services are doing, and lets the agent change code only after you approve.</p>
     </div>
     ${columns}
   </div>
-  <div class="wrap foot-base"><p>© 2026 Ops Console. Open source under the MIT License.</p></div>
+  <div class="wrap foot-base">
+    <p>© 2026 Ops Console. Open source under the MIT License.</p>
+    <p>This site sets no cookies and runs no trackers.</p>
+  </div>
 </footer>
 </body>
 </html>
@@ -282,27 +365,47 @@ async function write(file, content) {
 
 const read = (file) => readFile(file, 'utf8');
 
-function docsBody(slug, article, headings) {
-  const side = DOCS.map(
-    ({ slug: other, title }) =>
-      `<a href="/docs/${other}/"${other === slug ? ' aria-current="page"' : ''}>${escapeHtml(title)}</a>`,
+/** The docs sidebar, grouped. On a phone it becomes one row that scrolls sideways. */
+function docsSide(slug) {
+  const groups = GROUPS.map(
+    ({ group, id, docs }) =>
+      `<div class="side-group" role="group" aria-labelledby="side-${id}"><p class="side-label" id="side-${id}">${escapeHtml(group)}</p>${docs
+        .map(
+          ({ slug: other, title }) =>
+            `<a href="/docs/${other}/"${other === slug ? ' aria-current="page"' : ''}>${escapeHtml(title)}</a>`,
+        )
+        .join('')}</div>`,
   ).join('');
-  const toc = headings
-    .filter((heading) => heading.level === 2)
-    .map((heading) => `<a href="#${heading.id}">${escapeHtml(heading.text)}</a>`)
-    .join('');
-  const index = DOCS.findIndex((doc) => doc.slug === slug);
-  const next = DOCS[index + 1];
-  const previous = DOCS[index - 1];
-  const pager = `<nav class="pager" aria-label="Pages">${
-    previous ? `<a href="/docs/${previous.slug}/">← ${escapeHtml(previous.title)}</a>` : '<span></span>'
-  }${next ? `<a href="/docs/${next.slug}/">${escapeHtml(next.title)} →</a>` : '<span></span>'}</nav>`;
+  return `<nav class="docs-side" aria-label="Docs">${groups}</nav>`;
+}
+
+/** The docs grid: sidebar, `article`, and the page's own sections when it has more than one. */
+function docsBody(slug, article, headings) {
+  const sections = headings.filter((heading) => heading.level === 2);
+  const toc =
+    sections.length > 1
+      ? `<nav class="docs-toc" aria-label="On this page"><h2>On this page</h2>${sections
+          .map((heading) => `<a href="#${heading.id}">${escapeHtml(heading.text)}</a>`)
+          .join('')}</nav>`
+      : '';
   return `<div class="wrap docs">
-  <nav class="docs-side" aria-label="Docs">${side}</nav>
-  <article class="prose">${article}${pager}
+  ${docsSide(slug)}
+  <article class="prose">${article}
   </article>
-  ${toc ? `<nav class="docs-toc" aria-label="On this page"><h2>On this page</h2>${toc}</nav>` : ''}
+  ${toc}
 </div>`;
+}
+
+/** Previous and next links at the foot of a docs page. */
+function pager(slug) {
+  const index = DOCS.findIndex((doc) => doc.slug === slug);
+  const previous = DOCS[index - 1];
+  const next = DOCS[index + 1];
+  const link = (doc, rel, label) =>
+    doc
+      ? `<a class="pager-${rel}" href="/docs/${doc.slug}/" rel="${rel}"><span>${label}</span>${escapeHtml(doc.title)}</a>`
+      : '<span></span>';
+  return `<nav class="pager" aria-label="Previous and next page">${link(previous, 'prev', 'Previous')}${link(next, 'next', 'Next')}</nav>`;
 }
 
 export async function build() {
@@ -327,8 +430,14 @@ export async function build() {
   const index = await read(path.join(here, 'content', 'docs', 'index.md'));
   const indexSummary = summary(index);
   const rendered = markdown(index, siteHref);
-  const cards = DOCS.map(
-    ({ slug, title }) => `<a class="card" href="/docs/${slug}/"><h3>${escapeHtml(title)}</h3></a>`,
+  const cards = GROUPS.map(
+    ({ group, id, docs }) =>
+      `<section class="card-group" aria-labelledby="${id}"><h2 id="${id}">${escapeHtml(group)}</h2><div class="cards">${docs
+        .map(
+          ({ slug, title, blurb }) =>
+            `<a class="card" href="/docs/${slug}/"><h3>${escapeHtml(title)}</h3><p>${escapeHtml(blurb)}</p></a>`,
+        )
+        .join('')}</div></section>`,
   ).join('');
   await write(
     'docs/index.html',
@@ -336,21 +445,26 @@ export async function build() {
       title: 'Docs',
       description: indexSummary.description,
       url: '/docs/',
-      body: docsBody('', `${rendered.html}<div class="cards">${cards}</div>`, rendered.headings).replace(
-        /<nav class="pager"[\s\S]*?<\/nav>/,
-        '',
-      ),
+      body: docsBody('', `${rendered.html}${cards}`, [
+        ...rendered.headings,
+        ...GROUPS.map(({ group, id }) => ({ level: 2, id, text: group })),
+      ]),
     }),
   );
   pages.push('/docs/');
 
-  for (const { slug } of DOCS) {
+  for (const { slug, group } of DOCS) {
     const source = await read(path.join(here, 'content', 'docs', `${slug}.md`));
     const { html, headings } = markdown(source, siteHref);
     const { title, description } = summary(source);
     await write(
       `docs/${slug}/index.html`,
-      layout({ title, description, url: `/docs/${slug}/`, body: docsBody(slug, html, headings) }),
+      layout({
+        title,
+        description,
+        url: `/docs/${slug}/`,
+        body: docsBody(slug, `<p class="kicker">${escapeHtml(group)}</p>${html}${pager(slug)}`, headings),
+      }),
     );
     pages.push(`/docs/${slug}/`);
   }
@@ -368,7 +482,7 @@ export async function build() {
         title,
         description,
         url: `/${slug}/`,
-        body: `<div class="wrap narrow"><article class="prose">${html}</article></div>`,
+        body: `<div class="wrap narrow"><article class="prose legal"><p class="kicker">Legal</p>${html}</article></div>`,
       }),
     );
     pages.push(`/${slug}/`);
@@ -392,7 +506,7 @@ export async function build() {
       title: 'Page not found',
       description: 'That page is not here.',
       url: '/404.html',
-      body: `<div class="wrap narrow"><article class="prose"><h1>Page not found</h1><p>That page is not here. Try the <a href="/docs/">docs</a>, or go back to the <a href="/">home page</a>.</p></article></div>`,
+      body: `<div class="wrap narrow"><div class="page-head not-found"><p class="kicker">404</p><h1>Page not found</h1><p class="lead">That page is not here. Try the <a href="/docs/">docs</a>, or go back to the <a href="/">home page</a>.</p><div class="actions"><a class="button primary" href="/">Home page</a><a class="button secondary" href="/docs/">Docs</a></div></div></div>`,
     }),
   );
   await write(
