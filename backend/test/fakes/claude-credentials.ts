@@ -36,8 +36,12 @@ export class FakeClaudeCredentials implements ClaudeCredentials {
     return this.refused ? null : (this.claude.get(configDir) ?? null);
   }
 
-  async mcpToken(name: string, url: string): Promise<StoredToken | null> {
+  /** The folder each `mcpToken` read named, `null` for Claude Code's unsuffixed item. */
+  readonly folders: (string | null)[] = [];
+
+  async mcpToken(name: string, url: string, configDir: string | null = null): Promise<StoredToken | null> {
     this.reads.push({ name, url });
+    this.folders.push(configDir);
     return this.refused ? null : (this.tokens.get(name) ?? null);
   }
 

@@ -4,6 +4,7 @@ import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
+import { RelayController } from '../accounts/relay.controller';
 import { USAGE_SOURCE } from '../accounts/usage-source';
 import { ActionLogController, ApprovalsController } from '../action-log/action-log.controller';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -57,6 +58,7 @@ export class AgentModule {
         AccountsController,
         AccountUsageController,
         CliProxyController,
+        RelayController,
         PlaybooksController,
         SkillsController,
         SkillPacksController,

@@ -4,9 +4,12 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConsoleRelay } from '../src/accounts/console-relay';
+import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { HostedServers } from '../src/connectors/hosted-servers';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
+import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeMcpHost, json, type ToolDef } from './fakes/oauth-mcp';
 import { FakeProbe } from './fakes/probe';
 
@@ -41,6 +44,8 @@ class FakeAnthropic {
   readonly seen: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
   /** Tokens whose account has used up its 5-hour window. */
   readonly limited = new Set<string>();
+  /** Tokens Anthropic refuses through the relay, with the status and body it answers. */
+  readonly refused = new Map<string, { status: number; body: unknown }>();
   /** Usage the answers report, as Anthropic's unified headers do. */
   fiveHour = 0.42;
   /** The answer's second event waits for this. */
@@ -78,6 +83,12 @@ class FakeAnthropic {
     this.seen.push({ path: url, headers, body });
     const token = (headers.authorization ?? '').replace('Bearer ', '');
     const reset = String(Math.floor(Date.now() / 1000) + 3600);
+    const refusal = this.refused.get(token);
+    if (refusal) {
+      response.writeHead(refusal.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(refusal.body));
+      return;
+    }
     if (this.limited.has(token)) {
       response.writeHead(429, {
         'content-type': 'application/json',
@@ -166,7 +177,7 @@ const accounts = async (ctx: Ctx) =>
 describe('the Console relay', () => {
   it("forwards a run's request with the picked account's own token and streams the answer back as it comes", async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1');
+    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
     const release = ctx.upstream.hold();
     const answer = await ask(env);
     expect(answer.status).toBe(200);
@@ -193,7 +204,7 @@ describe('the Console relay', () => {
   it('moves to the next account on a usage-limit 429 and sends the same request once more', async () => {
     const ctx = await start();
     ctx.upstream.limited.add('tok-one-account');
-    const env = await ctx.relay.envFor('session-1');
+    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
     const answer = await ask(env);
     expect(answer.status).toBe(200);
     expect(await answer.text()).toContain('"token":"tok-tw"');
@@ -211,14 +222,16 @@ describe('the Console relay', () => {
   it("reads Anthropic's usage headers into the account that served the request", async () => {
     const ctx = await start();
     ctx.upstream.fiveHour = 0.37;
-    await (await ask(await ctx.relay.envFor('session-1'))).text();
+    await (
+      await ask(await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? ''))
+    ).text();
     const one = (await accounts(ctx)).find((account) => account.email === 'operator@example.com');
     expect(one?.five_hour_pct).toBe(37);
   });
 
   it('refuses a key once its run ended, any other key, and any path but the API', async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1');
+    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
     expect((await ask(env, '/v1/messages', 'ocr-made-up')).status).toBe(401);
     expect((await ask(env, '/api/oauth/profile')).status).toBe(404);
     ctx.relay.end('session-1');
@@ -320,5 +333,103 @@ describe('the signed-in check through the Console relay', () => {
     await api(ctx.daemon).post('/mcp-servers/tracker/checks');
     await expect.poll(async () => (await find())?.status, { timeout: 10_000 }).toBe('auth');
     expect((await find())?.check).toMatchObject({ result: 'needs_sign_in', account: 'every account' });
+  });
+});
+
+describe('when the relay cannot use an account', () => {
+  const refusals: [string, { status: number; body: unknown }][] = [
+    [
+      'a 401',
+      { status: 401, body: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } },
+    ],
+    [
+      'a 400 about OAuth',
+      {
+        status: 400,
+        body: {
+          type: 'error',
+          error: { type: 'invalid_request_error', message: 'OAuth authentication is currently not supported.' },
+        },
+      },
+    ],
+  ];
+  for (const [what, refusal] of refusals) {
+    it(`starts the run again in the account's own folder after ${what}, and says so once`, async () => {
+      const ctx = await start();
+      ctx.upstream.refused.set('tok-one-account', refusal);
+      ctx.daemon.sdk.script({ callApi: true });
+      ctx.daemon.sdk.script({ text: 'Done in the own folder.' });
+      const id = ctx.daemon.createSession();
+      const session = await converse(ctx.daemon, id, 'go');
+      expect(session.state).toBe('idle');
+      const dirs = ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR);
+      expect(dirs).toEqual([ctx.relay.home, ctx.daemon.home]);
+      expect(ctx.daemon.sdk.calls[1]?.options.env?.ANTHROPIC_BASE_URL).toBeUndefined();
+      const view = (await api(ctx.daemon).get('/relay')).body.data;
+      expect(view.fallbacks).toMatchObject([
+        { label: 'operator@example.com', reason: expect.stringContaining(String(refusal.status)) },
+      ]);
+      // The account stays signed in: the relay, not its sign-in, failed.
+      expect((await accounts(ctx)).find((one) => one.email === 'operator@example.com')).toMatchObject({
+        is_active: true,
+      });
+
+      // Try relay again puts the account back on the relay.
+      ctx.upstream.refused.clear();
+      expect((await api(ctx.daemon).post('/relay/retry')).body.data).toMatchObject({
+        fallbacks: [],
+        check: { status: 'working' },
+      });
+      await converse(ctx.daemon, ctx.daemon.createSession(), 'again');
+      expect(ctx.daemon.sdk.calls.at(-1)?.options.env?.CLAUDE_CONFIG_DIR).toBe(ctx.relay.home);
+    });
+  }
+
+  it("falls back the same way when the account's Claude sign-in cannot be read", async () => {
+    const ctx = await start();
+    ctx.credentials.claude.delete(ctx.daemon.home);
+    ctx.daemon.sdk.script({ callApi: true });
+    await converse(ctx.daemon, ctx.daemon.createSession(), 'go');
+    expect(ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR)).toEqual([
+      ctx.relay.home,
+      ctx.daemon.home,
+    ]);
+    expect((await api(ctx.daemon).get('/relay')).body.data.fallbacks).toMatchObject([
+      { reason: 'its Claude sign-in could not be read from the Keychain' },
+    ]);
+  });
+
+  it('checks itself once with a model list that spends no quota, and reads a refusal there as a fallback', async () => {
+    const ctx = await start();
+    await ctx.relay.selfCheck();
+    expect(ctx.upstream.seen.at(-1)?.path).toBe('/v1/models?limit=1');
+    expect((await api(ctx.daemon).get('/relay')).body.data.check).toMatchObject({ status: 'working' });
+    ctx.upstream.refused.set('tok-one-account', refusals[0]?.[1] ?? { status: 401, body: {} });
+    await ctx.relay.selfCheck();
+    expect((await api(ctx.daemon).get('/relay')).body.data).toMatchObject({
+      check: { status: 'fell_back', detail: expect.stringContaining('operator@example.com') },
+      fallbacks: [{ label: 'operator@example.com' }],
+    });
+  });
+
+  it("reads New Relic's sign-in from the home's item through the relay", async () => {
+    const credentials = new FakeClaudeCredentials();
+    const daemon = await startAgentDaemon({
+      relay: { upstream: 'http://127.0.0.1:9', credentials },
+      modules: [
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: LAUNCHER }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools(), claudeCredentials: credentials }),
+      ],
+    });
+    running.push(daemon);
+    const relay = daemon.app.get(ConsoleRelay);
+    await daemon.app
+      .get(HostedServers)
+      .newRelic(
+        'mcp',
+        'US',
+      )(async () => null)
+      .catch(() => null);
+    expect(credentials.folders.at(-1)).toBe(relay.home);
   });
 });

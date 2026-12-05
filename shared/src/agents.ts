@@ -919,6 +919,20 @@ export const accountHubSettingSchema = z.object({ mode: z.enum(['relay', 'folder
 
 export type AccountHubSetting = z.infer<typeof accountHubSettingSchema>;
 
+/** The Console relay as the Accounts page shows it: the hub in use, its self-check, and the accounts it fell back for. */
+export const consoleRelaySchema = z.object({
+  mode: z.enum(['relay', 'cliproxy', 'folders']),
+  check: z.object({
+    status: z.enum(['working', 'fell_back', 'unchecked']),
+    detail: z.string().nullable(),
+    at: z.string().nullable(),
+  }),
+  /** Accounts whose runs use their own folder for now, since Anthropic refused them through the relay. */
+  fallbacks: z.array(z.object({ account_id: z.string(), label: z.string(), reason: z.string(), until: z.string() })),
+});
+
+export type ConsoleRelayView = z.infer<typeof consoleRelaySchema>;
+
 export enum CliProxyStatus {
   /** Answered with the saved key. */
   Connected = 'connected',

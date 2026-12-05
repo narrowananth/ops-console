@@ -1207,9 +1207,24 @@ export class AgentRuntime implements OnModuleDestroy {
       // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
       const tried = new Set<string>();
       let prompt = text;
+      let relayFellBack = false;
       for (;;) {
         tried.add(account.id);
         result = await this.runOnce(run, prompt, account);
+        // Anthropic refused the account through the Console relay: the run starts again in the account's own folder.
+        const fellBack = this.relay.takeFallback(run.sessionId);
+        if (fellBack !== null && !relayFellBack) {
+          relayFellBack = true;
+          run.parts.push({
+            kind: 'step',
+            text: `Console relay could not use ${fellBack.label}: ${fellBack.reason}. Using that account's own folder; integrations there need their own sign-in.`,
+          });
+          this.output(run, run.parts.length - 1);
+          run.resumeAt = null;
+          run.resumeTurn = false;
+          prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
+          continue;
+        }
         // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
         // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
         // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
@@ -1477,11 +1492,9 @@ export class AgentRuntime implements OnModuleDestroy {
     const configDir = this.relay.runDir(account.id);
     let resume = session.sdkSessionId;
     if (resume !== null) {
-      // The conversation carries over: its transcript moves into the account the run uses (Behavior 23).
-      if (!this.relay.on() && session.accountId !== null && session.accountId !== account.id) {
-        const from = this.accounts.configDir(this.accounts.get(session.accountId));
-        await this.transcripts.copy(resume, from, configDir);
-      }
+      // The conversation carries over (Behavior 23): its newest copy, in the Claude Code home, this account's folder or
+      // the folder of the account the Session last ran on, moves to the folder this run works in.
+      await this.carryTranscript(resume, configDir, account, session.accountId);
       // A transcript deleted outside the console starts a new SDK session (Behavior 6).
       if (!(await this.transcripts.exists(resume, configDir))) resume = null;
       // Claude Code finds a conversation by its folder: one begun in a scratch copy moves to this run's folder.
@@ -1576,7 +1589,7 @@ export class AgentRuntime implements OnModuleDestroy {
       env: {
         ...claudeEnv(configDir),
         ...(await this.cliProxy.env()),
-        ...(await this.relay.envFor(session.id)),
+        ...(await this.relay.envFor(session.id, account.id)),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
@@ -1695,6 +1708,27 @@ export class AgentRuntime implements OnModuleDestroy {
       canUseTool: this.permissionPrompt(run),
     };
     return { options, skillFolder, defaultsFolder, key: optionsKey(options, tools), unsigned };
+  }
+
+  /** Copies the newest copy of a conversation into `configDir` when the copy there is older or missing. */
+  private async carryTranscript(
+    sdkSessionId: string,
+    configDir: string,
+    account: AccountRow,
+    lastAccountId: string | null,
+  ): Promise<void> {
+    const last = lastAccountId === null ? null : this.accounts.all().find((one) => one.id === lastAccountId);
+    const sources = [...new Set([this.relay.home, this.accounts.configDir(account), last?.configDir])].filter(
+      (dir): dir is string => dir !== undefined && dir !== configDir,
+    );
+    let newest: { dir: string; at: number } | null = null;
+    for (const dir of sources) {
+      const at = await this.transcripts.modifiedAt(sdkSessionId, dir);
+      if (at !== null && (newest === null || at > newest.at)) newest = { dir, at };
+    }
+    if (newest && newest.at > ((await this.transcripts.modifiedAt(sdkSessionId, configDir)) ?? -1)) {
+      await this.transcripts.copy(sdkSessionId, newest.dir, configDir);
+    }
   }
 
   /** Keeps what a model message used, once per message id; the subagent it came from is found by its Task call. */
