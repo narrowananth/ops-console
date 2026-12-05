@@ -2,7 +2,7 @@
 
 **Status:** draft
 **Built:** Behaviors 1 to 11 are shipped; 12 to 23 (runs through a daemon restart) are still to build.
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent page and terminal, so Behavior 19 and the Setup agent's reattaching and unsent line no longer apply.
+**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent page and terminal, so Behavior 19 and the Setup agent's reattaching and unsent line do not apply. For a Session's run, Behaviors 12 to 14, 20 and 21 are replaced by the Restart carry-on of [runs-survive-limits](runs-survive-limits.md) Behavior 28: a run the restart cut off carries on by itself once the daemon is up, while Auto-switch or Smart usage is on, at most 3 times in 5 minutes per Session, its line reading "Resumed after the console restarted", and its Approvals expire. Behaviors 15 to 18 and 23 (Verification, Fix, Agent Review and Scan) are still to build.
 **Design:** none; every page in `design/ops-console.html` keeps its layout. This spec changes what each page remembers, not what it draws.
 
 ## Problem

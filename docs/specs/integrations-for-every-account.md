@@ -107,8 +107,8 @@ token, holds it in memory for one identity call and drops it. It never writes th
 so Claude Code stays the only one that does. macOS asks for the login password the first time for each account's item.
 
 The sign-in item keeps the address it was made for, and a token goes to that address only: the token route refuses a
-bridge that names another, and the Signed-in check calls nowhere else. A run's commands can read `runtime.json` and call
-the API as the operator (ADR 0006), and the token route also wants the bridge's key. The key sits in the launcher's
+bridge that names another, and the Signed-in check calls nowhere else. A run's commands cannot read `runtime.json` (ADR 0006), and
+were a run to call the API as the operator, the token route also wants the bridge's key. The key sits in the launcher's
 Keychain item with the exact command the console registered for the server, and the launcher hands the item's values to
 that command, word for word, and to no other: a server a run adds or edits through the API, or writes into a Claude
 config file, that wraps the launcher in a shell, `env` or another path gets nothing. The same holds for every
