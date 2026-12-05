@@ -11,9 +11,6 @@ export enum FindingSeverity {
   Info = 'info',
 }
 
-/** Severities worst first, for counts and sorting. */
-export const FINDING_SEVERITIES: FindingSeverity[] = Object.values(FindingSeverity);
-
 /** An Agent Review's overall answer. */
 export enum ReviewVerdict {
   Approve = 'approve',
@@ -46,7 +43,7 @@ export enum PrReviewEvent {
   Comment = 'comment',
 }
 
-export const findingSchema = z.object({
+const findingSchema = z.object({
   severity: z.enum(FindingSeverity),
   file: z.string().nullable(),
   line: z.number().int().nullable(),
@@ -59,7 +56,7 @@ export const findingSchema = z.object({
 export type Finding = z.infer<typeof findingSchema>;
 
 /** The agent's submitted review of a pull request, tied to the commit it read. */
-export const prAgentReviewSchema = z.object({
+const prAgentReviewSchema = z.object({
   id: z.string(),
   repo_id: z.string(),
   pr_number: z.number().int(),
@@ -100,7 +97,7 @@ export enum PrActionState {
   Submitted = 'submitted',
 }
 
-export const prActionSessionSchema = z.object({
+const prActionSessionSchema = z.object({
   session_id: z.string(),
   action: z.enum(PrAction),
   state: z.enum(PrActionState),
@@ -137,7 +134,7 @@ export const prCommentSchema = z.object({
 
 export type PrComment = z.infer<typeof prCommentSchema>;
 
-export const prFileSchema = z.object({
+const prFileSchema = z.object({
   name: z.string(),
   additions: z.number().int(),
   deletions: z.number().int(),
@@ -147,7 +144,7 @@ export const prFileSchema = z.object({
 export type PrFile = z.infer<typeof prFileSchema>;
 
 /** One commit on a pull request's branch that its base lacks, as the Git host lists it. */
-export const prCommitSchema = z.object({
+const prCommitSchema = z.object({
   sha: z.string(),
   /** The first line of the message. */
   message: z.string(),
@@ -169,7 +166,7 @@ export enum PrMergeState {
 }
 
 /** Whether the branch merges into its base as they stand on origin now, and the files that conflict when not. */
-export const prConflictsSchema = z.object({
+const prConflictsSchema = z.object({
   state: z.enum(PrMergeState),
   files: z.array(z.string()),
   checked_at: z.string().nullable(),
@@ -177,7 +174,7 @@ export const prConflictsSchema = z.object({
 
 export type PrConflicts = z.infer<typeof prConflictsSchema>;
 
-export const pullRequestSchema = z.object({
+const pullRequestSchema = z.object({
   /** The imported Repo it belongs to; null for a repository on the host that is not imported. */
   repo_id: z.string().nullable(),
   host: z.enum(GitHost),
@@ -212,10 +209,10 @@ export const pullRequestSchema = z.object({
 export type PullRequest = z.infer<typeof pullRequestSchema>;
 
 /** The latest Agent Review as the list shows it: what it decided and whether the head moved on. */
-export const prAgentReviewBriefSchema = prAgentReviewSchema.pick({ decision: true, stale: true });
+const prAgentReviewBriefSchema = prAgentReviewSchema.pick({ decision: true, stale: true });
 
 /** A pull request in a list: no description and only the brief of its latest Agent Review. */
-export const pullRequestSummarySchema = pullRequestSchema
+const pullRequestSummarySchema = pullRequestSchema
   .omit({ body: true, latest_agent_review: true })
   .extend({ latest_agent_review: prAgentReviewBriefSchema.nullable() });
 
@@ -361,7 +358,7 @@ export enum SessionDiffStatus {
   Renamed = 'renamed',
 }
 
-export const sessionDiffFileSchema = z.object({
+const sessionDiffFileSchema = z.object({
   name: z.string(),
   /** The path before a rename; null otherwise. */
   old_name: z.string().nullable(),
@@ -446,7 +443,7 @@ export const fileMenuQuerySchema = z.object({
 });
 
 /** A row of the `@` menu. */
-export const fileMenuItemSchema = z.object({
+const fileMenuItemSchema = z.object({
   /** What `@` inserts: relative to the Session's folder in a Repo Session, absolute in an Anonymous one. */
   path: z.string(),
   name: z.string(),

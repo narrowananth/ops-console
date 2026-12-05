@@ -1,10 +1,25 @@
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { UsageError } from '@ops-console/shared';
 import { claudeEnv } from '../claude-cli/claude-cli';
 
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
 
 /** One usage window: percent used (0 to 100) and when it resets. */
-export type UsageWindow = { pct: number; resetsAt: string };
+type UsageWindow = { pct: number; resetsAt: string | null };
+
+type SdkWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
+
+/**
+ * The windows of a full read. A window with no reset time has not started: nothing was used since it last reset, as
+ * claude.ai's "starts with your first message" says. It reads 0%, so a limit stored before a reset does not linger.
+ */
+export function readingOf(limits: { five_hour?: SdkWindow; seven_day?: SdkWindow }): Omit<UsageReading, 'email'> {
+  const windowOf = (window: SdkWindow): UsageWindow =>
+    window?.resets_at
+      ? { pct: window.utilization ?? 0, resetsAt: new Date(window.resets_at).toISOString() }
+      : { pct: 0, resetsAt: null };
+  return { fiveHour: windowOf(limits.five_hour), weekly: windowOf(limits.seven_day) };
+}
 
 /** `email` is the account Claude Code answered as, which can differ from the one the folder was added for. */
 export type UsageReading = { email?: string; fiveHour: UsageWindow | null; weekly: UsageWindow | null };
@@ -18,6 +33,30 @@ export interface UsageSource {
 const TIMEOUT_MS = 20_000;
 
 /**
+ * Claude Code's failure text when the saved sign-in no longer works: a 401, "unauthorized", "not logged in", a
+ * `/login` hint, or a token, session or credential named as expired, revoked or invalid. A bare "expired" is not
+ * enough: a TLS or proxy failure says "certificate has expired" and needs no sign-in.
+ */
+const AUTH_FAILURE = new RegExp(
+  [
+    String.raw`\b401\b`,
+    String.raw`\bunauthori[sz]ed\b`,
+    String.raw`\bnot (?:logged|signed) in\b`,
+    String.raw`/login\b`,
+    String.raw`\binvalid (?:api key|token|credentials?)\b`,
+    String.raw`\b(?:oauth|token|session|credentials?|login|sign-?in)\b.{0,40}\b(?:expired|revoked|invalid)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** Why a read failed, as the Accounts page shows it: the first line of the failure, and whether signing in again fixes it. */
+export function usageFailure(error: unknown): UsageError {
+  const text = error instanceof Error ? error.message : String(error);
+  const message = text.split('\n')[0]?.trim().slice(0, 200) || 'Claude Code did not answer';
+  return { message, reason: AUTH_FAILURE.test(text) ? 'auth' : 'other' };
+}
+
+/**
  * The `/usage` numbers, asked of a Claude Code process under the account's config dir through the SDK's usage
  * request. The process starts with a prompt that never arrives, so nothing reaches the model and no quota is spent,
  * and the console never touches the account's token: Claude Code reads it and makes the request itself.
@@ -25,7 +64,11 @@ const TIMEOUT_MS = 20_000;
 export class SdkUsageSource implements UsageSource {
   async read(configDir: string): Promise<UsageReading | null> {
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      abort.abort();
+    }, TIMEOUT_MS);
     const idle = (async function* (): AsyncGenerator<SDKUserMessage> {
       await new Promise<void>((resolve) => abort.signal.addEventListener('abort', () => resolve(), { once: true }));
     })();
@@ -47,12 +90,10 @@ export class SdkUsageSource implements UsageSource {
       const { account } = await probe.initializationResult();
       const usage = await probe.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
       if (!usage.rate_limits_available || !usage.rate_limits) return null;
-      const { five_hour: fiveHour, seven_day: weekly } = usage.rate_limits;
-      const windowOf = (window: typeof fiveHour): UsageWindow | null =>
-        window?.utilization != null && window.resets_at
-          ? { pct: window.utilization, resetsAt: new Date(window.resets_at).toISOString() }
-          : null;
-      return { email: account?.email, fiveHour: windowOf(fiveHour), weekly: windowOf(weekly) };
+      return { email: account?.email, ...readingOf(usage.rate_limits) };
+    } catch (error) {
+      if (timedOut) throw new Error(`Claude Code did not answer within ${TIMEOUT_MS / 1000} s`);
+      throw error;
     } finally {
       clearTimeout(timer);
       abort.abort();

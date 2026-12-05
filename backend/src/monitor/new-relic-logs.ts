@@ -27,8 +27,8 @@ import {
 } from './log-reader';
 
 /** The attributes New Relic readings group by: the names OpenTelemetry's exporters give them. */
-export const SERVICE_ATTRIBUTE = 'service.name';
-export const ENV_ATTRIBUTE = 'environment';
+const SERVICE_ATTRIBUTE = 'service.name';
+const ENV_ATTRIBUTE = 'environment';
 
 /** The names an event may use for each field, first present wins. */
 const STATUS_FIELDS = ['http.response.status_code', 'http.status_code', 'status', 'statusCode', 'status_code'];
@@ -77,7 +77,7 @@ const where = (...conditions: (string | null)[]) => `WHERE ${conditions.filter(B
  * `{ type: 'string', key: 'level' }`; an older shape is one row of lists (`allKeys`, `numericKeys`, `stringKeys`). Without
  * a type, an attribute may hold either.
  */
-export function attributesOf(rows: Row[]): Map<string, Attribute> {
+function attributesOf(rows: Row[]): Map<string, Attribute> {
   const names = (row: Row, key: string): string[] => {
     const value = row[key];
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];

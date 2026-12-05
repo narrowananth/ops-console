@@ -9,12 +9,12 @@ import {
 } from '@ops-console/shared';
 import { memo, type ReactNode, useState } from 'react';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
-import { Button, Spinner } from '../components/ui/button';
+import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Elapsed } from '../components/ui/elapsed';
 import { FencedBlock } from '../components/ui/fenced-block';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
-import { CopyIcon, ForkIcon, LinkIcon, PencilIcon } from '../components/ui/icons';
+import { CopyIcon, ForkIcon, LinkIcon, PencilIcon, TrashIcon } from '../components/ui/icons';
 import { Markdown } from '../components/ui/markdown';
 import type { PathwayState } from '../components/ui/pathway';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
@@ -107,8 +107,8 @@ const sameFiles = (a: OutputFile[], b: OutputFile[]) =>
   a === b || (a.length === b.length && a.every((file, at) => file === b[at]));
 
 /**
- * One message. The operator's messages have Copy and their time below; the last one also has Edit, when `editable`, which has `onEdit` rerun
- * the edited text after putting back the files the agent edited since it. A message the operator has scrolled far past
+ * One message. The operator's messages have Copy and their time below; the last one also has Edit and Delete, when
+ * `editable`: `onEdit` opens its edit, `onDelete` asks to delete it. A message the operator has scrolled far past
  * is `deferred`: the browser skips drawing it until it nears the screen. Props are plain values, so a stream that
  * changes the last message draws only that one.
  */
@@ -120,6 +120,7 @@ export const MessageView = memo(
     a.editable === b.editable &&
     a.deferred === b.deferred &&
     a.onEdit === b.onEdit &&
+    a.onDelete === b.onDelete &&
     a.onFork === b.onFork &&
     sameFiles(a.files, b.files),
 );
@@ -131,6 +132,7 @@ function MessageItem({
   editable,
   deferred,
   onEdit,
+  onDelete,
   onFork,
 }: {
   message: Message;
@@ -139,15 +141,13 @@ function MessageItem({
   files: OutputFile[];
   editable: boolean;
   deferred: boolean;
-  onEdit: (messageId: string, text: string) => Promise<unknown>;
+  onEdit: (message: Message) => void;
+  onDelete: (messageId: string) => void;
   /** Opens a new Session from the end of this agent response; absent for a Session that cannot be forked. */
   onFork?: (messageId: string) => Promise<unknown>;
 }) {
   const agent = message.role === 'agent';
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
   const [copied, copy] = useCopy();
   const [linkCopied, copyLink] = useCopy();
   // The operator's message as they wrote it: their words with each file where it sat, and what goes with it (the files,
@@ -174,17 +174,6 @@ function MessageItem({
     onFork(message.id)
       .catch((failure: unknown) => setForkError(failure instanceof Error ? failure.message : String(failure)))
       .finally(() => setForking(false));
-  };
-  const rerun = () => {
-    if (!editable || draft === null || draft.trim() === '' || pending) return;
-    setPending(true);
-    setError(null);
-    onEdit(message.id, draft.trim())
-      .then(
-        () => setDraft(null),
-        (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-      )
-      .finally(() => setPending(false));
   };
 
   return (
@@ -213,144 +202,110 @@ function MessageItem({
           </time>
         )}
       </div>
-      {draft === null ? (
-        agent ? (
-          <>
-            <MessageParts message={message} sessionId={sessionId} />
-            {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
-            {message.status === 'done' && (
-              <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
+      {agent ? (
+        <>
+          <MessageParts message={message} sessionId={sessionId} />
+          {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
+          {message.status === 'done' && (
+            <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
+              <button
+                type="button"
+                aria-label={copyLabel(copied, 'Copy response')}
+                title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
+                onClick={() => copy(text)}
+                className={responseAction}
+              >
+                <CopyIcon />
+              </button>
+              {copied !== 'idle' && <span className="text-neutral-700">{copyLabel(copied, '')}</span>}
+              {onFork && (
                 <button
                   type="button"
-                  aria-label={copyLabel(copied, 'Copy response')}
-                  title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
-                  onClick={() => copy(text)}
+                  aria-label="Fork from this response"
+                  title="Fork from this response: a new Session that starts with the conversation up to here"
+                  disabled={forking}
+                  onClick={fork}
                   className={responseAction}
                 >
-                  <CopyIcon />
+                  {forking ? <Spinner /> : <ForkIcon />}
                 </button>
-                {copied !== 'idle' && <span className="text-neutral-700">{copyLabel(copied, '')}</span>}
-                {onFork && (
-                  <button
-                    type="button"
-                    aria-label="Fork from this response"
-                    title="Fork from this response: a new Session that starts with the conversation up to here"
-                    disabled={forking}
-                    onClick={fork}
-                    className={responseAction}
-                  >
-                    {forking ? <Spinner /> : <ForkIcon />}
-                  </button>
-                )}
-                {Date.parse(message.created_at) > 0 && (
-                  <time
-                    dateTime={message.created_at}
-                    title={new Date(message.created_at).toLocaleString()}
-                    className="ml-1.5"
-                  >
-                    {when(message.created_at)}
-                  </time>
-                )}
-                {forkError && (
-                  <span role="alert" className="ml-2 text-accent-700">
-                    {forkError}
-                  </span>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            {message.skill && <SkillChip skill={message.skill} />}
-            <SentText text={text} />
-            <div className="flex items-center justify-end gap-1 pt-1 text-xs text-neutral-600">
+              )}
               {Date.parse(message.created_at) > 0 && (
                 <time
                   dateTime={message.created_at}
                   title={new Date(message.created_at).toLocaleString()}
-                  className="mr-1.5"
+                  className="ml-1.5"
                 >
                   {when(message.created_at)}
                 </time>
               )}
-              {editable && (
+              {forkError && (
+                <span role="alert" className="ml-2 text-accent-700">
+                  {forkError}
+                </span>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {message.skill && <SkillChip skill={message.skill} />}
+          <SentText text={text} />
+          <div className="flex items-center justify-end gap-1 pt-1 text-xs text-neutral-600">
+            {Date.parse(message.created_at) > 0 && (
+              <time
+                dateTime={message.created_at}
+                title={new Date(message.created_at).toLocaleString()}
+                className="mr-1.5"
+              >
+                {when(message.created_at)}
+              </time>
+            )}
+            {editable && (
+              <>
                 <button
                   type="button"
                   aria-label="Edit from here"
                   title="Edit from here: change this message and run it again. Files the agent edited since are put back first."
-                  onClick={() => setDraft(text)}
+                  onClick={() => onEdit(message)}
                   className={`${responseAction} ${revealed}`}
                 >
                   <PencilIcon />
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label={copyLabel(copied, 'Copy message')}
-                title={copied === 'failed' ? COPY_FAILED : 'Copy message'}
-                onClick={copyMessage}
-                className={`${responseAction} ${revealed}`}
-              >
-                <CopyIcon />
-              </button>
-              <button
-                type="button"
-                aria-label={copyLabel(linkCopied, 'Copy prompt link')}
-                title={linkCopied === 'failed' ? COPY_FAILED : 'Copy prompt link'}
-                onClick={() => copyLink(`${window.location.origin}${messageLink(sessionId, message.id)}`)}
-                className={`${responseAction} ${revealed}`}
-              >
-                <LinkIcon />
-              </button>
-              {(copied !== 'idle' || linkCopied !== 'idle') && (
-                <span className="text-neutral-700">{copyLabel(copied !== 'idle' ? copied : linkCopied, '')}</span>
-              )}
-            </div>
-          </>
-        )
-      ) : (
-        <div className="flex flex-col gap-2">
-          <textarea
-            aria-label="Edit message"
-            // biome-ignore lint/a11y/noAutofocus: the operator just asked to edit this text
-            autoFocus
-            value={draft}
-            disabled={pending}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') setDraft(null);
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                rerun();
-              }
-            }}
-            className="field-sizing-content max-h-[50vh] min-h-28 w-full resize-y overflow-y-auto rounded-md border border-divider bg-card px-3 py-2 text-sm leading-relaxed text-text outline-none focus:border-accent-400"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-neutral-700">
-              Puts back the files the agent edited since this message, then runs it again.
-            </span>
-            <span className="flex-1" />
-            <Button className="px-3 py-1 text-xs" disabled={pending} onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              className="px-3 py-1 text-xs"
-              title="Puts back the files the agent edited since this message, then runs the edited text. ⌘Enter does the same."
-              disabled={pending || draft.trim() === ''}
-              onClick={rerun}
+                <button
+                  type="button"
+                  aria-label="Delete prompt"
+                  title="Delete this prompt and the agent's reply after it. Files the agent edited since are put back."
+                  onClick={() => onDelete(message.id)}
+                  className={`${responseAction} ${revealed}`}
+                >
+                  <TrashIcon />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              aria-label={copyLabel(copied, 'Copy message')}
+              title={copied === 'failed' ? COPY_FAILED : 'Copy message'}
+              onClick={copyMessage}
+              className={`${responseAction} ${revealed}`}
             >
-              {pending && <Spinner />}
-              Revert and rerun
-            </Button>
+              <CopyIcon />
+            </button>
+            <button
+              type="button"
+              aria-label={copyLabel(linkCopied, 'Copy prompt link')}
+              title={linkCopied === 'failed' ? COPY_FAILED : 'Copy prompt link'}
+              onClick={() => copyLink(`${window.location.origin}${messageLink(sessionId, message.id)}`)}
+              className={`${responseAction} ${revealed}`}
+            >
+              <LinkIcon />
+            </button>
+            {(copied !== 'idle' || linkCopied !== 'idle') && (
+              <span className="text-neutral-700">{copyLabel(copied !== 'idle' ? copied : linkCopied, '')}</span>
+            )}
           </div>
-          {error && (
-            <p role="alert" className="m-0 text-xs text-accent-700">
-              {error}
-            </p>
-          )}
-        </div>
+        </>
       )}
     </li>
   );
@@ -519,7 +474,8 @@ function MessageParts({ message, sessionId }: { message: Message; sessionId: str
   });
 }
 
-const responseAction =
+/** An icon button under a message; the queued message above the composer uses the same. */
+export const responseAction =
   'flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-not-allowed disabled:opacity-60';
 
 /** An action that appears while the message is hovered or has focus inside it. */

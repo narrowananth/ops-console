@@ -6,7 +6,7 @@ import { FILE_TOKEN } from '@ops-console/shared';
  */
 
 /** A mention in a message: at the start or after whitespace. `$name`, `@"a path with spaces"` or `@path/to.file`. */
-export const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?=[^\s"]*[/.])[^\s"]+)/g;
+const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?=[^\s"]*[/.])[^\s"]+)/g;
 
 /**
  * A Connection's `#name` or a Repo's `&name` at the start, after whitespace or after an opening bracket or quote. A dot
@@ -27,7 +27,7 @@ export type Token = { trigger: '$' | '@' | '/' | '#' | '&'; query: string; text:
 export const filePath = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
 
 /** `code-review` as `Code Review`, `caveman:cavecrew` as `Caveman Cavecrew`. */
-export const skillLabel = (name: string) =>
+const skillLabel = (name: string) =>
   name
     .split(/[:_-]+/)
     .filter(Boolean)

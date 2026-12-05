@@ -3,13 +3,15 @@ import {
   headlineOf,
   type Lane,
   percentages,
+  type RunFacts,
   RunOutcome,
   RunPhase,
   SubagentStatus,
   type TokenCounts,
 } from '@ops-console/shared';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { duration } from '../components/ui/elapsed';
+import { ReasonLine } from './failure-look';
 import { legendMs, money, PHASE, PHASES, tokens } from './run-look';
 import type { RunClock } from './run-model';
 import { Heading, plural, Ring } from './run-parts';
@@ -79,6 +81,7 @@ const STATUS_TONE: Record<SubagentStatus | 'main', string> = {
   [SubagentStatus.Done]: 'bg-ok/12 text-ok',
   [SubagentStatus.Failed]: 'bg-accent-100 text-accent-700',
   [SubagentStatus.Stopped]: 'bg-neutral-200 text-neutral-700',
+  [SubagentStatus.Interrupted]: 'bg-warn/12 text-warn',
 };
 
 /** The icon before a lane or row: a check, a cross, or a ring that turns. */
@@ -88,6 +91,7 @@ export function StatusIcon({ status, running = false }: { status: Lane['status']
   if (status === SubagentStatus.Failed)
     return <span className="flex-none text-[11px] font-bold text-accent-700">✗</span>;
   if (status === SubagentStatus.Stopped) return <span className="flex-none text-[10px] text-neutral-700">■</span>;
+  if (status === SubagentStatus.Interrupted) return <span className="flex-none text-[11px] text-warn">⏸</span>;
   return null;
 }
 
@@ -99,11 +103,14 @@ export function SubagentTable({
   clock,
   filter,
   onFilter,
+  errors = [],
 }: {
   run: AgentRun;
   clock: RunClock;
   filter: string | null;
   onFilter: (id: string | null) => void;
+  /** Why each failed subagent failed. */
+  errors?: RunFacts['subagent_errors'];
 }) {
   const [all, setAll] = useState(false);
   const lanes = clock.lanes.slice(1).sort((a, b) => b.end - b.start - (a.end - a.start));
@@ -129,63 +136,77 @@ export function SubagentTable({
               const span = lane.end - lane.start;
               const status = lane.status === 'main' ? SubagentStatus.Done : lane.status;
               const picked = filter === lane.id;
+              const why = errors.find((one) => one.agent_id === lane.id);
               return (
-                <tr
-                  key={lane.id}
-                  aria-selected={picked}
-                  onClick={() => onFilter(picked ? null : lane.id)}
-                  className={`cursor-pointer border-t border-line hover:bg-neutral-100 ${picked ? 'bg-info/[0.08]' : ''}`}
-                >
-                  <td className="px-3 py-1.5" title={lane.label}>
-                    <button
-                      type="button"
-                      aria-pressed={picked}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onFilter(picked ? null : lane.id);
-                      }}
-                      style={{ paddingLeft: (lane.depth - 1) * 12 }}
-                      className="flex max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-xs font-semibold text-text"
-                    >
-                      <StatusIcon status={lane.status} />
-                      <span className="truncate">{lane.label}</span>
-                    </button>
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <span className={`rounded-full px-2 py-px font-mono text-[10.5px] ${STATUS_TONE[status]}`}>
-                      {status}
-                    </span>
-                  </td>
-                  <td className="px-2 py-1.5 text-right font-mono tabular-nums">{duration(span)}</td>
-                  <td className="px-2 py-1.5 max-[760px]:hidden" aria-hidden>
-                    <div className="flex h-2 gap-px overflow-hidden rounded-full bg-neutral-200">
-                      {lane.split
-                        .filter((part) => part.ms > 0)
-                        .map((part) => (
-                          <span
-                            key={part.phase}
-                            title={`${PHASE[part.phase].label}: ${legendMs(part.ms)}`}
-                            className="block h-full"
-                            style={{
-                              width: `${(part.ms / Math.max(1, span)) * 100}%`,
-                              minWidth: 2,
-                              background: PHASE[part.phase].color,
-                            }}
-                          />
-                        ))}
-                    </div>
-                  </td>
-                  <td
-                    className="px-3 py-1.5 text-right font-mono whitespace-nowrap tabular-nums"
-                    title={
-                      used
-                        ? `input ${used.tokens.input.toLocaleString('en-US')} · output ${used.tokens.output.toLocaleString('en-US')} · cache read ${used.tokens.cache_read.toLocaleString('en-US')} · cache write ${used.tokens.cache_write.toLocaleString('en-US')}`
-                        : 'No token counts kept for this subagent'
-                    }
+                <Fragment key={lane.id}>
+                  <tr
+                    aria-selected={picked}
+                    onClick={() => onFilter(picked ? null : lane.id)}
+                    className={`cursor-pointer border-t border-line hover:bg-neutral-100 ${picked ? 'bg-info/[0.08]' : ''}`}
                   >
-                    {used ? `${tokens(sum(used.tokens))} tok · ${money(used.cost_usd)}` : '—'}
-                  </td>
-                </tr>
+                    <td className="px-3 py-1.5" title={lane.label}>
+                      <button
+                        type="button"
+                        aria-pressed={picked}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onFilter(picked ? null : lane.id);
+                        }}
+                        style={{ paddingLeft: (lane.depth - 1) * 12 }}
+                        className="flex max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-xs font-semibold text-text"
+                      >
+                        <StatusIcon status={lane.status} />
+                        <span className="truncate">{lane.label}</span>
+                      </button>
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <span className={`rounded-full px-2 py-px font-mono text-[10.5px] ${STATUS_TONE[status]}`}>
+                        {status}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono tabular-nums">{duration(span)}</td>
+                    <td className="px-2 py-1.5 max-[760px]:hidden" aria-hidden>
+                      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-neutral-200">
+                        {lane.split
+                          .filter((part) => part.ms > 0)
+                          .map((part) => (
+                            <span
+                              key={part.phase}
+                              title={`${PHASE[part.phase].label}: ${legendMs(part.ms)}`}
+                              className="block h-full"
+                              style={{
+                                width: `${(part.ms / Math.max(1, span)) * 100}%`,
+                                minWidth: 2,
+                                background: PHASE[part.phase].color,
+                              }}
+                            />
+                          ))}
+                      </div>
+                    </td>
+                    <td
+                      className="px-3 py-1.5 text-right font-mono whitespace-nowrap tabular-nums"
+                      title={
+                        used
+                          ? `input ${used.tokens.input.toLocaleString('en-US')} · output ${used.tokens.output.toLocaleString('en-US')} · cache read ${used.tokens.cache_read.toLocaleString('en-US')} · cache write ${used.tokens.cache_write.toLocaleString('en-US')}`
+                          : 'No token counts kept for this subagent'
+                      }
+                    >
+                      {used ? `${tokens(sum(used.tokens))} tok · ${money(used.cost_usd)}` : '—'}
+                    </td>
+                  </tr>
+                  {why && (
+                    <tr aria-label={`Why ${lane.label} failed`}>
+                      <td colSpan={5} className="px-3 pb-2 pl-8">
+                        <ReasonLine
+                          testId="subagent-reason"
+                          failureClass={why.failure_class}
+                          message={why.message}
+                          retryable={why.retryable}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>

@@ -5,43 +5,36 @@ import {
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
   SubagentStatus,
-  type TokenCounts,
   UsageRange,
 } from '@ops-console/shared';
-import { inArray } from 'drizzle-orm';
+import { and, gte, inArray, lte, min } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
-import { sessions } from '../db/schema';
+import { runDaily, runOutcomes, sessions, usageDaily } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { addTokens, costOf, noTokens, sumTokens, type UsageLine } from './pricing';
+import { addTokens, noTokens } from './pricing';
 import { type AgentRow, RunStepsLog, type UsageRow } from './run-steps';
-import { costAndTokens } from './run-usage';
+import { agentsOf, costAndTokens } from './run-usage';
+import { localDay, midnightOf, type RunDay, type UsageDay } from './usage-history';
 
 /** The runs listed under Top spenders. */
 const TOP_RUNS = 25;
 const NOT_ATTRIBUTED = 'Not attributed';
 const CLIPROXY_LABEL = 'CLIProxy';
 const REMOVED = 'Removed account';
+/** Top spenders' title for a run whose Session was deleted. */
+const DELETED_SESSION = 'Deleted Session';
 const DAY_MS = 86_400_000;
+/** The most days a report lists, ten years: All time starts at the first day of the Usage history. */
+const MOST_DAYS = 3660;
 
 /** What the page knows about a Session once its run ended: the title and kind the usage is grouped by. */
 export type SessionFacts = { title: string; kind: string };
 
-/** The machine's local day of an instant, `YYYY-MM-DD`. */
-export function localDay(at: Date): string {
-  const month = String(at.getMonth() + 1).padStart(2, '0');
-  const day = String(at.getDate()).padStart(2, '0');
-  return `${at.getFullYear()}-${month}-${day}`;
-}
-
-const midnightOf = (day: string): Date => {
-  const [year, month, date] = day.split('-').map(Number);
-  return new Date(year ?? 1970, (month ?? 1) - 1, date ?? 1);
-};
-
-/** The first and last local day of a range, today included. */
-export function rangeDays(range: UsageRange, now: Date): { from: string; to: string } {
+/** The first and last local day of a range, today included. All time starts at `first`, the history's first day. */
+export function rangeDays(range: UsageRange, now: Date, first: string | null = null): { from: string; to: string } {
   const to = localDay(now);
   if (range === UsageRange.Today) return { from: to, to };
+  if (range === UsageRange.All) return { from: first !== null && first < to ? first : to, to };
   const back = range === UsageRange.Week ? 6 : range === UsageRange.Month ? 29 : 89;
   const start = midnightOf(to);
   start.setDate(start.getDate() - back);
@@ -52,72 +45,31 @@ function eachDay(from: string, to: string): string[] {
   const days: string[] = [];
   const cursor = midnightOf(from);
   const last = midnightOf(to).getTime();
-  while (cursor.getTime() <= last && days.length < 400) {
+  while (cursor.getTime() <= last && days.length < MOST_DAYS) {
     days.push(localDay(cursor));
     cursor.setDate(cursor.getDate() + 1);
   }
   return days;
 }
 
-type AgentFacts = AccountUsageReport['runs'][number]['agents'][number];
-
-/**
- * One run's agents: the main agent, and each subagent the run started, from the subagent rows kept for the run and the
- * raw usage lines. A subagent that used no tokens still counts. A run kept without raw counts is one main agent.
- */
-export function agentsOf(row: UsageRow, started: AgentRow[] = []): AgentFacts[] {
-  const none = { parent_id: null, status: null, started_at: null, finished_at: null };
-  if (row.lines === null && started.length === 0) {
-    const one = costAndTokens(row);
-    return [{ agent_id: null, ...none, type: null, description: null, tokens: one.tokens, cost_usd: one.cost_usd }];
-  }
-  const agents = new Map<string | null, AgentFacts>();
-  const main: AgentFacts = { agent_id: null, ...none, type: null, description: null, tokens: 0, cost_usd: 0 };
-  agents.set(null, main);
-  for (const task of started) {
-    agents.set(task.taskId, {
-      agent_id: task.taskId,
-      parent_id: task.parentId,
-      type: task.type,
-      description: task.description,
-      status: task.status as SubagentStatus,
-      started_at: task.startedAt,
-      finished_at: task.finishedAt,
-      tokens: 0,
-      cost_usd: 0,
-    });
-  }
-  for (const line of (row.lines ?? []) as UsageLine[]) {
-    const had = agents.get(line.agent_id) ?? {
-      agent_id: line.agent_id,
-      ...none,
-      type: line.agent_type ?? null,
-      description: line.agent_description ?? null,
-      tokens: 0,
-      cost_usd: 0,
-    };
-    had.type ??= line.agent_type ?? null;
-    had.description ??= line.agent_description ?? null;
-    had.tokens += sumTokens(line);
-    had.cost_usd += costOf(line, line.model);
-    agents.set(line.agent_id, had);
-  }
-  if (row.lines === null) {
-    const one = costAndTokens(row);
-    main.tokens = one.tokens;
-    main.cost_usd = one.cost_usd;
-  }
-  return [...agents.values()];
-}
-
-const tokensIn = (row: UsageRow): TokenCounts =>
-  (row.lines ?? []).reduce((total, line) => addTokens(total, line), noTokens());
-
 type Bucket = { tokens: number; cost_usd: number; runs: number; subagents: number };
 const empty = (): Bucket => ({ tokens: 0, cost_usd: 0, runs: 0, subagents: 0 });
 
-/** The accounts, local days, work and agents the rows add up to. Pure: the service reads the rows and accounts. */
+/** The work a run was for: its purpose, or its Session's kind for a run kept before purposes were recorded. */
+const workOf = (purpose: string | null, kind: string) =>
+  purpose === null || purpose === '' ? `kind:${kind}` : purpose;
+
+/**
+ * The accounts, local days, work and agents the runs add up to. Pure: the service reads the rows and accounts. The four
+ * figures, the days and the accounts come from the Usage history, kept forever; By work, By subagent type and Top
+ * spenders from the run detail, kept 90 days, so All time has none of them.
+ */
 export function accountUsageOf(input: {
+  /** The Usage history. */
+  history: { usage: UsageDay[]; runs: RunDay[] };
+  /** The first day the Usage history holds; null when it holds none. */
+  first?: string | null;
+  /** The run detail: each run's usage. */
   rows: UsageRow[];
   /** The subagents the runs started, from `run_agents`. */
   agents?: AgentRow[];
@@ -134,14 +86,11 @@ export function accountUsageOf(input: {
     startedBy.set(key, [...(startedBy.get(key) ?? []), task]);
   }
   const only = query.account === undefined ? undefined : query.account === 'none' ? null : query.account;
-  const finishedDay = (row: UsageRow, finished: Map<UsageRow, string>) => finished.get(row) ?? '';
-  const finished = new Map<UsageRow, string>();
-  for (const row of input.rows) finished.set(row, localDay(new Date(row.finishedAt)));
-  const { from, to } = rangeDays(query.range, now);
-  const rows = input.rows.filter((row) => {
-    const day = finishedDay(row, finished);
-    return day >= from && day <= to && (only === undefined || row.accountId === only);
-  });
+  const { from, to } = rangeDays(query.range, now, input.first ?? null);
+  // The history keeps "no account" as ''.
+  const inRange = (day: string, account: string) =>
+    day >= from && day <= to && (only === undefined || account === (only ?? ''));
+  const accountOf = (id: string): string | null => (id === '' ? null : id);
 
   const totals = { tokens: noTokens(), total_tokens: 0, cost_usd: 0, runs: 0, subagents: 0 };
   const days = new Map(
@@ -158,6 +107,55 @@ export function accountUsageOf(input: {
     ]),
   );
   const byAccount = new Map<string | null, Bucket>();
+  const bucketOf = (id: string | null) => {
+    const had = byAccount.get(id);
+    if (had) return had;
+    const bucket = empty();
+    byAccount.set(id, bucket);
+    return bucket;
+  };
+  for (const row of input.history.usage) {
+    if (!inRange(row.day, row.accountId)) continue;
+    const account = accountOf(row.accountId);
+    const work = workOf(row.purpose, row.sessionKind);
+    totals.tokens = addTokens(totals.tokens, {
+      input: row.input,
+      output: row.output,
+      cache_read: row.cacheRead,
+      cache_write: row.cacheWrite,
+    });
+    totals.total_tokens += row.tokens;
+    totals.cost_usd += row.costUsd;
+    const day = days.get(row.day);
+    if (day) {
+      day.cost_usd += row.costUsd;
+      day.tokens += row.tokens;
+      day.byAccount.set(account, (day.byAccount.get(account) ?? 0) + row.costUsd);
+      day.byWork.set(work, (day.byWork.get(work) ?? 0) + row.costUsd);
+    }
+    const bucket = bucketOf(account);
+    bucket.tokens += row.tokens;
+    bucket.cost_usd += row.costUsd;
+  }
+  for (const row of input.history.runs) {
+    if (!inRange(row.day, row.accountId)) continue;
+    totals.runs += row.runs;
+    totals.subagents += row.subagents;
+    const day = days.get(row.day);
+    if (day) day.runs += row.runs;
+    const bucket = bucketOf(accountOf(row.accountId));
+    bucket.runs += row.runs;
+    bucket.subagents += row.subagents;
+  }
+
+  // The run detail is kept 90 days: All time reads none of it.
+  const rows =
+    query.range === UsageRange.All
+      ? []
+      : input.rows.filter((row) => {
+          const day = localDay(new Date(row.finishedAt));
+          return day >= from && day <= to && (only === undefined || row.accountId === only);
+        });
   const byWork = new Map<string, Bucket>();
   const byType = new Map<
     string,
@@ -178,28 +176,7 @@ export function accountUsageOf(input: {
     const agents = agentsOf(row, startedBy.get(`${row.sessionId}\u0000${row.runStartedAt}`));
     const subagents = agents.filter((agent) => agent.agent_id !== null).length;
     const kind = facts.get(row.sessionId)?.kind ?? 'unknown';
-    // A run kept before purposes were recorded knows only its Session's kind.
-    const work = row.purpose ?? `kind:${kind}`;
-    totals.tokens = addTokens(totals.tokens, tokensIn(row));
-    totals.total_tokens += tokens;
-    totals.cost_usd += cost_usd;
-    totals.runs += 1;
-    totals.subagents += subagents;
-
-    const day = days.get(finishedDay(row, finished));
-    if (day) {
-      day.cost_usd += cost_usd;
-      day.tokens += tokens;
-      day.runs += 1;
-      day.byAccount.set(row.accountId, (day.byAccount.get(row.accountId) ?? 0) + cost_usd);
-      day.byWork.set(work, (day.byWork.get(work) ?? 0) + cost_usd);
-    }
-    const account = byAccount.get(row.accountId) ?? empty();
-    account.tokens += tokens;
-    account.cost_usd += cost_usd;
-    account.runs += 1;
-    account.subagents += subagents;
-    byAccount.set(row.accountId, account);
+    const work = workOf(row.purpose, kind);
     const workBucket = byWork.get(work) ?? empty();
     workBucket.tokens += tokens;
     workBucket.cost_usd += cost_usd;
@@ -230,7 +207,7 @@ export function accountUsageOf(input: {
     }
     runs.push({
       session_id: row.sessionId,
-      title: facts.get(row.sessionId)?.title ?? 'Session',
+      title: facts.get(row.sessionId)?.title ?? DELETED_SESSION,
       kind,
       work,
       account_id: row.accountId,
@@ -305,19 +282,64 @@ export class AccountUsage {
   ) {}
 
   read(query: AccountUsageQuery, now = new Date()): AccountUsageReport {
-    // Rows a day wider than the range at both ends, so the machine's days decide, not the UTC ones.
+    const first = this.firstDay();
+    const { from, to } = rangeDays(query.range, now, first);
+    const history = {
+      usage: this.store.db
+        .select()
+        .from(usageDaily)
+        .where(and(gte(usageDaily.day, from), lte(usageDaily.day, to)))
+        .all(),
+      runs: this.store.db
+        .select()
+        .from(runDaily)
+        .where(and(gte(runDaily.day, from), lte(runDaily.day, to)))
+        .all(),
+    };
+    // Rows a day wider than the range at both ends, so the machine's days decide, not the UTC ones. All time shows
+    // only the Usage history, so it reads no run detail.
     const since = new Date(now.getTime() - 92 * DAY_MS).toISOString();
-    const rows = this.log.usageRowsSince(since);
-    const agents = this.log.agentsSince(since);
+    const detail = query.range !== UsageRange.All;
+    const rows = detail ? this.log.usageRowsSince(since) : [];
+    const agents = detail ? this.log.agentsSince(since) : [];
     const ids = [...new Set(rows.map((row) => row.sessionId))];
-    const known = ids.length === 0 ? [] : this.store.db.select().from(sessions).where(inArray(sessions.id, ids)).all();
+    const live = ids.length === 0 ? [] : this.store.db.select().from(sessions).where(inArray(sessions.id, ids)).all();
+    const facts = new Map<string, SessionFacts>(live.map((row) => [row.id, { title: row.title, kind: row.kind }]));
+    const gone = ids.filter((id) => !facts.has(id));
+    // A deleted Session's kind stays in its runs' outcomes.
+    if (gone.length > 0) {
+      for (const row of this.store.db
+        .select({ id: runOutcomes.sessionId, kind: runOutcomes.sessionKind })
+        .from(runOutcomes)
+        .where(inArray(runOutcomes.sessionId, gone))
+        .all()) {
+        facts.set(row.id, { title: DELETED_SESSION, kind: row.kind });
+      }
+    }
     return accountUsageOf({
+      history,
+      first,
       rows,
       agents,
-      sessions: new Map(known.map((row) => [row.id, { title: row.title, kind: row.kind }])),
+      sessions: facts,
       accounts: this.accounts.list().data,
       query,
       now,
     });
+  }
+
+  /** The first day of the Usage history; null while it is empty. */
+  private firstDay(): string | null {
+    const usage =
+      this.store.db
+        .select({ day: min(usageDaily.day) })
+        .from(usageDaily)
+        .get()?.day ?? null;
+    const runs =
+      this.store.db
+        .select({ day: min(runDaily.day) })
+        .from(runDaily)
+        .get()?.day ?? null;
+    return [usage, runs].filter((day): day is string => day !== null).sort()[0] ?? null;
   }
 }

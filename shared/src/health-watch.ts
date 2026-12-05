@@ -38,9 +38,9 @@ export const HEALTH_CHECKS_DEFAULT: HealthChecksSetting = {
 };
 
 /** One check as the history stripe keeps it. `ok` is healthy; `fail` and `auth` count as failing. */
-export const healthPointSchema = z.object({ status: z.enum(HealthStatus), at: z.string() });
+const healthPointSchema = z.object({ status: z.enum(HealthStatus), at: z.string() });
 
-export const healthItemSchema = z.object({
+const healthItemSchema = z.object({
   area: z.enum(HealthArea),
   target: z.enum(CheckTarget),
   id: z.string(),
@@ -62,7 +62,7 @@ export const healthItemSchema = z.object({
 
 export type HealthItem = z.infer<typeof healthItemSchema>;
 
-export const healthAreaStateSchema = z.object({
+const healthAreaStateSchema = z.object({
   interval: z.enum(HealthInterval),
   last_checked_at: z.string().nullable(),
   /** Null when the interval is `off`. */

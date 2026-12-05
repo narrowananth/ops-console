@@ -248,7 +248,7 @@ export class ClaudeCli {
 }
 
 /** Claude Code's own reason from `claude mcp login` output, URLs dropped; a generic line when it gave none. */
-export function loginFailure(output: string): string {
+function loginFailure(output: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences
   const plain = output.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[a-zA-Z]/g, '');
   const line = plain.match(/Couldn't complete authentication[^\r\n]*/)?.[0];
@@ -256,7 +256,7 @@ export function loginFailure(output: string): string {
 }
 
 /** Claude Code's reason from `claude auth login` output, without its "sign in again" advice or URLs. */
-export function authLoginFailure(output: string): string {
+function authLoginFailure(output: string): string {
   const line = output.match(/Login failed: ([^\r\n]*)/)?.[1];
   if (!line) return '`claude auth login` failed';
   return line

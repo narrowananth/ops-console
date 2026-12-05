@@ -100,7 +100,7 @@ function SampleDialog({ sample, onClose }: { sample: Sample; onClose: () => void
         onClose();
       }}
       onClick={(event) => event.target === event.currentTarget && onClose()}
-      className="m-auto w-[min(720px,calc(100vw-32px))] rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/35"
+      className="m-auto w-[min(720px,calc(100vw-32px))] rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <div className="flex items-center gap-2 border-b border-line px-5 py-3">
         <strong className="text-[13px]">Sample</strong>
@@ -112,7 +112,7 @@ function SampleDialog({ sample, onClose }: { sample: Sample; onClose: () => void
       <CodeBlock
         text={JSON.stringify(sample, null, 2)}
         wrapperClassName="p-4"
-        className="m-0 max-h-[70vh] overflow-auto rounded-lg bg-neutral-900 p-3 font-mono text-xs whitespace-pre-wrap break-all text-neutral-100"
+        className="m-0 max-h-[70vh] overflow-auto rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
       />
     </dialog>
   );
@@ -684,7 +684,7 @@ function NextSteps({ status, hasCode }: { status: AlertStatus; hasCode: boolean 
         >
           <span
             aria-hidden
-            className={`flex size-5 items-center justify-center rounded-full border-[1.5px] text-[11px] ${index < now ? 'border-ok bg-ok text-white' : index === now ? 'border-accent bg-accent text-white' : 'border-neutral-400'}`}
+            className={`flex size-5 items-center justify-center rounded-full border-[1.5px] text-[11px] ${index < now ? 'border-ok bg-ok text-on-fill' : index === now ? 'border-accent bg-accent text-on-fill' : 'border-neutral-400'}`}
           >
             {index < now ? '✓' : index + 1}
           </span>
@@ -867,7 +867,7 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
             </dl>
             <CodeBlock
               text={data.log_line}
-              className="m-0 rounded-lg bg-neutral-900 p-3 font-mono text-xs whitespace-pre-wrap break-all text-neutral-100"
+              className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
             />
             {report && (
               <ReportPanel
@@ -905,7 +905,7 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
             <p className="m-0 text-xs text-neutral-700">{QUERY_TIP[data.connector]}</p>
             <CodeBlock
               text={readableQuery(data.connector, data.source_query)}
-              className="m-0 rounded-lg bg-neutral-900 p-3 font-mono text-xs whitespace-pre-wrap break-all text-neutral-100"
+              className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
             />
           </section>
         )}

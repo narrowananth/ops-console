@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export const APP_NAME = 'Ops Console';
+const APP_NAME = 'Ops Console';
 /** Matches the launchd label, `dev.ops-console`. */
 const BUNDLE_ID = 'dev.ops-console';
 const ICON = path.resolve(import.meta.dirname, '../cli/assets/ops-console.icns');

@@ -1,6 +1,15 @@
-import { type AgentRun, RunHealth, RunOutcome, type Subagent, SubagentStatus } from '@ops-console/shared';
+import {
+  type AgentRun,
+  type RunFacts,
+  RunHealth,
+  RunOutcome,
+  type Subagent,
+  SubagentStatus,
+} from '@ops-console/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { INTERRUPTED_HINT } from '../agents/subagent-look';
+import { PopoverHeader } from '../app/sidebar-popover';
 import { Elapsed } from '../components/ui/elapsed';
 import {
   useAgentAccounts,
@@ -9,6 +18,7 @@ import {
   useBulkRunControls,
   useRepos,
   useRetryRuns,
+  useRunControls,
   useRunDetail,
   useRunQueue,
 } from '../lib/queries';
@@ -16,6 +26,8 @@ import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
 import { AlertsPill } from './alerts-pill';
+import { ReasonLine } from './failure-look';
+import { ResumeLine } from './resume-line';
 import { Pill, RunButtons } from './run-controls';
 import { RunAnalytics } from './run-detail';
 import {
@@ -53,9 +65,16 @@ const SUBAGENT_TONE: Record<SubagentStatus, string> = {
   [SubagentStatus.Done]: 'bg-neutral-200 text-neutral-700',
   [SubagentStatus.Failed]: 'bg-accent-100 text-accent-700',
   [SubagentStatus.Stopped]: 'bg-accent-100 text-accent-700',
+  [SubagentStatus.Interrupted]: 'bg-warn/12 text-warn',
 };
 
 const needsYou = (run: AgentRun) => run.running && run.health === RunHealth.NeedsYou;
+
+/** Claude Code waits to send a failed request again: `Retrying 2/10 in 4s`. */
+function retryLine(retry: NonNullable<AgentRun['retry']>): string {
+  const seconds = Math.max(0, Math.ceil((Date.parse(retry.retry_at) - Date.now()) / 1000));
+  return `Retrying ${retry.attempt}/${retry.max_retries} in ${seconds}s`;
+}
 
 /** The agent's open step, with its subject set in code: `Running` and `pnpm test backend`. */
 function Activity({ text }: { text: string }) {
@@ -70,15 +89,37 @@ function Activity({ text }: { text: string }) {
 }
 
 /** The subagents under `parent`, each with its own, in the order they started. */
+/** Resume on one interrupted subagent of an ended run. */
+function ResumeSubagent({ sessionId, subagent }: { sessionId: string; subagent: Subagent }) {
+  const resume = useRunControls(sessionId).resumeSubagent;
+  return (
+    <Pill
+      className="py-0.5"
+      title="Has the agent resume this subagent by its id, from where it stopped"
+      aria-label={`Resume ${subagent.description}`}
+      disabled={resume.isPending}
+      onClick={() => resume.mutate(subagent.id)}
+    >
+      Resume
+    </Pill>
+  );
+}
+
 function SubagentTree({
   all,
   parent,
   to,
+  errors,
+  resumeIn = null,
   depth = 0,
 }: {
   all: Subagent[];
   parent: string | null;
   to: string;
+  /** Why each failed subagent failed. */
+  errors: RunFacts['subagent_errors'];
+  /** The Session of an ended run: its interrupted subagents can be resumed one by one. */
+  resumeIn?: string | null;
   depth?: number;
 }) {
   const known = new Set(all.map((one) => one.id));
@@ -91,6 +132,7 @@ function SubagentTree({
     <ul className="m-0 flex list-none flex-col p-0">
       {children.map((one) => {
         const working = one.status === SubagentStatus.Working;
+        const why = errors.find((error) => error.agent_id === one.id);
         return (
           <li key={one.id} className={depth > 0 ? 'ml-4 border-l-2 border-line pl-3' : ''}>
             <div className="flex items-center gap-2 py-1.5">
@@ -99,11 +141,17 @@ function SubagentTree({
                 {one.type && <span className="block truncate text-[11px] text-neutral-700">{one.type}</span>}
               </div>
               <span className="flex flex-none flex-col items-end gap-0.5">
-                <span className={`rounded-full px-2 py-px font-mono text-[10.5px] ${SUBAGENT_TONE[one.status]}`}>
+                <span
+                  title={one.status === SubagentStatus.Interrupted ? INTERRUPTED_HINT : undefined}
+                  className={`rounded-full px-2 py-px font-mono text-[10.5px] ${SUBAGENT_TONE[one.status]}`}
+                >
                   {one.status === SubagentStatus.Done ? 'done' : one.status}
                 </span>
                 <Elapsed from={one.started_at} to={one.finished_at} running={working} took={!working} />
               </span>
+              {resumeIn !== null && one.status === SubagentStatus.Interrupted && (
+                <ResumeSubagent sessionId={resumeIn} subagent={one} />
+              )}
               <Link
                 to={to}
                 title="Open the Session whose agent started this subagent"
@@ -113,7 +161,16 @@ function SubagentTree({
                 ↗
               </Link>
             </div>
-            <SubagentTree all={all} parent={one.id} to={to} depth={depth + 1} />
+            {why && one.status === SubagentStatus.Failed && (
+              <ReasonLine
+                testId="subagent-reason"
+                className="mb-1.5"
+                failureClass={why.failure_class}
+                message={why.message}
+                retryable={why.retryable}
+              />
+            )}
+            <SubagentTree all={all} parent={one.id} to={to} errors={errors} resumeIn={resumeIn} depth={depth + 1} />
           </li>
         );
       })}
@@ -212,7 +269,7 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
       )}
       {detail.data && (
         <div className="px-1">
-          <RunAnalytics run={run} detail={detail.data} />
+          <RunAnalytics run={run} detail={detail.data} compact />
         </div>
       )}
       {run.subagents.length > 0 && (
@@ -221,7 +278,13 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
             {run.subagents.length} {run.subagents.length === 1 ? 'subagent' : 'subagents'}
             {working > 0 ? ` (${working} working)` : ''}
           </p>
-          <SubagentTree all={run.subagents} parent={null} to={to} />
+          <SubagentTree
+            all={run.subagents}
+            parent={null}
+            to={to}
+            errors={detail.data?.facts.subagent_errors ?? []}
+            resumeIn={run.running || !run.can_resume ? null : session.id}
+          />
         </div>
       )}
     </div>
@@ -255,6 +318,8 @@ function RunRow({
   const sub = run.running ? (
     needsYou(run) ? (
       run.health_reason
+    ) : run.retry ? (
+      retryLine(run.retry)
     ) : run.activity ? (
       <Activity text={run.activity} />
     ) : (
@@ -287,6 +352,16 @@ function RunRow({
             {titleOf(session, place.what)}
           </Link>
           <span className="block truncate text-[11.5px] text-neutral-700">{sub}</span>
+          <ResumeLine run={run} />
+          {!run.running && run.reason && (
+            <ReasonLine
+              className="mt-0.5"
+              failureClass={run.reason.failure_class}
+              message={run.reason.message}
+              retryable={run.reason.retryable}
+              resetsAt={run.reason.resets_at}
+            />
+          )}
         </div>
         <span className="flex flex-none flex-col items-end gap-0.5">
           <span title={look.tip} className={`rounded-full px-2 py-px font-mono text-[10.5px] ${chip.tone}`}>
@@ -354,14 +429,13 @@ export function RunTray() {
   const shownGoing = cut ? only.slice(0, GOING_SHOWN) : only;
   return (
     <>
-      <header className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-3">
-        <b className="text-[14px]">
-          {runs.length} agent {runs.length === 1 ? 'run' : 'runs'}
-        </b>
-        <span className="font-mono text-[11px] text-neutral-700">
-          {going.length} going · {waiting.length} {waiting.length === 1 ? 'needs' : 'need'} you · {ended.length} ended
-        </span>
-        <span className="flex-1" />
+      <PopoverHeader
+        title={`${runs.length} agent ${runs.length === 1 ? 'run' : 'runs'}`}
+        to="/agent-runs"
+        openLabel="Open Agent runs"
+        openTitle="Open Agent runs: health, time, errors and the steps of every run"
+        bordered
+      >
         <AlertsPill />
         <Pill
           disabled={playable.length === 0 || retry.isPending}
@@ -396,7 +470,14 @@ export function RunTray() {
             Stop all going
           </Pill>
         )}
-      </header>
+        <Pill
+          disabled={ended.length === 0 || bulk.dismissEnded.isPending}
+          title="Removes every ended run from this list. Each Session stays; an ended run stays here until it is dismissed."
+          onClick={() => bulk.dismissEnded.mutate()}
+        >
+          Dismiss all ended
+        </Pill>
+      </PopoverHeader>
       <div
         role="tablist"
         aria-label="Filter runs"
@@ -456,17 +537,6 @@ export function RunTray() {
           </>
         )}
       </div>
-      <footer className="flex flex-none items-center gap-3 border-t border-divider px-4 py-2.5">
-        <span className="min-w-0 flex-1 font-mono text-[11px] text-neutral-700">
-          Click a title to open that Session · ✕ keeps nothing, ended runs stay until dismissed ·{' '}
-          <Link to="/agent-runs" title="Health, time, errors and the steps of every run">
-            Open Agent runs →
-          </Link>
-        </span>
-        <Pill disabled={ended.length === 0 || bulk.dismissEnded.isPending} onClick={() => bulk.dismissEnded.mutate()}>
-          Dismiss all ended
-        </Pill>
-      </footer>
     </>
   );
 }

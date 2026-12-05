@@ -8,7 +8,7 @@ import { ascending } from '../lib/sort';
 const RUNNING = [SessionState.Working, SessionState.WaitingApproval];
 
 /** Why checkout is refused right now, or null. Mirrors the daemon's rule (Behavior 7). */
-export function checkoutBlock(session: Session, all: Session[]): string | null {
+function checkoutBlock(session: Session, all: Session[]): string | null {
   if (session.state !== SessionState.Idle && session.state !== SessionState.Failed) return 'This Session is running.';
   const busy = all.some((other) => other.repo_id === session.repo_id && RUNNING.includes(other.state));
   return busy ? 'A Session in this Repo is running.' : null;

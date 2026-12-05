@@ -26,7 +26,7 @@ And the database is smaller than it looks: 123 of its 180 MB is the Monitor's Al
 ### Deleting Sessions
 
 4. `POST /privacy/sessions/delete` takes `{ scope: 'ended' | 'all' }`. `ended` deletes every Session with no run going. `all` first stops each run that is going and waits up to 10 seconds for it to end, then deletes every Session. A run that will not end leaves its Session in place, counted as `skipped`.
-5. A deleted Session takes with it everything saved for it: its row, its worktree (the Repo Session's removal hook runs `git worktree remove`), its conversation in every account folder, its attached files, the files the agent made, its Browser tabs and processes, and, for a Session with no Repo, its working folder. The answer is `{ deleted, skipped, freed_bytes }`, the bytes the Session's own folders held.
+5. A deleted Session takes with it everything saved for it: its row, its worktree (the Repo Session's removal hook runs `git worktree remove`), its conversation in the Claude Code home and every account folder, its attached files, the files the agent made, its Browser tabs and processes, and, for a Session with no Repo, its working folder. Its runs' steps, subagents, usage and Run outcomes stay for their 90 days, and the Usage history stays for good. The answer is `{ deleted, skipped, freed_bytes }`, the bytes the Session's own folders held.
 6. Deleting one Session from Sessions now also deletes its attached files and its working folder. Both were left behind before.
 
 ### Leftovers
@@ -60,6 +60,7 @@ And the database is smaller than it looks: 123 of its 180 MB is the Monitor's Al
 
 - Deleting a Session's pull request, branch or commits: the Git host and the Repo are not touched.
 - Pruning the Action Log, which records what the agent did, or the Monitor's Scans, which already age out after 30 days.
+- Deleting usage or run history with a Session: the Usage history is kept forever and the run detail for 90 days (`analytics-kept-forever`).
 - A size limit for the data folder, or a warning when it grows.
 - Undo.
 - MCP packages and browser data have no delete here.

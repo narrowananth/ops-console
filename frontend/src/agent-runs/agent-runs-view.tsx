@@ -1,4 +1,4 @@
-import { type AgentRun, RunHealth } from '@ops-console/shared';
+import { type AgentRun, RunHealth, RunOutcome } from '@ops-console/shared';
 import { useState } from 'react';
 import { PageColumn } from '../app/page';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -14,6 +14,8 @@ import { useAddress } from '../lib/remember';
 import { AlertsPill } from './alerts-pill';
 import { RunCard } from './run-card';
 import { HealthIcon, Pill } from './run-controls';
+import { FailuresView } from './run-failures';
+import { InsightsView } from './run-insights';
 import { canPlay, HEALTH, money, PlayIcon, tokens } from './run-look';
 
 type Tab = 'all' | 'on_track' | 'slow' | 'needs_you' | 'ended';
@@ -34,6 +36,47 @@ const ATTENTION: Record<RunHealth, number> = {
   [RunHealth.OnTrack]: 3,
   [RunHealth.Stopped]: 4,
 };
+
+type View = 'runs' | 'insights' | 'failures';
+
+const VIEWS: { id: View; label: string; tip: string }[] = [
+  { id: 'runs', label: 'Runs', tip: 'The runs going and the ones that ended unfinished, with why' },
+  { id: 'insights', label: 'Insights', tip: 'What the runs of a range add up to, split five ways' },
+  { id: 'failures', label: 'Failures', tip: 'Every failed run and failed subagent, each linked to its Session' },
+];
+
+const viewOf = (value: string | null): View => VIEWS.find((one) => one.id === value)?.id ?? 'runs';
+
+/** The runs a limit, a sign-in or a restart ended; every other failed run ended on an error of its own. */
+const NOT_ERRORS = new Set<RunOutcome | null>([RunOutcome.RateLimited, RunOutcome.SignedOut, RunOutcome.Interrupted]);
+
+/** The parts of the Failed tile: how the runs failed, and the Class filter each opens the Failures table with. */
+const FAILED_PARTS: { label: string; classId: string; tip: string; has: (outcome: RunOutcome | null) => boolean }[] = [
+  {
+    label: 'Limit',
+    classId: 'usage_limit',
+    tip: 'Runs that hit the account usage limit. Opens the table of those failures.',
+    has: (outcome) => outcome === RunOutcome.RateLimited,
+  },
+  {
+    label: 'Signed out',
+    classId: 'signed_out',
+    tip: 'Runs whose Claude sign-in stopped working. Opens the table of those failures.',
+    has: (outcome) => outcome === RunOutcome.SignedOut,
+  },
+  {
+    label: 'Error',
+    classId: 'errors',
+    tip: 'Runs that stopped on an error of their own. Opens the table of those failures.',
+    has: (outcome) => !NOT_ERRORS.has(outcome),
+  },
+  {
+    label: 'Interrupted',
+    classId: 'interrupted',
+    tip: 'Runs a restart of the console cut off. Opens the table of those failures.',
+    has: (outcome) => outcome === RunOutcome.Interrupted,
+  },
+];
 
 const inTab = (run: AgentRun, tab: Tab) =>
   tab === 'all' ||
@@ -252,7 +295,15 @@ export function AgentRunsView() {
   const usage = useAgentUsage().data;
   const repos = useRepos().data?.data ?? [];
   const [tab, setTab] = useState<Tab>('all');
-  const [{ run: openId }, setAddress] = useAddress('run');
+  const [{ run: openId, view: viewParam }, setAddress] = useAddress(
+    'run',
+    'view',
+    'class',
+    'account',
+    'type',
+    'source',
+  );
+  const view = viewOf(viewParam);
   const runs = [...(runsQuery.data ?? [])].sort(
     (a, b) => ATTENTION[a.health] - ATTENTION[b.health] || (b.started_at ?? '').localeCompare(a.started_at ?? ''),
   );
@@ -269,8 +320,9 @@ export function AgentRunsView() {
   const tabCount = (id: Tab) => runs.filter((run) => inTab(run, id)).length;
   const open = (id: string) => {
     setTab('all');
-    setAddress({ run: id });
+    setAddress({ run: id, view: null });
   };
+  const failedRuns = runs.filter((run) => run.health === RunHealth.Failed);
 
   if (runsQuery.isPending) return <PageColumn xwide>Reading the runs…</PageColumn>;
   if (runsQuery.isError) {
@@ -311,6 +363,34 @@ export function AgentRunsView() {
                       ? 'Failed'
                       : HEALTH[health].label.replace(/^./, (c) => c.toUpperCase())}
                   </span>
+                  {health === RunHealth.Failed && (
+                    <div data-testid="failed-parts" className="mt-1.5 flex flex-wrap gap-1">
+                      {FAILED_PARTS.map((part) => {
+                        const n = failedRuns.filter((run) => part.has(run.outcome)).length;
+                        return (
+                          <button
+                            key={part.classId}
+                            type="button"
+                            title={part.tip}
+                            onClick={() =>
+                              setAddress({
+                                view: 'failures',
+                                class: part.classId,
+                                account: null,
+                                type: null,
+                                source: null,
+                              })
+                            }
+                            className={`cursor-pointer rounded-full border border-accent-300 bg-card px-2 py-px text-[10.5px] hover:bg-accent-100 ${
+                              n > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'
+                            }`}
+                          >
+                            {part.label} <b className="font-mono">{n}</b>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ))}
           </div>
@@ -320,44 +400,72 @@ export function AgentRunsView() {
 
       <div
         role="tablist"
-        aria-label="Filter runs"
-        className="mt-5 mb-3 flex w-max gap-1 rounded-full bg-neutral-200 p-1"
+        aria-label="Agent runs view"
+        className="mt-5 mb-4 flex w-max gap-1 rounded-xl bg-neutral-200 p-1"
       >
-        {TABS.map((one) => (
+        {VIEWS.map((one) => (
           <button
             key={one.id}
             type="button"
             role="tab"
-            aria-selected={tab === one.id}
-            onClick={() => setTab(one.id)}
-            className={`cursor-pointer rounded-full border-0 px-3.5 py-1 text-xs ${
-              tab === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
+            title={one.tip}
+            aria-selected={view === one.id}
+            onClick={() => setAddress({ view: one.id === 'runs' ? null : one.id })}
+            className={`cursor-pointer rounded-lg border-0 px-4 py-1.5 text-[13px] ${
+              view === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
             }`}
           >
             {one.label}
-            <i className="ml-1.5 font-mono text-[10px] not-italic opacity-70">{tabCount(one.id)}</i>
           </button>
         ))}
       </div>
 
-      {shown.length === 0 ? (
-        <p className="rounded-xl border border-line bg-card px-4 py-6 text-center text-[13px] text-neutral-700 shadow-sm">
-          {runs.length === 0
-            ? 'No agent runs. Runs show here while the agent works, and a run that stopped or failed stays until you dismiss it.'
-            : 'No runs in this tab.'}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-          {shown.map((run) => (
-            <RunCard
-              key={run.session.id}
-              run={run}
-              repoName={repoName}
-              open={openId === run.session.id}
-              onToggle={() => setAddress({ run: openId === run.session.id ? null : run.session.id })}
-            />
-          ))}
-        </ul>
+      {view === 'insights' && <InsightsView />}
+      {view === 'failures' && <FailuresView />}
+      {view === 'runs' && (
+        <>
+          <div
+            role="tablist"
+            aria-label="Filter runs"
+            className="mb-3 flex w-max gap-1 rounded-full bg-neutral-200 p-1"
+          >
+            {TABS.map((one) => (
+              <button
+                key={one.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === one.id}
+                onClick={() => setTab(one.id)}
+                className={`cursor-pointer rounded-full border-0 px-3.5 py-1 text-xs ${
+                  tab === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
+                }`}
+              >
+                {one.label}
+                <i className="ml-1.5 font-mono text-[10px] not-italic opacity-70">{tabCount(one.id)}</i>
+              </button>
+            ))}
+          </div>
+
+          {shown.length === 0 ? (
+            <p className="rounded-xl border border-line bg-card px-4 py-6 text-center text-[13px] text-neutral-700 shadow-sm">
+              {runs.length === 0
+                ? 'No agent runs. Runs show here while the agent works, and a run that stopped or failed stays until you dismiss it.'
+                : 'No runs in this tab.'}
+            </p>
+          ) : (
+            <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
+              {shown.map((run) => (
+                <RunCard
+                  key={run.session.id}
+                  run={run}
+                  repoName={repoName}
+                  open={openId === run.session.id}
+                  onToggle={() => setAddress({ run: openId === run.session.id ? null : run.session.id })}
+                />
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </PageColumn>
   );

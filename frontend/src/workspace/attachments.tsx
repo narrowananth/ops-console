@@ -1,9 +1,10 @@
 import { type Attachment, attachmentSchema, PASTED_TEXT_NAME, tokenName } from '@ops-console/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
-import { useStored } from '../lib/remember';
+import { readStored, setStored, useStored, writeStored } from '../lib/remember';
+import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
 
 /** A file in the message being written: uploading, saved, or refused. Its name is unique in the message. */
 export type FileItem = {
@@ -18,10 +19,55 @@ export type FileItem = {
   error: string | null;
 };
 
+/** A file added on this page, with the upload that is its latest: an older one that answers late is not kept. */
+type LiveItem = FileItem & { ticket: number };
+
 const savedBody = z.object({ data: attachmentSchema });
+const keptSchema = z.array(attachmentSchema);
 /** How many characters of a pasted text a card shows. */
 const SNIPPET_CHARS = 180;
 const IMAGE = /\.(gif|jpe?g|png|webp)$/i;
+
+/** Where a Session's composer keeps its saved files. */
+const draftFilesKey = (sessionId: string) => `workspace.attachments.${sessionId}`;
+
+/**
+ * Files added on this page, by list, until removed or sent. They live outside the message box, so an upload that ends
+ * while the operator is on another page or Session lands in the list all the same.
+ */
+const liveLists = new Map<string, LiveItem[]>();
+const liveWatchers = new Set<() => void>();
+const NONE: LiveItem[] = [];
+let tickets = 0;
+
+function setLive(list: string, change: (now: LiveItem[]) => LiveItem[]): void {
+  liveLists.set(list, change(liveLists.get(list) ?? NONE));
+  for (const watcher of liveWatchers) watcher();
+}
+
+/** Takes the items `leave` picks out of a live list, freeing their previews. */
+function dropLive(list: string, leave: (item: LiveItem) => boolean): void {
+  setLive(list, (now) =>
+    now.filter((item) => {
+      if (!leave(item)) return true;
+      if (item.preview?.startsWith('blob:')) URL.revokeObjectURL(item.preview);
+      return false;
+    }),
+  );
+}
+
+// A deleted Session's uploads stop: one that ends later is not kept.
+onSessionsForgotten((gone) => {
+  for (const list of [...liveLists.keys()]) {
+    const id = sessionOfKey(list);
+    if (id !== null && gone(id)) dropLive(list, () => true);
+  }
+});
+
+const subscribeLive = (notify: () => void) => {
+  liveWatchers.add(notify);
+  return () => void liveWatchers.delete(notify);
+};
 
 /** `name`, or `name (2)` and on, so two files in one message never share a name. */
 function uniqueName(name: string, taken: Set<string>): string {
@@ -34,12 +80,12 @@ function uniqueName(name: string, taken: Set<string>): string {
 }
 
 /**
- * The files attached to the message being written. Each uploads as soon as it is added: picked, dropped or pasted.
- * Saved ones stay with the Session through a reload or a switch, until removed or sent.
+ * The files attached to a message being written, kept under `list` in this browser. Each uploads as soon as it is
+ * added: picked, dropped or pasted. A file stays through a reload or a switch until removed or sent.
  */
-export function useAttachments(sessionId: string) {
-  const [kept, setKept] = useStored(`workspace.attachments.${sessionId}`, z.array(attachmentSchema), []);
-  const [live, setLive] = useState<FileItem[]>([]);
+export function useAttachments(sessionId: string, list = draftFilesKey(sessionId)) {
+  const [kept, setKept] = useStored(list, keptSchema, []);
+  const live = useSyncExternalStore(subscribeLive, () => liveLists.get(list) ?? NONE);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const urls = useRef(new Set<string>());
@@ -61,7 +107,7 @@ export function useAttachments(sessionId: string) {
         saved,
         error: null,
       })),
-    ...live,
+    ...live.map(({ ticket: _ticket, ...item }) => item),
   ].map((item) => ({ ...item, snippet: snippets[item.name] ?? null }));
 
   // Thumbnails for images kept from before a reload, read back from the daemon.
@@ -106,42 +152,53 @@ export function useAttachments(sessionId: string) {
     }
   }, [unreadKey]);
 
-  const update = (name: string, change: Partial<FileItem>) =>
-    setLive((now) => now.map((item) => (item.name === name ? { ...item, ...change } : item)));
+  /** Changes the file `name` while `ticket` is still its latest upload. */
+  const update = (name: string, ticket: number, change: Partial<FileItem>) =>
+    setLive(list, (now) =>
+      now.map((item) => (item.name === name && item.ticket === ticket ? { ...item, ...change } : item)),
+    );
 
-  /** Starts the upload of `file` under `name`; the item in `live` follows it. */
-  const upload = (name: string, file: File, preview: string | null) => {
-    setLive((now) => [
+  /** Starts the upload of `file` under `name`; the item in the live list follows it. */
+  const upload = (name: string, file: File, preview: string | null): number => {
+    const ticket = ++tickets;
+    setLive(list, (now) => [
       ...now.filter((item) => item.name !== name),
-      { name, file, preview, snippet: null, saved: null, error: null },
+      { name, file, preview, snippet: null, saved: null, error: null, ticket },
     ]);
     // The daemon refuses an empty file too; saying so here spares the trip.
     if (file.size === 0) {
-      update(name, { error: `${name} is empty: nothing to attach` });
-      return;
+      update(name, ticket, { error: `${name} is empty: nothing to attach` });
+      return ticket;
     }
     apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(
       (body) => {
+        // Removed, sent or replaced while it uploaded: the file is not the message's any more.
+        if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
         const saved = { ...body.data, name };
-        update(name, { saved });
-        setKept((now) => [...now.filter((item) => item.name !== name), saved]);
+        update(name, ticket, { saved });
+        setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
       },
-      (failure: unknown) => update(name, { error: failure instanceof Error ? failure.message : String(failure) }),
+      (failure: unknown) =>
+        update(name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
     );
+    return ticket;
   };
 
   /** Uploads the files and gives back the name each goes under in the message. */
   const add = (files: File[]): string[] => {
-    const taken = new Set(items.map((item) => item.name));
+    // Read now, not from the render: a paste that fetched its files first adds after other files came.
+    const taken = new Set([
+      ...(liveLists.get(list) ?? NONE).map((item) => item.name),
+      ...readStored(list, keptSchema, []).map((item) => item.name),
+    ]);
     return files.map((file) => {
       const name = uniqueName(tokenName(file.name || 'pasted'), taken);
       taken.add(name);
       const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-      if (preview) urls.current.add(preview);
-      upload(name, file, preview);
+      const ticket = upload(name, file, preview);
       // A video shows its first frame once the browser has read it; one it cannot decode keeps its icon.
       if (file.type.startsWith('video/'))
-        void videoPoster(file).then((poster) => poster && update(name, { preview: poster }));
+        void videoPoster(file).then((poster) => poster && update(name, ticket, { preview: poster }));
       return name;
     });
   };
@@ -155,12 +212,12 @@ export function useAttachments(sessionId: string) {
   /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */
   const restore = (files: Attachment[]) => {
     const names = files.map((file) => file.name);
-    setLive((now) => now.filter((item) => !names.includes(item.name)));
+    dropLive(list, (item) => names.includes(item.name));
     setKept((now) => [...now.filter((item) => !names.includes(item.name)), ...files]);
   };
 
   const remove = (names: string[]) => {
-    setLive((now) => now.filter((item) => !names.includes(item.name)));
+    dropLive(list, (item) => names.includes(item.name));
     setSnippets((now) => Object.fromEntries(Object.entries(now).filter(([name]) => !names.includes(name))));
     setKept((now) => now.filter((item) => !names.includes(item.name)));
   };
@@ -181,6 +238,18 @@ export function useAttachments(sessionId: string) {
     restore,
     remove,
   };
+}
+
+/** Drops a list's files, as Cancel on an edit does; the files the daemon saved stay in the Session's folder. */
+export function clearAttachments(list: string): void {
+  dropLive(list, () => true);
+  writeStored(list, [], []);
+}
+
+/** Puts saved files in a list, replacing what it held. */
+export function keepAttachments(list: string, files: Attachment[]): void {
+  dropLive(list, () => true);
+  writeStored(list, files, []);
 }
 
 /** The first frame of a video as a small picture, or null when the browser cannot read it. */

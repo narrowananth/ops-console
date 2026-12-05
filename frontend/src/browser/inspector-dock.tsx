@@ -5,10 +5,10 @@ import { useStored } from '../lib/remember';
 import { inspectorPath } from './inspector-window';
 
 const DOCK_SIDES = ['bottom', 'right'] as const;
-export type DockSide = (typeof DOCK_SIDES)[number];
+type DockSide = (typeof DOCK_SIDES)[number];
 
 /** Where DevTools sit in the panel. Kept per browser. */
-export function useDockSide() {
+function useDockSide() {
   return useStored<DockSide>('browser.inspector-dock', z.enum(DOCK_SIDES), 'bottom');
 }
 

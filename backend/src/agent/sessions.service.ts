@@ -30,11 +30,11 @@ import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { SessionKinds } from './session-kinds';
 
-export const SESSION_DEFAULTS_KEY = 'session_defaults';
+const SESSION_DEFAULTS_KEY = 'session_defaults';
 export const NEW_SESSION_TITLE = 'New session';
 
 /** Runs that ended unfinished stay in the Running tray until the operator dismisses them. */
-export const KEPT_OUTCOMES = [
+const KEPT_OUTCOMES = [
   RunOutcome.Stopped,
   RunOutcome.Paused,
   RunOutcome.Failed,

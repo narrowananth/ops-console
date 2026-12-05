@@ -2,10 +2,10 @@ import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const TEMP = ['/tmp', '/private/tmp'];
+const TEMP = ['/tmp', '/private/tmp'];
 
 /** Where build tools keep their downloads, under the operator's home. */
-export const TOOL_CACHES = [
+const TOOL_CACHES = [
   '.npm',
   '.pnpm-store',
   '.yarn',
@@ -52,7 +52,7 @@ export function editRoots(scope: EditScope): string[] {
 }
 
 /** The path with symlinks resolved as far as it exists, so a link inside a root cannot lead out of it. */
-function resolved(file: string): string {
+export function realPath(file: string): string {
   const tail: string[] = [];
   let head = path.resolve(file);
   for (;;) {
@@ -69,9 +69,9 @@ function resolved(file: string): string {
 
 /** Whether a file tool's target sits outside every root; a relative path counts from `cwd`. */
 export function outsideEditRoots(file: string, roots: string[], cwd: string): boolean {
-  const target = resolved(path.resolve(cwd, file));
+  const target = realPath(path.resolve(cwd, file));
   return !roots.some((root) => {
-    const base = resolved(root);
+    const base = realPath(root);
     return target === base || target.startsWith(base + path.sep);
   });
 }

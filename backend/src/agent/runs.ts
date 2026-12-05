@@ -1,6 +1,7 @@
 import type { WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   type AccessMode,
+  type AgentRun,
   type Part,
   type PrAction,
   RunPurpose,
@@ -8,6 +9,7 @@ import {
   type Subagent,
   type TokenCounts,
 } from '@ops-console/shared';
+import type { RunError } from './run-failure';
 
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
 export type Run = {
@@ -47,6 +49,8 @@ export type Run = {
   toolRows: Map<string, string>;
   /** The subagent that made each tool call, for the calls a subagent made. */
   toolAgents: Map<string, string>;
+  /** Where the last tool result this run read came from, for a crucial operation's Approval; null before any. */
+  lastRead: string | null;
   /**
    * The agent's text blocks as it wrote them, for the run's summary. Parts split fences out for display, which would
    * cut a JSON answer whose string holds a fenced block of its own.
@@ -88,12 +92,28 @@ export type Run = {
   messageUsage: Map<string, { agentId: string | null; model: string; tokens: TokenCounts }>;
   /** When the run began to wait on the usage limit (ISO); null until it does. */
   limitSince: string | null;
+  /** Set while Claude Code waits to send a failed API request again; null once a reply streams. */
+  retry: AgentRun['retry'];
+  /** The step part that says so, updated in place at each try; null before the first. */
+  retryPart: number | null;
   /** The conversation resumes from this transcript entry, dropping what came after it; null for all of it. */
   resumeAt: string | null;
+  /** Sets `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`: Claude Code resumes the subagents of the turn the last run cut off. */
+  resumeTurn: boolean;
+  /** The run carries on one an earlier run or attempt cut off, so its interrupted subagents may still need a resume. */
+  carriesOn: boolean;
+  /** The one follow-up about unresumed subagents went out. */
+  nudged: boolean;
+  /** When the last SDK message arrived (epoch ms), for the silence watchdog. */
+  lastMessageAt: number;
+  /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
+  silent: boolean;
   /** The folders the agent's file tools may write in; set when the run starts. */
   editRoots: string[];
   /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */
   failure: string | null;
+  /** The exact error the run ended on, every kind, for its Run outcome; unset when there was none. */
+  error?: RunError | undefined;
   /** The title the console gave a new Session from its first message; null when the Session was already named. */
   autoTitle: string | null;
   /** The code update that runs while the run starts; no tool starts before it ends. Null when there is none. */

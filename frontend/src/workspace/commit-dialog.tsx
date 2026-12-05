@@ -49,7 +49,7 @@ export function CommitDialog({
       onClick={(event) => {
         if (event.target === event.currentTarget && !commit.isPending) onClose();
       }}
-      className="m-auto w-[min(560px,calc(100vw-32px))] rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/35"
+      className="m-auto w-[min(560px,calc(100vw-32px))] rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <div className="flex flex-col gap-3 px-6 pt-5 pb-4">
         <h2 id="commit-title" className="m-0 font-heading text-lg">

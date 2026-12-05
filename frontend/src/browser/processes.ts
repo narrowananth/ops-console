@@ -24,7 +24,7 @@ export function stateTone(process: SessionProcess): 'ok' | 'failed' | 'idle' {
 }
 
 /** `just now`, `42s ago`, `5m ago`, `3h ago`, `2d ago`. */
-export function ago(ms: number): string {
+function ago(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 5) return 'just now';
   if (seconds < 60) return `${seconds}s ago`;

@@ -15,6 +15,7 @@ import {
   type ConnectionType,
   type ConnectorId,
   type Effort,
+  type FailureClass,
   type FixStage,
   type FixStatus,
   type GitHost,
@@ -205,9 +206,8 @@ export const runSteps = sqliteTable(
   {
     /** The SDK's tool call id. */
     id: text().primaryKey().notNull(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** No key: a run's history outlives its Session. */
+    sessionId: text('session_id').notNull(),
     /** The run's start (`sessions.run_started_at`), which ties the step to its run. */
     runStartedAt: text('run_started_at').notNull(),
     /** The subagent that made the call; null for the main agent. */
@@ -238,9 +238,8 @@ export const runAgents = sqliteTable(
   'run_agents',
   {
     id: text().primaryKey().notNull(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** No key: a run's history outlives its Session. */
+    sessionId: text('session_id').notNull(),
     /** The run's start (`sessions.run_started_at`), which ties the subagent to its run. */
     runStartedAt: text('run_started_at').notNull(),
     /** The SDK's task id; the `agent_id` of this subagent's steps and usage lines. */
@@ -253,6 +252,8 @@ export const runAgents = sqliteTable(
     status: text().$type<SubagentStatus>().notNull(),
     startedAt: text('started_at').notNull(),
     finishedAt: text('finished_at'),
+    /** Why a failed subagent failed, when the SDK said: redacted, cut to 500 characters. */
+    error: text(),
   },
   (table) => [
     unique('run_agents_task').on(table.sessionId, table.runStartedAt, table.taskId),
@@ -265,9 +266,8 @@ export const runUsage = sqliteTable(
   'run_usage',
   {
     id: text().primaryKey().notNull(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** No key: a run's history outlives its Session. */
+    sessionId: text('session_id').notNull(),
     runStartedAt: text('run_started_at').notNull(),
     finishedAt: text('finished_at').notNull(),
     /** The account the run ended on, `cliproxy` through CLIProxy; null for runs kept before this column. No key: a removed account's runs stay. */
@@ -286,6 +286,113 @@ export const runUsage = sqliteTable(
     index('run_usage_account_idx').on(table.accountId, table.finishedAt),
     unique('run_usage_run').on(table.sessionId, table.runStartedAt),
   ],
+);
+
+/**
+ * How each run ended, one row per ended run, with why a failed one failed. Kept 90 days, past its Session: the title and
+ * kind are copied when the run ends.
+ */
+export const runOutcomes = sqliteTable(
+  'run_outcomes',
+  {
+    id: text().primaryKey().notNull(),
+    /** No key: the row outlives its Session. */
+    sessionId: text('session_id').notNull(),
+    sessionTitle: text('session_title').notNull(),
+    sessionKind: text('session_kind').notNull(),
+    runStartedAt: text('run_started_at').notNull(),
+    endedAt: text('ended_at').notNull(),
+    /** As `run_usage.account_id`: `cliproxy` through CLIProxy, null when no account can be named. */
+    accountId: text('account_id'),
+    /** `RunPurpose`. */
+    purpose: text().notNull(),
+    outcome: text().$type<RunOutcome>().notNull(),
+    /** `FailureClass`; null for a run that did not fail. */
+    failureClass: text('failure_class').$type<FailureClass>(),
+    /** The exact error: the SDK's words, what was thrown, or the failed step's error. Redacted, 500 characters. */
+    message: text(),
+    /** The SDK's error code or subtype, or the console's own `ErrorCode`. */
+    code: text(),
+    /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+    retryable: bool('retryable'),
+    /** When the account's usage window resets, for a usage limit. */
+    resetsAt: text('resets_at'),
+    /** The tool of the run's last failed step. */
+    failedTool: text('failed_tool'),
+    /** The subagent that made that step; null for the main agent. */
+    failedAgentId: text('failed_agent_id'),
+  },
+  (table) => [
+    unique('run_outcomes_run').on(table.sessionId, table.runStartedAt),
+    // Retention deletes the oldest rows first; the failures list reads newest first.
+    index('run_outcomes_ended_idx').on(table.endedAt),
+  ],
+);
+
+/**
+ * Usage history: the tokens, cost and agents of ended runs, added up per local day and per everything the Usage page
+ * groups by. Kept forever: no key to a Session, never pruned, never touched by a delete.
+ */
+export const usageDaily = sqliteTable(
+  'usage_daily',
+  {
+    /** The machine's local day the run ended, `YYYY-MM-DD`. */
+    day: text().notNull(),
+    /** The account the run ended on, `cliproxy` through CLIProxy; `''` when no account can be named. */
+    accountId: text('account_id').notNull(),
+    /** `''` for tokens the SDK did not split by model, and for the agent counts. */
+    model: text().notNull(),
+    /** `RunPurpose`; `''` for a run kept before purposes were recorded. */
+    purpose: text().notNull(),
+    sessionKind: text('session_kind').notNull(),
+    /** The subagent type; `''` for the main agent, `?` for a subagent whose type was not kept. */
+    agentType: text('agent_type').notNull(),
+    /** The prices `cost_usd` was worked out at, when the row was written. */
+    priceVersion: integer('price_version').notNull(),
+    input: integer().notNull().default(0),
+    output: integer().notNull().default(0),
+    cacheRead: integer('cache_read').notNull().default(0),
+    cacheWrite: integer('cache_write').notNull().default(0),
+    /** Every token, including runs whose tokens were kept only as a total. */
+    tokens: integer().notNull().default(0),
+    costUsd: real('cost_usd').notNull().default(0),
+    agentsRun: integer('agents_run').notNull().default(0),
+    agentsFailed: integer('agents_failed').notNull().default(0),
+    /** Milliseconds the timed agents took, together. */
+    agentMs: integer('agent_ms').notNull().default(0),
+    agentsTimed: integer('agents_timed').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.day,
+        table.accountId,
+        table.model,
+        table.purpose,
+        table.sessionKind,
+        table.agentType,
+        table.priceVersion,
+      ],
+    }),
+  ],
+);
+
+/** Usage history: ended runs and their subagents, counted per local day, account, work and outcome. Kept forever. */
+export const runDaily = sqliteTable(
+  'run_daily',
+  {
+    day: text().notNull(),
+    /** As `usage_daily.account_id`. */
+    accountId: text('account_id').notNull(),
+    /** As `usage_daily.purpose`. */
+    purpose: text().notNull(),
+    sessionKind: text('session_kind').notNull(),
+    /** `RunOutcome`; `''` for a run counted before outcomes were kept. */
+    outcome: text().notNull(),
+    runs: integer().notNull().default(0),
+    subagents: integer().notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.day, table.accountId, table.purpose, table.sessionKind, table.outcome] })],
 );
 
 export const actionLog = sqliteTable(

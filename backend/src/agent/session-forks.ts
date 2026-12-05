@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, type Session, SessionKind } from '@ops-console/shared';
-import { AccountsService } from '../accounts/accounts.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { ApiError } from '../common/errors';
 import { SessionKinds } from './session-kinds';
 import { SessionsService } from './sessions.service';
@@ -18,8 +18,8 @@ export class SessionForks {
   constructor(
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
-    @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
   ) {}
 
   async fork(sessionId: string, messageId: string): Promise<Session> {
@@ -31,7 +31,7 @@ export class SessionForks {
     if (source.sdkSessionId === null || source.accountId === null) {
       throw new ApiError(409, ErrorCode.InvalidState, 'this session has no conversation to fork yet');
     }
-    const configDir = this.accounts.configDir(this.accounts.get(source.accountId));
+    const configDir = this.relay.runDir(source.accountId);
     const forked = await this.transcripts.fork(
       source.sdkSessionId,
       kind.workingDir(source),

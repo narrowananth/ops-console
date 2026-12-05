@@ -1,9 +1,9 @@
 import {
   type AgentAccountsSetting,
-  agentAccountsSettingSchema,
   type ClaudeAccount,
   type SessionDefaults,
   SignInVia,
+  THRESHOLD_RULE,
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -16,7 +16,8 @@ import {
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { BrandIcon } from '../components/ui/brand-icon';
-import { Button } from '../components/ui/button';
+import { Button, Spinner } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
@@ -30,19 +31,21 @@ import {
   useCliProxy,
   useLogout,
   usePatchSettings,
+  useReadUsage,
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
 import { useAddress, useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { PrivacyPane } from '../privacy/privacy-pane';
+import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import { AccountUsageView } from './account-usage-view';
 import { CliProxyHub } from './cliproxy-hub';
 import { MachineSection } from './machine-section';
 import { ACCESS_MODES, EFFORTS, MODELS } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
-import { ago, UsageBar } from './usage-bar';
+import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
 function AccountRow({
   account,
@@ -66,7 +69,9 @@ function AccountRow({
   const cancel = useCancelLogin();
   const logout = useLogout();
   const remove = useRemoveAccount();
-  const error = login.error ?? cancel.error ?? logout.error ?? remove.error;
+  const refresh = useReadUsage();
+  const [removing, setRemoving] = useState(false);
+  const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error;
   const startLogin = () => login.mutate({ id: account.id });
   const current = account.is_active && account.signed_in;
   return (
@@ -120,20 +125,32 @@ function AccountRow({
               tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
               pct={account.five_hour_pct}
               resetsAt={account.five_hour_resets_at}
-              accentAt={90}
+              accentAt={FIVE_HOUR_HOT}
             />
             <UsageBar
               label="Weekly"
               tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
               pct={account.weekly_pct}
               resetsAt={account.weekly_resets_at}
-              accentAt={80}
+              accentAt={WEEKLY_HOT}
             />
           </>
         )}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
             {error.message}
+          </div>
+        )}
+        {account.signed_in && account.usage_error && (
+          <div className="text-xs text-accent-700">
+            {account.usage_error.reason === 'auth' ? (
+              <>
+                <strong>Sign-in expired.</strong> Re-login to read usage again
+              </>
+            ) : (
+              `Couldn't read usage: ${account.usage_error.message}`
+            )}{' '}
+            · {ago(account.usage_error.at)}
           </div>
         )}
         {account.signed_in && (
@@ -177,21 +194,8 @@ function AccountRow({
             </Button>
           ) : (
             <>
-              {!current && (
-                <Button
-                  className="px-3 py-1.25 text-xs"
-                  title={
-                    account.enabled
-                      ? 'Make this the active account. The agent runs under it from now on.'
-                      : 'Enable this account first'
-                  }
-                  disabled={!account.enabled}
-                  onClick={onUse}
-                >
-                  Use
-                </Button>
-              )}
               <Button
+                variant={account.usage_error?.reason === 'auth' ? 'primary' : 'secondary'}
                 className="px-3 py-1.25 text-xs"
                 title="Sign in to this account again, in your browser"
                 disabled={login.isPending}
@@ -209,33 +213,66 @@ function AccountRow({
               </Button>
             </>
           )}
-          {!account.signing_in && (
+        </div>
+        {!account.signing_in && (
+          <div className="flex items-center gap-1.5">
+            {account.signed_in && !current && (
+              <Button
+                icon
+                className={ICON_BUTTON}
+                aria-label={`Use ${account.label}`}
+                title={
+                  account.enabled
+                    ? 'Make this the active account. The agent runs under it from now on.'
+                    : 'Enable this account first'
+                }
+                disabled={!account.enabled}
+                onClick={onUse}
+              >
+                <UseIcon />
+              </Button>
+            )}
+            {account.signed_in && (
+              <Button
+                icon
+                className={ICON_BUTTON}
+                aria-label={`Refresh ${account.label}`}
+                title="Read this account's usage from Anthropic now"
+                disabled={refresh.isPending}
+                onClick={() => refresh.mutate(account.id)}
+              >
+                {refresh.isPending ? <Spinner /> : <RefreshIcon />}
+              </Button>
+            )}
+            <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
             <Button
               icon
-              className="size-7 text-neutral-700 hover:text-accent-700"
+              className={`${ICON_BUTTON} hover:text-accent-700`}
               aria-label={`Remove ${account.label}`}
               title="Remove this account from the console. You can add it again later."
               disabled={remove.isPending}
-              onClick={() => remove.mutate(account.id)}
+              onClick={() => setRemoving(true)}
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden
-              >
+              <Icon>
                 <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6" />
-              </svg>
+              </Icon>
             </Button>
-          )}
-        </div>
-        {!account.signing_in && (
-          <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
+          </div>
         )}
       </div>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${account.label}?`}
+          action="Remove"
+          pending={remove.isPending}
+          error={remove.isError ? remove.error.message : null}
+          onCancel={() => setRemoving(false)}
+          onConfirm={() => remove.mutate(account.id, { onSuccess: () => setRemoving(false) })}
+        >
+          The account leaves the console and is signed out. Sessions on it move to another account. You can add it again
+          later.
+        </ConfirmDialog>
+      )}
     </li>
   );
 }
@@ -286,6 +323,11 @@ function Switches({
   onChange: (next: AgentAccountsSetting) => void;
 }) {
   const [threshold, setThreshold] = useState(String(setting.threshold));
+  // A threshold saved elsewhere, or the answer to this box's own save, shows in the box unless the operator is typing.
+  const typing = useRef(false);
+  useEffect(() => {
+    if (!typing.current) setThreshold(String(setting.threshold));
+  }, [setting.threshold]);
   // Blur on the threshold and a click on a switch land before React re-renders; the click must not send the old threshold.
   const latest = useRef(setting);
   latest.current = setting;
@@ -293,10 +335,18 @@ function Switches({
     latest.current = { ...latest.current, ...change };
     onChange(latest.current);
   };
+  // Empty is nothing typed yet; a number outside 1 to 100 shows the rule until blur or Enter clamps it.
+  const typed = threshold === '' ? null : Number(threshold);
+  const outOfRange = typed !== null && (typed < 1 || typed > 100);
   const commitThreshold = () => {
-    const value = agentAccountsSettingSchema.shape.threshold.safeParse(Number(threshold));
-    if (value.success) save({ threshold: value.data });
-    else setThreshold(String(setting.threshold));
+    typing.current = false;
+    if (typed === null) {
+      setThreshold(String(latest.current.threshold));
+      return;
+    }
+    const clamped = Math.min(100, Math.max(1, typed));
+    setThreshold(String(clamped));
+    if (clamped !== latest.current.threshold) save({ threshold: clamped });
   };
   return (
     <>
@@ -304,26 +354,53 @@ function Switches({
         <div className="flex-1">
           <div className="font-semibold">Auto-switch accounts</div>
           <div className="text-xs text-neutral-700">
-            When the active account reaches {setting.threshold}% of its usage window, the session moves to the next
-            account with headroom. Context carries over.
+            When the active account reaches {setting.threshold}% of its 5-hour window, the session moves to the next
+            account with room. Once every account is past {setting.threshold}%, each is used to 100%, most room first.
+            When all are spent, runs wait and carry on a minute after the first account resets. Context carries over.
           </div>
         </div>
         {setting.auto_switch && (
-          <label className="flex items-center gap-1 font-mono text-xs">
-            <input
-              aria-label="Auto-switch threshold"
-              title="At this share of the 5-hour window, Sessions move to the next account. 50 to 100."
-              type="number"
-              min={50}
-              max={100}
-              value={threshold}
-              onChange={(event) => setThreshold(event.target.value)}
-              onBlur={commitThreshold}
-              onKeyDown={(event) => event.key === 'Enter' && commitThreshold()}
-              className="w-16 border border-divider bg-card px-2 py-1.25 text-right text-text"
-            />
-            %
-          </label>
+          <div className="flex flex-col items-end gap-1">
+            <label className="flex items-center gap-1 font-mono text-xs">
+              <input
+                aria-label="Auto-switch threshold"
+                aria-invalid={outOfRange}
+                aria-describedby={outOfRange ? 'threshold-rule' : undefined}
+                title="At this share of the 5-hour window, Sessions move to the next account. 1 to 100."
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100}
+                step={1}
+                value={threshold}
+                // Whole numbers only: no sign, no decimal point, no exponent, however it gets in.
+                onKeyDown={(event) => {
+                  if (['-', '+', '.', ',', 'e', 'E'].includes(event.key)) event.preventDefault();
+                  else if (event.key === 'Enter') commitThreshold();
+                }}
+                onFocus={() => {
+                  typing.current = true;
+                }}
+                onChange={(event) => {
+                  typing.current = true;
+                  setThreshold(
+                    event.target.value
+                      .replace(/[^\d.]/g, '')
+                      .split('.')[0]
+                      ?.slice(0, 3) ?? '',
+                  );
+                }}
+                onBlur={commitThreshold}
+                className={`w-16 border bg-card px-2 py-1.25 text-right text-text ${outOfRange ? 'border-accent' : 'border-divider'}`}
+              />
+              %
+            </label>
+            {outOfRange && (
+              <span id="threshold-rule" role="alert" className="text-xs text-accent-700">
+                The threshold {THRESHOLD_RULE}.
+              </span>
+            )}
+          </div>
         )}
         <Toggle
           label="Auto-switch accounts"
@@ -336,7 +413,8 @@ function Switches({
           <div className="font-semibold">Smart usage</div>
           <div className="text-xs text-neutral-700">
             Uses the account whose weekly quota would otherwise go unused first: weekly % left ÷ days until weekly
-            reset. Accounts with a full 5-hour window are skipped.
+            reset. Accounts past the threshold are skipped until every one is; a run stopped by limits carries on when
+            the first account resets.
           </div>
         </div>
         <Toggle label="Smart usage" checked={setting.smart_usage} onChange={(smart_usage) => save({ smart_usage })} />
@@ -601,7 +679,12 @@ function AccountsPane() {
         <Section
           title="Claude Code accounts"
           sub="The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows."
-          aside={<AddAccount primary={!ready} onLink={setLinkFor} />}
+          aside={
+            <div className="flex items-center gap-4">
+              {ready && <RefreshAll />}
+              <AddAccount primary={!ready} onLink={setLinkFor} />
+            </div>
+          }
         >
           {list.length === 0 ? (
             <div className="px-5 py-8 text-center text-xs text-neutral-700">
@@ -619,11 +702,7 @@ function AccountsPane() {
         <>
           <Paused paused={proxied}>
             <Section title="Account switching" sub="How the console moves sessions between your accounts.">
-              <Switches
-                key={setting.threshold}
-                setting={setting}
-                onChange={(next) => patch.mutate({ agent_accounts: next })}
-              />
+              <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
               {pick && (
                 <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
                   <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used

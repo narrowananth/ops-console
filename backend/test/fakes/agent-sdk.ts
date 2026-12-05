@@ -43,8 +43,14 @@ export type Step =
   | { rejected: true }
   /** The account's sign-in expired and cannot refresh; the run ends. */
   | { signInExpired: true }
+  /** Claude Code calls the API at `ANTHROPIC_BASE_URL`, when set, and ends the run as an authentication failure when it is refused. */
+  | { callApi: true }
   /** Claude Code refuses to start because the Run sandbox is unavailable; the run ends with this error. */
   | { sandboxUnavailable: string }
+  /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
+  | { apiError: { code: string; text: string } }
+  /** Claude Code fails mid-run with no API error: an `error_during_execution` result; the run ends. */
+  | { executionError: string }
   /** Holds the run until the promise settles. */
   | { wait: Promise<unknown> }
   /** The SDK throws, as when the Claude Code process dies. */
@@ -68,9 +74,11 @@ export type Step =
       };
     }
   /** A subagent ends, as `task_notification` says. */
-  | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped' } }
+  | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped'; summary?: string } }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
-  | { aiTitle: string };
+  | { aiTitle: string }
+  /** A request failed and Claude Code sends it again after a wait, as its `api_retry` message says. */
+  | { apiRetry: { attempt: number; max: number; delayMs: number } };
 
 export type Call = { prompt: string; options: Options; configDir: string; sessionId: string };
 
@@ -251,7 +259,19 @@ export class FakeAgentSdk implements AgentSdk {
           task_id: step.taskEnds.id,
           status: step.taskEnds.status,
           output_file: '',
-          summary: '',
+          summary: step.taskEnds.summary ?? '',
+          uuid: crypto.randomUUID(),
+          session_id: sessionId,
+        });
+      } else if ('apiRetry' in step) {
+        yield sdk({
+          type: 'system',
+          subtype: 'api_retry',
+          attempt: step.apiRetry.attempt,
+          max_retries: step.apiRetry.max,
+          retry_delay_ms: step.apiRetry.delayMs,
+          error_status: 529,
+          error: 'server_error',
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });
@@ -307,6 +327,32 @@ export class FakeAgentSdk implements AgentSdk {
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });
+      } else if ('callApi' in step) {
+        const base = options.env?.ANTHROPIC_BASE_URL;
+        const answer = base
+          ? await fetch(`${base}/v1/messages`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${options.env?.ANTHROPIC_AUTH_TOKEN}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] }),
+            })
+          : null;
+        await answer?.text();
+        if (answer && !answer.ok) {
+          yield await assistant([{ type: 'text', text: `API Error: ${answer.status}` }], {
+            error: 'authentication_failed',
+          });
+          yield sdk({
+            type: 'result',
+            subtype: 'success',
+            is_error: true,
+            permission_denials: denials,
+            session_id: sessionId,
+          });
+          return;
+        }
       } else if ('signInExpired' in step) {
         yield await assistant(
           [{ type: 'text', text: 'Failed to authenticate: OAuth session expired and could not be refreshed' }],
@@ -316,6 +362,27 @@ export class FakeAgentSdk implements AgentSdk {
           type: 'result',
           subtype: 'success',
           is_error: true,
+          permission_denials: denials,
+          session_id: sessionId,
+        });
+        return;
+      } else if ('apiError' in step) {
+        yield await assistant([{ type: 'text', text: step.apiError.text }], { error: step.apiError.code });
+        yield sdk({
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          result: step.apiError.text,
+          permission_denials: denials,
+          session_id: sessionId,
+        });
+        return;
+      } else if ('executionError' in step) {
+        yield sdk({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          errors: [step.executionError],
           permission_denials: denials,
           session_id: sessionId,
         });

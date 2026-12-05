@@ -61,7 +61,7 @@ const GROUPS_PER_TRANSACTION = 25;
 /** An `ok` Scan keeps its notes, one to a line, where a failed one keeps its error message. */
 const NOTE_SEPARATOR = '\n';
 
-export function toScan(row: ScanRow): Scan {
+function toScan(row: ScanRow): Scan {
   const ok = row.status === ScanStatus.Ok;
   return {
     id: row.id,
@@ -123,7 +123,7 @@ function redactValue(value: unknown, key = ''): unknown {
   return value;
 }
 
-export function redactSample(sample: Sample): Sample {
+function redactSample(sample: Sample): Sample {
   return {
     ...sample,
     message: redact(sample.message),

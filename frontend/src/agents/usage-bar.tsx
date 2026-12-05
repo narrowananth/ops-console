@@ -1,3 +1,7 @@
+/** From this percent used, a window's bar turns to the accent colour. */
+export const FIVE_HOUR_HOT = 90;
+export const WEEKLY_HOT = 80;
+
 const HOUR_MS = 3_600_000;
 
 export function resetsIn(iso: string | null): string {

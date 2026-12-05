@@ -37,7 +37,7 @@ const parkedStatus = (status: unknown): HealthStatus =>
  * The Connector as one setup's tab sees it. The active setup is the Connector itself. The other one's fields, status and
  * reason come from `config.parked`; a sign-in that waits belongs to the Connector and shows on both.
  */
-export function setupView(connector: Connector, setup: LogSetup): Connector {
+function setupView(connector: Connector, setup: LogSetup): Connector {
   if (setup === activeSetup(connector.config)) return connector;
   const { status, status_detail, checked_at, ...fields } = record(connector.config.parked);
   return {

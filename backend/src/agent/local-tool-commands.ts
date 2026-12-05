@@ -279,10 +279,10 @@ const WRAPPERS = new Set(['sh', 'bash', 'zsh', 'dash', 'xargs', 'watch', 'eval',
 const TOOL_WORD = /(?:^|[^\w-])(?:docker(?:-compose)?|kubectl|helm|terraform|tofu)(?![\w-])/;
 const SEVERITY: Record<CommandClass, number> = { read: 0, write: 1, destructive: 2 };
 
-type Segment = { words: string[]; raw: string };
+export type Segment = { words: string[]; raw: string };
 
 /** The command split at `|`, `||`, `&`, `&&`, `;` and new lines outside quotes, each part as its words with the quotes removed. */
-function segmentsOf(command: string): Segment[] {
+export function segmentsOf(command: string): Segment[] {
   const segments: Segment[] = [];
   let words: string[] = [];
   let word = '';

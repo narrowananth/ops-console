@@ -31,7 +31,7 @@ The Connections page finds databases already running on your Mac by reading `doc
 
 ## Anthropic's API
 
-With the console's own Claude accounts, the agent's prompts, the files it reads and every tool result go to Anthropic's API under the active Claude account, and Anthropic handles them under its own terms.
+The agent's prompts, the files it reads and every tool result go to Anthropic's API under one of your Claude accounts, and Anthropic handles them under its own terms. With the Console relay, the default, each run sends them to the relay inside the daemon on `127.0.0.1`, which passes each request to Anthropic with the sign-in of the account the switching rules pick. The relay keeps that sign-in in memory and never hands it to the run. With Per-account folders, Claude Code sends them to Anthropic itself, under the run's account.
 
 With CLIProxy as the Claude account hub, they go to a CLIProxy server on your Mac, which sends them on to the providers you configured. The address must be a loopback address.
 

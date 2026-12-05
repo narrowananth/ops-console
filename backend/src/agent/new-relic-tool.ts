@@ -20,10 +20,10 @@ export interface NewRelicQuery {
 }
 
 /** The most rows one call hands to the agent; NRQL's own `LIMIT` ceiling is 5,000. */
-export const AGENT_ROWS = 200;
+const AGENT_ROWS = 200;
 
 /** Why this NRQL is not run, or null when it is a read. NRQL has no write verb: this keeps the tool to queries. */
-export function nrqlRefusal(nrql: string): string | null {
+function nrqlRefusal(nrql: string): string | null {
   return /^\s*(SELECT|FROM|SHOW)\b/i.test(nrql) ? null : 'Only a SELECT, FROM or SHOW query runs here.';
 }
 

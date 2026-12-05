@@ -75,7 +75,7 @@ export function FailureBox({ failure, run }: { failure: Failure; run: AgentRun }
         <CodeBlock
           text={failure.raw}
           wrapperClassName="mt-3"
-          className="m-0 overflow-x-auto rounded-lg bg-neutral-900 py-2.5 pl-3.5 font-mono text-[11px] whitespace-pre-wrap text-neutral-100"
+          className="m-0 overflow-x-auto rounded-lg bg-code py-2.5 pl-3.5 font-mono text-[11px] whitespace-pre-wrap text-code-text"
         />
       )}
       <div className="mt-3.5 flex flex-wrap items-center gap-2">

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Where the console keeps what it saves on this Mac, as the Privacy tab counts it. */
-export const STORAGE_KINDS = [
+const STORAGE_KINDS = [
   'database',
   'session_worktrees',
   'transcripts',
@@ -14,7 +14,7 @@ export const STORAGE_KINDS = [
 
 export type StorageKind = (typeof STORAGE_KINDS)[number];
 
-export const storageItemSchema = z.object({
+const storageItemSchema = z.object({
   id: z.enum(STORAGE_KINDS),
   label: z.string(),
   bytes: z.number().int().nonnegative(),

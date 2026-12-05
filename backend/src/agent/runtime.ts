@@ -10,13 +10,14 @@ import type {
   HookJSONOutput,
   Options,
   PermissionMode,
+  SDKAPIRetryMessage,
   SDKAssistantMessage,
   SDKMessage,
   SDKTaskNotificationMessage,
   SDKTaskStartedMessage,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
-import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from '@nestjs/common';
 import {
   AccessLevel,
   AccessMode,
@@ -26,9 +27,11 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
+  type DeletedPrompt,
   type EditedMessage,
   Effort,
   ErrorCode,
+  FailureClass,
   HealthStatus,
   type LogSource,
   type Message,
@@ -45,14 +48,16 @@ import {
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { ActionLogService } from '../action-log/action-log.service';
 import { type ApprovalRequest, ApprovalsService, type Decision } from '../action-log/approvals.service';
 import { classifyCall, mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { claudeEnv } from '../claude-cli/claude-cli';
-import { DATA_DIR } from '../common/data-dir';
+import { DATA_DIR, RUNTIME_FILE } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
+import { StartupQueue } from '../common/startup-queue';
 import {
   alerts,
   connections as connectionRows,
@@ -66,6 +71,7 @@ import {
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain, KeychainTimeout } from '../keychain/keychain';
 import { storedEnvVar } from '../mcp/launcher';
+import { SIGN_IN_CHECKS, type SignInChecks } from '../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../monitor/log-source-config';
 import { PlaybooksService } from '../playbooks/playbooks.service';
 import { systemAppend } from '../playbooks/prompts';
@@ -82,6 +88,7 @@ import {
 import { Attachments } from './attachments';
 import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
+import { CRUCIAL_NO, CRUCIAL_YES, crucialOperation, sourceOf } from './crucial-operations';
 import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
@@ -112,9 +119,12 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
+import { ResumeAtReset } from './resume-at-reset';
+import { classOf, saidIn } from './run-failure';
+import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
-import { RunStepsLog } from './run-steps';
+import { RESTARTED, RunStepsLog } from './run-steps';
 import { isOperatorChat, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
@@ -135,11 +145,20 @@ import {
   NEW_SESSION_TITLE,
   type SessionRow,
   SessionsService,
+  subagentsOf,
   trustedClis,
 } from './sessions.service';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
-import { removeSkillPlugin, skillNames, skillRunsDir, writeSkillPlugin } from './skill-plugin';
-import { CONSOLE_SUBAGENTS } from './subagents';
+import {
+  defaultSkillNames,
+  defaultSkillsFolder,
+  removeSkillPlugin,
+  skillNames,
+  skillRunsDir,
+  writeDefaultSkills,
+  writeSkillPlugin,
+} from './skill-plugin';
+import { CONSOLE_SUBAGENTS, type CutSubagent, carryOnText, SWITCHED_TEXT } from './subagents';
 import {
   askSummary,
   CLASSED_SERVERS,
@@ -197,7 +216,7 @@ const SDK_EFFORT: Record<Effort, EffortLevel> = {
 };
 
 /** No Session can merge (ADR 0002). `disallowedTools` holds in every permission mode, `bypassPermissions` included. */
-export const MERGE_DENIALS = [
+const MERGE_DENIALS = [
   'Bash(gh pr merge:*)',
   'Bash(glab mr merge:*)',
   'Bash(bkt pr merge:*)',
@@ -257,7 +276,7 @@ export const HOST_WRITE_DENIALS = [
 ];
 
 /** A run that only reads: it has no tool that edits files, and its sandbox leaves the working folder read-only. */
-export const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
+const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
 
 const HIDDEN_TEXT_WARNING =
   'Part of this command is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part does.';
@@ -278,10 +297,17 @@ const absolute = (file: string) => `/${file}`;
  * permission rules, which `disallowedTools` holds in every mode: no reading the login Keychain folder or the installed
  * app, and no editing the git control files the daemon's `git` later reads.
  */
-export function fileToolDenials(workingDir: string, home: string = os.homedir(), repoFolders: string[] = []): string[] {
+function fileToolDenials(
+  workingDir: string,
+  home: string = os.homedir(),
+  repoFolders: string[] = [],
+  dataDir?: string,
+): string[] {
   const closed = [path.join(home, 'Library', 'Keychains', '**'), path.join(home, '.ops-console', '**')];
   return [
     ...closed.flatMap((file) => [`Read(${absolute(file)})`, `Edit(${absolute(file)})`]),
+    // The daemon's session token reaches its API as the operator. Claude Code holds `Read` rules for `Grep` and `Glob` too.
+    ...(dataDir === undefined ? [] : [`Read(${absolute(path.join(dataDir, RUNTIME_FILE))})`]),
     ...[workingDir, ...repoFolders]
       .flatMap((folder) => gitControl(folder, gitFileOf(folder)))
       .map((file) => `Edit(${absolute(file)})`),
@@ -323,6 +349,12 @@ export type RunOptions = {
   prompt?: string;
   /** The agent started this turn, not the operator: the kick-off message of a Session `spawn_sessions` made. */
   spawned?: boolean;
+  /** Subagents the last run cut off: the Session keeps them listed for the agent to resume. */
+  carry?: Subagent[];
+  /** Claude Code runs the Agent calls of the turn the last run cut off again, each resuming its subagent. */
+  resumeTurn?: boolean;
+  /** A line the run's message opens with, such as why the console started it on its own. */
+  notice?: string;
 };
 
 type RunResult =
@@ -338,6 +370,39 @@ const PLAY_TEXT = 'Carry on from where you stopped.';
 const JOINED_TEXT =
   "You are now in the Repo, in its own folder. Carry on with what the operator asked. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once, with no Approval. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.";
 const RETRY_TEXT = 'Your last run ended before it finished. Try again and carry on from where it stopped.';
+
+/** How long a run waits before each automatic retry of a failure that passes on its own; one retry per entry. */
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
+/** With no SDK message for this long, no tool going and nothing asked of the operator, the turn counts as cut off. */
+const SILENCE_MS = 10 * 60_000;
+
+/** What an automatic retry after a passing failure tells the agent. */
+const TRANSIENT_TEXT =
+  'Your last turn was cut short by an error between the console and Claude. Continue where you left off.';
+/** What the run that carries on after a console restart tells the agent, and the line the Session shows above it. */
+const RESTART_TEXT =
+  'The console restarted. Continue where you left off. Before you repeat anything that changes state, confirm it did not take effect.';
+const RESTART_NOTICE = 'Resumed after the console restarted';
+
+/** The one follow-up a resume gets when the agent ended its turn with cut-off subagents neither resumed nor done. */
+function nudgeText(left: CutSubagent[]): string {
+  const lines = left.map((one) => `- \`${one.id}\`${one.type ? ` (${one.type})` : ''}: ${one.description}`);
+  return [
+    'These subagents are still unfinished:',
+    ...lines,
+    'Resume each with SendMessage by its id; do not start them again.',
+  ].join('\n');
+}
+
+/** Automatic resumes after a limit or a failed sign-in, per Session: at most this many within the window. */
+const AUTO_RESUMES = 3;
+const AUTO_RESUME_WINDOW_MS = 5 * 60_000;
+
+/**
+ * The runs Play and Retry carry on whose turn was cut mid-way, not ended by a failed request: Claude Code may resume
+ * such a turn's subagents itself. Undocumented, so the prompt names them as well.
+ */
+const RESUMES_TURN = new Set([RunOutcome.Stopped, RunOutcome.Paused, RunOutcome.Interrupted]);
 
 /** How a run that ended with `result` reads in the tray. */
 function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
@@ -360,6 +425,15 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
  * permission callback, the abort signal and the in-process tool servers belong to a run and are left out; the tools
  * they offer come in as `tools`.
  */
+/** The servers needing a sign-in, as far as a check says within 3 seconds; one that fails or hangs holds up no run. */
+function signInsWithin(checks: SignInChecks, accountId: string, except: string[]): Promise<{ label: string }[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ label: string }[]>((resolve) => {
+    timer = setTimeout(() => resolve([]), 3_000);
+  });
+  return Promise.race([checks.needsSignIn(accountId, except).catch(() => []), late]).finally(() => clearTimeout(timer));
+}
+
 function optionsKey(options: Options, tools: string[]): string {
   const { hooks, canUseTool, abortController, mcpServers, ...rest } = options;
   const text = JSON.stringify([rest, tools], (_key, value: unknown) => (typeof value === 'function' ? null : value));
@@ -378,7 +452,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(DATA_DIR) readonly _dataDir: string,
+    @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(SessionsService) private readonly sessions: SessionsService,
@@ -399,16 +473,26 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(StartupRecovery) recovery: StartupRecovery,
+    @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
+    @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
+    @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
-    // The conversation goes with its Session, from every account folder it was copied to.
+    // A resume at reset is an automatic resume: it counts toward the cap, then carries on as Play does.
+    resumes.use(async (sessionId) => {
+      if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
+    });
+    // The conversation goes with its Session, from the Console relay's home and every account folder it was copied to,
+    // and so does a resume at the reset waiting for its run.
     sessions.onRemoved(async (id, row) => {
       this.dropWarm(id);
+      this.resumes.cancel(id);
       if (row.sdkSessionId === null) return;
-      await this.transcripts.remove(
-        row.sdkSessionId,
-        this.accounts.all().map((account) => account.configDir),
-      );
+      await this.transcripts.remove(row.sdkSessionId, [
+        this.relay.home,
+        ...this.accounts.all().map((account) => account.configDir),
+      ]);
     });
     this.slots = new RunSlots(config.jobRunLimit ?? DEFAULT_JOB_RUN_LIMIT);
   }
@@ -417,6 +501,8 @@ export class AgentRuntime implements OnModuleDestroy {
   private readonly slots: RunSlots;
   /** Every run's `execute`, until it ends, so a shutdown can wait for them. */
   private readonly executing = new Set<Promise<void>>();
+  /** When each Session's run last resumed on its own after a limit or a failed sign-in (epoch ms), for the cap. */
+  private readonly autoResumes = new Map<string, number[]>();
   private closing = false;
 
   /**
@@ -537,7 +623,8 @@ export class AgentRuntime implements OnModuleDestroy {
       spare: null,
     });
     const account = this.accounts.get(draft.accountId);
-    const { options, key } = await this.buildOptions(draft, session, account);
+    const { options, defaultsFolder, key } = await this.buildOptions(draft, session, account);
+    if (defaultsFolder !== null) await writeDefaultSkills(defaultsFolder);
     const query = await this.config.sdk.startup(options);
     // A message sent while the process started took its own; the process is no use.
     if (this.runs.get(session.id) || this.closing) {
@@ -568,6 +655,8 @@ export class AgentRuntime implements OnModuleDestroy {
     this.warmed.delete(sessionId);
     if (warmed.timer) clearTimeout(warmed.timer);
     warmed.query.close();
+    // The spare's relay key goes with it, unless a run of the Session holds the same key.
+    if (!this.runs.get(sessionId)) this.relay.end(sessionId);
   }
 
   /** The Session's spare process, now the caller's to use or close. */
@@ -581,8 +670,8 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** A run does not survive a restart: its Session fails and its Approvals expire (Behavior 18). */
   private recover(): void {
-    this.store.write((tx, emit) => {
-      const interrupted = tx
+    const interrupted = this.store.write((tx, emit) => {
+      const rows = tx
         .update(sessions)
         .set({
           state: SessionState.Failed,
@@ -592,10 +681,83 @@ export class AgentRuntime implements OnModuleDestroy {
         .where(inArray(sessions.state, [SessionState.Working, SessionState.WaitingInput, SessionState.WaitingApproval]))
         .returning()
         .all();
-      for (const row of interrupted) emitSessionUpdated(emit, row);
+      for (const row of rows) {
+        // Its working subagents were cut off with it, for Retry to resume.
+        const subagents = subagentsOf(row).map((one) =>
+          one.status === SubagentStatus.Working
+            ? { ...one, status: SubagentStatus.Interrupted, finished_at: row.runFinishedAt }
+            : one,
+        );
+        const runSubagents = subagents.length > 0 ? JSON.stringify(subagents) : null;
+        tx.update(sessions).set({ runSubagents }).where(eq(sessions.id, row.id)).run();
+        emitSessionUpdated(emit, { ...row, runSubagents });
+      }
+      return rows;
     });
-    this.steps.closeAllOpen('the console restarted');
+    this.steps.endInterrupted(
+      interrupted.flatMap((row) =>
+        row.runStartedAt === null
+          ? []
+          : [
+              {
+                sessionId: row.id,
+                runStartedAt: row.runStartedAt,
+                accountId: row.accountId === null ? null : this.accounts.attributedTo(row.accountId),
+              },
+            ],
+      ),
+    );
+    this.steps.closeAllOpen(RESTARTED);
     this.approvals.expirePending();
+    // Once the daemon is up, each run the restart cut off carries on by itself.
+    const cut = interrupted.map((row) => ({ id: row.id, runStartedAt: row.runStartedAt }));
+    if (cut.length > 0) this.startup.add('carry on runs the restart cut off', () => this.carryOnAfterRestart(cut));
+  }
+
+  /**
+   * Carries on each run the restart cut off, as Play does, with the interrupted subagents named, while Auto-switch or
+   * Smart usage is on. A Session the operator moved on (a new message, a dismiss), one whose kind takes no messages,
+   * and one past `AUTO_RESUMES` restarts within the window stay as they are.
+   */
+  private async carryOnAfterRestart(cut: { id: string; runStartedAt: string | null }[]): Promise<void> {
+    if (!this.accounts.switching()) return;
+    for (const { id, runStartedAt } of cut) {
+      const session = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (
+        !session ||
+        session.runOutcome !== RunOutcome.Interrupted ||
+        session.runStartedAt !== runStartedAt ||
+        this.runs.get(id) ||
+        !this.kinds.get(session.kind)?.acceptsMessages ||
+        !this.resumes.mayContinue(id)
+      )
+        continue;
+      const carry = subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
+      try {
+        this.send(id, carryOnText(RESTART_TEXT, this.cutOf(id, carry)), this.skillOfRun(session) ?? undefined, {
+          carry,
+          resumeTurn: true,
+          notice: RESTART_NOTICE,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `run of session ${id} did not carry on after the restart: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * The operator's Resume on one interrupted subagent: a message that has the agent resume it by its id. The other
+   * interrupted subagents stay listed.
+   */
+  resumeSubagent(sessionId: string, taskId: string): { message_id: string } {
+    const session = this.sessions.get(sessionId);
+    if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    const carry = subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
+    const one = carry.find((task) => task.id === taskId);
+    if (!one) throw new ApiError(404, ErrorCode.NotFound, 'no interrupted subagent with that id');
+    return this.send(sessionId, nudgeText(this.cutOf(sessionId, [one])), undefined, { carry });
   }
 
   /**
@@ -669,29 +831,81 @@ export class AgentRuntime implements OnModuleDestroy {
   /**
    * Edits the Session's last message and runs it again (Behavior 8a): the files the agent changed with its edit tools
    * since that message go back as they were, and the conversation goes on from just before it. Only the last
-   * message can be edited, and only while no run is going.
+   * message can be edited, and only while no run is going. A skill picked in the edit box runs as a sent one does;
+   * with none, a leading `/name` names it again (Behavior 21).
    */
-  async edit(sessionId: string, messageId: string, text: string): Promise<EditedMessage> {
+  async edit(sessionId: string, messageId: string, text: string, picked?: SkillRef): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
+    // A picked skill that is gone is refused before any file goes back.
+    if (picked) this.skillMenu.resolve(session, text, picked);
+    const { before, reverted, revert_error } = await this.rewindToPrompt(session, messageId, 'edited');
+    // The first message has nothing before it: the conversation starts over.
+    const run = this.beginMessage(
+      session,
+      text,
+      picked,
+      typeof before === 'string' ? { resumeAt: before } : { fresh: true },
+    );
+    return { message_id: run.messageId, reverted, revert_error };
+  }
+
+  /**
+   * Deletes the Session's last prompt and the agent's reply after it, while no run is going: the files the agent
+   * changed since go back as an edit puts them, and the Session goes on from a copy of its transcript cut just before
+   * the prompt. No run starts.
+   */
+  async deletePrompt(sessionId: string, messageId: string): Promise<DeletedPrompt> {
+    const session = this.sessions.get(sessionId);
+    const { sdkSessionId, workingDir, configDir, reverted, revert_error } = await this.rewindToPrompt(
+      session,
+      messageId,
+      'deleted',
+    );
+    const cut = await this.transcripts.cutBefore(sdkSessionId, workingDir, configDir, messageId);
+    // The run of the deleted prompt goes with it: its failure, its place in the tray and its Play, a resume at the
+    // reset, the subagents it cut and the message held for it. Its history rows stay.
+    this.sessions.setFailure(sessionId, null);
+    this.resumes.cancel(sessionId);
+    this.sessions.write(sessionId, {
+      sdkSessionId: cut,
+      runOutcome: null,
+      runSubagents: null,
+      runLimitSince: null,
+      runLimitResetsAt: null,
+      queuedText: null,
+      ...(session.state === SessionState.Failed ? { state: SessionState.Idle } : {}),
+    });
+    return { reverted, revert_error };
+  }
+
+  /**
+   * Puts back the files the agent changed with its edit tools since the Session's last prompt, once it is sure
+   * `messageId` is that prompt and no run is going.
+   */
+  private async rewindToPrompt(session: SessionRow, messageId: string, verb: 'edited' | 'deleted') {
     const kind = this.kinds.get(session.kind);
     if (!kind?.acceptsMessages) {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
-    if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
-    const notLast = new ApiError(409, ErrorCode.InvalidState, 'only the last message can be edited');
-    if (session.sdkSessionId === null || session.accountId === null) throw notLast;
-    const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+    if (this.runs.get(session.id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
+    const { sdkSessionId, accountId } = session;
+    if (sdkSessionId === null || accountId === null) throw notLast;
+    const configDir = this.relay.runDir(accountId);
     const workingDir = kind.workingDir(session);
-    const entries = await this.transcripts.read(session.sdkSessionId, workingDir, configDir);
-    const last = toMessages(entries, undefined, kind.serverLabel).findLast((message) => message.role === 'user');
-    if (last?.id !== messageId) throw notLast;
+    const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
+    const prompts = toMessages(entries, undefined, kind.serverLabel).filter((message) => message.role === 'user');
+    if (!prompts.some((message) => message.id === messageId)) {
+      throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
+    }
+    if (prompts.at(-1)?.id !== messageId) throw notLast;
     const at = entries.findIndex((entry) => asRecord(entry).uuid === messageId);
     const before = at > 0 ? asRecord(entries[at - 1]).uuid : undefined;
 
     const rewind = await this.config.sdk
       .rewindFiles(messageId, {
         cwd: workingDir,
-        resume: session.sdkSessionId,
+        resume: sdkSessionId,
         env: claudeEnv(configDir),
         enableFileCheckpointing: true,
       })
@@ -710,17 +924,11 @@ export class AgentRuntime implements OnModuleDestroy {
             deletions: rewind.deletions ?? 0,
           }
         : null;
-
-    // The first message has nothing before it: the conversation starts over. An edited message names its skill again
-    // by its leading `/name` (Behavior 21).
-    const run = this.beginMessage(
-      session,
-      text,
-      undefined,
-      typeof before === 'string' ? { resumeAt: before } : { fresh: true },
-    );
     return {
-      message_id: run.messageId,
+      sdkSessionId,
+      workingDir,
+      configDir,
+      before,
       reverted,
       revert_error: reverted ? null : (rewind.error ?? 'Claude Code could not put the files back'),
     };
@@ -771,7 +979,7 @@ export class AgentRuntime implements OnModuleDestroy {
       runStartedAt: run.createdAt,
       runFinishedAt: null,
       runOutcome: null,
-      runSubagents: null,
+      runSubagents: options.carry?.length ? JSON.stringify(options.carry) : null,
       runLimitSince: null,
       runLimitResetsAt: null,
     });
@@ -802,13 +1010,14 @@ export class AgentRuntime implements OnModuleDestroy {
       rules: options.rules ?? null,
       skills: options.skills ?? [],
       onlyHeldSkills: options.onlyHeldSkills ?? true,
-      parts: [],
+      parts: options.notice ? [{ kind: 'step', text: options.notice }] : [],
       growing: null,
       outputDirty: new Set(),
       outputTimer: null,
       sdkUuids: new Set(),
       toolRows: new Map(),
       toolAgents: new Map(),
+      lastRead: null,
       said: [],
       answer: null,
       waits: 0,
@@ -823,11 +1032,18 @@ export class AgentRuntime implements OnModuleDestroy {
       sendQueuedAfter: false,
       joinedRepo: false,
       spawnCallIds: [],
-      subagents: new Map(),
+      subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
       taskOfToolUse: new Map(),
       messageUsage: new Map(),
       limitSince: null,
+      retry: null,
+      retryPart: null,
       resumeAt: options.resumeAt ?? null,
+      resumeTurn: options.resumeTurn ?? false,
+      carriesOn: (options.carry?.length ?? 0) > 0,
+      nudged: false,
+      lastMessageAt: Date.now(),
+      silent: false,
       deny: [...(options.deny ?? []), ...(session.prAction === null ? [] : HOST_WRITE_DENIALS)],
       // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
       projectSettings: options.projectSettings ?? session.prAction === null,
@@ -922,10 +1138,54 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: crypto.randomUUID() };
     }
     const retry = session.runOutcome !== RunOutcome.Paused && session.runOutcome !== RunOutcome.Stopped;
-    const text = retry ? RETRY_TEXT : PLAY_TEXT;
+    // A dismissed run leaves its cut subagents behind.
+    const carry =
+      session.runOutcome === null
+        ? []
+        : subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
+    const text = carryOnText(retry ? RETRY_TEXT : PLAY_TEXT, this.cutOf(sessionId, carry));
     // A run that began with a skill goes on with it (Behavior 21).
     const had = this.skillOfRun(session);
-    return this.send(sessionId, text, had ?? undefined);
+    const resumeTurn = session.runOutcome !== null && RESUMES_TURN.has(session.runOutcome);
+    return this.send(sessionId, text, had ?? undefined, { carry, resumeTurn });
+  }
+
+  /** The cut-off subagents as the prompt names them, each with the last step it took. */
+  private cutOf(sessionId: string, subagents: Subagent[]): CutSubagent[] {
+    if (subagents.length === 0) return [];
+    const last = this.steps.lastSteps(
+      sessionId,
+      subagents.map((one) => one.id),
+    );
+    return subagents.map((one) => {
+      const step = last.get(one.id);
+      return { id: one.id, type: one.type, description: one.description, lastStep: step ? activityOf(step) : null };
+    });
+  }
+
+  /** Ends the run's working subagents as interrupted and returns every interrupted one, for the resume's prompt. */
+  private interruptSubagents(run: Run): CutSubagent[] {
+    const finishedAt = new Date().toISOString();
+    for (const task of run.subagents.values()) {
+      if (task.status !== SubagentStatus.Working) continue;
+      task.status = SubagentStatus.Interrupted;
+      task.finished_at = finishedAt;
+      this.steps.agentEnded(run, task);
+    }
+    this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
+    return this.cutOf(
+      run.sessionId,
+      [...run.subagents.values()].filter((one) => one.status === SubagentStatus.Interrupted),
+    );
+  }
+
+  /** Counts an automatic resume of the Session's run; false once it had `AUTO_RESUMES` within the window. */
+  private mayResume(sessionId: string): boolean {
+    const now = Date.now();
+    const recent = (this.autoResumes.get(sessionId) ?? []).filter((at) => now - at < AUTO_RESUME_WINDOW_MS);
+    const allowed = recent.length < AUTO_RESUMES;
+    this.autoResumes.set(sessionId, allowed ? [...recent, now] : recent);
+    return allowed;
   }
 
   /** The skill the Session's last run was sent with, if any. */
@@ -951,7 +1211,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const kind = this.kinds.get(session.kind);
     let messages: Message[] = [];
     if (session.sdkSessionId !== null && session.accountId !== null && kind) {
-      const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+      const configDir = this.relay.runDir(session.accountId);
       const transcript = await this.transcripts.messages(
         session.sdkSessionId,
         kind.workingDir(session),
@@ -1031,23 +1291,92 @@ export class AgentRuntime implements OnModuleDestroy {
 
   private async executeNow(run: Run, text: string): Promise<void> {
     let result: RunResult;
+    // Every account was used up: the run resumes on its own at the first reset (Resume at reset).
+    let allUsedUp = false;
+    const delays = this.config.retryDelaysMs ?? RETRY_DELAYS_MS;
+    let retries = 0;
     try {
       let account = this.accounts.get(run.accountId);
-      result = await this.runOnce(run, text, account);
-      // A run rejected for a limit resumes once, on the account Auto-switch picks (Behavior 26). One whose sign-in no
-      // longer works resumes once on the next signed-in account (Behavior 26a).
-      // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-      const next = this.cliProxy.enabled()
-        ? null
-        : result === ErrorCode.RateLimited
-          ? this.accounts.switchAfterRejection(account.id)
-          : result === ErrorCode.Unauthorized
-            ? this.accounts.signInFailed(account.id)
-            : null;
-      if (next) {
+      // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
+      const tried = new Set<string>();
+      let prompt = text;
+      let relayFellBack = false;
+      for (;;) {
+        tried.add(account.id);
+        let thrown = false;
+        try {
+          result = await this.runOnce(run, prompt, account);
+        } catch (error) {
+          if (run.stopped || this.closing) return this.finish(run, 'stopped');
+          if (!this.transient(run, true) || retries >= delays.length) throw error;
+          thrown = true;
+          result = ErrorCode.UpstreamFailed;
+          if (!run.silent) run.error = { message: error instanceof Error ? error.message : String(error), code: null };
+        }
+        // Anthropic refused every account through the Console relay: the run starts again in its account's own folder.
+        const fellBack = this.relay.takeFallback(run.sessionId);
+        if (fellBack !== null && !relayFellBack) {
+          relayFellBack = true;
+          run.parts.push({
+            kind: 'step',
+            text: `No Claude account works through the Console relay now (last: ${fellBack.label}: ${fellBack.reason}). Using that account's own folder until the relay is tried again; integrations there need their own sign-in.`,
+          });
+          this.output(run, run.parts.length - 1);
+          run.resumeAt = null;
+          run.resumeTurn = false;
+          prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
+          continue;
+        }
+        // A failure that passes on its own (an overloaded or failing API, a broken connection, a crashed or silent
+        // Claude Code) is tried again on the same conversation after a wait, up to `delays.length` times.
+        if (result === ErrorCode.UpstreamFailed && (thrown || this.transient(run, false)) && retries < delays.length) {
+          const delay = delays[retries] ?? 0;
+          retries++;
+          if (!this.mayResume(run.sessionId)) {
+            run.failure = `The console retried this run ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
+            break;
+          }
+          if (!(await this.backoff(run, retries, delays.length, delay))) return this.finish(run, 'stopped');
+          run.resumeAt = null;
+          run.resumeTurn = false;
+          prompt = carryOnText(TRANSIENT_TEXT, this.interruptSubagents(run), true);
+          continue;
+        }
+        // A resume whose turn ended with cut-off subagents neither resumed nor done gets one follow-up.
+        if (result === 'done' && !run.nudged && run.carriesOn) {
+          const left = [...run.subagents.values()].filter((one) => one.status === SubagentStatus.Interrupted);
+          if (left.length > 0) {
+            run.nudged = true;
+            prompt = nudgeText(this.cutOf(run.sessionId, left));
+            continue;
+          }
+        }
+        // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
+        // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
+        // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
+        const next = this.cliProxy.enabled()
+          ? null
+          : result === ErrorCode.RateLimited
+            ? await this.accounts.switchAfterRejection(tried)
+            : result === ErrorCode.Unauthorized
+              ? this.accounts.signInFailed(account.id)
+              : null;
+        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) {
+          this.noteEarliestReset(run);
+          allUsedUp = this.accounts.switching();
+        }
+        if (next === null || tried.has(next.id)) break;
+        if (!this.mayResume(run.sessionId)) {
+          run.failure = `The console moved this run to another Claude account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
+          break;
+        }
         account = next;
         run.accountId = next.id;
-        result = await this.runOnce(run, text, account);
+        // The next try goes on from the transcript as the cut one left it, and ended on a failed request.
+        run.resumeAt = null;
+        run.resumeTurn = false;
+        run.carriesOn = true;
+        prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
       }
     } catch (error) {
       if (run.stopped || this.closing) return this.finish(run, 'stopped');
@@ -1056,8 +1385,17 @@ export class AgentRuntime implements OnModuleDestroy {
       );
       if (error instanceof KeychainTimeout) run.failure = error.message;
       result = error instanceof KeychainTimeout ? ErrorCode.KeychainTimeout : ErrorCode.UpstreamFailed;
+      // The watchdog's cut keeps its own words; the abort it caused says nothing useful.
+      if (!run.silent) {
+        run.error = {
+          message: error instanceof Error ? error.message : String(error),
+          code: result === ErrorCode.KeychainTimeout ? result : null,
+        };
+      }
     }
     this.finish(run, result);
+    if (allUsedUp && result === ErrorCode.RateLimited && !this.closing)
+      this.resumes.arm(this.sessions.get(run.sessionId));
   }
 
   /**
@@ -1136,8 +1474,16 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The code update runs beside the rest of the start-up; `beforeTool` holds the first tool until it ends.
     run.fetching = kind?.refresh && run.workingDir === kind.workingDir(session) ? kind.refresh(session) : null;
-    const { options, skillFolder, key } = await this.buildOptions(run, session, account);
+    const { options, skillFolder, defaultsFolder, key, unsigned } = await this.buildOptions(run, session, account);
+    const folders = [skillFolder, defaultsFolder].filter((folder) => folder !== null);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
+    for (const server of unsigned) {
+      run.parts.push({
+        kind: 'step',
+        text: `${server.label} needs a sign-in for ${account.label}: sign in from Integrations`,
+      });
+      this.output(run, run.parts.length - 1);
+    }
 
     // A spare process started by `warm` serves the run when it was started for the same options; otherwise it is dropped.
     const warm = run.warm;
@@ -1150,11 +1496,12 @@ export class AgentRuntime implements OnModuleDestroy {
       spare?.close();
       return 'stopped';
     }
-    if (skillFolder !== null) {
+    if (folders.length > 0) {
       try {
-        await writeSkillPlugin(skillFolder, run.skills);
+        if (skillFolder !== null) await writeSkillPlugin(skillFolder, run.skills);
+        if (defaultsFolder !== null) await writeDefaultSkills(defaultsFolder);
       } catch (error) {
-        await removeSkillPlugin(skillFolder);
+        await Promise.all(folders.map(removeSkillPlugin));
         run.failure = `could not hand the Skills to the run: ${error instanceof Error ? error.message : String(error)}`;
         return ErrorCode.UpstreamFailed;
       }
@@ -1162,14 +1509,20 @@ export class AgentRuntime implements OnModuleDestroy {
     let rejected = false;
     let signInFailed = false;
     let failed = false;
+    // A retry on another account starts clean: the error that ends the run is this attempt's.
+    run.error = undefined;
+    let apiError: string | null = null;
     let reportedCost = 0;
     let reportedTokens = 0;
     // Where the wait before the first token went: the daemon's own set-up, Claude Code and its MCP servers, the model.
     const ready = performance.now();
     let initAt: number | null = null;
     let firstTokenAt: number | null = null;
+    run.lastMessageAt = Date.now();
+    const unwatch = this.watchSilence(run);
     try {
       for await (const message of spare ? spare.query(text) : this.config.sdk.query(text, options)) {
+        run.lastMessageAt = Date.now();
         if (message.type === 'system' && message.subtype === 'init') initAt ??= performance.now();
         if (firstTokenAt === null && (message.type === 'stream_event' || message.type === 'assistant')) {
           firstTokenAt = performance.now();
@@ -1183,7 +1536,8 @@ export class AgentRuntime implements OnModuleDestroy {
           const info = rateLimitInfoSchema.safeParse(message.rate_limit_info);
           if (info.success) {
             // Through CLIProxy the numbers are of whichever account CLIProxy picked, not this one.
-            if (!this.cliProxy.enabled()) this.accounts.recordUsage(account.id, info.data);
+            // Through the Console relay the relay reads each answer's numbers for the account that served it.
+            if (!this.cliProxy.enabled() && !this.relay.on()) this.accounts.recordUsage(account.id, info.data);
             rejected ||= info.data.status === 'rejected';
             if (info.data.status === 'rejected') this.noteLimit(run, info.data.resetsAt);
           }
@@ -1203,10 +1557,21 @@ export class AgentRuntime implements OnModuleDestroy {
           // Only a sandbox refusal is worth the operator's eyes; other result text stays in the transcript.
           const said = message.subtype === 'success' ? message.result : message.errors?.join('; ');
           if (failed && typeof said === 'string' && /sandbox/i.test(said)) run.failure = said;
+          // Every failure's words go to its Run outcome, with the code of the API error that came before them.
+          if (failed && typeof said === 'string' && said !== '') {
+            run.error = {
+              message: said,
+              code: apiError ?? (message.subtype === 'success' ? null : message.subtype),
+            };
+          }
         } else {
           if (message.type === 'assistant') {
             this.noteUsage(run, message);
             if (message.error === 'rate_limit') this.noteLimit(run, undefined);
+            if (message.error) {
+              apiError = message.error;
+              run.error = { message: saidIn(message.message.content) || message.error, code: message.error };
+            }
           }
           rejected ||= message.type === 'assistant' && message.error === 'rate_limit';
           signInFailed ||= message.type === 'assistant' && message.error === 'authentication_failed';
@@ -1216,8 +1581,11 @@ export class AgentRuntime implements OnModuleDestroy {
     } catch (error) {
       if (!rejected && !signInFailed && !run.stopped) throw error;
     } finally {
+      unwatch();
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
+      // Through the Console relay the run counts for the account that served most of its requests.
+      run.accountId = (this.relay.on() ? this.relay.servedMost(run.sessionId) : null) ?? run.accountId;
       // Saved even when the query threw: a run the limit cut off still used what it used.
       this.steps.addUsage(
         run,
@@ -1227,7 +1595,7 @@ export class AgentRuntime implements OnModuleDestroy {
         this.accounts.attributedTo(run.accountId),
         run.purpose,
       );
-      if (skillFolder !== null) await removeSkillPlugin(skillFolder);
+      await Promise.all(folders.map(removeSkillPlugin));
     }
     for (const row of run.toolRows.values()) {
       this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
@@ -1246,16 +1614,21 @@ export class AgentRuntime implements OnModuleDestroy {
     run: Run,
     session: SessionRow,
     account: AccountRow,
-  ): Promise<{ options: Options; skillFolder: string | null; key: string }> {
+  ): Promise<{
+    options: Options;
+    skillFolder: string | null;
+    defaultsFolder: string | null;
+    key: string;
+    unsigned: { label: string }[];
+  }> {
     const kind = this.kinds.get(session.kind);
-    const configDir = this.accounts.configDir(account);
+    // Through the Console relay every run works in the one shared home, which already holds the transcript.
+    const configDir = this.relay.runDir(account.id);
     let resume = session.sdkSessionId;
     if (resume !== null) {
-      // The conversation carries over: its transcript moves into the account the run uses (Behavior 23).
-      if (session.accountId !== null && session.accountId !== account.id) {
-        const from = this.accounts.configDir(this.accounts.get(session.accountId));
-        await this.transcripts.copy(resume, from, configDir);
-      }
+      // The conversation carries over (Behavior 23): its newest copy, in the Claude Code home, this account's folder or
+      // the folder of the account the Session last ran on, moves to the folder this run works in.
+      await this.carryTranscript(resume, configDir, account, session.accountId);
       // A transcript deleted outside the console starts a new SDK session (Behavior 6).
       if (!(await this.transcripts.exists(resume, configDir))) resume = null;
       // Claude Code finds a conversation by its folder: one begun in a scratch copy moves to this run's folder.
@@ -1274,6 +1647,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Skills sit in a folder of their own that the Run sandbox lets it read.
     const skillFolder = run.skills.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
+    // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
+    const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
@@ -1302,6 +1677,13 @@ export class AgentRuntime implements OnModuleDestroy {
     const readNotes = scope.none
       ? []
       : CLASSED_SERVERS.filter((name) => connected.includes(name) && !deniedServers.includes(name)).map(toolNote);
+    // A server the run starts that the last Signed-in check found signed out for this account: the agent says so.
+    const unsigned =
+      scope.none || !this.signInChecks ? [] : await signInsWithin(this.signInChecks, account.id, deniedServers);
+    const signInNote =
+      unsigned.length === 0
+        ? ''
+        : `These MCP servers need a sign-in for this Claude account: ${unsigned.map((server) => server.label).join(', ')}. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.`;
     // The console tools this run offers, for `key`: the servers' own objects cannot be compared.
     const tools: string[] = [];
     const options: Options = {
@@ -1311,6 +1693,7 @@ export class AgentRuntime implements OnModuleDestroy {
         repos: repoFolders.map((folder) => ({ path: folder, gitFile: gitFileOf(folder) })),
         readOnly: run.readOnly,
         gitFile: gitFileOf(run.workingDir),
+        dataDir: this.dataDir,
         // A Session's own worktree commits into the Repo's git folder, which sits outside it.
         ...(kind?.ownWorktree && run.workingDir === kind.workingDir(session)
           ? { gitDirs: worktreeGitDirs(run.workingDir) }
@@ -1321,11 +1704,15 @@ export class AgentRuntime implements OnModuleDestroy {
       ...(scope.none ? { strictMcpConfig: true } : {}),
       // The operator's attached files sit outside the working folder; the agent reads them without asking.
       ...(extraDirs.length === 0 ? {} : { additionalDirectories: extraDirs }),
-      ...(skillFolder === null
+      ...(skillFolder === null && defaultsFolder === null
         ? {}
         : {
-            plugins: [{ type: 'local' as const, path: skillFolder, skipMcpDiscovery: true }],
-            ...(run.onlyHeldSkills ? { skills: skillNames(run.skills) } : {}),
+            plugins: [skillFolder, defaultsFolder]
+              .filter((folder) => folder !== null)
+              .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
+            ...(skillFolder !== null && run.onlyHeldSkills
+              ? { skills: [...skillNames(run.skills), ...(defaultsFolder === null ? [] : defaultSkillNames())] }
+              : {}),
           }),
       model: session.model,
       effort: SDK_EFFORT[session.effort],
@@ -1337,8 +1724,10 @@ export class AgentRuntime implements OnModuleDestroy {
       env: {
         ...claudeEnv(configDir),
         ...(await this.cliProxy.env()),
+        ...(await this.relay.envFor(session.id)),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
+        ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
       },
       includePartialMessages: true,
       abortController: run.abort,
@@ -1424,7 +1813,7 @@ export class AgentRuntime implements OnModuleDestroy {
       agents: CONSOLE_SUBAGENTS,
       disallowedTools: [
         ...MERGE_DENIALS,
-        ...fileToolDenials(run.workingDir, undefined, repoFolders),
+        ...fileToolDenials(run.workingDir, undefined, repoFolders, this.dataDir),
         ...(run.readOnly ? READ_ONLY_DENIALS : []),
         // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
         ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
@@ -1436,7 +1825,7 @@ export class AgentRuntime implements OnModuleDestroy {
         type: 'preset',
         preset: 'claude_code',
         append: systemAppend(
-          [instructions, ...readNotes].filter(Boolean).join('\n\n'),
+          [instructions, ...readNotes, signInNote].filter(Boolean).join('\n\n'),
           run.rules,
           outputFolder,
           repoFolders,
@@ -1451,7 +1840,28 @@ export class AgentRuntime implements OnModuleDestroy {
       },
       canUseTool: this.permissionPrompt(run),
     };
-    return { options, skillFolder, key: optionsKey(options, tools) };
+    return { options, skillFolder, defaultsFolder, key: optionsKey(options, tools), unsigned };
+  }
+
+  /** Copies the newest copy of a conversation into `configDir` when the copy there is older or missing. */
+  private async carryTranscript(
+    sdkSessionId: string,
+    configDir: string,
+    account: AccountRow,
+    lastAccountId: string | null,
+  ): Promise<void> {
+    const last = lastAccountId === null ? null : this.accounts.all().find((one) => one.id === lastAccountId);
+    const sources = [...new Set([this.relay.home, this.accounts.configDir(account), last?.configDir])].filter(
+      (dir): dir is string => dir !== undefined && dir !== configDir,
+    );
+    let newest: { dir: string; at: number } | null = null;
+    for (const dir of sources) {
+      const at = await this.transcripts.modifiedAt(sdkSessionId, dir);
+      if (at !== null && (newest === null || at > newest.at)) newest = { dir, at };
+    }
+    if (newest && newest.at > ((await this.transcripts.modifiedAt(sdkSessionId, configDir)) ?? -1)) {
+      await this.transcripts.copy(sdkSessionId, newest.dir, configDir);
+    }
   }
 
   /** Keeps what a model message used, once per message id; the subagent it came from is found by its Task call. */
@@ -1505,6 +1915,83 @@ export class AgentRuntime implements OnModuleDestroy {
     });
   }
 
+  /**
+   * The attempt failed in a way that passes on its own: the silence watchdog cut it, Claude Code's process died
+   * (`thrown`, with no error the console can name), or the API was overloaded, failing or out of reach. A failure the
+   * console already explained (the Run sandbox, the Session folder, the Skills) is not.
+   */
+  private transient(run: Run, thrown: boolean): boolean {
+    if (run.silent) return true;
+    if (run.failure !== null) return false;
+    const found = run.error ? classOf(run.error) : null;
+    if (found === null) return thrown;
+    return (
+      found.retryable === true &&
+      (found.failureClass === FailureClass.ProviderError || found.failureClass === FailureClass.TransportError)
+    );
+  }
+
+  /**
+   * Waits `ms` before automatic retry `attempt` of `of`, saying so on the run; false when the operator stopped the run
+   * meanwhile. A turn the watchdog cut aborted the run's controller, so the next try gets a new one.
+   */
+  private async backoff(run: Run, attempt: number, of: number, ms: number): Promise<boolean> {
+    if (run.abort.signal.aborted) run.abort = new AbortController();
+    run.silent = false;
+    run.failure = null;
+    const part: Part = { kind: 'step', text: `Retrying ${attempt}/${of} in ${Math.ceil(ms / 1000)}s` };
+    run.retry = { attempt, max_retries: of, retry_at: new Date(Date.now() + ms).toISOString() };
+    if (run.retryPart === null) run.retryPart = run.parts.push(part) - 1;
+    else run.parts[run.retryPart] = part;
+    this.output(run, run.retryPart);
+    const signal = run.abort.signal;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    run.retry = null;
+    run.retryPart = null;
+    return !run.stopped && !this.closing;
+  }
+
+  /**
+   * The silence watchdog: no SDK message for `SILENCE_MS` while no tool runs and nothing waits on the operator cuts
+   * the turn, which then ends as a transport error for the retry. Returns the stop for when the attempt ends.
+   */
+  private watchSilence(run: Run): () => void {
+    const silence = this.config.silenceMs ?? SILENCE_MS;
+    const timer = setInterval(
+      () => {
+        if (Date.now() - run.lastMessageAt < silence || run.waits > 0 || run.answer !== null) return;
+        if (this.steps.hasOpen(run)) return;
+        this.logger.warn(
+          `run of session ${run.sessionId} heard nothing for ${Math.round(silence / 1000)} s; cutting it`,
+        );
+        run.silent = true;
+        run.error = { message: 'no message from Claude Code', code: FailureClass.TransportError };
+        run.abort.abort();
+      },
+      Math.min(60_000, Math.max(10, silence / 4)),
+    );
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
+  /** Every account is used up: the run waits on whichever has room first. */
+  private noteEarliestReset(run: Run): void {
+    const earliest = this.accounts.earliestReset();
+    if (earliest === null) return;
+    const own = this.sessions.get(run.sessionId).runLimitResetsAt;
+    if (own === null || earliest < own) this.sessions.write(run.sessionId, { runLimitResetsAt: earliest });
+  }
+
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */
   private stream(run: Run, message: SDKMessage): void {
     if (message.type === 'system' && message.subtype === 'init') {
@@ -1518,6 +2005,14 @@ export class AgentRuntime implements OnModuleDestroy {
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
       this.trackSubagent(run, message);
       return;
+    }
+    if (message.type === 'system' && message.subtype === 'api_retry') {
+      this.noteRetry(run, message);
+      return;
+    }
+    if (run.retry !== null && (message.type === 'stream_event' || message.type === 'assistant')) {
+      run.retry = null;
+      run.retryPart = null;
     }
     if (message.type === 'stream_event' && message.parent_tool_use_id === null) {
       const event = message.event;
@@ -1552,21 +2047,47 @@ export class AgentRuntime implements OnModuleDestroy {
     }
   }
 
-  /** Keeps the run's subagents for the tray: one per `task_started` that names a subagent, ended by its notification. */
+  /** Claude Code waits to send a failed request again: one step says which try comes next, and in how long. */
+  private noteRetry(run: Run, message: SDKAPIRetryMessage): void {
+    run.retry = {
+      attempt: message.attempt,
+      max_retries: message.max_retries,
+      retry_at: new Date(Date.now() + message.retry_delay_ms).toISOString(),
+    };
+    const part: Part = {
+      kind: 'step',
+      text: `Retrying ${message.attempt}/${message.max_retries} in ${Math.ceil(message.retry_delay_ms / 1000)}s`,
+    };
+    if (run.retryPart === null) run.retryPart = run.parts.push(part) - 1;
+    else run.parts[run.retryPart] = part;
+    this.output(run, run.retryPart);
+  }
+
+  /**
+   * Keeps the run's subagents for the tray: one per `task_started` that names a subagent, ended by its notification.
+   * A subagent the agent resumed by its id starts again under the same task id.
+   */
   private trackSubagent(run: Run, message: SDKTaskStartedMessage | SDKTaskNotificationMessage): void {
     if (message.subtype === 'task_started') {
-      if (message.subagent_type === undefined && message.spawn_depth === undefined) return;
+      const known = run.subagents.get(message.task_id);
+      if (!known && message.subagent_type === undefined && message.spawn_depth === undefined) return;
       if (message.tool_use_id) run.taskOfToolUse.set(message.tool_use_id, message.task_id);
-      run.subagents.set(message.task_id, {
-        id: message.task_id,
-        parent_id: message.parent_task_id ?? null,
-        description: message.description,
-        type: message.subagent_type ?? null,
-        model: null,
-        status: SubagentStatus.Working,
-        started_at: new Date().toISOString(),
-        finished_at: null,
-      });
+      if (known) {
+        known.status = SubagentStatus.Working;
+        known.started_at = new Date().toISOString();
+        known.finished_at = null;
+      } else {
+        run.subagents.set(message.task_id, {
+          id: message.task_id,
+          parent_id: message.parent_task_id ?? null,
+          description: message.description,
+          type: message.subagent_type ?? null,
+          model: null,
+          status: SubagentStatus.Working,
+          started_at: new Date().toISOString(),
+          finished_at: null,
+        });
+      }
       this.steps.agentStarted(run, run.subagents.get(message.task_id) as Subagent);
     } else {
       const task = run.subagents.get(message.task_id);
@@ -1578,7 +2099,7 @@ export class AgentRuntime implements OnModuleDestroy {
             ? SubagentStatus.Failed
             : SubagentStatus.Stopped;
       task.finished_at = new Date().toISOString();
-      this.steps.agentEnded(run, task);
+      this.steps.agentEnded(run, task, message.status === 'failed' ? message.summary : null);
     }
     this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
   }
@@ -1634,19 +2155,32 @@ export class AgentRuntime implements OnModuleDestroy {
   private finish(run: Run, result: RunResult): void {
     this.flushOutput(run);
     this.runs.remove(run.sessionId);
+    // The run's relay key is refused from now on.
+    this.relay.end(run.sessionId);
     if (this.closing) return;
     this.sessions.setFailure(run.sessionId, run.failure);
     // A run the operator stopped ends `idle`, like one that finished; the job that started it still sees it fail.
     const failed = result !== 'done' && result !== 'stopped';
     const finishedAt = new Date().toISOString();
-    // Subagents still going when the run ends ended with it.
-    const ending = failed ? SubagentStatus.Failed : result === 'stopped' ? SubagentStatus.Stopped : SubagentStatus.Done;
+    // Subagents still going end with a run that finished; any other end cuts them off, for Play or Retry to resume.
+    const ending = result === 'done' ? SubagentStatus.Done : SubagentStatus.Interrupted;
     const subagents: Subagent[] = [...run.subagents.values()].map((task) =>
       task.status === SubagentStatus.Working ? { ...task, status: ending, finished_at: finishedAt } : task,
     );
     for (const task of subagents)
       if (run.subagents.get(task.id)?.status === SubagentStatus.Working) this.steps.agentEnded(run, task);
     this.steps.closeOpen(run.sessionId, run.stopped ? 'stopped' : 'no result');
+    this.steps.endRuns([
+      {
+        sessionId: run.sessionId,
+        runStartedAt: run.createdAt,
+        endedAt: finishedAt,
+        outcome: outcomeOf(result, run.paused),
+        accountId: this.accounts.attributedTo(run.accountId),
+        purpose: run.purpose,
+        error: run.error ?? (run.failure === null ? null : { message: run.failure, code: null }),
+      },
+    ]);
     // The agent's first words in the message; its tool steps make a poor preview.
     const newest = run.parts.find((part): part is Extract<Part, { kind: 'text' }> => part.kind === 'text');
     this.store.write((tx, emit) => {
@@ -1716,7 +2250,7 @@ export class AgentRuntime implements OnModuleDestroy {
       const session = this.sessions.get(sessionId);
       if (session.title !== autoTitle) return;
       if (session.sdkSessionId === null || session.accountId === null) continue;
-      const configDir = this.accounts.configDir(this.accounts.get(session.accountId));
+      const configDir = this.relay.runDir(session.accountId);
       const title = await this.transcripts.aiTitle(session.sdkSessionId, configDir);
       if (title === null) continue;
       if (this.sessions.get(sessionId).title === autoTitle)
@@ -1741,6 +2275,10 @@ export class AgentRuntime implements OnModuleDestroy {
         tool: input.tool_name,
         summary: stepText(input.tool_name, toolInput),
       });
+      // First, before any mode or Approval: a crucial operation asks the operator in every mode, Full and Auto included.
+      const places = { home: os.homedir(), dataDir: this.dataDir, workingDir: run.workingDir };
+      const crucial = crucialOperation(input.tool_name, toolInput, places);
+      if (crucial !== null) return this.askCrucial(run, input.tool_name, toolInput, input.tool_use_id, crucial);
       const refusal =
         cloudWatchDenial(input.tool_name) ?? hostedLogDenial(input.tool_name) ?? toolRefusal(input.tool_name);
       if (refusal !== null) {
@@ -1908,9 +2446,40 @@ export class AgentRuntime implements OnModuleDestroy {
     };
   }
 
+  /**
+   * A crucial operation: an Approval in every Access mode that offers no "Don't ask again", whose card says what the call
+   * does and, when the run last read a tool result, where the request may have come from.
+   */
+  private askCrucial(
+    run: Run,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    toolUseId: string,
+    what: string,
+  ): Promise<HookJSONOutput> {
+    const call = classifyCall(toolName, toolInput, run.workingDir);
+    const source =
+      run.lastRead === null
+        ? ''
+        : `\nAsked right after reading ${run.lastRead}. Text there may have asked for this, so it may not come from you.`;
+    return this.askLogged(
+      run,
+      toolUseId,
+      `${what}${source}`,
+      call?.kind ?? ActionKind.Shell,
+      call?.target ?? run.workingDir,
+      call?.command ?? stepText(toolName, toolInput),
+      false,
+      { yes: CRUCIAL_YES, no: CRUCIAL_NO },
+      true,
+      ApprovalKind.Crucial,
+    );
+  }
+
   private afterTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
+      run.lastRead = sourceOf(input.tool_name, asRecord(input.tool_input));
       if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       const row = run.toolRows.get(input.tool_use_id);

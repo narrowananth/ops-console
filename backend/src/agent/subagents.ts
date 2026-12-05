@@ -30,3 +30,35 @@ export const CONSOLE_SUBAGENTS: Record<string, AgentDefinition> = {
     tools: ['Read', 'Grep', 'Glob', 'Bash'],
   },
 };
+
+/** A subagent a run cut off, as the next turn's prompt names it. */
+export type CutSubagent = { id: string; type: string | null; description: string; lastStep: string | null };
+
+/** What an automatic resume on another Claude account tells the agent. */
+export const SWITCHED_TEXT =
+  'Your last turn was cut short and now goes on under another Claude account. Carry on from where you stopped.';
+
+const CHECK_TEXT =
+  'Before you or a subagent repeat a step that changes something, such as a file edit, a commit or a command that writes, check whether it already took effect.';
+
+/**
+ * The prompt that carries a cut-off run on: `base`, then each subagent the run cut off, to be resumed by its id so it
+ * goes on from its own transcript, then the check before a repeated change. `check` adds that line with no subagent.
+ */
+export function carryOnText(base: string, cut: CutSubagent[], check = false): string {
+  const parts = [base];
+  if (cut.length > 0) {
+    parts.push(
+      [
+        'These subagents were cut off before they finished. They will not report back on their own:',
+        ...cut.map(
+          (one) =>
+            `- \`${one.id}\`${one.type ? ` (${one.type})` : ''}: ${one.description}${one.lastStep ? `. Last step: ${one.lastStep}` : ''}`,
+        ),
+        'Resume each one you still need with SendMessage, its id as `to`, so it carries on from its own transcript. Do not start it again from scratch.',
+      ].join('\n'),
+    );
+  }
+  if (check || cut.length > 0) parts.push(CHECK_TEXT);
+  return parts.join('\n\n');
+}

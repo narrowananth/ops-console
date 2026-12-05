@@ -13,6 +13,13 @@ root=$(cd "$(dirname "$self")/.." && pwd -P)
 # Keychain calls that wait for a password hold a thread each; the pool must outlast a few of them.
 export UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-16}
 case ${1:-} in
+  # The helpers hold Keychain secrets: no loader variable a caller set may run code of its own beside them.
+  mcp-exec | google-mcp | hosted-mcp)
+    unset NODE_OPTIONS NODE_PATH
+    for name in $(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+    ;;
+esac
+case ${1:-} in
   daemon)
     export NODE_COMPILE_CACHE=${NODE_COMPILE_CACHE:-$root/../../compile-cache}
     exec "$root/node/bin/node" "$root/app/main.js"
@@ -26,6 +33,11 @@ case ${1:-} in
   google-mcp)
     shift
     exec "$root/node/bin/node" "$root/app/google-mcp.js" "$@"
+    ;;
+  # The Hosted bridge: a hosted MCP server's tools with the console's own sign-in, which it asks the daemon for.
+  hosted-mcp)
+    shift
+    exec "$root/node/bin/node" "$root/app/hosted-mcp.js" "$@"
     ;;
 esac
 exec "$root/node/bin/node" "$root/cli/ops-console.js" "$@"

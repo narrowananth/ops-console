@@ -11,6 +11,7 @@
   --color-bg: #f3f2f2;
   --color-surface: #ebe9e8;
   --color-card: #fbfafa;
+  --color-popover: #fbfafa;
   --color-text: #201e1d;
   --color-accent: #ec3013;
   --color-accent-2: #e15b47;
@@ -28,6 +29,11 @@
   --color-diff-del-text: #a3200d;
   --color-diff-hunk: #e9f0fb;
   --color-diff-hunk-text: #3d5f92;
+  /* A code block, the scrim behind a dialog, and text or an icon on a solid accent or status fill. */
+  --color-code: #2d2b2b;
+  --color-code-text: #f8f4f4;
+  --color-scrim: #2d2b2b;
+  --color-on-fill: #fff;
   --color-neutral-100: #f8f4f4;
   --color-neutral-200: #eae7e7;
   --color-neutral-300: #d7d3d3;
@@ -80,49 +86,77 @@
 
 :root {
   --font-heading-weight: 600;
+  /* Outside @theme: Tailwind copies @theme shadows into its utilities, so the dark set could not change them. */
+  --shadow-cta: 0 1px 2px rgb(236 48 19 / 0.25), 0 2px 8px rgb(236 48 19 / 0.18);
 }
 
+/*
+ * Dark set, in OKLCH (lightness, chroma, hue) with each hex beside it.
+ * Hue: greys keep the light theme's warm hue, 48 (its text and sidebar), at chroma 0.004 to 0.006. The accent keeps
+ * the brand red-orange, moved from 31.5 to 35 so its light tints stay orange instead of turning pink.
+ * Lightness: each surface sits 0.02 to 0.03 above the one below it (page 0.22, sidebar 0.24, card 0.26, popover 0.29,
+ * hover 0.325), so depth comes from lightness and borders stay faint. Code blocks sink below the page, to 0.195. Text
+ * is 0.925 (12.5:1 on a card), secondary 0.77 and muted 0.695, which keeps 4.5:1 on a hovered row.
+ * Chroma: the accent drops from 0.225 to 0.145 at lightness 0.70; tints for picked and hovered rows stay under 0.08.
+ * Status colours sit at lightness 0.74 to 0.80 and chroma 0.10 to 0.12, readable on a card and on their own 12% tint.
+ * Diff rows take the same hues at 0.285 and chroma 0.035.
+ * Fills this light need dark text, so on-fill is dark here. Lines are the text colour at 8%, dividers at 12%.
+ */
 [data-theme="dark"] {
   color-scheme: dark;
-  --color-bg: #181716;
-  --color-surface: #141312;
-  --color-card: #1f1d1c;
-  --color-text: #ecebea;
-  --color-divider: color-mix(in srgb, #ecebea 16%, transparent);
-  --color-line: color-mix(in srgb, #ecebea 10%, transparent);
-  --color-ok: #6cc47a;
-  --color-warn: #f0a940;
-  --color-info: #7aa7f0;
-  --color-skill: #b996ee;
-  --color-diff-add: #15281a;
-  --color-diff-add-strong: #1f3d27;
-  --color-diff-add-text: #8bd699;
-  --color-diff-del: #2e1714;
-  --color-diff-del-strong: #4a221b;
-  --color-diff-del-text: #ff9c89;
-  --color-diff-hunk: #161f2d;
-  --color-diff-hunk-text: #93b3e3;
-  --color-neutral-100: #232120;
-  --color-neutral-200: #2d2b2a;
-  --color-neutral-300: #3b3837;
-  --color-neutral-400: #55514f;
-  --color-neutral-500: #76726f;
-  --color-neutral-600: #969290;
-  --color-neutral-700: #b4b0ae;
-  --color-neutral-800: #d1cdcb;
-  --color-neutral-900: #efebea;
-  --color-accent-100: #3a140d;
-  --color-accent-200: #561b10;
-  --color-accent-300: #7a2213;
-  --color-accent-400: #a82a14;
-  --color-accent-500: #ff563c;
-  --color-accent-600: #ff6c55;
-  --color-accent-700: #ff8c77;
-  --color-accent-800: #ffc4b8;
-  --color-accent-900: #ffe3dc;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow-md: 0 3px 10px rgba(0, 0, 0, 0.55);
-  --shadow-lg: 0 0 0 1px color-mix(in srgb, #ecebea 18%, transparent), 0 12px 32px rgba(0, 0, 0, 0.6);
+  --color-bg: oklch(0.22 0.006 48); /* #1d1a18 */
+  --color-surface: oklch(0.24 0.006 48); /* #221e1d */
+  --color-card: oklch(0.26 0.006 48); /* #272322 */
+  --color-popover: oklch(0.29 0.006 48); /* #2e2a29 */
+  --color-text: oklch(0.925 0.004 48); /* #e9e5e4 */
+  --color-line: oklch(0.925 0.004 48 / 0.08);
+  --color-divider: oklch(0.925 0.004 48 / 0.12);
+  --color-neutral-100: oklch(0.275 0.006 48); /* #2a2725 */
+  --color-neutral-200: oklch(0.325 0.006 48); /* #373331 */
+  --color-neutral-300: oklch(0.375 0.006 48); /* #44403e */
+  --color-neutral-400: oklch(0.445 0.006 48); /* #575351 */
+  --color-neutral-500: oklch(0.545 0.006 48); /* #736f6d */
+  --color-neutral-600: oklch(0.695 0.005 48); /* #a09c9a */
+  --color-neutral-700: oklch(0.77 0.005 48); /* #b7b3b1 */
+  --color-neutral-800: oklch(0.835 0.004 48); /* #cbc8c7 */
+  --color-neutral-900: oklch(0.895 0.004 48); /* #dfdcda */
+  --color-code: oklch(0.195 0.006 48); /* #171413 */
+  --color-code-text: oklch(0.88 0.004 48); /* #dad7d5 */
+  --color-scrim: oklch(0.12 0.004 48); /* #070505 */
+  --color-on-fill: oklch(0.2 0.01 35); /* #1a1413 */
+  --color-accent: oklch(0.7 0.145 35); /* #ea7a5e */
+  --color-accent-100: oklch(0.3 0.035 35); /* #3d2722 */
+  --color-accent-200: oklch(0.34 0.05 35); /* #4f2e26 */
+  --color-accent-300: oklch(0.42 0.08 35); /* #723c2e */
+  --color-accent-400: oklch(0.56 0.115 35); /* #ad5944 */
+  --color-accent-500: oklch(0.66 0.14 35); /* #da6f54 */
+  --color-accent-600: oklch(0.74 0.125 35); /* #ee8d74 */
+  --color-accent-700: oklch(0.78 0.105 35); /* #f29f8a */
+  --color-accent-800: oklch(0.85 0.07 35); /* #f8beaf */
+  --color-accent-900: oklch(0.91 0.035 35); /* #f8dad2 */
+  --color-accent-2: oklch(0.7 0.11 30); /* #da8375 */
+  --color-accent-2-100: oklch(0.3 0.03 30); /* #3c2825 */
+  --color-accent-2-200: oklch(0.34 0.04 30); /* #4b302c */
+  --color-accent-2-300: oklch(0.42 0.065 30); /* #6c3f38 */
+  --color-accent-2-400: oklch(0.56 0.095 30); /* #a55e53 */
+  --color-accent-2-500: oklch(0.66 0.11 30); /* #cd7769 */
+  --color-accent-2-600: oklch(0.74 0.1 30); /* #e39385 */
+  --color-accent-2-700: oklch(0.78 0.085 30); /* #e9a397 */
+  --color-accent-2-800: oklch(0.85 0.055 30); /* #f0c1b9 */
+  --color-accent-2-900: oklch(0.91 0.03 30); /* #f5dad6 */
+  --color-ok: oklch(0.76 0.11 150); /* #7cc58c */
+  --color-warn: oklch(0.8 0.115 75); /* #e9b364 */
+  --color-info: oklch(0.74 0.1 255); /* #7faee9 */
+  --color-skill: oklch(0.75 0.12 310); /* #c598e7 */
+  --color-diff-add: oklch(0.285 0.035 150); /* #1d2f21 */
+  --color-diff-add-strong: oklch(0.33 0.055 150); /* #1f3d26 */
+  --color-diff-add-text: oklch(0.82 0.1 150); /* #95d7a2 */
+  --color-diff-del: oklch(0.285 0.035 25); /* #3a2321 */
+  --color-diff-del-strong: oklch(0.33 0.06 25); /* #502825 */
+  --color-diff-del-text: oklch(0.82 0.08 25); /* #f4b0aa */
+  --color-diff-hunk: oklch(0.285 0.03 255); /* #202b39 */
+  --color-diff-hunk-text: oklch(0.8 0.075 255); /* #9dc1ee */
+  --shadow-cta: 0 1px 2px oklch(0 0 0 / 0.3);
 }
 
 @layer base {
@@ -147,6 +181,17 @@
   .overflow-y-auto,
   .overflow-y-scroll {
     position: relative;
+  }
+
+  /* No control the OS draws: a number keeps its box and loses the spinner, a search box its clear button. */
+  input[type="number"] {
+    appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="search"]::-webkit-search-cancel-button {
+    appearance: none;
+    margin: 0;
   }
 
   /* Controls are rounded everywhere; a component that wants a pill or a square says so. */

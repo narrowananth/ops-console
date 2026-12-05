@@ -110,7 +110,7 @@ export function failedStep(playbook: JobPlaybook | null): number | null {
 }
 
 /** Every step has run and none failed: the console's own closing turn is next. */
-export const stepsFinished = (playbook: JobPlaybook) =>
+const stepsFinished = (playbook: JobPlaybook) =>
   playbook.steps.every((step) => step.status === PlaybookStepStatus.Done || step.status === PlaybookStepStatus.Skipped);
 
 /** A job's copy of its Playbook's steps as a path, each with its status and the agent's summary. */
@@ -213,56 +213,6 @@ export function JobPath({
     <div className="flex flex-col gap-3">
       {state !== 'done' && <PathwayProgress steps={steps} />}
       <Pathway label={own ? 'Playbook steps' : 'Progress'} steps={steps} />
-    </div>
-  );
-}
-
-/**
- * Why a job failed, and Retry when it can: "Retry from step N" after a failed step, else plain Retry, which redoes
- * only what the console left undone after the steps. "Skip step N" passes over the failed step and goes on.
- */
-export function JobFailure({
-  error,
-  playbook,
-  canRetry,
-  retry,
-}: {
-  error: string | null;
-  playbook: JobPlaybook | null;
-  canRetry: boolean;
-  retry: { isPending: boolean; error: Error | null; mutate: (skip: boolean) => void };
-}) {
-  const step = failedStep(playbook);
-  return (
-    <div className="flex flex-col items-start gap-2 rounded-lg border border-accent-200 bg-accent-100/60 px-3 py-2 text-xs">
-      {error && (
-        <span role="alert" className="text-accent-900">
-          {error}
-        </span>
-      )}
-      {canRetry && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            className="px-2.5 py-1 text-xs"
-            title={
-              step === null
-                ? 'Run again. Only what the console left undone after the steps runs again.'
-                : `Run again from step ${step}. The steps before it keep their results.`
-            }
-            disabled={retry.isPending}
-            onClick={() => retry.mutate(false)}
-          >
-            {retry.isPending && <Spinner />}
-            {step === null ? 'Retry' : `Retry from step ${step}`}
-          </Button>
-          {step !== null && <SkipStep step={step} disabled={retry.isPending} onSkip={() => retry.mutate(true)} />}
-        </div>
-      )}
-      {retry.error && (
-        <span role="alert" className="text-accent-700">
-          {retry.error.message}
-        </span>
-      )}
     </div>
   );
 }

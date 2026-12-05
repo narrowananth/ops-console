@@ -92,6 +92,12 @@ class DevServer {
         return send('text/css', 'body { background: rgb(1, 2, 3); }');
       case '/icon.png':
         return send('image/png', 'x');
+      case '/themed':
+        // A page that swaps its icon after it loads, as a site does when its theme changes.
+        return send(
+          'text/html',
+          '<title>Themed</title><link rel="icon" href="/icon.png"><script>setTimeout(() => { document.querySelector(\'link[rel=icon]\').href = \'/icon-dark.png\'; }, 1500);</script>',
+        );
       case '/other':
         return send('text/html', '<title>Other</title><p>other</p>');
       case '/set':
@@ -330,6 +336,17 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       () => read<string>(h, session, tab.id, `document.getElementById('fetch').textContent`),
       (text) => text === 'handled',
     );
+  });
+
+  it('follows a page that changes its own icon after it loads, while the tab is watched', async () => {
+    const created = await openTab(h, session, `${dev.url}/themed`);
+    await watch(h.daemon, created.id);
+    const tab = await until(
+      async () => (await state(h, session)).tabs.find((t) => t.id === created.id),
+      (t) => t?.favicon === `${dev.url}/icon-dark.png`,
+      'the tab to take the new icon',
+    );
+    expect(tab).toMatchObject({ title: 'Themed', favicon: `${dev.url}/icon-dark.png` });
   });
 
   it('reads a bare port as localhost and refuses other schemes', async () => {

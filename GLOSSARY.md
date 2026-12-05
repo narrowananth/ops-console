@@ -18,7 +18,8 @@ _Avoid_: bot, AI
 
 **Claude account**:
 One Claude subscription signed in on this machine, named by its email, with its own 5-hour and
-weekly usage windows. Each is added once. The agent runs under the active one.
+weekly usage windows. Each is added once. The agent runs under the active one; through the Console relay each request
+goes on the account the switching rules pick at that moment.
 
 **Disabled account**:
 A Claude account the console never starts or moves a run onto: Use, Smart usage, Auto-switch and the
@@ -27,7 +28,34 @@ retry after a limit all skip it. It stays signed in, and a run already going on 
 **Account usage**:
 The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day,
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
-console can name (from before it was recorded) count as Not attributed.
+console can name (from before it was recorded) count as Not attributed. The four figures, cost per
+day and the By account table come from the Usage history and go back to the first day it holds. By
+work, By subagent type and Top spenders come from the run detail, kept 90 days, and All time does not show
+them.
+
+**Usage history**:
+The tokens, estimated cost, runs and subagents of ended runs, added up per day, account, work,
+model, subagent type and outcome as each run ends, with the cost priced then. It is kept on this Mac
+for as long as Ops Console runs here: deleting Sessions, the daily clean-up and retention never touch it.
+_Avoid_: analytics, rollups
+
+**Run outcome**:
+How one run ended, kept 90 days after it ended, also when its Session is deleted: the Session's
+title and kind as they were, the account, and for a failed run its failure class and exact error,
+the error code, whether a Retry may work, when a usage limit resets, and the tool and subagent of its
+last failed step.
+
+**Failure class**:
+Why a run or subagent failed, read from its exact error: usage limit, signed out, provider error,
+transport error, permission error, sandbox, tool error, interrupted, or unknown. A failed run's card and tray row, and a
+failed subagent's row, show it with the first line of the error.
+
+**Usage read**:
+Asking Anthropic, through Claude Code under a Claude account's folder, for the account's current 5-hour and
+weekly usage. The console reads every signed-in account on a timer and after a sign-in; Refresh asks on the
+operator's click (Refresh all, or one account's Refresh), at most once per account every 30 seconds. Through the Console
+relay, the rate-limit headers of each answer from Anthropic update the account's usage too. A failed read stays on the
+account with its reason.
 
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
@@ -40,22 +68,77 @@ console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
-What signs the agent in to Claude: the console's own Claude accounts, or CLIProxy. With CLIProxy,
+What signs the agent in to Claude: the Console relay (the default), CLIProxy, or Per-account folders. With CLIProxy,
 runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
-tracks the quota; Auto-switch and Smart usage pause.
+tracks the quota; Auto-switch and Smart usage pause. With Per-account folders each run works in its Claude account's own
+folder and every integration signs in per account.
 _Avoid_: proxy mode, account manager
 
+**Console relay**:
+The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
+sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
+moves a request a usage limit refused to the next account with room. Every run then works in one Claude Code home, so an
+integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
+Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
+hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account
+refused do runs work in their accounts' own folders.
+_Avoid_: built-in proxy, gateway
+
+**Claude Code home**:
+The one Claude Code folder every run shares through the Console relay: its MCP servers, their sign-ins and the
+transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage.
+
 **Auto-switch**:
-With Smart usage off, moving the active Claude account when its 5-hour usage reaches the
-threshold, carrying each Session's conversation over.
+With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the
+threshold, no weekly quota left, signed out, or its sign-in refused), carrying each Session's
+conversation over. A run cut off by a limit moves on to the next account with room, then the next,
+until one takes it. Before an account counts as used up or is picked, a live usage read checks it.
 
 **Smart usage**:
 Ranking Claude accounts by weekly quota left per day until the weekly reset, so quota that would go
-unused is used first, and moving to the top pick on its own while it is on.
+unused is used first, and moving to the top pick on its own while it is on. It checks accounts live,
+moves cut-off runs and makes the second pass as Auto-switch does, and leaves the Held account alone
+until that account is used up.
+
+**Threshold**:
+The share of an account's 5-hour window (a whole number from 1 to 100%, set on the Accounts page) at which Auto-switch
+and Smart usage move away from it while another account is under it.
+
+**Second pass**:
+What Auto-switch and Smart usage do once every account is past the threshold: spend each to 100%. A
+cut-off run takes the account with the most room left; the active account stays until it is spent,
+then the one with the most room follows. Only when every account is spent does a run stop and wait
+for Resume at reset.
+
+**Held account**:
+The Claude account the operator picked with Use when it was not the Smart pick. Smart usage and
+Auto-switch keep it active until it is used up or a run on it hits a limit, then pick as usual. Use of
+the Smart pick, or a change to the Smart usage, Auto-switch or threshold setting, ends the hold.
+_Avoid_: pinned account, manual mode
+
+**Resume at reset**:
+A run that stopped because every Claude account was used up starts again on its own a minute after
+the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it; it works
+while Auto-switch or Smart usage is on. Not through CLIProxy.
+_Avoid_: auto-retry, scheduled resume
+
+**Automatic retry**:
+A run cut by a failure that passes on its own (an overloaded or failing API, a broken connection, a Claude Code process
+that died, or the silence watchdog) carries on the same conversation after 5 s, 30 s, then 2 min, its cut subagents
+named. After three it ends failed.
+
+**Silence watchdog**:
+Cuts a turn that heard nothing from Claude Code for 10 minutes while no tool call is open and nothing waits on the
+operator, so Automatic retry can carry it on.
+
+**Restart carry-on**:
+A run the console's restart cut off carries on by itself once the daemon is up, at most 3 times in 5 minutes per
+Session, while Auto-switch or Smart usage is on. Its message opens with "Resumed after the console restarted".
+_Avoid_: auto-continue
 
 **Access mode**:
 What the agent may do in a Session without asking: supervised, accept edits, auto or full. A PROD
-write asks in every mode. Full asks about nothing else: the console's own tools (integration writes,
+write and a Crucial operation ask in every mode. Full asks about nothing else: the console's own tools (integration writes,
 `join_repo`, `save_file`, `spawn_sessions`, `start_process`, `browser_evaluate`) run at once in it.
 
 **Mention**:
@@ -63,11 +146,11 @@ A `$skill` or `@file` in a message. The text the agent reads is `$name` or `@pat
 it as a chip, the skill's name in words or the file's own name with its path in the tip.
 
 **Approval**:
-The operator's yes or no on one agent action that needs it: a PROD write, or an edit or command in
-a mode that asks.
+The operator's yes or no on one agent action that needs it: a PROD write, a Crucial operation, or an edit or command
+in a mode that asks.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it outside the Run sandbox, as the operator. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; sign-in, tokens and merges are refused whatever the choice.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it outside the Run sandbox, as the operator. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; tokens and merges are refused whatever the choice, and a sign-in or sign-out asks as a Crucial operation.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
@@ -81,6 +164,14 @@ git control files the daemon's `git` reads, and open to everything else: writes 
 and Unix sockets. A read-only run may not change its working folder. It applies in every Access mode, and a run fails
 when the sandbox is unavailable. The agent's file tools are held to the same closed paths; the console checks them.
 
+**Crucial operation**:
+An agent call that signs in or out of Claude or an integration, changes or deletes a credential, deletes the console's
+data, a whole repo or the home folder, writes the console's database, or uses the session token: a `claude logout`, a
+CLI's `auth login`, a `security` Keychain change, a sign-out MCP tool, `rm -rf` of `state.db`, a `curl` to the console's
+API. It always raises a red Crucial Approval, in every Access mode, that "Don't ask again" never covers; Deny has the
+focus, and a no tells the agent never to retry.
+_Avoid_: sign-in guard, login block, dangerous command
+
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
 in the transcript on the turn that wrote it and opens in the console, never launched on this Mac. The agent saves a copy, or a
@@ -89,7 +180,7 @@ _Avoid_: artifact, download
 
 **Viewer**:
 The popup over the page that opens an attached file, an Output file or a message's code block, rendered by type with a Source
-toggle, and never runs the file's script.
+toggle, zoomable by trackpad pinch wherever it has something to enlarge, and never runs the file's script.
 
 **Code block**:
 Preformatted text the console draws in a box with a copy icon, however it got there: a fenced block in the agent's text, an
@@ -126,7 +217,7 @@ Check reply and Address comments start a Round in a PR Session instead; Reply in
 A named instruction document the console keeps and the operator attaches to Playbooks: a name, a description of when to
 use it, and Markdown instructions. It is a Built-in skill or a Custom Skill. The agent sees the name and description of each Skill its Playbook holds and loads the
 instructions when a step needs them. Text only, no scripts or files. Not the skills in `.agents/skills/`, which are for
-this repo's developers, and not a Project skill.
+this repo's developers, and not a Project skill or a Default skill.
 _Avoid_: plugin, add-on, prompt
 
 **Built-in skill**:
@@ -142,6 +233,11 @@ A Skill the operator wrote. It is available to every Session.
 **Project skill**:
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
 reads it and never keeps it, and it cannot be attached to a Playbook.
+
+**Default skill**:
+A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
+only, with no install: the Skills page and the `$` menu do not list it, and a Playbook can neither attach nor drop it. A skill
+the Playbook holds or the Repo or folder provides for the same output comes first.
 
 **Skill message**:
 A Session message that starts with `$` (or `/`) and a skill's name, followed by a free note that is the task. It runs that skill and
@@ -212,7 +308,18 @@ _Avoid_: log provider, backend
 One Loki in a Grafana stack that the Loki logs Connector reads. The operator picks it when the stack has several.
 
 **Daemon sign-in**:
-A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud and the Google Connectors use one. Every other MCP sign-in belongs to Claude Code.
+A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud, the Google Connectors and every hosted MCP Server that lets the console register use one, so every Claude account and CLIProxy share it. Every other MCP sign-in belongs to Claude Code: it is kept once in the Claude Code home through the Console relay, and per Claude account with Per-account folders.
+_Avoid_: console sign-in
+
+**Hosted bridge**:
+The stdio MCP Server the console registers in the Claude Code home and every Claude account in place of a hosted server it holds the Daemon sign-in for. It relays the server's tools, resources and prompts, and asks the daemon for each access token, so it holds no refresh token and the daemon is the only one that refreshes.
+
+**Signed-in check**:
+A read-only check that the sign-in the agent uses still works: an authenticated initialize and tool list with the token
+runs would use, the console's own or the one Claude Code keeps. It reads signed in once the server listed its tools for
+that token, and names who through an identity tool the server marks read-only; needs sign-in on a 401 or an auth error,
+with the reason; reachable, sign-in not checked only when no token can be read. It names the Claude account it ran for,
+or every account for a sign-in they share.
 
 **Log folder**:
 The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.
@@ -301,8 +408,25 @@ The Sessions page's list of Sessions, flat and grouped Needs you, Running and Id
 that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
 
 **Draft**:
-Text in a Session's composer that was not sent. The console keeps it per Session, across a reload, and the Sessions inbox
-marks the row of a Session other than the open one with a Draft badge until the text is sent or cleared.
+Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
+per Session, across a reload, and the Sessions inbox marks the row of a Session other than the open one with a Draft
+badge until the text is sent or cleared. A file stays in it until its × removes it or the message is sent. An Edit draft
+is not a Draft.
+
+**Edit draft**:
+The edit of a Session's last prompt, in the composer's own message box drawn in place of the prompt: its text, files,
+skill and picked elements. The console keeps it per Session and message, across a page switch and a reload, until
+Cancel or Revert and rerun. It marks no row.
+
+**Delete prompt**:
+The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
+conversation, the files the agent edited since are put back, and the next message goes on from the conversation before
+it. No run starts.
+
+**Queued message**:
+A message the operator sent while the Session's run was going. It waits as a card on the composer's top edge, Queued,
+and goes out when the run ends; after a Stop it is On hold until Send now. Its icons are Send now, which stops the run
+and sends it, Take back, which puts it back in the box with its files, and Delete. A Session holds one at a time.
 
 **Session**:
 One conversation between the operator and the agent, named for its first task. It runs in one Repo on one branch, in a
@@ -380,11 +504,13 @@ the starting Session's model, effort and Access mode. It cannot start others. It
 _Avoid_: child chat, subtask
 
 **Subagent**:
-An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. Not a Spawned Session, which is a Session of its own.
+An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript; one follow-up names any the agent left unresumed, and Resume in the tray does it for one. Not a Spawned Session, which is a Session of its own.
 _Avoid_: child agent, worker
 
 **Session panel**:
-The right-hand panel that gathers a Session's surfaces (Browser, Terminal, Diff, pull request), its branch, changes, servers and lineage: the Session that started it, the Sessions it started and its subagents.
+The right-hand panel that gathers a Session's surfaces (Browser and Terminals), its branch, pull requests and Changes,
+which opens the Session diff, its servers, Connections, opened Repos and Output files, and its lineage: the Session that
+started it, the Sessions it started and its subagents.
 
 **Batch card**:
 What the starting Session's transcript shows for a `spawn_sessions` call: each Spawned Session with its state, branch and
@@ -394,13 +520,24 @@ pull request, and a button that opens it.
 The sidebar popup of agent runs, filtered and grouped: the ones that need the operator, the ones going with the
 subagents they started, and the ones that ended unfinished (stopped, paused, out of usage, signed out, interrupted by a
 restart). An unfinished run stays until the operator dismisses it. Each entry shows how long the run took and controls
-to pause, stop, play or retry it, and opens in place to its facts.
+to pause, stop, play or retry it, a Resume on each interrupted subagent, and for a run waiting on Resume at reset when it
+starts, with Resume now and Don't resume. It opens in place to its facts.
 _Avoid_: notification panel, running tasks
 
 **Agent runs page**:
 The sidebar page for every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. It has the controls of the Running tray, plus the queued message and desktop alerts.
+is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Three views sit
+under its summary: Runs, the default, then Insights and Failures.
 _Avoid_: dashboard, monitor
+
+**Insights**:
+The Agent runs page's view of what the runs that ended in a range add up to: how many, how they ended, how long they
+took, tokens and cost, and the same split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
+from the Usage history; run time, Repo and tool from the run detail, kept 90 days.
+
+**Failures table**:
+The Agent runs page's view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
+the Session that failed, or reads "Deleted Session" once it is gone, and shows its Failure class and exact error.
 
 **Run health**:
 What the Agent runs page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the
@@ -476,7 +613,7 @@ PROD: a `kubectl` or `helm` command that changes it asks in every Access mode, `
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
-console registers it in every Claude account. It exposes tools; it does not sign anyone in. Integrations lists them beside the Connectors; a Connector or a Connection adds them.
+console registers it in the Claude Code home and in every Claude account. It exposes tools; it does not sign anyone in. Integrations lists them beside the Connectors; a Connector or a Connection adds them.
 
 **Probe**:
 A short Agent SDK session that reads which MCP Servers connect and which tools they give, then
@@ -550,6 +687,13 @@ _Avoid_: tooltip
 Installing a newer release of the console over the running one, which then restarts on it. With **auto-update**
 on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
+
+**Desktop alert**:
+A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
+ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
+Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
+Session, the Connection, the integration, the pull request or the Monitor page.
+_Avoid_: notification, push
 
 **Remembered view**:
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,

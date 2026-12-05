@@ -32,7 +32,7 @@ import {
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
-import { ProdTag } from '../devtools/connection-row';
+import { ProdTag } from '../devtools/prod-tag';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
 import { useScopedConnections } from './scoped-connections';
@@ -42,6 +42,7 @@ const STATUS_DOT: Record<SubagentStatus, string> = {
   [SubagentStatus.Done]: 'bg-ok',
   [SubagentStatus.Failed]: 'bg-diff-del-text',
   [SubagentStatus.Stopped]: 'bg-neutral-500',
+  [SubagentStatus.Interrupted]: 'bg-warn',
 };
 
 /** The subagents a run waits on: the ones still working, newest last. */
@@ -88,7 +89,7 @@ export function SubagentWait({
       </button>
       <div
         role="tooltip"
-        className="pointer-events-none absolute bottom-full left-6 z-20 mb-1.5 hidden w-[min(40rem,calc(100%-3rem))] rounded-xl border border-divider bg-card p-3 text-sm shadow-lg group-focus-within:block group-hover:block"
+        className="pointer-events-none absolute bottom-full left-6 z-20 mb-1.5 hidden w-[min(40rem,calc(100%-3rem))] rounded-xl border border-divider bg-popover p-3 text-sm shadow-lg group-focus-within:block group-hover:block"
       >
         <b>{label}</b>
         <ul className="m-0 mt-1.5 list-none space-y-1 p-0">
@@ -389,7 +390,7 @@ function PublishRow({ publish }: { publish: Publish }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-1 left-1 z-50 mt-1 rounded-lg border border-line bg-card p-1 shadow-lg"
+          className="absolute right-1 left-1 z-50 mt-1 rounded-lg border border-line bg-popover p-1 shadow-lg"
         >
           <button
             type="button"
@@ -442,7 +443,6 @@ export function SessionPanel({
   diff,
   servers,
   hasBrowser,
-  hasDiff,
   browserPort,
   terminalsRunning,
   terminalsOpen,
@@ -465,7 +465,6 @@ export function SessionPanel({
   diff: SessionDiff | undefined;
   servers: LocalServer[];
   hasBrowser: boolean;
-  hasDiff: boolean;
   /** A server of this Session is listening on this port and no browser tab shows it. */
   browserPort: number | null;
   /** Processes of this Session that are running. */
@@ -551,7 +550,7 @@ export function SessionPanel({
             >
               <span className="flex-1">Browser</span>
               {browserPort !== null && (
-                <span className="rounded-full bg-ok px-1.5 font-mono text-[10px] leading-4 font-semibold text-white">
+                <span className="rounded-full bg-ok px-1.5 font-mono text-[10px] leading-4 font-semibold text-on-fill">
                   :{browserPort}
                 </span>
               )}
@@ -574,11 +573,6 @@ export function SessionPanel({
                   {terminalsRunning}
                 </span>
               )}
-            </Row>
-          )}
-          {hasDiff && (
-            <Row icon={<DiffIcon />} onClick={() => onOpen('diff')} title="Show what this Session's branch changes">
-              Diff
             </Row>
           )}
         </Section>

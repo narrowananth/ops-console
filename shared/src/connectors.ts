@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HealthStatus, McpTransport } from './mcp';
+import { HealthStatus, McpTransport, signedInCheckSchema } from './mcp';
 
 /** In the fixed order the list returns them. */
 export enum ConnectorId {
@@ -38,11 +38,7 @@ export enum ConnectorId {
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
 
 /** The Connectors that sign in to Google with the client the build ships. */
-export const GOOGLE_CONNECTORS: ConnectorId[] = [
-  ConnectorId.GoogleDocs,
-  ConnectorId.GoogleSheets,
-  ConnectorId.GoogleDrive,
-];
+const GOOGLE_CONNECTORS: ConnectorId[] = [ConnectorId.GoogleDocs, ConnectorId.GoogleSheets, ConnectorId.GoogleDrive];
 
 export const isGoogleConnector = (id: ConnectorId): boolean => GOOGLE_CONNECTORS.includes(id);
 
@@ -248,8 +244,6 @@ const OTEL_PARKED_DEFAULT = { folder: '', ...PARKED_STATUS_DEFAULT } as const;
 /** `POST /connectors/:id/setup`: makes Local or Prod the active setup of `loki_logs` or `otel_logs`. */
 export const switchSetupSchema = z.strictObject({ setup: z.enum(LOG_SETUPS) });
 
-export type SwitchSetup = z.infer<typeof switchSetupSchema>;
-
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 const count = z.number().int().min(1);
 /** An AWS profile or region name: it goes into the MCP server's command line, so no spaces or quotes. */
@@ -259,7 +253,7 @@ const awsName = z.string().regex(/^(?!-)[A-Za-z0-9_.@+=,-]*$/, 'letters, digits 
 export const NEW_RELIC_REGIONS = ['US', 'EU', 'JP'] as const;
 
 /** How New Relic logs are read: through New Relic's MCP server (`mcp`) or with a User API key through its API (`key`). */
-export const NEW_RELIC_ROUTES = ['mcp', 'key'] as const;
+const NEW_RELIC_ROUTES = ['mcp', 'key'] as const;
 export type NewRelicRoute = (typeof NEW_RELIC_ROUTES)[number];
 
 /** One CloudWatch log group the operator picked, and the Service it is. */
@@ -567,6 +561,8 @@ export const connectorSchema = z.object({
    * the pane lists from `GET /connectors/loki_logs/datasources` or `/new_relic_logs/accounts`; `null` otherwise.
    */
   pick: z.enum(['data_source', 'account']).nullable(),
+  /** The last Signed-in check of the sign-in the agent uses; `null` when none ran or none applies. */
+  check: signedInCheckSchema.nullable().default(null),
 });
 
 export type Connector = z.infer<typeof connectorSchema>;
@@ -578,7 +574,7 @@ export const connectorListSchema = z.object({
 
 export const updateConnectorSchema = z.object({ config: z.record(z.string(), z.unknown()) });
 
-export const connectorCheckSchema = z.object({
+const connectorCheckSchema = z.object({
   status: z.enum(HealthStatus),
   status_detail: z.string().nullable(),
   account_label: z.string().nullable(),

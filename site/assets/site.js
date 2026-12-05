@@ -1,15 +1,6 @@
-// Three small jobs: the theme button, the copy button on the install command, and the release list on /releases/.
-const toggle = document.querySelector('[data-theme-toggle]');
-toggle?.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  if (next === 'dark') document.documentElement.dataset.theme = 'dark';
-  else delete document.documentElement.dataset.theme;
-  try {
-    localStorage.setItem('theme', next);
-  } catch {}
-});
-
+// Two small jobs: the copy button on the install command, and the release list on /releases/. theme.js runs the theme button.
 for (const button of document.querySelectorAll('[data-copy]')) {
+  const idle = button.innerHTML;
   button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(button.dataset.copy ?? '');
@@ -18,9 +9,16 @@ for (const button of document.querySelectorAll('[data-copy]')) {
       button.textContent = 'Press ⌘C';
     }
     setTimeout(() => {
-      button.textContent = 'Copy';
+      button.innerHTML = idle;
     }, 1600);
   });
+}
+
+// On a phone the docs sidebar is one row that scrolls sideways: bring the open page into view.
+const current = document.querySelector('.docs-side a[aria-current="page"]');
+const side = current?.closest('.docs-side');
+if (current && side && side.scrollWidth > side.clientWidth) {
+  side.scrollLeft = current.offsetLeft - 16;
 }
 
 const list = document.getElementById('releases');
@@ -45,7 +43,7 @@ if (list) {
       for (const release of releases.filter((item) => !item.draft)) {
         const card = node('article', '', { class: 'release', id: release.tag_name });
         const head = node('h2');
-        head.append(node('a', release.name || release.tag_name, { href: release.html_url }));
+        head.append(node('a', release.name || release.tag_name, { href: release.html_url, class: 'release-name' }));
         card.append(head);
         if (release.published_at) {
           const when = new Date(release.published_at);

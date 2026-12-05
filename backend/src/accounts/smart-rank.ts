@@ -19,6 +19,25 @@ export function effectivePct(pct: number | null, resetsAt: string | null, now: D
   return resetsAt !== null && Date.parse(resetsAt) <= now.getTime() ? 0 : pct;
 }
 
+/** The 5-hour window is at the threshold or the weekly quota is gone: no run should go on, or move onto, the account. */
+export function usedUp(account: AccountUsage, threshold: number, now: Date): boolean {
+  const fiveHour = effectivePct(account.fiveHourPct, account.fiveHourResetsAt, now);
+  const weekly = effectivePct(account.weeklyPct, account.weeklyResetsAt, now);
+  return (fiveHour !== null && fiveHour >= threshold) || (weekly !== null && weekly >= 100);
+}
+
+/** When a used-up account has room again: once each full window has reset. Null when a reset time is unknown. */
+export function freeAt(account: AccountUsage, threshold: number, now: Date): string | null {
+  const fiveHour = effectivePct(account.fiveHourPct, account.fiveHourResetsAt, now);
+  const weekly = effectivePct(account.weeklyPct, account.weeklyResetsAt, now);
+  const waits: (string | null)[] = [];
+  if (fiveHour !== null && fiveHour >= threshold) waits.push(account.fiveHourResetsAt);
+  if (weekly !== null && weekly >= 100) waits.push(account.weeklyResetsAt);
+  const known = waits.filter((at): at is string => at !== null);
+  if (known.length === 0 || known.length < waits.length) return null;
+  return known.sort().at(-1) ?? null;
+}
+
 /** Days until the weekly reset; a reset already past means a fresh week ahead. */
 function daysUntilWeeklyReset(resetsAt: string | null, now: Date): number {
   const left = resetsAt === null ? 0 : Date.parse(resetsAt) - now.getTime();

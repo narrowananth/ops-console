@@ -8,8 +8,8 @@ const inbox = z.array(elementCaptureSchema);
 const EVENT = 'ops-console:element-pick';
 const END_EVENT = 'ops-console:pick-end';
 const END_CHANNEL = 'ops-console:pick-end';
-/** The message box. Focus in it ends pick mode; the composer needs no hook for that. */
-const MESSAGE_BOX = '[role="textbox"][aria-label="Message"]';
+/** The message box, or the box of a message being edited. Focus in it ends pick mode; neither needs a hook for that. */
+const MESSAGE_BOX = '[role="textbox"][aria-label="Message"], [role="textbox"][aria-label="Edit message"]';
 
 /**
  * Hands a picked element to the Session's message box. The Browser panel and a tab's own window both call it, and the
@@ -22,11 +22,19 @@ export function deliverPick(sessionId: string, capture: ElementCapture): void {
   window.dispatchEvent(new CustomEvent(EVENT, { detail: sessionId }));
 }
 
-/** Calls `onPicks` with the elements picked for the Session: those waiting now, then each batch that arrives. */
-export function useIncomingPicks(sessionId: string, onPicks: (captures: ElementCapture[]) => void): void {
+/**
+ * Calls `onPicks` with the elements picked for the Session: those waiting now, then each batch that arrives. Off, the
+ * picks wait for the box that takes them, as the composer's do while a message is being edited.
+ */
+export function useIncomingPicks(
+  sessionId: string,
+  onPicks: (captures: ElementCapture[]) => void,
+  enabled = true,
+): void {
   const latest = useRef(onPicks);
   latest.current = onPicks;
   useEffect(() => {
+    if (!enabled) return;
     const key = inboxKey(sessionId);
     const drain = () => {
       const waiting = readStored(key, inbox, []);
@@ -53,7 +61,7 @@ export function useIncomingPicks(sessionId: string, onPicks: (captures: ElementC
       window.removeEventListener('storage', onStorage);
       document.removeEventListener('focusin', onFocus);
     };
-  }, [sessionId]);
+  }, [sessionId, enabled]);
 }
 
 function endPicking(sessionId: string): void {

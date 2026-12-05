@@ -258,6 +258,9 @@ export function PrivacyPane() {
             </Button>
           </Row>
         </div>
+        <p className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
+          Usage history is never deleted here. Run details are kept 90 days, then cleared automatically.
+        </p>
         {done && (
           <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
             {done}

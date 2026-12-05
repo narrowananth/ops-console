@@ -10,4 +10,4 @@ export const item = (selected: boolean) =>
   }`;
 
 /** The floating box a menu opens in. */
-export const menu = 'rounded-lg border border-line bg-card p-1.5 shadow-lg';
+export const menu = 'rounded-lg border border-line bg-popover p-1.5 shadow-lg';

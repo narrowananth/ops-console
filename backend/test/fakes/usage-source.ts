@@ -11,8 +11,20 @@ export class FakeUsageSource implements UsageSource {
   /** The config dirs asked for, in order. */
   readonly asked: string[] = [];
 
+  private held: Promise<void> | null = null;
+
+  /** Makes every read wait until the returned function is called. */
+  hold(): () => void {
+    let open = () => {};
+    this.held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return open;
+  }
+
   async read(configDir: string): Promise<UsageReading | null> {
     this.asked.push(configDir);
+    await this.held;
     const reading = this.readings.get(configDir);
     if (reading instanceof Error) throw reading;
     return reading ?? null;

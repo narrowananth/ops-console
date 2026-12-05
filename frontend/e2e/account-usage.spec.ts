@@ -486,12 +486,42 @@ for (const width of [1440, 1024]) {
   });
 }
 
-test('an old range=all address falls back to 7 days', async ({ page }) => {
+test('an unknown range in the address falls back to 7 days', async ({ page }) => {
   const asked = await mock(page, () => ({ json: { data: REPORT } }));
-  await open(page, '&range=all');
+  await open(page, '&range=year');
   await expect.poll(() => asked).toEqual(['7d|null']);
   await expect(page.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: '90 days' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('All time shows the Usage history only, says since when and why the rest is hidden, and 90 days brings it back', async ({
+  page,
+}) => {
+  const ALL = { ...REPORT, range: 'all', work: [], subagent_types: [], runs: [] };
+  const asked = await mock(page, (url) => ({
+    json: { data: url.searchParams.get('range') === 'all' ? ALL : REPORT },
+  }));
+  await open(page, '&range=all');
+  await expect.poll(() => asked.at(-1)).toBe('all|null');
+  await expect(
+    page.getByText('Usage history is kept on this Mac for as long as Ops Console runs here, since Sat 31 Oct'),
+  ).toBeVisible();
+  await expect(page.getByText('Deleting Sessions never removes it.')).toBeVisible();
+  for (const block of ['Cost per day', 'By account']) {
+    await expect(page.getByRole('region', { name: block })).toBeVisible();
+  }
+  for (const block of ['By work', 'By subagent type', 'Top spenders']) {
+    await expect(page.getByRole('region', { name: block })).toHaveCount(0);
+  }
+  const note = page.getByRole('region', { name: 'Run detail' });
+  await expect(note).toContainText('By work, By subagent type and Top spenders cover the last 90 days.');
+
+  await note.getByRole('button', { name: '90 days' }).click();
+  await expect(page).toHaveURL(/range=90d/);
+  await expect.poll(() => asked.at(-1)).toBe('90d|null');
+  await expect(page.getByRole('region', { name: 'By work' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Run detail' })).toHaveCount(0);
+  await expect(page.getByText('Usage history is kept on this Mac')).toHaveCount(0);
 });
 
 test('Not attributed has its own chip when the all-accounts read has that bucket, and picking it shows it', async ({

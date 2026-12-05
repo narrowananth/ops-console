@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SkillCopy } from '@ops-console/shared';
+import { DEFAULT_SKILLS } from '../playbooks/default-skills';
 
 /** The plugin a run loads its Skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
 export const SKILL_PLUGIN = 'ops-console-skills';
@@ -9,21 +10,33 @@ export const SKILL_PLUGIN = 'ops-console-skills';
 /** Where a run's Skill folders live: the temp folder, which the operating system clears, outside the data folder. */
 export const skillRunsDir = (): string => path.join(tmpdir(), 'ops-console-skills');
 
+/** The plugin the default skills load from; its skills are `ops-console-defaults:docs` and so on. */
+const DEFAULT_SKILL_PLUGIN = 'ops-console-defaults';
+
+/** The text of a skill the plugin writes. */
+type SkillText = Pick<SkillCopy, 'name' | 'description' | 'instructions'>;
+
 /** A Skill's name as the SDK and Claude Code write it, `<plugin>:<name>`, back to the name the operator gave it. */
 export const skillNameOf = (qualified: string): string => qualified.replace(/^[^:]+:/, '');
 
 /** The names the SDK's `skills` option takes for these Skills. */
 export const skillNames = (skills: SkillCopy[]): string[] => skills.map((skill) => `${SKILL_PLUGIN}:${skill.name}`);
 
+const RUN_PLUGIN = { name: SKILL_PLUGIN, description: "The Skills of this run's Playbook" };
+
 /**
  * Writes the Skills as a local Claude Code plugin: a manifest and one `SKILL.md` per Skill. JSON strings are valid YAML
  * scalars, so the description needs no escaping of its own.
  */
-export async function writeSkillPlugin(folder: string, skills: SkillCopy[]): Promise<void> {
+export async function writeSkillPlugin(
+  folder: string,
+  skills: SkillText[],
+  plugin: { name: string; description: string } = RUN_PLUGIN,
+): Promise<void> {
   await mkdir(path.join(folder, '.claude-plugin'), { recursive: true });
   await writeFile(
     path.join(folder, '.claude-plugin', 'plugin.json'),
-    JSON.stringify({ name: SKILL_PLUGIN, version: '1.0.0', description: "The Skills of this run's Playbook" }),
+    JSON.stringify({ name: plugin.name, version: '1.0.0', description: plugin.description }),
     { mode: 0o600 },
   );
   for (const skill of skills) {
@@ -32,6 +45,27 @@ export async function writeSkillPlugin(folder: string, skills: SkillCopy[]): Pro
     const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.instructions}\n`;
     await writeFile(path.join(dir, 'SKILL.md'), text, { mode: 0o600 });
   }
+}
+
+/**
+ * Where a Session's run keeps its own copy of the default skills. The folder is named by the Session so that a spare
+ * Claude Code process started ahead of the message (`warm`) and the run it serves load the same path.
+ */
+export const defaultSkillsFolder = (sessionId: string): string => path.join(skillRunsDir(), `defaults-${sessionId}`);
+
+/** The names the SDK's `skills` option takes for the default skills. */
+export const defaultSkillNames = (): string[] => DEFAULT_SKILLS.map((skill) => `${DEFAULT_SKILL_PLUGIN}:${skill.name}`);
+
+/**
+ * Writes the default skills afresh: a run can write anywhere, so what an earlier run left in the folder never reaches
+ * the next one.
+ */
+export async function writeDefaultSkills(folder: string): Promise<void> {
+  await rm(folder, { recursive: true, force: true });
+  await writeSkillPlugin(folder, DEFAULT_SKILLS, {
+    name: DEFAULT_SKILL_PLUGIN,
+    description: 'The skills the console gives every run for documents and diagrams',
+  });
 }
 
 /** Cleanup never hides why a run failed: a folder that cannot be removed stays in the temp folder. */

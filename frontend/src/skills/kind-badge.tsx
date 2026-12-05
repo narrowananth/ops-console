@@ -16,19 +16,14 @@ function packOf(packs: SkillPack[] | undefined, name: string, packId?: string | 
 }
 
 /** What a skill's badge says: the pack's name for a Built-in skill (Caveman, Ops Console), else Custom or Project. */
-export function badgeLabel(
-  kind: SkillKind,
-  name: string,
-  packs: SkillPack[] | undefined,
-  packId?: string | null,
-): string {
+function badgeLabel(kind: SkillKind, name: string, packs: SkillPack[] | undefined, packId?: string | null): string {
   if (kind === SkillKind.Custom) return 'Custom';
   if (kind === SkillKind.Project) return 'Project';
   return packOf(packs, name, packId)?.name ?? 'Built-in';
 }
 
 /** Gives `badgeLabel` the packs the console ships, read once for the page. */
-export function useBadgeLabel(): (kind: SkillKind, name: string, packId?: string | null) => string {
+function useBadgeLabel(): (kind: SkillKind, name: string, packId?: string | null) => string {
   const packs = useSkillPacks().data?.items;
   return (kind, name, packId) => badgeLabel(kind, name, packs, packId);
 }

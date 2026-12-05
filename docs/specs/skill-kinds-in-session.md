@@ -83,7 +83,7 @@ that skill, and every other message runs the Playbook.
 22. When the agent loads the skill, the Action Log records an action of kind `skill` with its name, as in
     `playbook-skills`.
 23. Must not regress: Playbook Skills (`playbook-skills` 10 to 16), a job's snapshot of its Skills, and the rule that a
-    skill file in a Repo's own code does not load in a run that holds Playbook Skills.
+    skill file in a Repo's own code does not load in a run that holds Playbook Skills. The Default skills load there.
 
 ### Message routing
 
@@ -122,6 +122,9 @@ flowchart TD
   hooks are never skipped.
 - **Built-in text is live**: Built-in skills read from the console, so an update to the console changes them. A job
   copies what it was offered when it starts, as before; a chat reads live.
+- **Default skills**: `docs` and `diagrams` ship outside every pack, with no install, and are not on Discover, Yours or the
+  menu. Every run except a pull request action's loads them, a skill message's and a Playbook's too
+  (`default-doc-and-diagram-skills`).
 - **Where the tag lives**: the message. A Session has no skill mode. The Playbook is the default and a skill message the
   exception, for that message only.
 - **Names**: a Custom name cannot equal any built-in skill name. A Custom Skill that already has one is renamed with
@@ -175,7 +178,7 @@ CREATE INDEX message_skills_session_idx ON message_skills (session_id, created_a
 ```
 
 Migration: a Custom Skill whose name equals a built-in skill name is renamed with `-custom` added (`-custom-2` if that
-is taken). No pack is installed, no message has a skill. A job snapshot with no `kind` reads as Custom.
+is taken). No pack is installed (the Default skills need no install), no message has a skill. A job snapshot with no `kind` reads as Custom.
 
 ## API
 

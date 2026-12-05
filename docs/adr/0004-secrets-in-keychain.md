@@ -1,9 +1,12 @@
 # Secrets in the Keychain
 
 Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
-`ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, the GitHub
+`ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
+registered for that server, the only one the launcher hands the values to, the GitHub
 Connector's `gh` token, the Render and Terraform Connectors' API keys and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
-`connection:loki_logs_oauth`; the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
+`connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
+`mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
+daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
 `connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
 
@@ -21,10 +24,19 @@ choosing. It does not stop someone who can already replace the installed app. It
 which changes with every Node. The previous app's version is its folder's name, as trustworthy as whoever can write
 there.
 
-The daemon reads one item it did not create: Claude Code's own, `Claude Code-credentials`, for the access token Claude Code
-stored for New Relic's MCP server. The token is held in memory for the call. The console never writes it to the
+The Console relay reads each Claude account's own item, `Claude Code-credentials-<first 8 hex of the SHA-256 of the
+account's folder>`, for the Claude sign-in (`claudeAiOauth`) it sends that account's requests with. It holds the access
+token in memory, never writes the item, and has Claude Code refresh a token near its end by reading the account's usage
+under the account's folder. The relay keys it hands runs are made per run, kept in memory only, and refused once the run
+ends; they reach nothing but the relay.
+
+The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, or through the Console relay the
+Claude Code home's (named the same way from the home's folder), for the access token Claude Code stored for New Relic's
+MCP server, and each Claude account's or the home's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the folder>`,
+for the Signed-in check of a server Claude Code signs in to. The token is held in memory for the call. The console never writes it to the
 database, a log, a response or the browser, and never refreshes it, so Claude Code stays the only one that does. macOS
-asks for the Mac's login password the first time, and a refusal reads needs auth.
+asks for the Mac's login password the first time for each item; a refusal reads needs auth for New Relic and sign-in not
+checked for the Signed-in check.
 
 The exception is the headers of an http or sse MCP Server. Claude Code sends them itself, so it
 keeps them in its own config file in plain text. The console cannot hold them while Claude Code

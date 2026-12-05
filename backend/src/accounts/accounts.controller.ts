@@ -1,5 +1,11 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
-import { accountPatchSchema, type ClaudeAccount, signInCodeSchema, startLoginSchema } from '@ops-console/shared';
+import {
+  accountPatchSchema,
+  type ClaudeAccount,
+  signInCodeSchema,
+  startLoginSchema,
+  type UsageRead,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
 import { AccountsService } from './accounts.service';
@@ -31,6 +37,19 @@ export class AccountsController {
   @HttpCode(200)
   async check(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
     return { data: await this.accounts.check(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** The operator's Refresh all: reads every signed-in account's usage from Anthropic. */
+  @Post('usage-reads')
+  @HttpCode(200)
+  async readAll(): Promise<{ data: UsageRead }> {
+    return { data: await this.accounts.refreshUsage(null) };
+  }
+
+  @Post(':id/usage-reads')
+  @HttpCode(200)
+  async readOne(@Param() params: unknown): Promise<{ data: UsageRead }> {
+    return { data: await this.accounts.refreshUsage(parseInput(idParams, params, 'params').id) };
   }
 
   @Post(':id/logout')

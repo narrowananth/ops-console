@@ -3,13 +3,18 @@ import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { StartupQueue } from '../common/startup-queue';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RunRegistry } from './runs';
 import { skillRunsDir } from './skill-plugin';
 import { Transcripts } from './transcripts';
 
-/** How long the console keeps the steps, subagents and costs of finished runs. */
+/**
+ * How long the console keeps the run detail: the steps, subagents, usage and Run outcome of each run. The Usage history
+ * (`usage_daily`, `run_daily`) is kept forever and is never pruned.
+ */
 export const KEEP_DAYS = 90;
 const DAY_MS = 86_400_000;
 
@@ -23,6 +28,13 @@ export const BATCH_ROWS = 250;
 const PAUSE_MS = 25;
 const CHECK_EVERY_MS = DAY_MS;
 
+/**
+ * A prune that leaves this share of the file's pages free, or this many bytes, rebuilds the file. The file has no
+ * auto-vacuum, so deleted rows leave free pages in it until a rebuild.
+ */
+const COMPACT_SHARE = 0.05;
+const COMPACT_BYTES = 20 * 1024 * 1024;
+
 /** A transcript no Session holds is deleted after this long without a write. */
 export const ORPHAN_TRANSCRIPT_DAYS = 14;
 /** A run's Skill folder is deleted by the start-up sweep once it is this old: a run that old is long over. */
@@ -30,12 +42,13 @@ const SKILL_FOLDER_HOURS = 24;
 const FIRST_CHECK_MS = 60_000;
 
 /** A table that keeps the history of runs, and the indexed timestamp column that says how old a row is. */
-export type Retained = { table: string; column: string };
+type Retained = { table: string; column: string };
 
-export const RETAINED: Retained[] = [
+const RETAINED: Retained[] = [
   { table: 'run_steps', column: 'started_at' },
   { table: 'run_agents', column: 'started_at' },
   { table: 'run_usage', column: 'finished_at' },
+  { table: 'run_outcomes', column: 'ended_at' },
   { table: 'health_checks', column: 'checked_at' },
 ];
 
@@ -56,6 +69,8 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(RunRegistry) private readonly runs: RunRegistry,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -75,7 +90,10 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly failed = (error: unknown): void =>
     this.logger.warn(`pruning failed: ${error instanceof Error ? error.message : error}`);
 
-  /** Deletes the transcripts of conversations no Session holds any more, such as one a first-message edit replaced. */
+  /**
+   * Deletes the transcripts of conversations no Session holds any more, such as one a first-message edit replaced, from
+   * the Console relay's home and every account folder.
+   */
   async sweepTranscripts(): Promise<number> {
     const held = new Set(
       this.store.db
@@ -85,7 +103,7 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
         .flatMap((row) => (row.id === null ? [] : [row.id])),
     );
     const removed = await this.transcripts.sweep(
-      this.accounts.all().map((account) => account.configDir),
+      [this.relay.home, ...this.accounts.all().map((account) => account.configDir)],
       held,
       ORPHAN_TRANSCRIPT_DAYS * DAY_MS,
     );
@@ -123,10 +141,28 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
         await pause(pauseMs);
       }
     }
-    // Keeps the write-ahead log from holding the deleted pages; free pages are reused by new rows.
-    if (total > 0) this.store.checkpoint();
-    if (total > 0) this.logger.log(`pruned ${total} rows older than ${KEEP_DAYS} days`);
+    if (total === 0) return 0;
+    this.logger.log(`pruned ${total} rows older than ${KEEP_DAYS} days`);
+    this.reclaim();
     return total;
+  }
+
+  /**
+   * Gives the pruned space back to the disk. The rebuild holds the daemon (about a second for 200 MB), so it runs only
+   * when the prune left enough free and no agent run is going; otherwise the free pages are reused by new rows and the
+   * next daily pass looks again.
+   */
+  private reclaim(): void {
+    const { total, free, size } = this.store.pages();
+    if ((free < total * COMPACT_SHARE && free * size < COMPACT_BYTES) || this.runs.sessionIds().length > 0) {
+      // Keeps the write-ahead log from holding the deleted pages.
+      this.store.checkpoint();
+      return;
+    }
+    this.store.compact();
+    const after = this.store.pages();
+    const freed = Math.max(0, total * size - after.total * after.size);
+    this.logger.log(`rebuilt the database after pruning: ${(freed / 1024 / 1024).toFixed(1)} MB freed`);
   }
 
   /** The oldest `batch` rows past `before`, by the column's index; table and column come from `RETAINED` only. */

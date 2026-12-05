@@ -414,6 +414,13 @@
       "when": 1795934368151,
       "tag": "0058_connector_terraform",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1796412586495,
+      "tag": "0059_usage_history",
+      "breakpoints": true
     }
   ]
 }

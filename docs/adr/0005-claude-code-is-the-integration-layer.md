@@ -9,11 +9,17 @@ bundle. The Connector pane offers Connect, Reconnect and Disconnect,
 and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
 the Keychain. The console registers servers with `claude mcp add`. Fixed reads, such as a pull
 request list or a health check, call the same servers and CLIs directly, with no model turn.
-When a server lets any client register, the console may hold an MCP sign-in of its own: Grafana Cloud's, made with the MCP
-SDK's OAuth client and kept in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)). Its browser comes back to a
-loopback page that lives for one callback, so [ADR 0003](0003-local-only-server.md) holds. When a server will not
+When a server lets any client register, the console holds an MCP sign-in of its own, made with the MCP SDK's OAuth
+client and kept in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)): Grafana Cloud's for Scans, and that of every
+hosted MCP server the operator connects or signs in to. Its browser comes back to a loopback page that lives for one
+callback, so [ADR 0003](0003-local-only-server.md) holds. Claude Code keeps its own MCP sign-ins per Claude Code folder,
+so for the agent the console registers the Hosted bridge in every account and the Claude Code home in place of such a server: a small stdio server
+that relays the hosted server's tools, resources and prompts, and asks the daemon for an access token at start and when
+the server refuses one. The daemon is the only one that refreshes, one refresh at a time, so a refresh token the server
+rotates is spent once. One sign-in then serves every Claude account, one added later and CLIProxy. A server that will
+not register the console, or that pins its own client as Slack's does, keeps Claude Code's sign-in in each account. When a server will not
 register the console, as New Relic's will not, the console may read the sign-in Claude Code stored for it, and never
-refreshes it. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
+refreshes it; the Signed-in check reads it the same way from each Claude account's own item. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
 Claude Code, so the agent reaches the same logs through the same MCP server. The second path depends on Claude Code's
 private storage and a macOS prompt; the alternative, a model turn for each Scan, costs tokens and varies.
 New Relic logs have a second route, for an organization whose administrator turned off New Relic's MCP server, a switch in
@@ -27,7 +33,34 @@ Judgment work runs as agent sessions. The agent writes a pull request's text; th
 the pull request through the Git host's CLI, since a run's sandbox cannot reach the operator's keys or sign-ins.
 The same limit reaches the agent's own use of those CLIs: a chat run asks the console to run one through its `run_integration` tool, and the daemon runs it as the operator ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
 
+Claude Code keeps an MCP server's OAuth sign-in in the Keychain item of the Claude Code folder it runs with, and each
+Claude account has a folder of its own. So by default every run works in one shared folder, the Claude Code home, and
+signs in to Claude through the Console relay: a daemon endpoint on `127.0.0.1` that runs reach as their Anthropic API
+with a key made per run. The relay sends each request to Anthropic with the OAuth token of the Claude account the
+switching rules pick for it, read from that account's own Claude Code item and never written, and moves a request a usage
+limit refused to the next account with room, as CLIProxy does. An integration signed in once in the home, Slack and New
+Relic included, serves every account, one added later and an account switch mid-run alike. CLIProxy, and each account's
+own folder, stay as choices of the Claude account hub.
+
 ## Consequences
+
+The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this Mac and
+is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages`,
+`/v1/messages/count_tokens` and `/v1/models` alone, caps a request at 64 MB and compares keys in constant time. It depends
+on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
+an account through the relay, or its sign-in cannot be read, the relay skips that account for an hour and sends the
+request on the next account, so the run keeps the home and its integration sign-ins, as with CLIProxy; the Accounts page
+offers Try relay again. Only with every account refused do runs work in their accounts' own folders, where an
+integration Claude Code signs in to needs its own sign-in, and the run says so. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
+there is removed before each run, and its sign-in and settings files count as sign-in files for the Crucial operation
+check ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
+
+The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
+The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
+cannot fetch a token. The console checks a sign-in with one read-only identity call: its own with the Daemon sign-in's token, one
+Claude Code keeps per account with the token read from that account's item, held in memory for the call and never
+refreshed or written. Reading those items costs a macOS prompt per account the first time; a refused prompt leaves the
+check at reachable.
 
 The key route makes the console depend on NerdGraph's schema as well, and it gives the operator a secret to create and
 paste in, which the one-click sign-ins avoid. A User key reaches every account its user can open, and the daemon queries only
@@ -78,5 +111,14 @@ console shows.
 - **MCP servers and CLIs only, with no direct API client**: kept every integration behind Claude Code, and left New Relic
   unreachable for an organization whose administrator turned off its MCP server. The key route is the one exception because
   New Relic's own API is the only way in there.
+- **CLIProxy as the only way to share one folder**: it works, but it is another program to install and keep running,
+  and it hides which account served a run from the console's usage and switching.
+- **Copying `mcpOAuth` between Claude Code's Keychain items**, so each Claude account holds the same MCP sign-ins: the
+  console must never write those items ([ADR 0004](0004-secrets-in-keychain.md)), and a server that rotates its refresh
+  token breaks every copy at the first refresh.
+- **One shared Claude config folder, with a token per Claude account from `claude setup-token`**: the sign-ins would
+  live in one item, but setup tokens are for inference only and the usage bars need more; not verified further.
+- **The Hosted bridge holding the refresh token, as the Google bridge holds Google's**: two runs refreshing a rotating
+  token at once sign each other out.
 - **A model turn for each Scan of a hosted server**: the console could use Claude Code's sign-in with no stored copy, but
   every Scan would spend tokens and read the logs differently each time.

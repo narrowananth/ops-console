@@ -1,7 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
+import { ResumeAtReset } from '../src/agent/resume-at-reset';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 
@@ -116,6 +118,25 @@ describe('CLIProxy as the Claude account hub', () => {
     await converse(daemon, daemon.createSession(), 'usage');
     const after = (await api(daemon).get('/agent-accounts')).body.data[0];
     expect(after).toMatchObject({ signed_in: false, five_hour_pct: null });
+  });
+
+  it('names no account reset for a run that hits a limit through CLIProxy, and arms no resume', async () => {
+    const daemon = await start();
+    const address = await fakeCliProxy();
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    daemon.usage.set(daemon.home, { fiveHour: { pct: 99, resetsAt }, weekly: { pct: 10, resetsAt } });
+    await daemon.app.get(AccountsService).pollUsage();
+    await api(daemon).put('/cliproxy/key', { key: KEY });
+    await api(daemon).patch('/settings', { cliproxy: { enabled: true, address } });
+
+    daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, daemon.createSession(), 'go')).state).toBe('failed');
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run).toMatchObject({ outcome: 'rate_limited', limit: { resets_at: null } });
+    // The console cannot see CLIProxy's resets: the run does not resume on its own, and the tray says so.
+    expect(run.resume).toEqual({ at: null, account: null });
+    await daemon.app.get(ResumeAtReset).tick(new Date(Date.parse(resetsAt) + 3_600_000));
+    expect(daemon.sdk.calls).toHaveLength(1);
   });
 
   it('refuses a run while on without a key, and turns off when the key is removed', async () => {

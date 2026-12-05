@@ -4,6 +4,7 @@ import { type DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
 import { GitHost, type PlaybookTrigger, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import WebSocket from 'ws';
+import type { RelayConfig } from '../src/accounts/console-relay';
 import { AgentModule } from '../src/agent/agent.module';
 import { ProdWriteRule } from '../src/agent/prod-write-rule';
 import { SessionKinds } from '../src/agent/session-kinds';
@@ -89,11 +90,19 @@ export async function startAgentDaemon(
     keychainHandover?: KeychainHandoverTracker;
     jobRunLimit?: number;
     warmTtlMs?: number;
+    /** Waits before automatic retries; none unless a test asks, since the real ones last seconds to minutes. */
+    retryDelaysMs?: number[];
+    silenceMs?: number;
+    /** Runs scripted before the daemon starts, for a run it starts on its own at start-up. */
+    scripts?: Step[][];
+    /** The Console relay, pointed at a stand-in for Anthropic. */
+    relay?: RelayConfig;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
   WORKING_DIR ||= await tempDir('ops-console-repo-');
   const sdk = new FakeAgentSdk(dataDir);
+  for (const steps of options.scripts ?? []) sdk.script(...steps);
   const usage = new FakeUsageSource();
   const daemon = await startTestDaemon({
     dataDir,
@@ -106,6 +115,9 @@ export async function startAgentDaemon(
         usage,
         ...(options.jobRunLimit === undefined ? {} : { jobRunLimit: options.jobRunLimit }),
         ...(options.warmTtlMs === undefined ? {} : { warmTtlMs: options.warmTtlMs }),
+        retryDelaysMs: options.retryDelaysMs ?? [],
+        ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
+        ...(options.relay === undefined ? {} : { relay: options.relay }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

@@ -326,9 +326,14 @@ Adds `branch: string | null`.
   text in place with Cancel and Revert and rerun (`02-settings-agents` Behavior 8a). A note above the composer then
   names the files put back with their line counts, or says why none were, until closed or the next Send.
   Enter sends and Shift+Enter adds a line. While the agent works the box stays open and Send reads Queue: the
-  message waits in a "Queued" note with Send now, Take back and Delete, and sends when the run ends. The daemon keeps the
-  queued message, so the Agent runs page shows it too (`agent-runs-page` Behavior 13). Send now stops the run and sends
-  it at once. When the operator stops the run, the note reads "On hold" and the message does not send until Send now.
+  message waits in a card on the composer's top edge, the box's width, tinted, with a clock and "Queued" and the hint
+  "Sends when the run ends", and sends when the run ends. The card shows the message in two lines with a chip where
+  each file sat, a row with the skill it opens with, the files it did not place and its elements, and More, which opens
+  the whole message in place. Send now (paper plane), Take back (arrow back, "Take back to edit") and Delete (trash)
+  are icon buttons named for screen readers, with the action in the tip, the size of a sent message's buttons. The
+  daemon keeps the queued message, so the Agent runs page shows it too (`agent-runs-page` Behavior 13). Send now stops
+  the run and sends it at once. When the operator stops the run, the card reads "On hold" with a pause icon, turns
+  grey, and the message does not send until Send now.
   Take back puts it in the box. Delete asks first, then drops it: it is not sent, nothing comes back into the box and
   what was typed since stays; it works on a Queued and an On hold message, and a refusal shows in the question with the
   message kept. Its draft is kept per Session.
@@ -352,12 +357,12 @@ Adds `branch: string | null`.
   (`session-panel-and-subagents`). It holds, top to bottom:
   Open in VS Code and a button that shows the folder, both for the Session's worktree on this machine; "Open a surface",
   with Browser (a `:port` badge while a server of the Session listens and no tab shows it), Terminals (the count of
-  running processes; it shows or hides the dock) and Diff (once the worktree has changes); the branch picker; the pull
+  running processes; it shows or hides the dock); the branch picker; the pull
   requests of the Session, newest first, the first three shown and the rest behind "Show N more" and "Show less", each
   with its title, "PR #N →" into the Pull requests tab, "#N on host ↗", its state and its checks mark
   (`session-pull-requests`); Commit, push & PR, a split button whose row does the next step (Commit while files are
   uncommitted, then Create PR when the branch can open one, else Push) and whose menu lists all three (Behavior 34); a
-  Changes row with `+N −M` when the branch changed; Servers, this Session's own, each opening in the Browser; "Alert →",
+  Changes row with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; "Alert →",
   which opens the Monitor Alert whose Verification or Fix runs in the Session, and "Playbook: <name>"; Lineage, with the
   Session that started this one, the Sessions it started and, under "Previous agents", the subagents of the latest run;
   and Delete, disabled while the Session runs or waits on the operator, with the reason in its Tip. A failed Delete shows
@@ -367,7 +372,7 @@ Adds `branch: string | null`.
 - Browser panel and Terminals dock: a Session that works in a folder, `repo` or anonymous, has them (`session-browser`).
   The panel shows the Session's Chrome tabs beside the conversation. The dock sits under it with its bar of icons, Split,
   Maximize and a process list.
-- Diff: on a `repo` Session whose worktree changes something, the Session panel's Diff and Changes rows open a panel right of
+- Diff: on a `repo` Session whose worktree changes something, the Session panel's Changes row opens a panel right of
   the conversation (Behavior 31). It names the branch and what it is compared with, then lists each file with its status
   letter, path and counts. Files open on their lines while there are 8 or fewer, else folded; each folds on its own,
   and Expand all or Collapse all does every file. Split shows the old and new side by side (Unified goes back), and Refresh

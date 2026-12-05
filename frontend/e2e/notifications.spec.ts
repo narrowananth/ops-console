@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -153,28 +153,58 @@ test('the tabs move with the arrow keys, and a link to #notifications opens the 
   await expect(page.getByRole('tabpanel')).toBeVisible();
 });
 
-/** A browser whose alert permission is `permission`; each alert the page makes is kept, and asking answers `answer`. */
+type Recorded = {
+  __shown: unknown[];
+  __made: { onclick: ((event: Event) => void) | null }[];
+  __asked: number;
+  __focused: number;
+  __closed: number;
+};
+
+/**
+ * A browser whose alert permission is `permission`; each alert the page makes is kept with what a click on it does, and
+ * asking answers `answer`.
+ */
 const recordAlerts = (page: Page, permission: string, answer = permission) =>
   page.addInitScript(
     ([start, reply]) => {
-      (window as unknown as { __shown: unknown[]; __asked: number }).__shown = [];
-      (window as unknown as { __asked: number }).__asked = 0;
+      const stubbed = window as unknown as Recorded;
+      stubbed.__shown = [];
+      stubbed.__made = [];
+      stubbed.__asked = 0;
+      stubbed.__focused = 0;
+      stubbed.__closed = 0;
+      window.focus = () => {
+        stubbed.__focused++;
+      };
       const stub = class {
         static permission = start;
         static requestPermission = async () => {
-          (window as unknown as { __asked: number }).__asked++;
+          stubbed.__asked++;
           stub.permission = reply;
           return reply;
         };
+        onclick: ((event: Event) => void) | null = null;
         constructor(title: string, options: unknown) {
-          (window as unknown as { __shown: unknown[] }).__shown.push([title, options]);
+          stubbed.__shown.push([title, options]);
+          stubbed.__made.push(this);
+        }
+        close() {
+          stubbed.__closed++;
         }
       };
       Object.defineProperty(window, 'Notification', { value: stub });
     },
     [permission, answer],
   );
-const shownAlerts = (page: Page) => page.evaluate(() => (window as unknown as { __shown: unknown[] }).__shown);
+const shownAlerts = (page: Page) => page.evaluate(() => (window as unknown as Recorded).__shown);
+/** Clicks the alert made `index`th, as the system does when the operator clicks it; answers what the click did. */
+const clickAlert = (page: Page, index: number) =>
+  page.evaluate((at) => {
+    const stubbed = window as unknown as Recorded;
+    stubbed.__made[at]?.onclick?.(new Event('click'));
+    return { focused: stubbed.__focused, closed: stubbed.__closed };
+  }, index);
 
 test('Alert status says the browser allows alerts, and Send a test alert shows one now', async ({ page }) => {
   await recordAlerts(page, 'granted');
@@ -189,8 +219,15 @@ test('Alert status says the browser allows alerts, and Send a test alert shows o
   await section.getByRole('button', { name: 'Send a test alert' }).click();
   await expect(section.getByRole('status')).toContainText('Sent.');
   expect(await shownAlerts(page)).toEqual([
-    ['Test alert from Ops Console', { body: 'If you can read this, desktop alerts work for this browser.' }],
+    [
+      'Test alert from Ops Console',
+      { body: 'If you can read this, desktop alerts work for this browser.', tag: 'test', renotify: true },
+    ],
   ]);
+
+  // A click on it only brings the tab to the front.
+  expect(await clickAlert(page, 0)).toEqual({ focused: 1, closed: 1 });
+  expect(new URL(page.url()).pathname).toBe('/agents');
 });
 
 test('an alert left on while the browser blocks alerts says none will show, and a test says why', async ({ page }) => {
@@ -226,7 +263,137 @@ test('before the browser is asked, the status says so, and a test asks once and 
 
   await section.getByRole('button', { name: 'Send a test alert' }).click();
   await expect(section.getByRole('status')).toContainText('Sent.');
-  expect(await page.evaluate(() => (window as unknown as { __asked: number }).__asked)).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as Recorded).__asked)).toBe(1);
   expect(await shownAlerts(page)).toHaveLength(1);
   await expect(section.getByText('Alert status').locator('..')).toContainText('Allowed for');
+});
+
+const NOW = new Date().toISOString();
+
+/** Session s1 in Repo r1, as the lists send it. */
+const SESSION = {
+  id: 's1',
+  kind: 'repo',
+  title: 'Fix the cart',
+  model: 'claude-sonnet-5-5',
+  effort: 'high',
+  access_mode: 'supervised',
+  account_id: null,
+  repo_id: 'r1',
+  branch: 'fix/cart',
+  pr_number: null,
+  pr_action: null,
+  connection_ids: null,
+  extra_repo_ids: [],
+  pull_request: null,
+  pull_requests: [],
+  alert_id: null,
+  state: 'working',
+  last_message_preview: null,
+  last_error: null,
+  created_at: NOW,
+  last_active_at: NOW,
+  playbook: null,
+  queued_message: null,
+  spawned_by: null,
+  spawned: [],
+  subagents: [],
+};
+
+/** The agent run of Session s1, going, with `health`. */
+const runOf = (health: string, reason: string) => ({
+  session: SESSION,
+  running: true,
+  outcome: null,
+  started_at: NOW,
+  finished_at: null,
+  can_resume: true,
+  can_retry: true,
+  subagents: [],
+  health,
+  health_reason: reason,
+  activity: null,
+  cost_usd: null,
+  tokens: null,
+  usage: null,
+  limit: null,
+  split: [
+    { phase: 'thinking', ms: 60_000 },
+    { phase: 'reading', ms: 60_000 },
+    { phase: 'editing', ms: 0 },
+    { phase: 'commands', ms: 0 },
+    { phase: 'waiting_you', ms: 0 },
+  ],
+});
+
+test('a click on a run alert brings the tab to the front and opens the Session', async ({ page }) => {
+  await recordAlerts(page, 'granted');
+  await page.addInitScript(
+    ([key]) => {
+      document.hasFocus = () => false;
+      localStorage.setItem(key as string, 'true');
+    },
+    [NEEDS],
+  );
+  const state = { needs: false };
+  await page.route('**/api/agent-runs', (route) =>
+    route.fulfill({
+      json: {
+        data: [state.needs ? runOf('needs_you', 'Waits on your answer') : runOf('on_track', 'On track')],
+        meta: { next_cursor: null },
+      },
+    }),
+  );
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: 'r1',
+            name: 'checkout-api',
+            path: '/work/checkout-api',
+            host: 'github',
+            remote_slug: 'example/checkout-api',
+            origin_slug: null,
+            default_branch: 'main',
+            created_at: NOW,
+            branch: 'main',
+            dirty: false,
+            missing: false,
+            session_count: 1,
+          },
+        ],
+        meta: { next_cursor: null },
+      },
+    }),
+  );
+  await page.route(/\/api\/sessions\?/, (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    return route.fulfill({ json: { data: kind === 'repo' ? [SESSION] : [] } });
+  });
+  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws;
+  });
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+  await expect(page.getByRole('main')).toContainText('Fix the cart');
+  await expect.poll(() => socket !== undefined).toBe(true);
+
+  // A step of the run reads the run list again, and now the run needs the operator.
+  state.needs = true;
+  socket?.send(
+    JSON.stringify({
+      event: 'session.output',
+      at: new Date().toISOString(),
+      data: { session_id: 's1', message_id: 'm1', part_index: 0, part: { kind: 'step', text: 'Ask a question' } },
+    }),
+  );
+  await expect
+    .poll(() => shownAlerts(page))
+    .toEqual([['Needs you: Fix the cart', expect.objectContaining({ body: 'Waits on your answer' })]]);
+
+  expect(await clickAlert(page, 0)).toEqual({ focused: 1, closed: 1 });
+  await expect(page).toHaveURL(/\/sessions\?session=s1$/);
+  await expect(page.getByRole('main')).toContainText('Fix the cart');
 });

@@ -13,7 +13,7 @@ const NONE: Answer = { picked: [], custom: '' };
 const answerOf = (answer: Answer): string => answer.custom.trim() || answer.picked.join(', ');
 
 /** The message that answers every question. One question: just the answer. */
-export function answersText(questions: Question[], answers: Answer[]): string {
+function answersText(questions: Question[], answers: Answer[]): string {
   const [only] = questions;
   if (questions.length === 1 && only) return answerOf(answers[0] ?? NONE);
   return questions.map((question, at) => `${question.text}\n→ ${answerOf(answers[at] ?? NONE)}`).join('\n\n');
@@ -97,7 +97,7 @@ export function QuestionPanel({
     >
       <div className="flex items-center gap-2">
         {question.header && (
-          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tracking-wide text-white uppercase">
+          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tracking-wide text-on-fill uppercase">
             {question.header}
           </span>
         )}

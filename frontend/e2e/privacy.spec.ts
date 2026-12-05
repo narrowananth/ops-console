@@ -160,6 +160,11 @@ test('with nothing left behind, that button is off and says so', async ({ page }
 
 test('Delete ended Sessions asks first and sends the scope ended', async ({ page }) => {
   const state = await open(page);
+  await expect(
+    panel(page).getByText(
+      'Usage history is never deleted here. Run details are kept 90 days, then cleared automatically.',
+    ),
+  ).toBeVisible();
   await panel(page).getByRole('button', { name: 'Delete ended Sessions', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('A Session with a run going stays.');

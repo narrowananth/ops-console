@@ -51,7 +51,7 @@ export function PastedTextEditor({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-auto flex max-h-[calc(100vh-48px)] w-[min(1100px,calc(100vw-48px))] flex-col overflow-hidden rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/55"
+      className="m-auto flex max-h-[calc(100vh-48px)] w-[min(1100px,calc(100vw-48px))] flex-col overflow-hidden rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/55"
     >
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
         <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-semibold">{pasted.name}</h2>

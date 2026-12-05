@@ -2,12 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { WsEvent } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { type AgentDaemon, api, converse, gate, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
@@ -42,6 +43,19 @@ async function reportUsage(daemon: AgentDaemon, fiveHour: number, weekly: number
     },
   });
   await converse(daemon, daemon.createSession(), 'usage');
+}
+
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+/** Sets what Anthropic reports for each config dir, then reads it, as the 5-minute poll does. */
+async function pollUsage(daemon: AgentDaemon, usage: [string, number, number][]) {
+  for (const [configDir, fiveHour, weekly] of usage) {
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: fiveHour, resetsAt: hoursFromNow(2) },
+      weekly: { pct: weekly, resetsAt: hoursFromNow(48) },
+    });
+  }
+  await daemon.app.get(AccountsService).pollUsage();
 }
 
 const switched = (events: WsEvent[]) =>
@@ -383,8 +397,6 @@ describe('adding and checking an account', () => {
 });
 
 describe('usage read from Anthropic', () => {
-  const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
-
   it('shows an idle account its 5-hour and weekly usage, then updates it on the next poll', async () => {
     const daemon = await start();
     const [primary] = (await accounts(daemon)).data;
@@ -406,6 +418,25 @@ describe('usage read from Anthropic', () => {
     });
     await daemon.app.get(AccountsService).pollUsage();
     expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 40, weekly_pct: 36 });
+  });
+
+  it('clears a stored 100% when a read finds the window not started, as after a reset on claude.ai', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = path.join(daemon.dataDir, 'accounts', String(primary?.id));
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 100, resetsAt: hoursFromNow(2) },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 100 });
+
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 0, resetsAt: null },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 0, five_hour_resets_at: null });
   });
 
   it('keeps the last usage when Anthropic does not answer, and skips accounts that are signed out', async () => {
@@ -444,12 +475,16 @@ describe('usage read from Anthropic', () => {
     );
 
     daemon.usage.set(configDir, new Error('usage request failed (429)'));
+    // The boot read is past; the timer's read is held for 30 seconds after any read of the account.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 60_000);
     await daemon.app.get(AccountsService).pollUsage(true);
     await daemon.app.get(AccountsService).pollUsage(true);
     expect(asked()).toBe(before + 1);
     // A poll made on a sign-in, not by the timer, does not wait.
     await daemon.app.get(AccountsService).pollUsage();
     expect(asked()).toBe(before + 2);
+    vi.useRealTimers();
   });
 
   it('auto-switches when the polled usage of the active account reaches the threshold', async () => {
@@ -571,7 +606,7 @@ describe('switching accounts', () => {
 });
 
 describe('Auto-switch', () => {
-  it('moves to the Smart pick when the active account reaches the threshold', async () => {
+  it('holds a manual Use against the Smart pick until it reaches the threshold, then moves to the Smart pick', async () => {
     const daemon = await start();
     const { events, close } = await listen(daemon);
     const personal = await addSignedIn(daemon, 'personal');
@@ -579,6 +614,15 @@ describe('Auto-switch', () => {
     await api(daemon).post(`/agent-accounts/${personal.id}/activate`);
     await reportUsage(daemon, 10, 20);
     await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    await pollUsage(daemon, [
+      [daemon.home, 50, 50],
+      [personal.configDir, 10, 20],
+    ]);
+    expect((await accounts(daemon)).meta).toMatchObject({
+      active_account_id: primary?.id,
+      smart_pick: { account_id: personal.id },
+    });
 
     await reportUsage(daemon, 96, 50);
     expect((await accounts(daemon)).meta.active_account_id).toBe(personal.id);
@@ -604,6 +648,30 @@ describe('Auto-switch', () => {
 
     await reportUsage(daemon, 91, 10);
     expect((await accounts(daemon)).meta.active_account_id).toBe(quiet.id);
+  });
+
+  it('keeps the active account past the threshold until it is spent, then moves to the one with most room', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const { events, close } = await listen(daemon);
+    const more = await addSignedIn(daemon, 'more');
+    const less = await addSignedIn(daemon, 'less');
+    await pollUsage(daemon, [
+      [more.configDir, 97, 10],
+      [less.configDir, 99, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    await reportUsage(daemon, 96, 10);
+    expect((await accounts(daemon)).meta.active_account_id).toBe(primary?.id);
+
+    // Rate-limit events move the account at most every 10 seconds.
+    vi.setSystemTime(Date.now() + 11_000);
+    await reportUsage(daemon, 100, 10);
+    expect((await accounts(daemon)).meta.active_account_id).toBe(more.id);
+    expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: more.id, reason: 'auto' });
+    close();
   });
 
   it('keeps the active account when no other has headroom, or when Auto-switch is off', async () => {
@@ -700,14 +768,188 @@ describe('a run rejected for its limit', () => {
 
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
-    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { rejected: true });
     const session = await converse(daemon, id, 'second');
 
     expect(session).toMatchObject({ state: 'idle', account_id: personal.id });
     expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: personal.id, reason: 'rate_limited' });
-    const [rejected, resumed] = daemon.sdk.calls.slice(-2);
-    expect(resumed).toMatchObject({ prompt: 'second', configDir: personal.configDir, sessionId: rejected?.sessionId });
+    // The resumed turn ended with `t1` neither resumed nor done: one follow-up names it.
+    const [rejected, resumed, nudge] = daemon.sdk.calls.slice(-3);
+    expect(nudge?.prompt).toMatch(/^These subagents are still unfinished:\n- `t1` \(general-purpose\): Run the tests/);
+    expect(rejected?.prompt).toBe('second');
+    expect(resumed).toMatchObject({ configDir: personal.configDir, sessionId: rejected?.sessionId });
+    expect(resumed?.prompt).toMatch(/^Your last turn was cut short and now goes on under another Claude account\./);
+    expect(resumed?.prompt).toContain('- `t1` (general-purpose): Run the tests');
+    expect(resumed?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBeUndefined();
+    expect(session.subagents).toEqual([expect.objectContaining({ id: 't1', status: 'interrupted' })]);
     close();
+  });
+
+  it('moves on to a fifth account after four are used up: known ones skipped, unread ones tried last', async () => {
+    const daemon = await start();
+    const { events, close } = await listen(daemon);
+    const used = await addSignedIn(daemon, 'used');
+    const fresh = await addSignedIn(daemon, 'fresh');
+    const busier = await addSignedIn(daemon, 'busier');
+    const unread = await addSignedIn(daemon, 'unread');
+    // `fresh` and `busier` read as having room, but Anthropic refuses them: their usage was read before it ran out.
+    await pollUsage(daemon, [
+      [used.configDir, 97, 40],
+      [fresh.configDir, 10, 20],
+      [busier.configDir, 30, 40],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ rejected: true });
+    const session = await converse(daemon, id, 'go');
+
+    expect(session).toMatchObject({ state: 'idle', account_id: unread.id });
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([
+      daemon.home,
+      fresh.configDir,
+      busier.configDir,
+      unread.configDir,
+    ]);
+    expect(switched(events).slice(-3)).toEqual([
+      expect.objectContaining({ from: primary?.id, to: fresh.id, reason: 'rate_limited' }),
+      expect.objectContaining({ from: fresh.id, to: busier.id, reason: 'rate_limited' }),
+      expect.objectContaining({ from: busier.id, to: unread.id, reason: 'rate_limited' }),
+    ]);
+    close();
+  });
+
+  it('stops after 3 automatic resumes in 5 minutes, saying so', async () => {
+    const daemon = await start();
+    const others = [];
+    for (const label of ['one', 'two', 'three', 'four']) others.push(await addSignedIn(daemon, label));
+    await pollUsage(
+      daemon,
+      others.map((account, at): [string, number, number] => [account.configDir, 10 + at, 20]),
+    );
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    for (let at = 0; at < 4; at++) daemon.sdk.script({ rejected: true });
+    const session = await converse(daemon, id, 'go');
+
+    expect(daemon.sdk.calls).toHaveLength(4);
+    expect(session).toMatchObject({ state: 'failed', last_error: expect.stringContaining('3 times in 5 minutes') });
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run.outcome).toBe('rate_limited');
+  });
+
+  it('skips an account with no weekly quota left when Smart usage is off', async () => {
+    const daemon = await start();
+    const weekly = await addSignedIn(daemon, 'weekly');
+    const busy = await addSignedIn(daemon, 'busy');
+    await pollUsage(daemon, [
+      [weekly.configDir, 5, 100],
+      [busy.configDir, 60, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    const setting = { active_account_id: primary?.id, auto_switch: true, threshold: 95, smart_usage: false };
+    await api(daemon).patch('/settings', { agent_accounts: setting });
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect(await converse(daemon, id, 'go')).toMatchObject({ state: 'idle', account_id: busy.id });
+  });
+
+  it('moves to an account a live read shows has room, though its stored usage said spent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    await pollUsage(daemon, [[personal.configDir, 100, 40]]);
+    // The operator reset its usage on claude.ai: a read now finds the 5-hour window not started.
+    daemon.usage.set(personal.configDir, {
+      fiveHour: { pct: 0, resetsAt: null },
+      weekly: { pct: 40, resetsAt: hoursFromNow(48) },
+    });
+    vi.setSystemTime(Date.now() + 31_000);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect(await converse(daemon, id, 'go')).toMatchObject({ state: 'idle', account_id: personal.id });
+    expect((await accounts(daemon)).data.find((account) => account.id === personal.id)).toMatchObject({
+      five_hour_pct: 0,
+    });
+  });
+
+  it('spends every account past the threshold, most room first, before the run stops', async () => {
+    const daemon = await start();
+    const roomy = await addSignedIn(daemon, 'roomy');
+    const most = await addSignedIn(daemon, 'most');
+    const least = await addSignedIn(daemon, 'least');
+    await pollUsage(daemon, [
+      [roomy.configDir, 50, 10],
+      [most.configDir, 96, 10],
+      [least.configDir, 98, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    for (let at = 0; at < 4; at++) daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([
+      daemon.home,
+      roomy.configDir,
+      most.configDir,
+      least.configDir,
+    ]);
+  });
+
+  it('skips accounts that are signed out or whose usage read says the sign-in failed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const out = await addSignedIn(daemon, 'out');
+    const broken = await addSignedIn(daemon, 'broken');
+    await pollUsage(daemon, [
+      [out.configDir, 10, 10],
+      [broken.configDir, 5, 5],
+    ]);
+    await api(daemon).post(`/agent-accounts/${out.id}/logout`);
+    daemon.usage.set(broken.configDir, new Error('OAuth token has expired'));
+    vi.setSystemTime(Date.now() + 31_000);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('ends rate_limited when every account is used up, waiting on the one that resets first', async () => {
+    const daemon = await start();
+    const soon = await addSignedIn(daemon, 'soon');
+    const later = await addSignedIn(daemon, 'later');
+    daemon.usage.set(soon.configDir, {
+      fiveHour: { pct: 100, resetsAt: hoursFromNow(1) },
+      weekly: { pct: 50, resetsAt: hoursFromNow(48) },
+    });
+    daemon.usage.set(later.configDir, {
+      fiveHour: { pct: 10, resetsAt: hoursFromNow(2) },
+      weekly: { pct: 100, resetsAt: hoursFromNow(30) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls).toHaveLength(1);
+    const soonResets = (await accounts(daemon)).data.find((account) => account.id === soon.id)?.five_hour_resets_at;
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run).toMatchObject({ outcome: 'rate_limited', limit: { resets_at: soonResets } });
   });
 
   it('fails with rate_limited when Auto-switch has no account to move to', async () => {
@@ -742,7 +984,10 @@ describe('a run whose account cannot sign in', () => {
     expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: personal.id, reason: 'sign_in_failed' });
     const list = await accounts(daemon);
     expect(list.data.find((account: { id: string }) => account.id === primary?.id)).toMatchObject({ signed_in: false });
-    expect(daemon.sdk.calls.at(-1)).toMatchObject({ prompt: 'go', configDir: personal.configDir });
+    expect(daemon.sdk.calls.at(-1)).toMatchObject({
+      prompt: expect.stringContaining('now goes on under another Claude account'),
+      configDir: personal.configDir,
+    });
     close();
   });
 
@@ -834,18 +1079,33 @@ describe('removing an account', () => {
 });
 
 describe('the agent_accounts setting', () => {
-  it('refuses a threshold outside 50 to 100', async () => {
+  it('refuses a threshold that is not a whole number from 1 to 100, and names the threshold', async () => {
     const daemon = await start();
     const { meta } = await accounts(daemon);
-    for (const threshold of [40, 101]) {
+    const patch = (threshold: unknown) =>
+      api(daemon).patch('/settings', {
+        agent_accounts: { active_account_id: meta.active_account_id, auto_switch: true, threshold, smart_usage: true },
+      });
+    for (const threshold of [0, -5, 101, 95.5, 0.5, '90', null]) {
+      const response = await patch(threshold);
+      expect(response.status, String(threshold)).toBe(400);
+      expect(response.body.error).toEqual({
+        code: 'validation_failed',
+        message: expect.stringMatching(/agent_accounts.*threshold/),
+      });
+    }
+    expect((await accounts(daemon)).meta).toEqual(meta);
+  });
+
+  it('keeps a threshold from 1 to 100', async () => {
+    const daemon = await start();
+    const { meta } = await accounts(daemon);
+    for (const threshold of [1, 40, 100]) {
       const response = await api(daemon).patch('/settings', {
         agent_accounts: { active_account_id: meta.active_account_id, auto_switch: true, threshold, smart_usage: true },
       });
-      expect(response.status).toBe(400);
-      expect(response.body.error).toEqual({
-        code: 'validation_failed',
-        message: expect.stringContaining('agent_accounts'),
-      });
+      expect(response.status, String(threshold)).toBe(200);
+      expect(response.body.data.agent_accounts.threshold).toBe(threshold);
     }
   });
 });
@@ -953,5 +1213,205 @@ describe('disabling an account', () => {
     await signIn(path.join(daemon.dataDir, 'accounts', id), 'later@example.com', 'pro');
     await api(daemon).post(`/agent-accounts/${id}/checks`);
     expect((await accounts(daemon)).meta.active_account_id).toBeNull();
+  });
+});
+
+describe('Refresh: reading usage on demand', () => {
+  const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const reading = (pct: number) => ({
+    fiveHour: { pct, resetsAt: hoursFromNow(2) },
+    weekly: { pct: 30, resetsAt: hoursFromNow(72) },
+  });
+  const dirOf = (daemon: AgentDaemon, id: unknown) => path.join(daemon.dataDir, 'accounts', String(id));
+
+  afterEach(() => vi.useRealTimers());
+
+  /** A sign-in and the boot read each count as a read of the account; move the clock past that window. */
+  const passWindow = () => {
+    if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 60_000);
+  };
+
+  it('reads one account, or every signed-in account, and answers with the accounts and when they were read', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const other = await addSignedIn(daemon, 'other');
+    daemon.usage.set(dirOf(daemon, primary?.id), reading(10));
+    daemon.usage.set(other.configDir, reading(20));
+    daemon.usage.asked.length = 0;
+    passWindow();
+
+    const one = await api(daemon).post(`/agent-accounts/${other.id}/usage-reads`);
+    expect(one.status).toBe(200);
+    expect(daemon.usage.asked).toEqual([other.configDir]);
+    expect(one.body.data).toEqual({
+      accounts: [expect.objectContaining({ id: other.id, five_hour_pct: 20 })],
+      read_at: expect.any(String),
+      throttled: false,
+    });
+
+    const all = await api(daemon).post('/agent-accounts/usage-reads');
+    expect(all.status).toBe(200);
+    // The other account was read a moment ago, so only the first is asked.
+    expect(daemon.usage.asked).toEqual([other.configDir, dirOf(daemon, primary?.id)]);
+    expect(all.body.data.accounts.map((row: Account) => row.id)).toEqual([primary?.id, other.id]);
+    expect(all.body.data.accounts[0]).toMatchObject({ five_hour_pct: 10 });
+    expect(all.body.data.throttled).toBe(false);
+  });
+
+  it('answers 404 for an account that does not exist', async () => {
+    const daemon = await start();
+    const missing = await api(daemon).post('/agent-accounts/nope/usage-reads');
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('not_found');
+  });
+
+  it('holds a second read inside 30 seconds and returns the numbers and the time already kept', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = dirOf(daemon, primary?.id);
+    daemon.usage.set(configDir, reading(10));
+    daemon.usage.asked.length = 0;
+    passWindow();
+    const first = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    daemon.usage.set(configDir, reading(55));
+    const second = await api(daemon).post('/agent-accounts/usage-reads');
+
+    expect(daemon.usage.asked.filter((dir) => dir === configDir)).toHaveLength(1);
+    expect(second.body.data).toMatchObject({ throttled: true, read_at: first.body.data.read_at });
+    expect(second.body.data.accounts[0]).toMatchObject({ five_hour_pct: 10 });
+  });
+
+  it('reads again once the window passed, though the timer is waiting out earlier failures', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = dirOf(daemon, primary?.id);
+    daemon.usage.asked.length = 0;
+    passWindow();
+    daemon.usage.set(configDir, new Error('usage request failed (429)'));
+    await daemon.app.get(AccountsService).pollUsage(true);
+    daemon.usage.set(configDir, reading(42));
+    passWindow();
+
+    await daemon.app.get(AccountsService).pollUsage(true);
+    expect(daemon.usage.asked).toHaveLength(1);
+    const read = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect(daemon.usage.asked).toHaveLength(2);
+    expect(read.body.data.accounts[0]).toMatchObject({ five_hour_pct: 42, usage_error: null });
+  });
+
+  it('queues a read behind the one going instead of dropping it', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const other = await addSignedIn(daemon, 'other');
+    daemon.usage.set(dirOf(daemon, primary?.id), reading(10));
+    daemon.usage.set(other.configDir, reading(20));
+    daemon.usage.asked.length = 0;
+    passWindow();
+    const release = daemon.usage.hold();
+
+    const first = api(daemon)
+      .post(`/agent-accounts/${primary?.id}/usage-reads`)
+      .then((res) => res);
+    await until(
+      async () => daemon.usage.asked.length,
+      (count) => count === 1,
+    );
+    const second = api(daemon)
+      .post(`/agent-accounts/${other.id}/usage-reads`)
+      .then((res) => res);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(daemon.usage.asked).toHaveLength(1);
+
+    release();
+    expect((await first).body.data.accounts[0]).toMatchObject({ five_hour_pct: 10 });
+    expect((await second).body.data.accounts[0]).toMatchObject({ five_hour_pct: 20 });
+    expect(daemon.usage.asked).toEqual([dirOf(daemon, primary?.id), other.configDir]);
+  });
+
+  it('keeps why the last read failed on the account, tells an expired sign-in apart, and clears it on a good read', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = dirOf(daemon, primary?.id);
+    daemon.usage.set(configDir, reading(12));
+    passWindow();
+    await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+
+    passWindow();
+    daemon.usage.set(configDir, new Error('Request failed with status 401: OAuth token has expired'));
+    const expired = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect(expired.body.data.accounts[0]).toMatchObject({
+      five_hour_pct: 12,
+      usage_error: {
+        message: 'Request failed with status 401: OAuth token has expired',
+        reason: 'auth',
+        at: expect.any(String),
+      },
+    });
+    expect((await accounts(daemon)).data[0]).toMatchObject({ usage_error: { reason: 'auth' } });
+
+    passWindow();
+    daemon.usage.set(configDir, new Error('usage request failed (429)'));
+    const limited = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect(limited.body.data.accounts[0]).toMatchObject({
+      usage_error: { message: 'usage request failed (429)', reason: 'other' },
+    });
+
+    passWindow();
+    daemon.usage.set(configDir, reading(13));
+    const good = await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect(good.body.data.accounts[0]).toMatchObject({ five_hour_pct: 13, usage_error: null });
+  });
+  it('keeps the timer to one read per account every 30 seconds too', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = dirOf(daemon, primary?.id);
+    daemon.usage.set(configDir, reading(10));
+    daemon.usage.asked.length = 0;
+    passWindow();
+
+    await daemon.app.get(AccountsService).pollUsage(true);
+    await daemon.app.get(AccountsService).pollUsage(true);
+    expect(daemon.usage.asked).toHaveLength(1);
+    passWindow();
+    await daemon.app.get(AccountsService).pollUsage(true);
+    expect(daemon.usage.asked).toHaveLength(2);
+  });
+
+  it('forgets an old failure when the account signs in again, and reads it after the read going', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const other = await addSignedIn(daemon, 'other');
+    const configDir = dirOf(daemon, primary?.id);
+    passWindow();
+    daemon.usage.set(configDir, new Error('Request failed with status 401: OAuth token has expired'));
+    await api(daemon).post(`/agent-accounts/${primary?.id}/usage-reads`);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({
+      usage_error: { reason: 'auth' },
+    });
+
+    daemon.usage.set(configDir, reading(33));
+    daemon.usage.set(other.configDir, reading(20));
+    daemon.usage.asked.length = 0;
+    passWindow();
+    const release = daemon.usage.hold();
+    const going = daemon.app.get(AccountsService).pollUsage(true);
+    await until(
+      async () => daemon.usage.asked.length,
+      (count) => count === 1,
+    );
+
+    await api(daemon).post(`/agent-accounts/${primary?.id}/checks`);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({ usage_error: null });
+
+    release();
+    await going;
+    // The timer left the account out while its failure held it back; the sign-in's read is not dropped.
+    await until(
+      async () => (await accounts(daemon)).data.find((row) => row.id === primary?.id)?.five_hour_pct,
+      (pct) => pct === 33,
+    );
+    expect(daemon.usage.asked.filter((dir) => dir === configDir)).toHaveLength(1);
+    expect((await accounts(daemon)).data.find((row) => row.id === primary?.id)).toMatchObject({ usage_error: null });
   });
 });

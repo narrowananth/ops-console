@@ -1,10 +1,11 @@
 import {
-  type EditedMessage,
   FolderTarget,
+  type Message,
   type OutputFile,
   PrState,
   SessionKind,
   SessionState,
+  type SkillRef,
 } from '@ops-console/shared';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -22,6 +23,7 @@ import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import {
   useBrowserTabCount,
+  useDeletePrompt,
   useDeleteSession,
   useEditMessage,
   useForkSession,
@@ -46,9 +48,10 @@ import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
+import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
-import { SessionComposer } from './session-composer';
+import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel } from './session-diff';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
@@ -77,14 +80,21 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
   const { mutateAsync: edit } = useEditMessage(id);
   const { mutateAsync: fork } = useForkSession();
   const navigate = useNavigate();
-  // What the last edit did to the files, until the operator closes it or sends again.
-  const [reverted, setReverted] = useState<EditedMessage | null>(null);
-  // One function for every message, so a stream that changes the last one draws only that one.
+  const deletePrompt = useDeletePrompt(id);
+  // What the last edit or delete did to the files, until the operator closes it or sends again.
+  const [reverted, setReverted] = useState<Reverted | null>(null);
   const editLast = useCallback(
-    (messageId: string, text: string) => edit({ messageId, text }).then((result) => setReverted(result)),
+    (messageId: string, text: string, skill: SkillRef | undefined) =>
+      edit({ messageId, text, skill }).then((result) => setReverted({ result, deleted: false })),
     [edit],
   );
+  // One function for every message, so a stream that changes the last one draws only that one.
+  const startEdit = useCallback((message: Message) => openEdit(id, message), [id]);
+  // The prompt the operator asked to delete, while the question is open.
+  const [deleting, setDeleting] = useState<string | null>(null);
   const latest = useFollowLatest();
+  const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
+  const editOpen = useEditOpen(id, lastAsked);
   const session = sessions.data?.find((candidate) => candidate.id === id);
   // Fork from a response opens the new Session; only Sessions that work in a folder can be forked.
   const forkable = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;
@@ -259,8 +269,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
     .filter((one) => session.extra_repo_ids.includes(one.id))
     .map((one) => ({ name: one.name, path: one.path }));
   const busy = working || session.state === SessionState.WaitingInput;
-  // Only the last thing the operator asked can be edited and run again.
-  const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
+  // Only the last thing the operator asked can be edited and run again, or deleted.
   return (
     <BrowserLinksProvider value={hasBrowser ? openInBrowser : null}>
       <div className="flex h-full min-h-0 flex-col">
@@ -298,6 +307,29 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
             onCancel={() => setConfirmDelete(false)}
           >
             “{session.title}” and its conversation are deleted. The files in the Repo stay as they are.
+          </ConfirmDialog>
+        )}
+        {deleting !== null && (
+          <ConfirmDialog
+            title="Delete this prompt?"
+            action="Delete"
+            pending={deletePrompt.isPending}
+            error={deletePrompt.isError ? deletePrompt.error.message : null}
+            onConfirm={() =>
+              deletePrompt.mutate(deleting, {
+                onSuccess: (result) => {
+                  closeEdit(id, deleting);
+                  setReverted({ result, deleted: true });
+                  setDeleting(null);
+                },
+              })
+            }
+            onCancel={() => {
+              deletePrompt.reset();
+              setDeleting(null);
+            }}
+          >
+            Deletes this prompt and the agent's reply after it. Files the agent edited since are put back.
           </ConfirmDialog>
         )}
         {commitOpen && (
@@ -341,19 +373,32 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                       </Empty>
                     ) : (
                       <ul className="m-0 list-none px-0 py-2">
-                        {messages.data.map((message, index) => (
-                          <MessageView
-                            key={message.id}
-                            message={message}
-                            sessionId={id}
-                            files={outputs.get(message.id) ?? NO_FILES}
-                            editable={message.id === lastAsked && !busy}
-                            // Long conversations draw only what is near the screen; the last few always show.
-                            deferred={index < messages.data.length - KEEP_DRAWN}
-                            onEdit={editLast}
-                            onFork={forkable ? forkFrom : undefined}
-                          />
-                        ))}
+                        {messages.data.map((message, index) =>
+                          message.id === lastAsked && editOpen ? (
+                            <EditPrompt
+                              key={message.id}
+                              session={session}
+                              repos={repos.data?.data ?? []}
+                              commands={commands}
+                              message={message}
+                              busy={busy}
+                              onRerun={editLast}
+                            />
+                          ) : (
+                            <MessageView
+                              key={message.id}
+                              message={message}
+                              sessionId={id}
+                              files={outputs.get(message.id) ?? NO_FILES}
+                              editable={message.id === lastAsked && !busy}
+                              // Long conversations draw only what is near the screen; the last few always show.
+                              deferred={index < messages.data.length - KEEP_DRAWN}
+                              onEdit={startEdit}
+                              onDelete={setDeleting}
+                              onFork={forkable ? forkFrom : undefined}
+                            />
+                          ),
+                        )}
                         {/* The Session keeps the latest run's subagents, so the row ends the last agent turn. */}
                         {messages.data.at(-1)?.role === 'agent' && (
                           <SubagentRow subagents={session.subagents} branch={session.branch} />
@@ -379,6 +424,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                 lastMessage={messages.data?.at(-1)}
                 commands={commands}
                 reverted={reverted}
+                takesPicks={!editOpen}
                 onSent={() => setReverted(null)}
                 onRevertedClose={() => setReverted(null)}
               />
@@ -483,7 +529,6 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                       diff={diff.data}
                       servers={servers.data ?? []}
                       hasBrowser={hasBrowser}
-                      hasDiff={showDiff}
                       browserPort={noTab ? sessionPort(servers.data ?? []) : null}
                       terminalsRunning={runningCount}
                       terminalsOpen={terminalsOpen}

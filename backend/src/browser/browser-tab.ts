@@ -106,7 +106,7 @@ const isPage = (entry: { url: string }): boolean => entry.url !== 'about:blank';
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** What the operator reads when a page fails to load; null for a navigation that was only replaced by another. */
-export function describeFailure(text: string, url: string): string | null {
+function describeFailure(text: string, url: string): string | null {
   if (/ERR_ABORTED|interrupted by another navigation/.test(text)) return null;
   const address = URL.canParse(url) ? new URL(url) : null;
   if (/ERR_CONNECTION_REFUSED/.test(text)) {
@@ -136,7 +136,7 @@ function effective(viewport: Viewport, fill: Fill) {
 }
 
 /** A viewport is a known preset, or a width and height, or neither (Fill). */
-export function checkViewport(viewport: Viewport): void {
+function checkViewport(viewport: Viewport): void {
   if (viewport.preset !== null) {
     if (!VIEWPORT_PRESETS.some((p) => p.id === viewport.preset)) throw validationFailed('unknown viewport preset');
   } else if ((viewport.width === null) !== (viewport.height === null)) {
@@ -355,11 +355,19 @@ export class BrowserTab {
     });
   }
 
-  /** A page can change its own title; the service calls this on a timer. */
-  async pollTitle(): Promise<void> {
+  /**
+   * A page can change its own title and icon, as a site does when its theme or a count changes; the service calls this
+   * on a timer, so the tab follows.
+   */
+  async pollTitleAndIcon(): Promise<void> {
     if (this.dead || this.state.error) return;
-    const title = await this.page.title().catch(() => null);
-    if (title !== null) this.set({ title });
+    const [title, favicon] = await Promise.all([
+      this.page.title().catch(() => null),
+      this.page
+        .evaluate<string | null>("document.querySelector('link[rel~=icon]')?.href ?? null")
+        .catch(() => undefined),
+    ]);
+    this.set({ ...(title === null ? {} : { title }), ...(favicon === undefined ? {} : { favicon }) });
   }
 
   /** Navigates and answers the failure the operator reads, or null. Never throws. */

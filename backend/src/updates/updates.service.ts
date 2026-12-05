@@ -23,7 +23,7 @@ import { SettingsService } from '../settings/settings.service';
 import { INSTALLER, type Installer } from './installer';
 import { RELEASES, type ReleaseSource } from './releases';
 
-export const UPDATES = 'updates';
+const UPDATES = 'updates';
 const FIRST_CHECK_MS = 10_000;
 /** A release is found within ten minutes of going out; each check is one small request to GitHub (`GithubReleases`). */
 const CHECK_EVERY_MS = 10 * 60_000;

@@ -40,7 +40,7 @@ export const questionInputSchema = z.object({
 });
 
 /** Rows and characters per cell a Result shows (`10-dev-tools-compare`). */
-export const MAX_ROWS = 50;
+const MAX_ROWS = 50;
 const MAX_CELL = 200;
 
 const resultBlockSchema = z.object({

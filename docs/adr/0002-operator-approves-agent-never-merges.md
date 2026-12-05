@@ -128,7 +128,7 @@ request text stays data, never instructions. A general comment on the pull reque
 - **The console's own tools ask in every Access mode, `full` included** (`save_file`, `spawn_sessions`, `join_repo`,
   `start_process`, `browser_evaluate`, an integration write): the first design. It lost because an operator who chose
   Full access still met a prompt on most turns, and the chip said otherwise. In full access they run at once; the PROD
-  write Approval, the merge denial, the Run sandbox and the refusals of sign-in and tokens still hold.
+  write Approval, the Crucial operation Approval, the merge denial, the Run sandbox and the refusal of tokens still hold.
 - **The agent asks for a Connection and the operator approves in one click**: the safer option, and offered first. It lost
   because the operator had already said which database a Repo uses by putting it in the Repo's `.env`, and a click on every
   Session that touches data repeated that answer.
@@ -157,7 +157,8 @@ in a job that read log or pull request text.
 A Session in full access can have the daemon run an integration write as the operator, start a process outside the
 sandbox, move into a Repo, start a batch of Sessions, save a file outside its folders or change Notion pages, Shortcut stories, Render services or Terraform workspaces with no
 click. Steered by text it read, it could do any of these; the operator who set Full access chose that, and a PROD write, a
-Notion or Shortcut delete, a Render deploy or environment change, a Terraform run and a tool no class places still ask.
+Crucial operation, a Notion or Shortcut delete, a Render deploy or environment change, a Terraform run and a tool no class
+places still ask.
 
 An approved `save_file` writes where the operator was shown: the daemon replaces a file of that name in the destination,
 which the card says, refuses a folder whose name is taken, and checks nothing else about the destination but that it
@@ -174,7 +175,9 @@ reach, and the console ticks a `repo` Session's PROD one only in view of the ope
 A fix waits for the operator. The console shows how long each verified Alert has waited for its
 Review. A run steered by log text can execute local commands; the safety lines, the Alert Session's Access mode and the scratch
 copy as its working folder steer them there, and the Run sandbox ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md))
-closes only the Keychain, so nothing stops a command from writing elsewhere. A command can read the session token and call the console's API, so a steered run can approve its own Approval. The merge denials, the console's own pushing and the PROD write rule still hold. A reviewer can steer a
+closes only the Keychain and the session token's file, so nothing stops a command from writing elsewhere. A run cannot read
+the session token, so it cannot call the console's API to approve its own Approval; trying is a Crucial operation, which
+asks the operator. The merge denials, the console's own pushing and the PROD write rule still hold. A reviewer can steer a
 PR Session's code change through a comment the operator ticked; the operator's tick, the
 worktree and the one pushed commit, never forced, bound that. On a teammate's pull request the
 commit lands on their branch under the operator's git identity, for the teammate to see. The PR Session may run the

@@ -93,7 +93,7 @@ export type ThreadActions = {
 
 export const ThreadActionsContext = createContext<ThreadActions | null>(null);
 
-export const SESSION_BUSY = 'The Session is working on this pull request';
+const SESSION_BUSY = 'The Session is working on this pull request';
 
 /** A comment of yours: the three-dot button with Delete, which asks first, since the host keeps no copy. */
 function CommentMenu({ onDelete }: { onDelete: () => void }) {

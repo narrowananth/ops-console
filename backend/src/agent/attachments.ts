@@ -91,7 +91,7 @@ const MEDIA_TYPES: Record<string, string> = {
 };
 
 /** The type a message tells the agent for a file: a known extension, else plain text for text, else bytes. */
-export function mediaType(name: string): string {
+function mediaType(name: string): string {
   const ext = path.extname(name).toLowerCase();
   return MEDIA_TYPES[ext] ?? TYPES[ext] ?? (TEXT.has(ext) ? 'text/plain' : 'application/octet-stream');
 }

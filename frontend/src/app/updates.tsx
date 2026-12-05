@@ -87,7 +87,7 @@ export function UpdateCard() {
     <section aria-label="Update" className={card}>
       <div className="flex items-center justify-between gap-2 text-xs font-semibold">
         Update available
-        <span className="rounded-full border border-accent-300 bg-white px-2 py-px font-mono text-xs font-semibold text-accent-700">
+        <span className="rounded-full border border-accent-300 bg-card px-2 py-px font-mono text-xs font-semibold text-accent-700">
           {latest}
         </span>
       </div>
@@ -96,7 +96,7 @@ export function UpdateCard() {
         {state.latest.published_at ? ` · released ${ago(state.latest.published_at)}` : ''}
       </p>
       {confirming ? (
-        <div role="alert" className="mt-2 rounded-md border border-accent-300 bg-white px-2.5 py-2 text-xs">
+        <div role="alert" className="mt-2 rounded-md border border-accent-300 bg-card px-2.5 py-2 text-xs">
           <b>{runs(state.runs_going)} going.</b> They stop when the console restarts.
           <div className="mt-1.5 flex gap-1.5">
             <button type="button" className={primary} onClick={() => start(UpdateWhen.Now)}>
@@ -133,9 +133,9 @@ export function UpdateCard() {
 
 const card = 'rounded-lg border border-accent-300 bg-accent-100 px-3 py-2.5 text-accent-900';
 const primary =
-  'inline-flex h-7.5 flex-1 cursor-pointer items-center justify-center rounded-md border-0 bg-accent px-2.5 text-xs font-semibold text-white hover:bg-accent-600 disabled:opacity-60';
+  'inline-flex h-7.5 flex-1 cursor-pointer items-center justify-center rounded-md border-0 bg-accent px-2.5 text-xs font-semibold text-on-fill hover:bg-accent-600 disabled:opacity-60';
 const secondary =
-  'inline-flex h-7.5 cursor-pointer items-center justify-center rounded-md border border-accent-300 bg-white px-2.5 text-xs text-accent-700 no-underline hover:bg-accent-100 hover:text-accent-700 disabled:opacity-60';
+  'inline-flex h-7.5 cursor-pointer items-center justify-center rounded-md border border-accent-300 bg-card px-2.5 text-xs text-accent-700 no-underline hover:bg-accent-100 hover:text-accent-700 disabled:opacity-60';
 
 /** The installed version under the footer buttons; opens the version panel. */
 export function VersionLine({ collapsed }: { collapsed: boolean }) {
@@ -226,7 +226,7 @@ function VersionPanel({ state }: { state: UpdateState }) {
     <div
       role="dialog"
       aria-label="Ops Console version"
-      className="absolute bottom-0 left-full z-50 ml-2 flex w-80 flex-col overflow-hidden rounded-xl border border-line bg-card text-xs shadow-lg"
+      className="absolute bottom-0 left-full z-50 ml-2 flex w-80 flex-col overflow-hidden rounded-xl border border-line bg-popover text-xs shadow-lg"
     >
       <header className="flex justify-between border-b border-divider px-4 py-2.5 font-semibold">
         Ops Console <span className="font-mono font-semibold">{v(state.current)}</span>
@@ -314,7 +314,7 @@ export function UpdateNotice() {
     <div
       role="status"
       aria-label="Ops Console updated"
-      className="fixed right-5 bottom-5 z-50 flex w-80 items-start gap-2.5 rounded-lg border border-line bg-card px-3.5 py-3 text-xs shadow-lg"
+      className="fixed right-5 bottom-5 z-50 flex w-80 items-start gap-2.5 rounded-lg border border-line bg-popover px-3.5 py-3 text-xs shadow-lg"
     >
       <span
         aria-hidden

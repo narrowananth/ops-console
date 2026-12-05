@@ -18,14 +18,14 @@ import {
 const run = promisify(execFile);
 
 /** The requests that failed: every HTTP status code from 400 up, or only `codes`. */
-export const failingQuery = (codes: number[]) =>
+const failingQuery = (codes: number[]) =>
   codes.length === 0 ? '@http.status_code:>=400' : `@http.status_code:(${[...codes].sort().join(' OR ')})`;
 
 /** The query that picks one env's logs; `NO_ENV` picks the logs with no `env` tag. */
-export const envQuery = (env: string) => (env === NO_ENV ? '-env:*' : `env:${env}`);
+const envQuery = (env: string) => (env === NO_ENV ? '-env:*' : `env:${env}`);
 
 /** The query that picks one Service's logs; `NO_SERVICE` picks the logs with no `service` tag. */
-export const serviceQuery = (name: string) => (name === NO_SERVICE ? '-service:*' : `service:${name}`);
+const serviceQuery = (name: string) => (name === NO_SERVICE ? '-service:*' : `service:${name}`);
 
 const bucketSchema = z.object({
   by: z.record(z.string(), z.unknown()),
@@ -50,7 +50,7 @@ const searchSchema = z.object({
 });
 
 /** Datadog returns at most this many logs per search; a Scan reads one page per Service. */
-export const LOGS_PER_SERVICE = 1000;
+const LOGS_PER_SERVICE = 1000;
 const SERVICE_LIMIT = 500;
 const ENV_LIMIT = 50;
 const CODE_LIMIT = 100;
@@ -78,7 +78,7 @@ function messageOf(log: { message?: string; attributes?: Record<string, unknown>
 }
 
 /** The HTTP status code a log carries, as Datadog's `http.status_code` attribute; null when it has none. */
-export function statusCodeOf(sample: Sample): number | null {
+function statusCodeOf(sample: Sample): number | null {
   const code = Number(field(sample.attributes, 'http', 'status_code'));
   return Number.isInteger(code) && code > 0 ? code : null;
 }

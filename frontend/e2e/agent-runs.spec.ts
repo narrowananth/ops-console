@@ -353,9 +353,70 @@ test('with nothing running the page says so, and the tray links to it', async ({
   await routeRuns(page, []);
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
   await page.getByRole('button', { name: 'Running agents' }).click();
-  await page.getByRole('link', { name: 'Open Agent runs →' }).click();
+  await page.getByRole('link', { name: 'Open Agent runs' }).click();
   await expect(page).toHaveURL(/\/agent-runs$/);
   await expect(page.getByText(/^No agent runs\./)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Agent runs' })).toHaveCount(0);
+});
+
+test('the tray closes after its link to the page already open, and on a click outside or Escape', async ({ page }) => {
+  await routeRuns(page, []);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+  const tray = page.getByRole('dialog', { name: 'Agent runs' });
+  const button = page.getByRole('button', { name: 'Running agents' });
+
+  await button.click();
+  await expect(tray).toBeVisible();
+  await tray.getByRole('link', { name: 'Open Agent runs' }).click();
+  await expect(page).toHaveURL(/\/agent-runs$/);
+  await expect(tray).toHaveCount(0);
+
+  await button.click();
+  await expect(tray).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tray).toHaveCount(0);
+
+  await button.click();
+  await page.locator('main').click({ position: { x: 5, y: 5 } });
+  await expect(tray).toHaveCount(0);
+});
+
+test('the tray header holds Dismiss all ended and an Open Agent runs icon, with no counts line or footer, and the chips count', async ({
+  page,
+}) => {
+  const calls = await routeRuns(page);
+  await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Running agents' }).click();
+  const tray = page.getByRole('dialog', { name: 'Agent runs' });
+
+  await expect(tray.getByRole('tab', { name: /^All 5/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Going 3/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Needs you 1/ })).toBeVisible();
+  await expect(tray.getByRole('tab', { name: /^Ended 2/ })).toBeVisible();
+  await expect(tray).not.toContainText(/\d going ·/);
+  await expect(tray).not.toContainText('Click a title to open that Session');
+  await expect(tray.getByText('Open Agent runs →')).toHaveCount(0);
+
+  // One header row: the title, the buttons and the icon link sit on the same line.
+  const middle = async (locator: ReturnType<typeof tray.locator>) => {
+    const box = await locator.boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  };
+  const dismiss = tray.getByRole('button', { name: 'Dismiss all ended' });
+  const open = tray.getByRole('link', { name: 'Open Agent runs' });
+  expect(Math.abs((await middle(dismiss)) - (await middle(open)))).toBeLessThan(4);
+  expect(Math.abs((await middle(tray.getByText('5 agent runs'))) - (await middle(open)))).toBeLessThan(4);
+  await expect(open).toHaveAttribute('href', '/agent-runs');
+  await expect(open).toHaveAttribute('title', /health, time, errors/);
+
+  // Wider and taller than before, and never taller than 70% of the window.
+  const box = await tray.boundingBox();
+  const height = page.viewportSize()?.height ?? 720;
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(720);
+  expect(box?.height ?? 0).toBeLessThanOrEqual(height * 0.7 + 1);
+
+  await dismiss.click();
+  await expect.poll(() => calls.some((call) => call.method === 'DELETE' && call.path === '/api/agent-runs')).toBe(true);
 });
 
 test('the tray lists three going runs, Show all and Show less fold the rest, and an opened run shows why it is slow', async ({
@@ -381,6 +442,23 @@ test('the tray lists three going runs, Show all and Show less fold the rest, and
   await expect(tray.getByText('Why this run is slow')).toBeVisible();
   await expect(tray.getByText('The command reaches the network.')).toBeVisible();
   await expect(tray.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
+
+  // The narrow popover hides nothing: each lane says its calls, each tick its time since the start, and the last tick
+  // shows whole inside the box.
+  const lane = tray.locator('[data-lane="main"]');
+  await expect(lane).toBeVisible();
+  expect((await lane.boundingBox())?.height).toBeGreaterThanOrEqual(40);
+  await expect(tray.locator('[data-lane-label="main"]')).toContainText('Main agent');
+  await expect(tray.locator('[data-lane-label="main"]')).toContainText(/\d+ calls?/);
+  const ticks = tray.getByTestId('timeline-axis').locator('[data-tick]');
+  await expect(ticks.first()).toContainText(/\+\d/);
+  const box = await tray.getByTestId('timeline').locator('div.overflow-auto').first().boundingBox();
+  const end = await ticks.last().evaluate((node) => {
+    const label = node.getBoundingClientRect();
+    const text = [...node.children].map((child) => child.getBoundingClientRect().right);
+    return Math.max(label.right, ...text);
+  });
+  expect(end).toBeLessThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
 });
 
 // ---- A Session that ended on a usage limit after fanning out to 12 subagents, with a long quiet stretch. ----
@@ -655,11 +733,11 @@ for (const size of [
     await expect(page.getByText('Finding 2 fraud prevention B (3 steps)')).toBeVisible();
     await page.getByRole('button', { name: /^Only Finding 2/ }).click();
 
-    // The timeline draws thinking, folds the long quiet stretch, and counts its lanes.
+    // The timeline draws thinking, folds the long quiet stretch into an idle band, and counts its lanes.
     await expect(page.getByText('12 subagents · 10 done · 2 failed')).toBeVisible();
     await expect(page.locator('[data-lane="main"] [data-phase="thinking"]').first()).toBeVisible();
     await expect(page.locator('[data-lane="f3"] [data-phase="thinking"]').first()).toBeAttached();
-    await expect(page.getByRole('button', { name: /^⋯ 3m 00s/ })).toBeVisible();
+    await expect(page.getByTestId('idle-gap')).toContainText('3m 00s idle');
     await expect(page.getByRole('button', { name: 'Show 4 more' })).toBeVisible();
     await expect(page.locator('[data-lane^="f"]')).toHaveCount(8);
     await page.getByRole('button', { name: 'Show 4 more' }).click();
@@ -714,4 +792,711 @@ test('a queued message on the Agent runs page can be deleted from the opened run
   await remove.click();
   await ask.getByRole('button', { name: 'Delete' }).click();
   await expect.poll(cleared).toEqual(['/api/sessions/ok/queue']);
+});
+
+/** The button of one of the console's own dropdown filters. */
+const filterButton = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
+
+/** Opens a dropdown filter and picks one option from its list. */
+async function pickFilter(page: Page, label: string, option: string) {
+  await filterButton(page, label).click();
+  const list = page.getByRole('listbox', { name: label });
+  await list.getByRole('option', { name: option, exact: true }).click();
+  await expect(list).toHaveCount(0);
+}
+
+const routeAccounts = (page: Page) =>
+  page.route('**/api/agent-accounts', (route) =>
+    route.fulfill({
+      json: {
+        data: [ACCOUNT('acc1', 'dev@example.com', { is_active: true }), ACCOUNT('acc2', 'other@example.com')],
+        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null },
+      },
+    }),
+  );
+
+const REASON = {
+  failure_class: 'provider_error',
+  message: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}\nrequest id req_0123',
+  code: 'overloaded',
+  retryable: true,
+  resets_at: null,
+  failed_tool: null,
+  agent_type: null,
+};
+
+const FACTS = {
+  account_id: 'acc2',
+  purpose: 'chat',
+  models: [
+    { model: 'claude-sonnet-5-5', tokens: 900_000, cost_usd: 2 },
+    { model: 'claude-haiku-5-5', tokens: 300_000, cost_usd: 0.5 },
+  ],
+  skill: { kind: 'project', name: 'debugging-routes' },
+  approvals: 3,
+  subagent_errors: [
+    {
+      agent_id: 't1',
+      failure_class: 'transport_error',
+      message: 'ECONNRESET reading https://logs.example.com',
+      retryable: true,
+    },
+  ],
+};
+
+test('a failed run says why up front, its failed subagent too, and the opened run lists what it ran on', async ({
+  page,
+}) => {
+  const reasoned = run(
+    'reasoned',
+    {
+      running: false,
+      outcome: 'failed',
+      finished_at: ago(1),
+      health: 'failed',
+      health_reason: 'Failed: The agent ran `pnpm build` and it failed.',
+      reason: REASON,
+      subagents: [
+        {
+          id: 't1',
+          parent_id: null,
+          description: 'Read the logs',
+          type: 'Explore',
+          status: 'failed',
+          started_at: ago(5),
+          finished_at: ago(4),
+        },
+      ],
+    },
+    {
+      state: 'failed',
+      account_id: 'acc1',
+      playbook: { id: 'p1', name: 'Release notes' },
+      spawned: [
+        {
+          id: 'kid',
+          title: 'Follow-up Session',
+          call_id: null,
+          repo_name: 'apis',
+          branch: null,
+          state: 'idle',
+          run_outcome: null,
+          pull_request: null,
+        },
+      ],
+    },
+  );
+  await routeRuns(page, [reasoned]);
+  await routeAccounts(page);
+  await page.route('**/api/agent-runs/reasoned', (route) =>
+    route.fulfill({
+      json: { data: { run: reasoned, steps: [], stages: [], slow: null, failure: null, facts: FACTS } },
+    }),
+  );
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+
+  // The card says the class and the exact error without opening: the first line, and the rest on request.
+  const card = page.locator('ul > li').filter({ has: page.getByRole('link', { name: 'Session · task reasoned' }) });
+  const reason = card.getByTestId('run-reason');
+  await expect(reason).toContainText('Provider error');
+  await expect(reason).toContainText('API Error: 529');
+  await expect(reason).toContainText('Retry may work');
+  await expect(reason).not.toContainText('req_0123');
+  await reason.getByRole('button', { name: 'Full error' }).click();
+  await expect(reason).toContainText('req_0123');
+
+  await card
+    .getByRole('button', { name: /Show details/ })
+    .first()
+    .click();
+  const facts = page.getByTestId('run-facts');
+  const value = (name: string) =>
+    facts
+      .locator('div')
+      .filter({ hasText: new RegExp(`^${name}`) })
+      .locator('dd');
+  // The run ran on the second account; the Session uses the first now.
+  await expect(value('Ran on')).toHaveText('other@example.com');
+  await expect(value('Ran on')).toHaveAttribute('title', 'The Session uses dev@example.com now.');
+  await expect(value('Purpose')).toHaveText('Your message');
+  await expect(value('Models used')).toHaveText('Sonnet 80% · Haiku 20%');
+  await expect(value('Skill')).toHaveText('debugging-routes');
+  await expect(value('Playbook')).toHaveText('Release notes');
+  await expect(value('Approvals')).toHaveText('3');
+  await expect(value('Effort')).toHaveText('High');
+  await expect(page.getByTestId('spawned').getByRole('link', { name: 'Follow-up Session' })).toHaveAttribute(
+    'href',
+    '/sessions?session=kid',
+  );
+
+  // The failed subagent's row carries why it failed.
+  const why = page.getByTestId('subagent-reason');
+  await expect(why).toContainText('Transport error');
+  await expect(why).toContainText('ECONNRESET reading https://logs.example.com');
+});
+
+const failure = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  source: 'run',
+  session_id: `s-${id}`,
+  session_title: `Fix ${id}`,
+  session_exists: true,
+  run_started_at: ago(30),
+  at: ago(5),
+  account_id: 'acc1',
+  purpose: 'chat',
+  outcome: 'failed',
+  failure_class: 'provider_error',
+  message: 'API Error: 529 overloaded',
+  code: 'overloaded',
+  retryable: true,
+  resets_at: null,
+  failed_tool: null,
+  agent_id: null,
+  agent_type: null,
+  ...extra,
+});
+
+const FAILURES = [
+  failure('cart', { failed_tool: 'Bash', message: 'API Error: 529 overloaded\nrequest id req_0123' }),
+  failure('limit', {
+    outcome: 'rate_limited',
+    failure_class: 'usage_limit',
+    message: "You've hit your limit",
+    code: 'rate_limit',
+    resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+    account_id: 'acc2',
+  }),
+  failure('logs', {
+    source: 'subagent',
+    outcome: null,
+    failure_class: 'transport_error',
+    message: 'ECONNRESET reading https://logs.example.com',
+    code: null,
+    agent_id: 't1',
+    agent_type: 'Explore',
+    at: ago(90),
+  }),
+  failure('gone', {
+    session_exists: false,
+    session_title: 'Index the order logs',
+    account_id: null,
+    outcome: 'interrupted',
+    failure_class: 'interrupted',
+    message: 'The console restarted while the run went.',
+    code: null,
+    at: ago(60 * 24 * 3),
+  }),
+];
+
+/** A daemon whose failures list answers from `FAILURES`, narrowed and paged as the daemon does; each request is kept. */
+async function routeFailures(page: Page, pageSize = 3) {
+  const requests: URL[] = [];
+  await page.route(/\/api\/agent-runs\/failures\?/, (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const classes = url.searchParams.get('class')?.split(',');
+    const account = url.searchParams.get('account');
+    const type = url.searchParams.get('agent_type');
+    const source = url.searchParams.get('source');
+    const rows = FAILURES.filter(
+      (one) =>
+        (!classes || classes.includes(one.failure_class)) &&
+        (account === null || (account === 'none' ? one.account_id === null : one.account_id === account)) &&
+        (type === null || one.agent_type === type) &&
+        (source === null || one.source === source),
+    );
+    const from = Number(url.searchParams.get('cursor') ?? 0);
+    const next = from + pageSize < rows.length ? String(from + pageSize) : null;
+    return route.fulfill({ json: { data: rows.slice(from, from + pageSize), meta: { next_cursor: next } } });
+  });
+  return requests;
+}
+
+test('the Failed tile splits by how the runs failed, and a part opens the table on those classes', async ({ page }) => {
+  const limited = run(
+    'limited',
+    {
+      running: false,
+      outcome: 'rate_limited',
+      finished_at: ago(2),
+      health: 'failed',
+      health_reason: 'Failed: The Claude account hit its usage limit.',
+    },
+    { state: 'failed' },
+  );
+  await routeRuns(page, [RUNS[3], limited]);
+  await routeAccounts(page);
+  const requests = await routeFailures(page);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+
+  const parts = page.getByTestId('failed-parts');
+  await expect(parts.getByRole('button', { name: 'Limit 1' })).toBeVisible();
+  await expect(parts.getByRole('button', { name: 'Signed out 0' })).toBeVisible();
+  await expect(parts.getByRole('button', { name: 'Error 1' })).toBeVisible();
+  await expect(parts.getByRole('button', { name: 'Interrupted 0' })).toBeVisible();
+
+  await parts.getByRole('button', { name: 'Limit 1' }).click();
+  await expect(page).toHaveURL(/view=failures/);
+  await expect(filterButton(page, 'Class')).toHaveText('Usage limit');
+  await expect(page.getByTestId('failure-row')).toHaveCount(1);
+  await expect(page.getByTestId('failure-row')).toContainText("You've hit your limit");
+  expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
+
+  // Every class that is not a limit, a sign-in or a restart is an error.
+  await page.getByRole('tab', { name: 'Runs' }).click();
+  await parts.getByRole('button', { name: 'Error 1' }).click();
+  await expect(filterButton(page, 'Class')).toHaveText('Any error');
+  expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
+    ['permission_error', 'provider_error', 'sandbox', 'tool_error', 'transport_error', 'unknown'].sort(),
+  );
+  await expect(page.getByTestId('failure-row')).toHaveCount(2);
+});
+
+test('the failures table links each row to its Session, filters, pages, and shows the whole error on request', async ({
+  page,
+}) => {
+  await routeRuns(page, []);
+  await routeAccounts(page);
+  const requests = await routeFailures(page);
+  await page.goto(`${daemon.url}/agent-runs?view=failures#token=${daemon.token}`);
+
+  const rows = page.getByTestId('failure-row');
+  await expect(rows).toHaveCount(3);
+  expect(requests[0]?.searchParams.get('range')).toBe('7d');
+  const cart = rows.filter({ hasText: 'Fix cart' });
+  await expect(cart.getByRole('link', { name: 'Fix cart' })).toHaveAttribute('href', '/sessions?session=s-cart');
+  await expect(cart).toContainText('dev@example.com');
+  await expect(cart).toContainText('Provider error');
+  await expect(cart).toContainText('Bash');
+  await expect(cart).toContainText('May work');
+  const limit = rows.filter({ hasText: 'Fix limit' });
+  await expect(limit).toContainText('other@example.com');
+  await expect(limit).toContainText('Usage limit');
+  const logs = rows.filter({ hasText: 'Fix logs' });
+  await expect(logs).toContainText('a subagent failed');
+  await expect(logs).toContainText('Explore · t1');
+
+  // The first line shows; the rest opens on request.
+  await expect(cart).not.toContainText('req_0123');
+  await cart.getByRole('button', { name: 'Full error' }).click();
+  await expect(cart).toContainText('req_0123');
+
+  // A Session that was deleted has no link, and the row stays.
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await expect(rows).toHaveCount(4);
+  const gone = rows.filter({ hasText: 'Deleted Session' });
+  await expect(gone.getByRole('link')).toHaveCount(0);
+  await expect(gone).toContainText('Interrupted');
+  await expect(gone).toContainText('Not attributed');
+  await expect(page.getByRole('button', { name: 'Show more' })).toHaveCount(0);
+
+  // The filters are the console's own dropdowns, never the OS menu: the arrow keys open one on the ticked option.
+  await expect(page.locator('select')).toHaveCount(0);
+  await filterButton(page, 'Class').focus();
+  await page.keyboard.press('ArrowDown');
+  const list = page.getByRole('listbox', { name: 'Class' });
+  await expect(list.getByRole('option', { name: 'All classes', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(list.getByRole('option', { name: 'All classes', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('option', { name: 'Usage limit', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(filterButton(page, 'Class')).toBeFocused();
+
+  await pickFilter(page, 'Class', 'Usage limit');
+  await expect(rows).toHaveCount(1);
+  await expect(page).toHaveURL(/class=usage_limit/);
+  expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
+  await filterButton(page, 'Class').click();
+  await expect(
+    page.getByRole('listbox', { name: 'Class' }).getByRole('option', { name: 'Usage limit', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+
+  await pickFilter(page, 'Class', 'Sandbox');
+  await expect(page.getByText(/No failures match these filters in the last 7 days/)).toBeVisible();
+  await pickFilter(page, 'Class', 'All classes');
+  await expect(filterButton(page, 'Account')).toHaveText('All accounts');
+  await pickFilter(page, 'Account', 'Not attributed');
+  await expect(rows).toHaveCount(1);
+  expect(requests.at(-1)?.searchParams.get('account')).toBe('none');
+
+  await pickFilter(page, 'Account', 'All accounts');
+  await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
+  await expect.poll(() => requests.at(-1)?.searchParams.get('range')).toBe('30d');
+});
+
+test('the Usage page can open the table for one subagent type', async ({ page }) => {
+  await routeRuns(page, []);
+  await routeAccounts(page);
+  const requests = await routeFailures(page);
+  await page.goto(`${daemon.url}/agent-runs?view=failures&type=Explore&source=subagent#token=${daemon.token}`);
+
+  await expect(page.getByTestId('failure-row')).toHaveCount(1);
+  expect(requests.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
+  expect(requests.at(-1)?.searchParams.get('source')).toBe('subagent');
+  await page.getByRole('button', { name: /Subagent type Explore, remove this filter/ }).click();
+  await expect(page.getByTestId('failure-row')).toHaveCount(3);
+  expect(requests.at(-1)?.searchParams.get('agent_type')).toBeNull();
+});
+
+const INSIGHTS = {
+  range: '7d',
+  from: '2026-12-03',
+  to: '2026-12-09',
+  totals: {
+    runs: 51,
+    done: 43,
+    failed: 6,
+    stopped: 2,
+    success_rate: 43 / 49,
+    tokens: 3_400_000,
+    cost_usd: 14.2,
+    timed_runs: 49,
+    median_ms: 161_000,
+    p90_ms: 665_000,
+  },
+  days: ['03', '04', '05', '06', '07', '08', '09'].map((day, index) => ({
+    date: `2026-12-${day}`,
+    done: 6 + index,
+    failed: index % 3,
+    stopped: index === 2 ? 2 : 0,
+    other: 0,
+  })),
+  by_account: [
+    { account_id: 'acc2', runs: 17, failed: 4, tokens: 1_100_000, cost_usd: 5.1 },
+    { account_id: 'acc1', runs: 31, failed: 2, tokens: 2_100_000, cost_usd: 8.4 },
+    { account_id: null, runs: 3, failed: 0, tokens: 200_000, cost_usd: 0.7 },
+  ],
+  by_model: [
+    { model: 'claude-sonnet-5-5', tokens: 2_100_000, cost_usd: 8.1 },
+    { model: 'claude-haiku-5-5', tokens: 1_000_000, cost_usd: 0.9 },
+  ],
+  by_repo: [
+    { repo_id: 'r1', repo_name: 'apis', session_exists: true, runs: 36, failed: 5, tokens: 2_600_000, cost_usd: 11.2 },
+    { repo_id: null, repo_name: null, session_exists: false, runs: 1, failed: 0, tokens: 90_000, cost_usd: 0.3 },
+  ],
+  by_tool: [
+    { tool: 'Read', calls: 1204, failed: 0, total_ms: 510_000, waited_calls: 0, avg_wait_ms: null },
+    { tool: 'Bash', calls: 412, failed: 19, total_ms: 4_320_000, waited_calls: 12, avg_wait_ms: 48_000 },
+  ],
+  by_subagent_type: [
+    { type: 'general-purpose', agents: 37, failed: 5, avg_ms: 72_000, cost_usd: 3.6 },
+    { type: 'Explore', agents: 44, failed: 3, avg_ms: 38_000, cost_usd: 1.1 },
+  ],
+};
+
+test('Insights adds up the range, breaks it down five ways, and a failed count opens its failures', async ({
+  page,
+}) => {
+  await routeRuns(page, []);
+  await routeAccounts(page);
+  const failures = await routeFailures(page);
+  const insights: URL[] = [];
+  await page.route(/\/api\/agent-runs\/insights\?/, (route) => {
+    insights.push(new URL(route.request().url()));
+    return route.fulfill({ json: { data: INSIGHTS } });
+  });
+  await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
+
+  await expect.poll(() => insights[0]?.searchParams.get('range')).toBe('7d');
+  const figure = (name: string) => page.getByRole('region', { name, exact: true });
+  await expect(figure('Runs')).toContainText('51');
+  await expect(figure('Success rate')).toContainText('88%');
+  await expect(figure('Failures')).toContainText('6');
+  await expect(figure('Median run')).toContainText('2m 41s');
+  await expect(figure('Slowest 10%')).toContainText('11m 05s');
+  await expect(figure('Cost')).toContainText('$14.20');
+  await expect(figure('Tokens')).toContainText('3.4M');
+  await expect(page.getByRole('img', { name: 'Runs per day' })).toBeVisible();
+
+  // By account lists the accounts A→Z, then the runs no account can be named for.
+  const table = page.locator('table');
+  await expect(table.locator('tbody tr')).toHaveText([
+    /dev@example\.com.*31.*2.*2\.1M.*\$8\.40/,
+    /other@example\.com.*17.*4.*1\.1M.*\$5\.10/,
+    /Not attributed.*3.*0.*200k.*\$0\.70/,
+  ]);
+  await page.getByRole('tab', { name: 'By model' }).click();
+  await expect(table.locator('tbody tr').first()).toContainText('claude-haiku-5-5');
+  await page.getByRole('tab', { name: 'By Repo' }).click();
+  await expect(table.locator('tbody tr')).toHaveText([/apis.*36.*5/, /Deleted Sessions.*1.*0/]);
+  await page.getByRole('tab', { name: 'By tool' }).click();
+  await expect(table.locator('tbody tr')).toHaveText([/Bash.*412.*19.*1h 12m.*48s/, /Read.*1,204.*0/]);
+  await page.getByRole('tab', { name: 'By subagent type' }).click();
+  await expect(table.locator('tbody tr').first()).toContainText('Explore');
+  await expect(table.locator('tbody tr').first()).toContainText('7%');
+
+  await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
+  await expect.poll(() => insights.at(-1)?.searchParams.get('range')).toBe('30d');
+
+  // A subagent type's failed count opens the failures of that type, in the range being read.
+  await page.getByRole('button', { name: '3 failed' }).click();
+  await expect(page).toHaveURL(/view=failures/);
+  await expect(page.getByRole('button', { name: /Subagent type Explore, remove this filter/ })).toBeVisible();
+  expect(failures.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
+  expect(failures.at(-1)?.searchParams.get('range')).toBe('30d');
+});
+
+test('Insights and Failures say so when nothing is in the range, and when the read fails', async ({ page }) => {
+  await routeRuns(page, []);
+  await routeAccounts(page);
+  await page.route(/\/api\/agent-runs\/insights\?/, (route) =>
+    route.fulfill({
+      json: { data: { ...INSIGHTS, totals: { ...INSIGHTS.totals, runs: 0, failed: 0 }, days: [] } },
+    }),
+  );
+  await page.route(/\/api\/agent-runs\/failures\?/, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the failures could not be read' } } }),
+  );
+  await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
+  await expect(page.getByText('No agent runs ended in the last 7 days.')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Failures' }).click();
+  await expect(page.getByRole('alert')).toContainText('the failures could not be read');
+});
+
+// ---- The timeline: a sticky axis, a lane per agent, bars in the phase colours, an idle band, zoom and a tooltip. ----
+
+async function openLimitTimeline(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await routeLimitRun(page);
+  await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
+  const timeline = page.getByTestId('timeline');
+  await expect(timeline.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
+  await expect(timeline.locator('[data-lane="main"] [data-phase]').first()).toBeVisible();
+  return timeline;
+}
+
+test('the timeline names each lane with its type and short id, and keeps the names while the lanes scroll', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+
+  const main = timeline.locator('[data-lane-label="main"]');
+  await expect(main).toContainText('Main agent');
+  await expect(main).toContainText('5 calls');
+  const sub = timeline.locator('[data-lane-label="f3"]');
+  await expect(sub).toContainText('general-purpose');
+  await expect(sub).toContainText('f3');
+  await expect(sub).toContainText('Finding 3 cart check');
+  await expect(sub).toHaveAttribute('title', 'Finding 3 cart check (general-purpose)');
+
+  // A bar takes its phase's colour, the one "Where the time went" uses.
+  const colour = (phase: string) =>
+    timeline
+      .locator(`[data-lane="main"] [data-phase="${phase}"]`)
+      .first()
+      .evaluate((node) => getComputedStyle(node).backgroundColor);
+  expect(await colour('reading')).toBe('rgb(120, 184, 234)');
+  expect(await colour('thinking')).toBe('rgb(168, 155, 224)');
+  const legend = page.getByTestId('legend');
+  await expect(legend).toContainText('Reading');
+
+  // Zoomed in to a minute, the lanes scroll sideways and the name column stays where it is.
+  const scroller = timeline.locator('div.overflow-auto').first();
+  const before = (await main.boundingBox())?.x ?? 0;
+  await timeline.getByRole('button', { name: '1m', exact: true }).click();
+  await expect(timeline.getByRole('button', { name: '1m', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => scroller.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await scroller.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  const left = (await main.boundingBox())?.x ?? 0;
+  await scroller.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+  });
+  expect((await main.boundingBox())?.x).toBeCloseTo(left, 0);
+  expect(left).toBeCloseTo(before, 0);
+});
+
+test('the timeline passes under the run card header when the page scrolls, axis and names included', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+  await timeline.getByRole('button', { name: 'Show 4 more' }).click();
+  await page.setViewportSize({ width: 1440, height: 600 });
+  const header = page.getByRole('button', { name: /^Hide details of / }).locator('xpath=..');
+  // Scroll the page a little at a time until the axis is under the stuck header, then ask what is drawn on top there.
+  const result = await header.evaluate((node) => {
+    let box = node.parentElement;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const axis = document.querySelector('[data-testid="timeline-axis"]');
+    if (!box || !axis) return 'nothing to scroll';
+    box.scrollTop = 0;
+    for (let step = 0; step < 600; step++) {
+      const top = node.getBoundingClientRect();
+      const under = axis.getBoundingClientRect();
+      if (under.top > top.top + 4 && under.top < top.bottom - 12) {
+        const y = under.top + 6;
+        const hits = [under.left + 20, under.left + 300].map((x) => node.contains(document.elementFromPoint(x, y)));
+        return hits.every(Boolean) ? 'header on top' : `timeline on top: ${hits.join(', ')}`;
+      }
+      box.scrollTop += 6;
+    }
+    return 'never under the header';
+  });
+  expect(result).toBe('header on top');
+});
+
+test('the timeline axis has regular ticks and stays in view while the lanes scroll', async ({ page }) => {
+  const timeline = await openLimitTimeline(page);
+  await timeline.getByRole('button', { name: 'Show 4 more' }).click();
+
+  const axis = timeline.getByTestId('timeline-axis');
+  const ticks = axis.locator('[data-tick]');
+  expect(await ticks.count()).toBeGreaterThanOrEqual(4);
+  await expect(ticks.first()).toContainText(/\d{1,2}:\d{2}\s?(AM|PM)/);
+  await expect(ticks.first()).toContainText(/\+\d/);
+  // Neighbouring ticks keep one spacing wherever no idle band sits between them.
+  const lefts = await ticks.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).offsetLeft));
+  const steps = lefts.slice(1).map((value, index) => value - (lefts[index] ?? 0));
+  const common = steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)] ?? 0;
+  expect(steps.filter((gap) => Math.abs(gap - common) <= 2).length).toBeGreaterThanOrEqual(steps.length - 1);
+  // A gridline sits under each tick.
+  const lines = await timeline.locator('[data-lane="main"]').evaluate((node) => {
+    const area = node.parentElement?.parentElement;
+    return area?.querySelectorAll('span.border-l.border-line').length ?? 0;
+  });
+  expect(lines).toBe(await ticks.count());
+
+  // Thirteen lanes are taller than the box: the lanes scroll, the axis does not.
+  const scroller = timeline.locator('div.overflow-auto').first();
+  expect(await scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  const top = (await scroller.boundingBox())?.y ?? 0;
+  await scroller.evaluate((node) => {
+    node.scrollTop = 200;
+  });
+  await expect.poll(async () => (await axis.boundingBox())?.y ?? -1).toBeCloseTo(top, 0);
+});
+
+test('the timeline says what a bar is when it is hovered, and folds a stretch of idle into a band that reads its length', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+
+  const command = timeline.locator('[data-lane="main"] [data-phase="commands"]').first();
+  await command.hover();
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toContainText('Commands and tools');
+  await expect(tip).toContainText('pnpm test backend');
+  await expect(tip).toContainText(/Starts \d{1,2}:\d{2}:\d{2}\s?(AM|PM) · 30s/);
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  await timeline.locator('[data-lane="main"] [data-phase="subagents"]').first().hover();
+  await expect(tip).toContainText('Waiting on subagents');
+  await expect(tip).toContainText('Task Fan out the findings');
+  await timeline.locator('[data-lane="f2"] [data-phase="commands"]').first().hover();
+  await expect(tip).toContainText('could not read the base branch');
+  await page.mouse.move(0, 0);
+
+  // The band lies across every lane, reads horizontally, and opens and folds again on a click.
+  const gap = timeline.getByTestId('idle-gap');
+  await expect(gap).toHaveCount(1);
+  await expect(gap).toContainText('3m 00s idle');
+  await expect(gap.locator('span')).toHaveCSS('writing-mode', 'horizontal-tb');
+  const band = await gap.boundingBox();
+  const lanes = await timeline.locator('[data-lane]').first().boundingBox();
+  expect(band?.width).toBeGreaterThan(40);
+  expect(band?.height).toBeGreaterThan((lanes?.height ?? 0) * 5);
+  // The badge sits whole inside the band and inside the first lane.
+  const badge = await gap.locator('span').boundingBox();
+  expect(badge?.x ?? 0).toBeGreaterThanOrEqual(band?.x ?? 0);
+  expect((badge?.x ?? 0) + (badge?.width ?? 0)).toBeLessThanOrEqual((band?.x ?? 0) + (band?.width ?? 0) + 0.5);
+  expect((badge?.y ?? 0) + (badge?.height ?? 0)).toBeLessThanOrEqual((lanes?.y ?? 0) + (lanes?.height ?? 0) + 0.5);
+  await gap.click();
+  await expect(gap).toHaveCount(0);
+  await timeline.getByRole('button', { name: 'Fold 3m 00s idle' }).click();
+  await expect(gap).toHaveCount(1);
+});
+
+test('the timeline zooms with Fit, 1m, 5m, the buttons and a trackpad pinch, and moves sideways', async ({ page }) => {
+  const timeline = await openLimitTimeline(page);
+  const lane = timeline.locator('[data-lane="main"]');
+  const widthOf = async () => (await lane.boundingBox())?.width ?? 0;
+  const scroller = timeline.locator('div.overflow-auto').first();
+
+  const fit = await widthOf();
+  await expect(timeline.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(timeline.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+  await timeline.getByRole('button', { name: '5m', exact: true }).click();
+  await expect.poll(widthOf).toBeGreaterThan(fit * 1.5);
+  await timeline.getByRole('button', { name: 'Fit', exact: true }).click();
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  await timeline.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(widthOf).toBeGreaterThan(fit * 1.4);
+  await expect(timeline.getByRole('button', { name: 'Fit', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await timeline.getByRole('button', { name: 'Zoom out' }).click();
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  // A pinch is a wheel with ctrl held, and the page must not zoom with it.
+  const pinch = (deltaY: number) =>
+    scroller.evaluate((node, delta) => {
+      const box = node.getBoundingClientRect();
+      const event = new WheelEvent('wheel', {
+        deltaY: delta,
+        ctrlKey: true,
+        clientX: box.left + box.width * 0.6,
+        clientY: box.top + 40,
+        bubbles: true,
+        cancelable: true,
+      });
+      return !node.dispatchEvent(event);
+    }, deltaY);
+  expect(await pinch(-60)).toBe(true);
+  await expect.poll(widthOf).toBeGreaterThan(fit);
+  const zoomed = await widthOf();
+  expect(await pinch(-60)).toBe(true);
+  await expect.poll(widthOf).toBeGreaterThan(zoomed);
+  // Pinching back out stops at Fit.
+  for (let again = 0; again < 3; again++) expect(await pinch(300)).toBe(true);
+  await expect.poll(widthOf).toBeCloseTo(fit, 0);
+
+  // A plain wheel is not a pinch.
+  expect(
+    await scroller.evaluate((node) => !node.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, cancelable: true }))),
+  ).toBe(false);
+
+  // Zoomed in, a sideways scroll and a drag move along the run.
+  await timeline.getByRole('button', { name: '1m', exact: true }).click();
+  await expect.poll(() => scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await scroller.evaluate((node) => {
+    node.scrollLeft = 0;
+  });
+  // The axis is no button, so a drag there pans the lanes.
+  const axis = await timeline.getByTestId('timeline-axis').boundingBox();
+  const row = (axis?.y ?? 0) + (axis?.height ?? 0) - 4;
+  await page.mouse.move((axis?.x ?? 0) + 500, row);
+  await page.mouse.down();
+  await page.mouse.move((axis?.x ?? 0) + 250, row, { steps: 4 });
+  await page.mouse.up();
+  expect(await scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(100);
+});
+
+test('a run going draws a now line, and a run with no calls says so', async ({ page }) => {
+  await routeRuns(page);
+  await page.goto(`${daemon.url}/agent-runs?run=ok#token=${daemon.token}`);
+  const timeline = page.getByTestId('timeline');
+  await expect(timeline.getByTestId('now-line')).toHaveCount(1);
+  await expect(timeline.getByTestId('now-label')).toHaveText('now');
+
+  const fresh = run('fresh');
+  await routeRuns(page, [fresh]);
+  await page.route('**/api/agent-runs/fresh', (route) =>
+    route.fulfill({
+      json: { data: { run: fresh, steps: [], stages: [], slow: null, failure: null } },
+    }),
+  );
+  await page.goto(`${daemon.url}/agent-runs?run=fresh#token=${daemon.token}`);
+  await expect(page.getByTestId('timeline')).toContainText('The run has made no calls yet.');
+  await expect(page.getByTestId('now-line')).toHaveCount(0);
+});
+
+test('an ended run has no now line', async ({ page }) => {
+  await routeLimitRun(page);
+  await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
+  await expect(page.getByTestId('timeline')).toBeVisible();
+  await expect(page.getByTestId('now-line')).toHaveCount(0);
 });

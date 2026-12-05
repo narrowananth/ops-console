@@ -1,14 +1,24 @@
-import { readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
+import { runAgents, sessions } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
+
+/** Auto-switch and Smart usage off: a run the restart cut off stays interrupted. */
+async function switchingOff(daemon: AgentDaemon) {
+  const [account] = (await api(daemon).get('/agent-accounts')).body.data;
+  const off = { active_account_id: account.id, auto_switch: false, threshold: 95, smart_usage: false };
+  await api(daemon).patch('/settings', { agent_accounts: off });
+}
 async function start(options: Parameters<typeof startAgentDaemon>[0] = {}) {
   const daemon = await startAgentDaemon(options);
   running.push(daemon);
@@ -230,6 +240,11 @@ describe('runs', () => {
 
     expect((await converse(daemon, second, 'two')).state).toBe('idle');
     hold.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${first}`)).body.data.state,
+      (state) => state === 'idle',
+      'the first run to end',
+    );
     expect((await converse(daemon, first, 'three')).state).toBe('idle');
   });
 
@@ -405,7 +420,7 @@ describe('attachments', () => {
 });
 
 describe('deleting a Session', () => {
-  it('is refused while its run goes, then removes the row and its transcript and keeps the Action Log', async () => {
+  it('is refused while its run goes, then removes the row and its transcripts and keeps the Action Log', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     const hold = gate();
@@ -425,8 +440,18 @@ describe('deleting a Session', () => {
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',
     );
+    // A conversation the run held in the Console relay's home goes too.
+    const store = daemon.app.get<Store>(STORE);
+    const sdkId = store.db.select({ id: sessions.sdkSessionId }).from(sessions).where(eq(sessions.id, id)).get()?.id;
+    const shared = path.join(daemon.dataDir, 'claude-home', 'projects', '-repo');
+    await mkdir(shared, { recursive: true });
+    await writeFile(path.join(shared, `${sdkId}.jsonl`), '{}\n');
     expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
     expect((await api(daemon).get(`/sessions/${id}`)).status).toBe(404);
+    await until(
+      () => readdir(shared),
+      (left) => left.length === 0,
+    );
     const log = await api(daemon).get('/action-log');
     expect(log.body.data).toEqual([
       expect.objectContaining({ session_id: null, command: 'git status', outcome: 'ok' }),
@@ -537,6 +562,173 @@ describe('editing the last message', () => {
     hold.open();
     await settled(daemon, id);
     expect(daemon.sdk.rewinds).toEqual([]);
+  });
+
+  it('runs the edited text with the files it lists, as a send does', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'look at this');
+    const [first] = await said(daemon, id);
+    const saved = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=shot.png`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('png bytes'));
+    const text = withAttachments('[📎 shot.png] look at this', [saved.body.data]);
+
+    expect((await edit(daemon, id, first?.id ?? '', text)).status).toBe(202);
+    await settled(daemon, id);
+    expect(daemon.sdk.calls[1]?.prompt).toBe(text);
+    expect(daemon.sdk.calls[1]?.options.additionalDirectories).toContain(path.join(daemon.dataDir, 'attachments', id));
+    const [edited] = await said(daemon, id);
+    expect(splitAttachments(edited?.text ?? '')).toEqual({
+      text: '[📎 shot.png] look at this',
+      attachments: [{ name: 'shot.png', path: saved.body.data.path, type: 'image/png', sizeLabel: '9 B' }],
+    });
+  });
+});
+
+describe('deleting the last prompt', () => {
+  const said = async (daemon: AgentDaemon, id: string) =>
+    (
+      (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+        id: string;
+        role: string;
+        parts: { text?: string }[];
+      }[]
+    ).map((message) => ({
+      id: message.id,
+      role: message.role,
+      text: message.parts.map((part) => part.text ?? '').join(''),
+    }));
+  const lastPrompt = async (daemon: AgentDaemon, id: string) =>
+    (await said(daemon, id)).findLast((message) => message.role === 'user')?.id ?? '';
+  const remove = (daemon: AgentDaemon, id: string, messageId: string) =>
+    api(daemon).delete(`/sessions/${id}/messages/${messageId}`);
+  const sdkSessionOf = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id).sdkSessionId;
+
+  it('puts the files back, cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'first');
+    await converse(daemon, id, 'second');
+    // An edit leaves the old prompt in the file on a branch of its own; the cut must not bring it back.
+    daemon.sdk.script({ text: 'Changed src/a.ts.' });
+    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, { text: 'second, edited' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the edited run to end',
+    );
+    const prompt = await lastPrompt(daemon, id);
+    const source = sdkSessionOf(daemon, id);
+    daemon.sdk.rewindResult = {
+      canRewind: true,
+      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
+      insertions: 2,
+      deletions: 1,
+    };
+    const runs = daemon.sdk.calls.length;
+
+    const deleted = await remove(daemon, id, prompt);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.data).toEqual({
+      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
+      revert_error: null,
+    });
+    expect(daemon.sdk.rewinds.at(-1)).toEqual({
+      userMessageId: prompt,
+      options: expect.objectContaining({ resume: source, enableFileCheckpointing: true }),
+    });
+    expect(daemon.sdk.calls).toHaveLength(runs);
+    expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
+      { role: 'user', text: 'first' },
+      { role: 'agent', text: 'Done.' },
+    ]);
+    const cut = sdkSessionOf(daemon, id);
+    expect(cut).not.toBe(source);
+
+    await converse(daemon, id, 'third');
+    expect(daemon.sdk.calls.at(-1)?.options.resume).toBe(cut);
+    expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['first', 'Done.', 'third', 'Done.']);
+  });
+
+  it('turns a failed Session idle, and deleting its only prompt starts the next message anew', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ text: 'Starting.' }, { crash: 'process died' });
+    expect((await converse(daemon, id, 'only')).state).toBe('failed');
+
+    expect((await remove(daemon, id, await lastPrompt(daemon, id))).status).toBe(200);
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data).toMatchObject({ state: 'idle', last_error: null });
+    expect(await said(daemon, id)).toEqual([]);
+    expect(sdkSessionOf(daemon, id)).toBeNull();
+    await converse(daemon, id, 'again');
+    expect(daemon.sdk.calls.at(-1)?.options.resume).toBeUndefined();
+  });
+
+  it('takes the stopped run with it: out of the tray, no Play, no held message, no cut subagents', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'first');
+    const hold = gate();
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { wait: hold.promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'second' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'working',
+      'the run to start',
+    );
+    await api(daemon).put(`/sessions/${id}/queue`, { text: 'then this' });
+    await api(daemon).post(`/sessions/${id}/stop`);
+    const runOf = async () =>
+      (await api(daemon).get('/agent-runs')).body.data.find(
+        (run: { session: { id: string } }) => run.session.id === id,
+      );
+    await until(runOf, (run) => run?.outcome === 'stopped', 'the stopped run in the tray');
+    hold.open();
+
+    expect((await remove(daemon, id, await lastPrompt(daemon, id))).status).toBe(200);
+    expect(await runOf()).toBeUndefined();
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data).toMatchObject({
+      state: 'idle',
+      queued_message: null,
+      subagents: [],
+    });
+  });
+
+  it('is refused while a run goes, for an older prompt and for one the Session does not have', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'first');
+    const first = await lastPrompt(daemon, id);
+    await converse(daemon, id, 'second');
+
+    const old = await remove(daemon, id, first);
+    expect([old.status, old.body.error]).toEqual([
+      409,
+      expect.objectContaining({ code: 'invalid_state', message: 'only the last message can be deleted' }),
+    ]);
+    const unknown = await remove(daemon, id, 'no-such-prompt');
+    expect([unknown.status, unknown.body.error.code]).toEqual([404, 'not_found']);
+
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'third' });
+    const busy = await remove(daemon, id, await lastPrompt(daemon, id));
+    expect([busy.status, busy.body.error.code]).toEqual([409, 'session_busy']);
+    hold.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(daemon.sdk.rewinds).toEqual([]);
+    expect((await said(daemon, id)).filter(({ role }) => role === 'user').map(({ text }) => text)).toEqual([
+      'first',
+      'second',
+      'third',
+    ]);
   });
 });
 
@@ -709,7 +901,70 @@ describe('the Running tray', () => {
     await stateOf(daemon, id, 'idle');
   });
 
-  it('keeps a stopped run, ends its subagents with it, and lets Play and Dismiss follow', async () => {
+  it('keeps a stopped run with its subagents interrupted, and Play has the agent resume each by its id', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Search the repo', type: 'explorer' } },
+      { tool: 'Grep', input: { pattern: 'router' }, agent: 't1' },
+      { task: { id: 't2', description: 'Read the docs' } },
+      { taskEnds: { id: 't2', status: 'completed' } },
+      { wait: gate().promise },
+    );
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'look around' });
+    await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.subagents.length === 2,
+      'the subagents',
+    );
+    await api(daemon).post(`/sessions/${id}/stop`, {});
+    await stateOf(daemon, id, 'idle');
+
+    const [kept] = await tray(daemon);
+    expect(kept).toMatchObject({ running: false, outcome: 'stopped' });
+    expect(kept.finished_at).toBeTruthy();
+    expect(kept.subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+      expect.objectContaining({ id: 't2', status: 'done' }),
+    ]);
+
+    // The agent resumes `t1` by its id: Claude Code starts it again under the same task id.
+    const resumed = gate();
+    daemon.sdk.script(
+      { wait: resumed.promise },
+      { task: { id: 't1', description: 'Search the repo', type: 'explorer' } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+    );
+    const before = daemon.sdk.calls.length;
+    const played = await api(daemon).post(`/sessions/${id}/resume`, {});
+    expect(played.status).toBe(202);
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count > before,
+      'the Play run',
+    );
+    const call = daemon.sdk.calls.at(-1);
+    expect(call?.prompt).toMatch(/^Carry on from where you stopped\.\n\n/);
+    expect(call?.prompt).toMatch(/- `t1` \(explorer\): Search the repo\. Last step: \S+/);
+    expect(call?.prompt).not.toContain('t2');
+    expect(call?.prompt).toContain('SendMessage, its id as `to`');
+    expect(call?.prompt).toContain('check whether it already took effect');
+    expect(call?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe('1');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+    ]);
+
+    resumed.open();
+    await stateOf(daemon, id, 'idle');
+    const [again] = (await api(daemon).get(`/sessions/${id}`)).body.data.subagents;
+    expect(again).toMatchObject({ id: 't1', status: 'done', finished_at: expect.any(String) });
+    // Its time counts from the resume, not from the run that cut it off.
+    const cutAt = kept.subagents.find((one: { id: string }) => one.id === 't1').finished_at;
+    expect(again.started_at >= cutAt).toBe(true);
+    expect(await tray(daemon)).toEqual([]);
+  });
+
+  it('names no interrupted subagent once the run was dismissed', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     daemon.sdk.script({ task: { id: 't1', description: 'Search the repo' } }, { wait: gate().promise });
@@ -721,17 +976,43 @@ describe('the Running tray', () => {
     );
     await api(daemon).post(`/sessions/${id}/stop`, {});
     await stateOf(daemon, id, 'idle');
+    expect((await api(daemon).delete(`/agent-runs/${id}`)).status).toBe(204);
 
-    const [kept] = await tray(daemon);
-    expect(kept).toMatchObject({ running: false, outcome: 'stopped' });
-    expect(kept.finished_at).toBeTruthy();
-    expect(kept.subagents).toEqual([expect.objectContaining({ id: 't1', status: 'stopped' })]);
-
-    const played = await api(daemon).post(`/sessions/${id}/resume`, {});
-    expect(played.status).toBe(202);
+    await api(daemon).post(`/sessions/${id}/resume`, {});
     await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.calls.at(-1)?.prompt).toBe('Carry on from where you stopped.');
-    expect(await tray(daemon)).toEqual([]);
+    expect(daemon.sdk.calls.at(-1)?.prompt).not.toContain('t1');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.subagents).toEqual([]);
+  });
+
+  it('says on the run that Claude Code retries a failed request, until a reply streams', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const first = gate();
+    const second = gate();
+    daemon.sdk.script(
+      { apiRetry: { attempt: 2, max: 10, delayMs: 4_000 } },
+      { wait: first.promise },
+      { text: 'Back.' },
+      { wait: second.promise },
+    );
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [retrying] = await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.retry !== null && runs[0]?.retry !== undefined,
+      'the retry',
+    );
+    expect(retrying.retry).toMatchObject({ attempt: 2, max_retries: 10, retry_at: expect.any(String) });
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data;
+    expect(messages.at(-1).parts).toContainEqual({ kind: 'step', text: 'Retrying 2/10 in 4s' });
+
+    first.open();
+    await until(
+      () => tray(daemon),
+      (runs) => runs[0]?.retry === null,
+      'the retry to clear',
+    );
+    second.open();
+    await stateOf(daemon, id, 'idle');
   });
 
   it('keeps a paused run for Play, and a run that hit its limit for Retry, until dismissed', async () => {
@@ -744,7 +1025,7 @@ describe('the Running tray', () => {
     await stateOf(daemon, paused, 'idle');
 
     const limited = daemon.createSession();
-    daemon.sdk.script({ rejected: true });
+    daemon.sdk.script({ task: { id: 't1', description: 'Run the tests' } }, { rejected: true });
     await api(daemon).post(`/sessions/${limited}/messages`, { text: 'work' });
     await stateOf(daemon, limited, 'failed');
 
@@ -758,9 +1039,21 @@ describe('the Running tray', () => {
       ].sort(),
     );
 
+    expect(runs.find((run: { session: { id: string } }) => run.session.id === limited).subagents).toEqual([
+      expect.objectContaining({ id: 't1', status: 'interrupted' }),
+    ]);
+
+    // The agent resumes `t1`, so no follow-up goes out.
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Run the tests' } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+    );
     await api(daemon).post(`/sessions/${limited}/resume`, {});
     await stateOf(daemon, limited, 'idle');
     expect(daemon.sdk.calls.at(-1)?.prompt).toContain('Try again');
+    expect(daemon.sdk.calls.at(-1)?.prompt).toContain('- `t1`');
+    // The run ended on a refused request: Claude Code is not asked to run its turn again.
+    expect(daemon.sdk.calls.at(-1)?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBeUndefined();
 
     expect((await api(daemon).delete(`/agent-runs/${paused}`)).status).toBe(204);
     expect(await tray(daemon)).toEqual([]);
@@ -770,13 +1063,26 @@ describe('the Running tray', () => {
     const dataDir = (await start()).dataDir;
     const first = running[0] as AgentDaemon;
     const id = first.createSession();
-    first.sdk.script({ wait: gate().promise });
+    first.sdk.script({ task: { id: 't1', description: 'Search the repo' } }, { wait: gate().promise });
     await api(first).post(`/sessions/${id}/messages`, { text: 'work' });
-    await stateOf(first, id, 'working');
+    await until(
+      () => tray(first),
+      (runs) => runs[0]?.subagents.length === 1,
+      'the subagent',
+    );
+    await switchingOff(first);
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
-    expect(await tray(again)).toEqual([expect.objectContaining({ running: false, outcome: 'interrupted' })]);
+    expect(await tray(again)).toEqual([
+      expect.objectContaining({
+        running: false,
+        outcome: 'interrupted',
+        subagents: [expect.objectContaining({ id: 't1', status: 'interrupted' })],
+      }),
+    ]);
+    const agents = again.app.get<Store>(STORE).db.select().from(runAgents).all();
+    expect(agents).toEqual([expect.objectContaining({ taskId: 't1', status: 'interrupted' })]);
   });
 
   it('refuses Play while a run is going and Dismiss on it', async () => {
@@ -801,6 +1107,7 @@ describe('daemon restart', () => {
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'waiting_approval',
     );
+    await switchingOff(daemon);
     await running.pop()?.stop();
 
     const again = await start({ dataDir });

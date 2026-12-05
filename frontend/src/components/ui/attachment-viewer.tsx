@@ -5,11 +5,16 @@ import { copyLabel, useCopy } from '../../lib/clipboard';
 import { Button } from './button';
 import { CodeBlock } from './code-block';
 import { DiagramView } from './viewer/diagram-view';
+import { HtmlView } from './viewer/html-view';
 import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
 import { DRAWN, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
+import { PdfView } from './viewer/pdf-view';
 import { TableView } from './viewer/table-view';
+import { ZoomText } from './viewer/zoom-text';
+import { ZoomableImage } from './viewer/zoomable-image';
+import { ZoomableVideo } from './viewer/zoomable-video';
 
 export const size = (bytes: number) =>
   bytes < 1024
@@ -38,10 +43,6 @@ export type Viewed =
   | { name: string; address: string }
   | { name: string; text: string };
 
-const FRAME_CSP =
-  "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:";
-const BODY = 'max-h-[calc(100vh-120px)]';
-
 /** What the daemon or the page holds for a Viewed, as bytes. */
 const initialBlob = (viewed: Viewed) =>
   'file' in viewed ? viewed.file : 'text' in viewed ? new Blob([viewed.text], { type: 'text/plain' }) : null;
@@ -49,16 +50,18 @@ const initialBlob = (viewed: Viewed) =>
 /** JSON that did not parse: the parser's message and line above the source. */
 function ParseError({ message, line, source }: { message: string; line: number; source: string }) {
   return (
-    <div className="flex w-full flex-col gap-2 self-start p-4">
-      <p role="alert" className="m-0 text-sm text-accent-700">
-        Could not read the JSON, line {line}: {message}
-      </p>
-      <CodeBlock
-        text={source}
-        tone="light"
-        className="m-0 overflow-auto rounded-lg bg-card p-3 font-mono text-xs whitespace-pre-wrap"
-      />
-    </div>
+    <ZoomText label="JSON">
+      <div className="flex w-full flex-col gap-2 p-4">
+        <p role="alert" className="m-0 text-sm text-accent-700">
+          Could not read the JSON, line {line}: {message}
+        </p>
+        <CodeBlock
+          text={source}
+          tone="light"
+          className="m-0 overflow-auto rounded-lg bg-card p-3 font-mono text-xs whitespace-pre-wrap"
+        />
+      </div>
+    </ZoomText>
   );
 }
 
@@ -70,7 +73,7 @@ function JsonView({ text, lines }: { text: string; lines: boolean }) {
   if (result)
     return (
       <div className="w-full self-start p-4">
-        <div className="rounded-lg bg-neutral-900 p-3 text-neutral-100">
+        <div className="rounded-lg border border-line p-3">
           <ResultView part={result} connections={[]} />
         </div>
       </div>
@@ -97,6 +100,20 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
     if (!box || box.open) return;
     box.showModal();
     return () => box.close();
+  }, []);
+  useEffect(() => {
+    const box = dialog.current;
+    if (!box) return;
+    // Anywhere in the Viewer a pinch is the Viewer's and never the browser's own page zoom. A view that zooms has handled
+    // it already; this stops it over the header, a file with nothing to zoom and the dimmed page.
+    const keep = (event: Event) => {
+      if (!(event instanceof WheelEvent) || event.ctrlKey) event.preventDefault();
+    };
+    const names = ['wheel', 'gesturestart', 'gesturechange'];
+    for (const name of names) box.addEventListener(name, keep, { passive: false });
+    return () => {
+      for (const name of names) box.removeEventListener(name, keep);
+    };
   }, []);
   useEffect(() => {
     if ('file' in viewed || 'text' in viewed) return;
@@ -137,13 +154,15 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
       ref={dialog}
       aria-label={viewed.name}
       onCancel={(event) => {
+        // React bubbles `cancel` up the tree, so Escape in a Viewer opened inside this one must not close this one.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-auto flex max-h-[calc(100vh-48px)] w-[min(1100px,calc(100vw-48px))] flex-col overflow-hidden rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/55"
+      className="m-auto flex max-h-[calc(100vh-48px)] w-[min(1100px,calc(100vw-48px))] flex-col overflow-hidden rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/55"
     >
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
         <h2 className="m-0 min-w-0 flex-1 truncate font-mono text-sm font-semibold">{viewed.name}</h2>
@@ -193,23 +212,13 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
         ) : !url || !kind || (readable && text === null) ? (
           <p className="m-0 p-6 text-sm text-neutral-700">Opening…</p>
         ) : kind === 'image' || (kind === 'svg' && !source) ? (
-          <img src={url} alt={viewed.name} className={`${BODY} max-w-full object-contain`} />
+          <ZoomableImage key={url} src={url} alt={viewed.name} />
         ) : kind === 'pdf' ? (
-          <iframe title={viewed.name} src={url} className="h-[calc(100vh-120px)] w-full border-0" />
-        ) : kind === 'html' && !source ? (
-          // No `allow-*` token: no script, no form, no top navigation, and the page gets an opaque origin. The page's
-          // own `csp` also blocks every request it would make, so it cannot call the daemon or any host.
-          <iframe
-            title={viewed.name}
-            src={url}
-            sandbox=""
-            // @ts-expect-error `csp` is not in React's iframe attributes yet
-            csp={FRAME_CSP}
-            className="h-[calc(100vh-120px)] w-full border-0 bg-white"
-          />
+          <PdfView src={url} name={viewed.name} />
+        ) : kind === 'html' && !source && blob ? (
+          <HtmlView file={blob} name={viewed.name} />
         ) : kind === 'video' ? (
-          // biome-ignore lint/a11y/useMediaCaption: an operator's file has no caption track
-          <video src={url} controls className={`${BODY} max-w-full`} />
+          <ZoomableVideo key={url} src={url} name={viewed.name} />
         ) : kind === 'audio' ? (
           // biome-ignore lint/a11y/useMediaCaption: an operator's file has no caption track
           <audio src={url} controls className="m-6 w-full max-w-xl" />
@@ -222,13 +231,15 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
         ) : !source && (kind === 'mermaid' || kind === 'dot') ? (
           <DiagramView kind={kind} source={text ?? ''} name={viewed.name} />
         ) : readable ? (
-          <CodeBlock
-            text={text ?? ''}
-            note={note}
-            tone="light"
-            wrapperClassName="h-full w-full self-start"
-            className="m-0 h-full w-full overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap"
-          />
+          <ZoomText label="Source">
+            <CodeBlock
+              text={text ?? ''}
+              note={note}
+              tone="light"
+              wrapperClassName="w-full"
+              className="m-0 w-full p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap"
+            />
+          </ZoomText>
         ) : (
           <p className="m-0 p-6 text-sm text-neutral-700">No preview for this kind of file. Download opens it.</p>
         )}

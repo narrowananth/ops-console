@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
-import { ProdTag } from '../devtools/connection-row';
+import { ProdTag } from '../devtools/prod-tag';
 import {
   useFoundDatabases,
   useInstallLocalTools,

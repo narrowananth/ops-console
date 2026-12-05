@@ -12,8 +12,6 @@ import { SEVERITY_LABEL } from './severity';
 import { StatusBadge } from './status-picker';
 import { SuspiciousBadge } from './suspicious-badge';
 
-export { STATUS_TIP };
-
 type Tier = 'attention' | 'all' | Severity;
 const TIERS = ['attention', 'all', ...SEVERITIES] as const;
 
@@ -49,7 +47,7 @@ function matches(alert: AlertListItem, needle: string): boolean {
 }
 
 /** Rows drawn at a time. A Scan can raise more than a thousand Alerts; drawing them all makes every click slow. */
-export const LOGS_PAGE = 100;
+const LOGS_PAGE = 100;
 
 const TIER_DOT: Record<Severity, string> = { high: 'bg-accent', medium: 'bg-warn', low: 'bg-neutral-400' };
 const TIER_TEXT: Record<Severity, string> = { high: 'text-accent', medium: 'text-warn', low: 'text-neutral-600' };

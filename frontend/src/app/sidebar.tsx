@@ -1,18 +1,9 @@
-import {
-  type ClaudeAccount,
-  CliProxyStatus,
-  HealthArea,
-  HealthStatus,
-  isFailing,
-  RunHealth,
-} from '@ops-console/shared';
+import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
-  useAgentAccounts,
   useAgentRuns,
   useAlertSummary,
-  useCliProxy,
   useConnections,
   useConnectors,
   useHealthWatch,
@@ -20,12 +11,14 @@ import {
   useNeedsYouCount,
   useRepos,
 } from '../lib/queries';
+import { accountsToSignIn } from '../mcp/sign-in-section';
 import { lastAddress } from './last-address';
 import { RunningTasks } from './running-tasks';
+import { SidebarUsage } from './sidebar-usage';
 import { useUi } from './ui-store';
 import { UpdateCard, VersionLine } from './updates';
 
-export function Logo({ size = 28 }: { size?: number }) {
+function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -36,9 +29,9 @@ export function Logo({ size = 28 }: { size?: number }) {
       className="block flex-none rounded-[22%]"
     >
       <rect width="32" height="32" className="fill-accent" />
-      <path d="M8 9.5l7 6.5-7 6.5" fill="none" className="stroke-white" strokeWidth="3.2" strokeLinecap="square" />
-      <rect x="17" y="20" width="8" height="3.2" className="fill-white" />
-      <rect x="25" y="4" width="3" height="3" className="fill-white" />
+      <path d="M8 9.5l7 6.5-7 6.5" fill="none" className="stroke-on-fill" strokeWidth="3.2" strokeLinecap="square" />
+      <rect x="17" y="20" width="8" height="3.2" className="fill-on-fill" />
+      <rect x="25" y="4" width="3" height="3" className="fill-on-fill" />
     </svg>
   );
 }
@@ -87,7 +80,7 @@ const ICONS = {
 };
 
 /** Where every view lives, in sidebar order. */
-export const PAGES = [
+const PAGES = [
   { group: 'Operate', path: '/sessions', label: 'Sessions', icon: ICONS.sessions },
   { group: 'Operate', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
   { group: 'Operate', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
@@ -115,9 +108,17 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
+  // A per-account sign-in another Claude account still lacks counts too, on its Connector or its own row.
   const attention =
-    connectors.filter((connector) => NEEDS_ATTENTION.includes(connector.status)).length +
-    servers.filter((server) => server.used_by === null && NEEDS_ATTENTION.includes(server.status)).length;
+    connectors.filter(
+      (connector) =>
+        NEEDS_ATTENTION.includes(connector.status) ||
+        accountsToSignIn(servers.find((server) => server.name === CONNECTOR_SERVERS[connector.id]?.name)).length > 0,
+    ).length +
+    servers.filter(
+      (server) =>
+        server.used_by === null && (NEEDS_ATTENTION.includes(server.status) || accountsToSignIn(server).length > 0),
+    ).length;
   return {
     '/monitor':
       open > 0 ? { text: String(open), tip: `${open} Alerts not yet resolved or dismissed`, tone: 'alert' } : undefined,
@@ -152,12 +153,12 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
 }
 
 const BADGE = {
-  alert: 'rounded-full bg-accent px-1.75 text-white',
+  alert: 'rounded-full bg-accent px-1.75 text-on-fill',
   attention: 'rounded-full bg-accent-100 px-1.75 text-accent-700',
   count: 'text-neutral-700',
 };
 
-/** The left sidebar: every view, the active Claude account's usage, the theme and collapse buttons. */
+/** The left sidebar: every view, the Claude accounts' usage, the theme and collapse buttons. */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed, toggleCollapsed } = useUi();
   const badges = useBadges();
@@ -221,7 +222,7 @@ export function Sidebar() {
       <div className="flex flex-none flex-col gap-3 p-3.5">
         <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateCard />}
-        {!collapsed && <ActiveAccount />}
+        <SidebarUsage collapsed={collapsed} />
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button
             type="button"
@@ -268,57 +269,3 @@ export function Sidebar() {
 
 const footButton =
   'inline-flex h-8.5 flex-1 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';
-
-/** The account Sessions run on now, with its 5-hour and weekly usage; opens Accounts & Privacy. */
-function ActiveAccount() {
-  const accounts = useAgentAccounts().data?.data ?? [];
-  const hub = useCliProxy().data?.data;
-  if (hub?.enabled) {
-    const connected = hub.status === CliProxyStatus.Connected;
-    return (
-      <NavLink
-        to="/agents"
-        aria-label="Claude account hub"
-        title="CLIProxy signs the agent in to Claude and tracks the quota. Opens Accounts & Privacy."
-        className="flex items-center justify-between gap-2 rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
-      >
-        <span className="font-mono font-semibold">CLIProxy</span>
-        <span className={`flex items-center gap-1.5 ${connected ? 'text-ok' : 'text-accent-700'}`}>
-          <span aria-hidden className={`size-1.5 rounded-full ${connected ? 'bg-ok' : 'bg-accent'}`} />
-          {connected ? 'connected' : hub.status.replace('_', ' ')}
-        </span>
-      </NavLink>
-    );
-  }
-  const active = accounts.find((account) => account.is_active) ?? accounts.find((account) => account.signed_in);
-  if (!active) return null;
-  return (
-    <NavLink
-      to="/agents"
-      aria-label="Active Claude account"
-      title="The Claude account the agent runs under, and how much of its usage is used. Opens Accounts & Privacy."
-      className="block rounded-lg border border-line bg-card px-3.5 py-3 text-xs text-text no-underline shadow-sm hover:text-text"
-    >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-xs font-semibold">{active.email ?? active.label}</span>
-        <span className="rounded-full bg-ok/12 px-2 py-px text-[9.5px] font-extrabold tracking-[0.06em] text-ok">
-          ACTIVE
-        </span>
-      </div>
-      <Usage label="5-hour" pct={active.five_hour_pct} />
-      <Usage label="Weekly" pct={active.weekly_pct} />
-    </NavLink>
-  );
-}
-
-function Usage({ label, pct }: { label: string; pct: ClaudeAccount['five_hour_pct'] }) {
-  return (
-    <div className="mt-1.5 grid grid-cols-[52px_1fr_34px] items-center gap-2 text-[11px] text-neutral-700">
-      <span>{label}</span>
-      <span className="h-1.5 overflow-hidden rounded-full bg-neutral-300">
-        <span className="block h-full rounded-full bg-text" style={{ width: `${pct ?? 0}%` }} />
-      </span>
-      <span className="text-right font-mono">{pct === null ? '–' : `${Math.round(pct)}%`}</span>
-    </div>
-  );
-}

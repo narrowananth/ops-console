@@ -16,7 +16,8 @@ import {
   useUpdateMcpServer,
 } from '../lib/queries';
 import { ascending } from '../lib/sort';
-import { type StatusLook, statusGlyph } from '../mcp/status';
+import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
+import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 
 const mono = 'font-mono';
@@ -36,6 +37,9 @@ export function RowAction({ server, onManage }: { server: McpServer; onManage: (
     </button>
   );
   if (server.registered ? server.status === HealthStatus.Auth : server.transport !== McpTransport.Stdio) return signIn;
+  if (server.status === HealthStatus.Ok && accountsToSignIn(server).length > 0) {
+    return <SignInOthersButton server={server} className={rowActionAttention} />;
+  }
   if (server.registered && server.status === HealthStatus.Fail) {
     return (
       <button
@@ -82,16 +86,19 @@ export function ServerRow({
 }) {
   const failed = server.status === HealthStatus.Fail && server.status_detail;
   const tools = server.tool_count > 0 ? ` · ${server.tool_count} tools` : '';
+  const checked = server.check ? ` · ${checkedFor(server.check)}` : '';
+  const missing = accountsToSignIn(server);
+  const others = missing.length > 0 ? ` · needs a sign-in for ${missing.join(', ')}` : '';
   return (
     <IntegrationRow
       label={server.name}
       brand={serverBrand(server.name, server.target)}
       name={<span className={mono}>{server.name}</span>}
-      line={failed ? (server.status_detail ?? '') : `${server.scope} · ${server.target}${tools}`}
-      alert={Boolean(failed)}
+      line={failed ? (server.status_detail ?? '') : `${server.scope} · ${server.target}${tools}${checked}${others}`}
+      alert={Boolean(failed) || missing.length > 0}
       health={health}
       selected={selected}
-      status={server.registered ? statusGlyph[server.status] : REMOVED}
+      status={server.registered ? checkedLook(server.status, server.check) : REMOVED}
       onOpen={onOpen}
       action={<RowAction server={server} onManage={onOpen} />}
     />
@@ -143,6 +150,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
           <span className={`${mono} text-xs break-all`}>{value}</span>
         </div>
       ))}
+      <SignInSection server={server} />
       <div className="px-5 pt-3.5 pb-1.5 text-xs tracking-[0.08em] text-neutral-700 uppercase">Tools</div>
       <div className="flex flex-wrap gap-1.5 border-b border-line px-5 pb-4">
         {ascending(server.tools, (tool) => tool).map((tool) => (

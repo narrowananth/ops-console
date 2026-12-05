@@ -111,6 +111,30 @@ export const TrashIcon = () => (
   </Icon>
 );
 
+export const SendIcon = () => (
+  <Icon>
+    <path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z" />
+  </Icon>
+);
+
+export const UndoIcon = () => (
+  <Icon>
+    <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </Icon>
+);
+
+export const ClockIcon = () => (
+  <Icon>
+    <path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+  </Icon>
+);
+
+export const PauseCircleIcon = () => (
+  <Icon>
+    <path d="M10 9v6M14 9v6M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+  </Icon>
+);
+
 export const CloseIcon = () => (
   <Icon>
     <path d="m6 6 12 12M18 6 6 18" />
@@ -147,13 +171,6 @@ export const LaptopIcon = () => (
 export const FolderIcon = ({ size }: { size?: number }) => (
   <Icon size={size}>
     <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v7.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z" />
-  </Icon>
-);
-
-export const DatabaseIcon = ({ size }: { size?: number }) => (
-  <Icon size={size}>
-    <ellipse cx="12" cy="6" rx="7.5" ry="3" />
-    <path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3" />
   </Icon>
 );
 
@@ -287,13 +304,6 @@ export const SparkleIcon = () => (
 export const ShieldOffIcon = () => (
   <Icon>
     <path d="M12 3 5 6v5.5c0 4.2 2.8 7.4 7 9 1.6-.6 3-1.4 4.1-2.5M19 11.5V6l-7-3-2.2.9M3 3l18 18" />
-  </Icon>
-);
-
-/** A filled square, for Stop. */
-export const StopIcon = () => (
-  <Icon fill="currentColor" weight={1.4}>
-    <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
   </Icon>
 );
 

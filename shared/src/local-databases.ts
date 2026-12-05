@@ -11,7 +11,7 @@ export enum FoundSource {
  * A database the console found on this Mac that is not a Connection yet. Host and port are what Claude would reach it
  * at; a login is never found, so the operator gives it when adding. `key` is stable across scans, so an Ignore sticks.
  */
-export const foundDatabaseSchema = z.object({
+const foundDatabaseSchema = z.object({
   key: z.string(),
   type: z.enum(ConnectionType),
   /** A name to offer for the Connection: the container's name, or the kind and port. */

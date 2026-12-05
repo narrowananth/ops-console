@@ -1,9 +1,11 @@
 import { CheckTarget, isFailing, RunHealth } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
+import { type NavigateFunction, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { useLiveEvent } from '../lib/live';
 import { useAgentRuns } from '../lib/queries';
 import { readStored, useStored } from '../lib/remember';
+import { connectionPath, connectorPath, mcpServerPath, sessionPath } from '../workspace/links';
 import { HEALTH } from './run-look';
 
 export const ALERT_NEEDS_KEY = 'agent-runs.alert-needs-you';
@@ -62,19 +64,38 @@ export function useAlertPermission(): AlertPermission {
   return permission;
 }
 
+/**
+ * `tag` names what the alert is about, so a newer alert on the same thing takes the older one's place. `renotify` is
+ * Chrome's, missing from the DOM types: the newer one still pops up instead of swapping in without a word.
+ */
+type AlertOptions = NotificationOptions & { body: string; tag: string; renotify: true };
+
+/** Shows one alert. A click brings the console's tab to the front, runs `open` there when given, and closes the alert. */
+function notify(title: string, options: AlertOptions, open: (() => void) | null): void {
+  const alert = new Notification(title, options);
+  alert.onclick = () => {
+    window.focus();
+    open?.();
+    alert.close();
+  };
+}
+
 export type TestAlertResult = 'sent' | 'blocked' | 'unsupported' | 'failed';
 
 /**
  * Shows one alert now, whatever tab is in front and whatever is switched on, asking the browser first when it has not
- * been asked. It proves the page and the browser agree; whether the system shows it is up to macOS.
+ * been asked. It proves the page and the browser agree; whether the system shows it is up to macOS. A click on it
+ * only brings the tab to the front.
  */
 export async function sendTestAlert(): Promise<TestAlertResult> {
   if (typeof Notification === 'undefined') return 'unsupported';
   if (!(await allowDesktopAlerts())) return 'blocked';
   try {
-    new Notification('Test alert from Ops Console', {
-      body: 'If you can read this, desktop alerts work for this browser.',
-    });
+    notify(
+      'Test alert from Ops Console',
+      { body: 'If you can read this, desktop alerts work for this browser.', tag: 'test', renotify: true },
+      null,
+    );
     return 'sent';
   } catch {
     return 'failed';
@@ -83,9 +104,13 @@ export async function sendTestAlert(): Promise<TestAlertResult> {
 
 type Seen = { title: string; health: RunHealth; running: boolean };
 
-const show = (title: string, body: string) => {
+/**
+ * An alert about one Session, Connection, Connector or MCP server; a click opens `path`, that thing's page. The page is
+ * also the tag, so a newer alert about the same thing takes the older one's place.
+ */
+const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
   try {
-    new Notification(title, { body });
+    notify(title, { body, tag: path, renotify: true }, () => navigate(path));
   } catch {
     // A browser that refuses a page-made alert has nothing more to offer.
   }
@@ -98,6 +123,7 @@ const show = (title: string, body: string) => {
  */
 export function useRunAlerts(): void {
   const runs = useAgentRuns().data;
+  const navigate = useNavigate();
   const seen = useRef<Map<string, Seen> | null>(null);
   useEffect(() => {
     if (!runs) return;
@@ -112,20 +138,22 @@ export function useRunAlerts(): void {
     const ends = readStored(ALERT_ENDS_KEY, alertSchema, false);
     for (const run of runs) {
       const was = before.get(run.session.id);
+      const path = sessionPath(run.session.id);
       if (needs && run.health === RunHealth.NeedsYou && was?.health !== RunHealth.NeedsYou) {
-        show(`Needs you: ${run.session.title}`, run.health_reason);
+        show(navigate, path, `Needs you: ${run.session.title}`, run.health_reason);
       }
       if (ends && !run.running && was?.running) {
-        show(`${HEALTH[run.health].label}: ${run.session.title}`, run.health_reason);
+        show(navigate, path, `${HEALTH[run.health].label}: ${run.session.title}`, run.health_reason);
       }
     }
     // A run that finished leaves the list, so it is told from what was going and is gone.
     if (ends) {
       for (const [id, was] of before) {
-        if (was.running && !now.has(id)) show(`Finished: ${was.title}`, 'The agent run ended.');
+        if (!was.running || now.has(id)) continue;
+        show(navigate, sessionPath(id), `Finished: ${was.title}`, 'The agent run ended.');
       }
     }
-  }, [runs]);
+  }, [runs, navigate]);
 }
 
 /** The three desktop alerts, each kept in the browser and each asking the browser for permission when turned on. */
@@ -165,6 +193,13 @@ export function useAlertsStatus(): AlertsStatus {
   return allowed && (needs || ends || health) ? 'on' : 'off';
 }
 
+/** The page a health alert opens. An MCP server's id is its name. */
+const HEALTH_PATH: Record<CheckTarget, (id: string) => string> = {
+  [CheckTarget.Connection]: connectionPath,
+  [CheckTarget.Connector]: connectorPath,
+  [CheckTarget.McpServer]: mcpServerPath,
+};
+
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -173,15 +208,17 @@ const clock = (iso: string) =>
  * the operator turned that on. Same rules as run alerts: allowed by the browser, console open in a tab not in front.
  */
 export function useHealthAlerts(): void {
+  const navigate = useNavigate();
   useLiveEvent((event) => {
     if (event.event !== 'health.changed') return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     if (document.hasFocus() || !readStored(ALERT_HEALTH_KEY, alertSchema, false)) return;
-    const { name, target, detail, since, recovered } = event.data;
-    if (recovered) return show(`Recovered: ${name}`, 'Answers again.');
+    const { id, name, target, detail, since, recovered } = event.data;
+    const path = HEALTH_PATH[target](id);
+    if (recovered) return show(navigate, path, `Recovered: ${name}`, 'Answers again.');
     if (!isFailing(event.data.status)) return;
     const what = target === CheckTarget.Connection ? 'Connection' : 'Integration';
     const from = since ? `Failing since ${clock(since)}` : null;
-    show(`${what} failing: ${name}`, [detail, from].filter(Boolean).join('. '));
+    show(navigate, path, `${what} failing: ${name}`, [detail, from].filter(Boolean).join('. '));
   });
 }

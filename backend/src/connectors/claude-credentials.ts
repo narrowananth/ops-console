@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
@@ -9,16 +10,38 @@ export const CLAUDE_CREDENTIALS = Symbol('CLAUDE_CREDENTIALS');
 /** The Keychain item Claude Code keeps its sign-ins in. It holds Claude's own sign-in too: only `mcpOAuth` is read. */
 const SERVICE = 'Claude Code-credentials';
 
+/**
+ * The item of the Claude Code that runs with `configDir` as its `CLAUDE_CONFIG_DIR`: each Claude account's folder has
+ * its own, named by the first 8 hex of the folder's SHA-256.
+ */
+function credentialsItem(configDir: string | null): string {
+  if (configDir === null) return SERVICE;
+  return `${SERVICE}-${createHash('sha256').update(configDir.normalize('NFC')).digest('hex').slice(0, 8)}`;
+}
+
 /** An access token Claude Code stored for an MCP server, with when it ends in ms since the epoch; null when it is unknown. */
 export type StoredToken = { accessToken: string; expiresAt: number | null };
+
+/** What one account's item says of a server: its token, no sign-in for it, or why the item could not be read. */
+export type StoredSignIn = { token: StoredToken } | { none: true } | { unread: string };
 
 /**
  * The sign-in Claude Code stored for an MCP server. The console reads it and never writes or refreshes it, so Claude
  * Code stays the only one that refreshes (ADR 0005). Tests replace it.
  */
 export interface ClaudeCredentials {
-  /** The token for the server registered under `name` at `url`; null when Claude Code holds none, or macOS refused the read. */
-  mcpToken(name: string, url: string): Promise<StoredToken | null>;
+  /**
+   * The token for the server registered under `name` at `url`, from the item of the Claude Code folder `configDir`, or
+   * Claude Code's unsuffixed item when `null`; null when Claude Code holds none, or macOS refused the read.
+   */
+  mcpToken(name: string, url: string, configDir?: string | null): Promise<StoredToken | null>;
+  /** The same, from the item of the Claude account whose folder is `configDir`, with why it could not be read. */
+  mcpSignIn(name: string, url: string, configDir: string): Promise<StoredSignIn>;
+  /**
+   * The Claude sign-in Claude Code keeps for the account whose folder is `configDir`: its OAuth access token and when it
+   * ends. `null` when there is none or macOS refused the read. Read only; Claude Code alone refreshes it.
+   */
+  claudeToken(configDir: string): Promise<StoredToken | null>;
 }
 
 const entrySchema = z.object({
@@ -28,6 +51,9 @@ const entrySchema = z.object({
   expiresAt: z.number().optional(),
 });
 const itemSchema = z.object({ mcpOAuth: z.record(z.string(), entrySchema).optional() });
+const claudeSchema = z.object({
+  claudeAiOauth: z.object({ accessToken: z.string().min(1), expiresAt: z.number().optional() }),
+});
 
 /** A stored expiry is milliseconds; a value that small is seconds. */
 const asMilliseconds = (at: number): number => (at < 1e11 ? at * 1000 : at);
@@ -36,27 +62,58 @@ const sameUrl = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.r
 
 /** Claude Code's item in the login Keychain, read through the `security` tool. The first read shows a macOS prompt. */
 export class MacClaudeCredentials implements ClaudeCredentials {
-  async mcpToken(name: string, url: string): Promise<StoredToken | null> {
-    if (process.platform !== 'darwin') return null;
-    let raw: string;
+  async mcpToken(name: string, url: string, configDir: string | null = null): Promise<StoredToken | null> {
+    const read = await this.read(name, url, configDir);
+    return 'token' in read ? read.token : null;
+  }
+
+  mcpSignIn(name: string, url: string, configDir: string): Promise<StoredSignIn> {
+    return this.read(name, url, configDir);
+  }
+
+  async claudeToken(configDir: string): Promise<StoredToken | null> {
+    const raw = await this.item(configDir);
+    if (typeof raw !== 'string') return null;
+    const item = claudeSchema.safeParse(safeJson(raw));
+    if (!item.success) return null;
+    const { accessToken, expiresAt } = item.data.claudeAiOauth;
+    return { accessToken, expiresAt: expiresAt ? asMilliseconds(expiresAt) : null };
+  }
+
+  private async read(name: string, url: string, configDir: string | null): Promise<StoredSignIn> {
+    const raw = await this.item(configDir);
+    return typeof raw === 'string' ? signInOf(raw, name, url) : raw;
+  }
+
+  /** The item's text, or why it could not be read. */
+  private async item(configDir: string | null): Promise<string | { unread: string }> {
+    if (process.platform !== 'darwin') return { unread: 'only macOS keeps Claude Code sign-ins in the Keychain' };
     try {
-      const { stdout } = await run('security', ['find-generic-password', '-s', SERVICE, '-w'], {
+      const { stdout } = await run('security', ['find-generic-password', '-s', credentialsItem(configDir), '-w'], {
         timeout: 60_000,
         maxBuffer: 10 * 1024 * 1024,
       });
-      raw = stdout;
-    } catch {
-      // Not found, or the operator refused the prompt.
-      return null;
+      return stdout;
+    } catch (error) {
+      // 44 is `security`'s "not found"; anything else is the operator refusing the prompt or the Keychain locked.
+      return (error as { code?: unknown }).code === 44
+        ? { unread: 'Claude Code keeps no sign-in item for this account' }
+        : { unread: "macOS did not let the console read Claude Code's sign-in" };
     }
-    const item = itemSchema.safeParse(safeJson(raw));
-    if (!item.success) return null;
-    const entry = Object.values(item.data.mcpOAuth ?? {}).find(
-      (found) => found.serverName === name && found.serverUrl !== undefined && sameUrl(found.serverUrl, url),
-    );
-    if (entry?.accessToken === undefined || entry.accessToken === '') return null;
-    return { accessToken: entry.accessToken, expiresAt: entry.expiresAt ? asMilliseconds(entry.expiresAt) : null };
   }
+}
+
+/** What Claude Code's item says of the server registered under `name` at `url`: its name and address both must match. */
+export function signInOf(raw: string, name: string, url: string): StoredSignIn {
+  const item = itemSchema.safeParse(safeJson(raw));
+  if (!item.success) return { unread: "Claude Code's sign-in item reads in a form the console does not know" };
+  const entry = Object.values(item.data.mcpOAuth ?? {}).find(
+    (found) => found.serverName === name && found.serverUrl !== undefined && sameUrl(found.serverUrl, url),
+  );
+  if (entry?.accessToken === undefined || entry.accessToken === '') return { none: true };
+  return {
+    token: { accessToken: entry.accessToken, expiresAt: entry.expiresAt ? asMilliseconds(entry.expiresAt) : null },
+  };
 }
 
 function safeJson(text: string): unknown {

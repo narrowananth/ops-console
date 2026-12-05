@@ -7,15 +7,21 @@ export type Price = { input: number; output: number; cacheRead: number; cacheWri
  * Published list prices, per million tokens. A subscription is not billed by the token, so what the console shows is
  * an estimate at these rates. Keyed by the start of the model id; the first match wins.
  */
-export const PRICES: { prefix: string; price: Price }[] = [
+const PRICES: { prefix: string; price: Price }[] = [
   { prefix: 'claude-opus', price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } },
   { prefix: 'claude-sonnet', price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
   { prefix: 'claude-haiku', price: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } },
   { prefix: 'claude-fable', price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
 ];
 
+/**
+ * The version of `PRICES`: add one with every price change. The Usage history keeps each row's cost at the prices it
+ * was written at, under this number, so a change never rewrites the past.
+ */
+export const PRICE_VERSION = 1;
+
 /** A model the table does not know is priced like the dearest family, so an estimate is never too low. */
-export const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 };
+const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 };
 
 const PER_MILLION = 1_000_000;
 

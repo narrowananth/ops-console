@@ -18,11 +18,16 @@ import {
   type AgentRun,
   type Attachment,
   accountUsageQuerySchema,
+  type DeletedPrompt,
   type EditedMessage,
   type Message,
   type OutputFile,
   type Page,
   type RunDetail,
+  type RunFailure,
+  type RunInsightsReport,
+  runFailuresQuerySchema,
+  runInsightsQuerySchema,
   type Session,
   SessionKind,
   sendMessageSchema,
@@ -35,6 +40,9 @@ import { parseInput, validationFailed } from '../common/errors';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
+import { ResumeAtReset } from './resume-at-reset';
+import { RunAnalytics } from './run-analytics';
+import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
@@ -66,6 +74,9 @@ export class AgentRunsController {
     @Inject(RunInsights) private readonly insights: RunInsights,
     @Inject(RunRegistry) private readonly registry: RunRegistry,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
+    @Inject(RunFailures) private readonly failures: RunFailures,
+    @Inject(RunAnalytics) private readonly analytics: RunAnalytics,
+    @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
   ) {}
 
   @Get()
@@ -77,6 +88,18 @@ export class AgentRunsController {
   @Get('usage')
   usage(): { data: { cost_usd: number; tokens: number; runs: number } } {
     return { data: this.insights.usageToday() };
+  }
+
+  /** Runs that ended failed and subagents that failed, newest first, with why; kept 90 days, past their Session. */
+  @Get('failures')
+  failed(@Query() query: unknown): Page<RunFailure> {
+    return this.failures.list(parseInput(runFailuresQuerySchema, query, 'query'));
+  }
+
+  /** What the runs that ended in a range add up to: outcomes, time, cost, and by account, model, Repo, tool and subagent type. */
+  @Get('insights')
+  insightsOf(@Query() query: unknown): { data: RunInsightsReport } {
+    return { data: this.analytics.read(parseInput(runInsightsQuerySchema, query, 'query')) };
   }
 
   /** One run with its steps, where the time went, and why it is slow or failed. */
@@ -101,6 +124,13 @@ export class AgentRunsController {
     return { data: { dismissed: this.sessions.dismissEndedRuns() } };
   }
 
+  /** Don't resume: the run of the Session `id` does not start again at the reset. */
+  @Delete(':id/resume')
+  @HttpCode(204)
+  cancelResume(@Param() params: unknown): void {
+    this.resumes.cancel(this.sessions.get(parseInput(idParams, params, 'params').id).id);
+  }
+
   /** Dismisses the run of the Session `id`: it leaves the tray. */
   @Delete(':id')
   @HttpCode(204)
@@ -110,6 +140,8 @@ export class AgentRunsController {
 }
 
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
+const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
+
 @Controller('sessions')
 export class SessionsController {
   constructor(
@@ -157,12 +189,24 @@ export class SessionsController {
     await this.attachments.remove(id);
   }
 
-  /** Edits the last message and runs it again (Behavior 8a). */
+  /** Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. */
   @Post(':id/messages/:message_id/edit')
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.edit(id, message_id, parseInput(sendMessageSchema, body, 'body').text) };
+    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
+    return { data: await this.runtime.edit(id, message_id, text, skill) };
+  }
+
+  /**
+   * Deletes the last prompt and the agent's reply after it, putting back the files the agent edited since; starts no
+   * run. 409 `session_busy` while a run goes, 409 `invalid_state` for an older prompt, 404 for an unknown one.
+   */
+  @Delete(':id/messages/:message_id')
+  @HttpCode(200)
+  async deletePrompt(@Param() params: unknown): Promise<{ data: DeletedPrompt }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    return { data: await this.runtime.deletePrompt(id, message_id) };
   }
 
   /** Fork from this response: a new Session holding the conversation up to the end of that agent response. */
@@ -224,6 +268,14 @@ export class SessionsController {
   @HttpCode(202)
   async resume(@Param() params: unknown): Promise<{ data: { message_id: string } }> {
     return { data: await this.runtime.resumeRun(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** Resume on one interrupted subagent: a message that has the agent resume it by its id. */
+  @Post(':id/subagents/:taskId/resume')
+  @HttpCode(202)
+  resumeSubagent(@Param() params: unknown): { data: { message_id: string } } {
+    const { id, taskId } = parseInput(subagentParams, params, 'params');
+    return { data: this.runtime.resumeSubagent(id, taskId) };
   }
 
   @Get(':id/messages')

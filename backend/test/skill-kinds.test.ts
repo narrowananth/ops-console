@@ -260,13 +260,17 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(call?.prompt).toBe('Use the "ops-console-skills:caveman-commit" skill for this task.\n\nonly the tax fix');
     expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
     // The skill is added; the other skills the agent can find stay available.
-    expect(call?.options.plugins).toHaveLength(1);
+    expect(call?.options.plugins).toHaveLength(2);
     expect(call?.options).not.toHaveProperty('skills');
 
     await converse(daemon, session, 'a plain message');
     expect(lastCall(daemon)?.prompt).toBe('a plain message');
     expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
-    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:playbook-skill']);
+    expect(lastCall(daemon)?.options.skills).toEqual([
+      'ops-console-skills:playbook-skill',
+      'ops-console-defaults:docs',
+      'ops-console-defaults:diagrams',
+    ]);
   });
 
   it('takes a typed $name as it takes a typed /name', async () => {
@@ -311,7 +315,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     );
   });
 
-  it('runs a Project skill from the Repo with no plugin and no Playbook', async () => {
+  it('runs a Project skill from the Repo with no plugin of its own and no Playbook', async () => {
     const { daemon, http } = await start();
     await projectSkill('pr', 'Use when writing a PR body.');
     await withPlaybook(http);
@@ -319,7 +323,10 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     await converse(daemon, session, '/pr for the tax fix');
     const call = lastCall(daemon);
     expect(call?.prompt).toBe('Use the "pr" skill for this task.\n\nfor the tax fix');
-    expect(call?.options).not.toHaveProperty('plugins');
+    // The Repo's own skill loads through Claude Code; the only plugin is the default skills'.
+    expect(call?.options.plugins).toEqual([
+      expect.objectContaining({ path: expect.stringMatching(/defaults-[^/]+$/) }),
+    ]);
     expect(call?.options).not.toHaveProperty('skills');
     expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
   });
@@ -416,6 +423,36 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     await edit('no skill any more');
     expect(lastCall(daemon)?.prompt).toBe('no skill any more');
     expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
+  });
+
+  it('runs the exact skill picked in the edit box, and refuses one that is gone before any file goes back', async () => {
+    const { daemon, http } = await start();
+    await installCaveman(http);
+    await projectSkill('caveman-review', 'Project copy.');
+    const session = daemon.createSession();
+    await converse(daemon, session, 'first');
+    const last = async () =>
+      (await http.get(`/sessions/${session}/messages`)).body.data.findLast((m: { role: string }) => m.role === 'user');
+
+    const gone = await http.post(`/sessions/${session}/messages/${(await last()).id}/edit`, {
+      text: '$ghost first',
+      skill: { kind: 'custom', name: 'ghost' },
+    });
+    expect([gone.status, gone.body.error.code]).toEqual([404, 'skill_not_found']);
+    expect(daemon.sdk.rewinds).toEqual([]);
+
+    const edited = await http.post(`/sessions/${session}/messages/${(await last()).id}/edit`, {
+      text: '$caveman-review first',
+      skill: { kind: 'builtin', name: 'caveman-review' },
+    });
+    expect(edited.status).toBe(202);
+    await until(
+      async () => (await http.get(`/sessions/${session}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect(lastCall(daemon)?.prompt).toBe('Use the "ops-console-skills:caveman-review" skill for this task.\n\nfirst');
+    expect((await last()).skill).toEqual({ kind: 'builtin', name: 'caveman-review' });
   });
 
   it('goes on with the same skill when a stopped run is played again (Behavior 21)', async () => {

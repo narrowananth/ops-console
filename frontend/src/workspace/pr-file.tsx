@@ -53,7 +53,7 @@ export function useViewed(pr: PullRequestDetail) {
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
 /** The file at the pull request's head commit on its Git host. */
-export function sourceUrl(pr: PullRequestDetail, path: string): string {
+function sourceUrl(pr: PullRequestDetail, path: string): string {
   const file = encodePath(path);
   if (pr.host === GitHost.Bitbucket) {
     return `${pr.url.replace(/\/pull-requests\/\d+.*$/, '')}/src/${pr.head_sha}/${file}`;

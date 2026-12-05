@@ -55,7 +55,7 @@ const outputSchema = z.object({
 });
 
 /** The fix branch ends with this: lowercase words, no path tricks. */
-export function cleanSlug(slug: string): string {
+function cleanSlug(slug: string): string {
   return slug
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -65,7 +65,7 @@ export function cleanSlug(slug: string): string {
 }
 
 /** What the agent is told about the Alert before its first step: its logs and where the code is. */
-export function verificationBrief(
+function verificationBrief(
   alert: AlertRow,
   service: ServiceRow,
   route: RouteRow,
@@ -102,7 +102,7 @@ The console sends the work as steps, one per turn.`;
 }
 
 /** The console's closing turn: the Report, in the shape the Monitor stores. */
-export const REPORT_PROMPT = `Write the Report on this Alert from what you found. Change no file in this turn. Answer with one JSON block and nothing after it:
+const REPORT_PROMPT = `Write the Report on this Alert from what you found. Change no file in this turn. Answer with one JSON block and nothing after it:
 
 \`\`\`json
 {

@@ -1,6 +1,8 @@
 import {
+  type AccountHubSetting,
   type AgentAccountsSetting,
   ApprovalStatus,
+  accountHubSettingSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -39,7 +41,9 @@ import {
   connectionTestResultSchema,
   connectorListSchema,
   connectorSchema,
+  consoleRelaySchema,
   type DeleteSessions,
+  deletedPromptSchema,
   deletedSessionsSchema,
   diskAccessSchema,
   editedMessageSchema,
@@ -71,6 +75,7 @@ import {
   type OpenPullRequest,
   openedPullRequestSchema,
   outputFileSchema,
+  PAGE_LIMIT_MAX,
   type Part,
   type PatchTabBody,
   type PlaybookPatch,
@@ -89,7 +94,7 @@ import {
   pullRequestDraftSchema,
   pullRequestListSchema,
   pushedSessionSchema,
-  type RemovedRepoSessions,
+  RemovedRepoSessions,
   type Repo,
   type ReposSetting,
   type ReviewAlert,
@@ -98,8 +103,9 @@ import {
   repoSchema,
   reposSettingSchema,
   reviewSchema,
-  routeViewSchema,
   runDetailSchema,
+  runFailureSchema,
+  runInsightsSchema,
   runSandboxSchema,
   type ScanWindow,
   type Session,
@@ -134,20 +140,26 @@ import {
   type UpdateMcpServer,
   type UpdateWhen,
   updateStateSchema,
+  usageReadSchema,
 } from '@ops-console/shared';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
 import { sessionToken } from './session';
+import { forgetSessions } from './session-storage';
 
 export const queryKeys = {
   health: ['health'] as const,
   settings: ['settings'] as const,
   accounts: ['agent-accounts'] as const,
   accountUsage: ['account-usage'] as const,
+  /** Not under `sessions`: a step does not refetch them; opening the view or its range does. */
+  runFailures: ['run-failures'] as const,
+  runInsights: ['run-insights'] as const,
   healthWatch: ['health-watch'] as const,
   cliProxy: ['cliproxy'] as const,
+  relay: ['relay'] as const,
   approvals: ['approvals'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
@@ -260,6 +272,7 @@ const agentSettingsSchema = z.object({
       agent_accounts: agentAccountsSettingSchema,
       /** Optional so a daemon that does not send it yet still parses. */
       health_checks: healthChecksSettingSchema.optional(),
+      account_hub: accountHubSettingSchema.optional(),
     })
     .loose(),
 });
@@ -284,6 +297,7 @@ export function usePatchSettings() {
       session_defaults?: SessionDefaults;
       agent_accounts?: AgentAccountsSetting;
       cliproxy?: CliProxySetting;
+      account_hub?: AccountHubSetting;
       health_checks?: HealthChecksSetting;
       repos?: ReposSetting;
       privacy?: PrivacySetting;
@@ -306,6 +320,7 @@ export function usePatchSettings() {
     // Turning CLIProxy on or off, or moving it, changes what `/cliproxy` answers.
     onSettled: (_settings, _error, patch) => {
       if (patch.cliproxy) void client.invalidateQueries({ queryKey: queryKeys.cliProxy });
+      if (patch.cliproxy || patch.account_hub) void client.invalidateQueries({ queryKey: queryKeys.relay });
     },
   });
 }
@@ -375,6 +390,23 @@ export function useCliProxy(poll = false) {
   });
 }
 
+/** The Console relay: its self-check and the accounts it skips. */
+export function useConsoleRelay() {
+  return useQuery({
+    queryKey: queryKeys.relay,
+    queryFn: () => apiGet('/relay', z.object({ data: consoleRelaySchema })),
+  });
+}
+
+/** Try relay again: every account goes back to the relay, and it checks itself anew. */
+export function useRetryRelay() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/relay/retry', undefined, z.object({ data: consoleRelaySchema })),
+    onSuccess: (answer) => client.setQueryData(queryKeys.relay, answer),
+  });
+}
+
 /** Saves the key to the Keychain, removes it, or asks CLIProxy again; each answers with the hub as it is now. */
 export function useCliProxyAction() {
   const client = useQueryClient();
@@ -412,9 +444,21 @@ export function useAddAccount() {
   });
 }
 
-export function useCheckAccount() {
+/**
+ * Refresh: reads one account's usage from Anthropic, or every signed-in account's with no id. The numbers arrive over
+ * `/ws`; the answer says when they were read, and a read inside the last 30 seconds returns the last one.
+ */
+export function useReadUsage() {
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/checks`, undefined, accountResponse),
+    mutationFn: (id?: string) =>
+      apiSend(
+        'POST',
+        id === undefined ? '/agent-accounts/usage-reads' : `/agent-accounts/${id}/usage-reads`,
+        undefined,
+        z.object({ data: usageReadSchema }),
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
 
@@ -599,6 +643,27 @@ export function useAuthenticateMcpServer() {
   return useMcpMutation((name: string) =>
     apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/auth`, undefined, z.undefined()),
   );
+}
+
+/** Use for every account: the console signs in to the server once, for every Claude account. */
+export function useShareMcpServer() {
+  return useMcpMutation((name: string) =>
+    apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/share`, undefined, z.undefined()),
+  );
+}
+
+/** Sign in for the other accounts: Claude Code's sign-in in each Claude account that has none. */
+export function useSignInOtherAccounts() {
+  return useMcpMutation((name: string) =>
+    apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/sign-ins`, undefined, z.undefined()),
+  );
+}
+
+/** The Integrations page opened: the server runs the Signed-in checks that are due; `connection.checked` follows. */
+export function useSignedInChecks() {
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/mcp-servers/signed-in-checks', undefined, z.undefined()),
+  });
 }
 
 export function useRemoveMcpServer() {
@@ -991,8 +1056,12 @@ export function useCloneFolder(): string | null {
 export function useRemoveRepo() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, sessions }: { id: string; sessions?: RemovedRepoSessions }) =>
-      apiSend('DELETE', `/repos/${id}${sessions ? `?sessions=${sessions}` : ''}`, undefined, z.undefined()),
+    mutationFn: ({ id, sessions }: { id: string; sessions?: RemovedRepoSessions }) => {
+      const remove = () =>
+        apiSend('DELETE', `/repos/${id}${sessions ? `?sessions=${sessions}` : ''}`, undefined, z.undefined());
+      // Sessions kept with the Repo come back with it, so only deleted ones are forgotten.
+      return sessions === RemovedRepoSessions.Delete ? forgettingDeleted(remove) : remove();
+    },
     onSuccess: () => {
       client.invalidateQueries({ queryKey: queryKeys.repos });
       client.invalidateQueries({ queryKey: queryKeys.sessions });
@@ -1039,6 +1108,52 @@ export function useRunDetail(sessionId: string | null) {
     queryFn: () => apiGet(`/agent-runs/${sessionId}`, z.object({ data: runDetailSchema })).then((b) => b.data),
     enabled: sessionId !== null,
     refetchInterval: (query) => (query.state.data?.run.running ? 5000 : false),
+  });
+}
+
+/** The filters of the Agent runs page's Failures table; an absent one lets everything through. */
+export type FailureFilters = {
+  range: string;
+  /** An account id, `cliproxy` or `none`. */
+  account: string | null;
+  /** Failure classes, comma separated. */
+  classes: string | null;
+  agentType: string | null;
+  source: string | null;
+};
+
+/** Runs that ended failed and subagents that failed, newest first, a page at a time. */
+export function useRunFailures(filters: FailureFilters) {
+  const query = new URLSearchParams({ range: filters.range, limit: '25' });
+  if (filters.account) query.set('account', filters.account);
+  if (filters.classes) query.set('class', filters.classes);
+  if (filters.agentType) query.set('agent_type', filters.agentType);
+  if (filters.source) query.set('source', filters.source);
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.runFailures, query.toString()],
+    queryFn: ({ pageParam }) =>
+      apiGet(
+        `/agent-runs/failures?${query}${pageParam === null ? '' : `&cursor=${encodeURIComponent(pageParam)}`}`,
+        z.object({ data: z.array(runFailureSchema), meta: z.object({ next_cursor: z.string().nullable() }) }),
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.meta.next_cursor,
+    retry: false,
+    // No event says a run failed; a failure shows within half a minute.
+    refetchInterval: 30_000,
+  });
+}
+
+/** What the runs that ended in a range add up to, and the same split by account, model, Repo, tool and subagent type. */
+export function useRunInsights(range: string) {
+  return useQuery({
+    queryKey: [...queryKeys.runInsights, range],
+    queryFn: () =>
+      apiGet(`/agent-runs/insights?${new URLSearchParams({ range })}`, z.object({ data: runInsightsSchema })).then(
+        (b) => b.data,
+      ),
+    retry: false,
+    refetchInterval: 30_000,
   });
 }
 
@@ -1150,6 +1265,22 @@ export function useRunControls(sessionId: string) {
       mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}`, undefined, z.undefined()),
       onSettled: settled,
     }),
+    /** Resume on one interrupted subagent: the agent resumes it by its id. */
+    resumeSubagent: useMutation({
+      mutationFn: (taskId: string) =>
+        apiSend(
+          'POST',
+          `/sessions/${sessionId}/subagents/${encodeURIComponent(taskId)}/resume`,
+          undefined,
+          z.object({ data: z.object({ message_id: z.string() }) }),
+        ),
+      onSettled: settled,
+    }),
+    /** Don't resume: the run waiting for an account to free up stays ended. */
+    cancelResume: useMutation({
+      mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}/resume`, undefined, z.undefined()),
+      onSettled: settled,
+    }),
   };
 }
 
@@ -1199,7 +1330,9 @@ export function useCreateRepoSession() {
 export function useDeleteSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()),
+    // What this browser kept for the Session goes with it: its Draft, files, picks and edits.
+    mutationFn: (id: string) =>
+      apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()).then(() => forgetSessions((one) => one === id)),
     onSuccess: (_none, id) => {
       client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
         list?.filter((session) => session.id !== id),
@@ -1237,6 +1370,27 @@ type PendingSend = { users: number; at: number; message: Message };
 const pendingSends = new Map<string, PendingSend[]>();
 const PENDING_SEND_MS = 20_000;
 
+/**
+ * An edit whose run has not written its prompt yet: while the transcript still holds the old prompt, or nothing at its
+ * place, a read shows the edited prompt there and not the old one with its reply.
+ */
+type PendingEdit = { replaced: string; index: number; at: number; message: Message };
+const pendingEdits = new Map<string, PendingEdit>();
+
+function withPendingEdit(sessionId: string, list: Message[]): Message[] {
+  const pending = pendingEdits.get(sessionId);
+  if (pending === undefined) return list;
+  const waiting =
+    Date.now() - pending.at < PENDING_SEND_MS &&
+    (list.some((message) => message.id === pending.replaced) || list.length <= pending.index);
+  if (!waiting) {
+    pendingEdits.delete(sessionId);
+    return list;
+  }
+  const last = list.at(-1);
+  return [...list.slice(0, pending.index), pending.message, ...(last?.status === 'streaming' ? [last] : [])];
+}
+
 /** The server's transcript with the sends it does not hold yet, before the run's in-flight message. */
 function withPendingSends(sessionId: string, list: Message[]): Message[] {
   const users = list.filter((message) => message.role === 'user').length;
@@ -1256,7 +1410,7 @@ export function useMessages(sessionId: string) {
     queryKey: queryKeys.messages(sessionId),
     queryFn: () =>
       apiGet(`/sessions/${sessionId}/messages`, z.object({ data: z.array(messageSchema) })).then((b) =>
-        withPendingSends(sessionId, b.data),
+        withPendingSends(sessionId, withPendingEdit(sessionId, b.data)),
       ),
   });
 }
@@ -1345,35 +1499,60 @@ export function useSendMessage(sessionId: string) {
   });
 }
 
-/** Edits the Session's last message and runs it again; the files the agent edited since it go back first. */
+/**
+ * Edits the Session's last message and runs it again, with its files and skill; the files the agent edited since it go
+ * back first. The edited prompt shows at once in place of the old one and its reply, and holds until the transcript has
+ * it; a refused edit puts both back.
+ */
 export function useEditMessage(sessionId: string) {
   const client = useQueryClient();
   const key = queryKeys.messages(sessionId);
   return useMutation({
-    mutationFn: ({ messageId, text }: { messageId: string; text: string }) =>
+    mutationFn: ({ messageId, text, skill }: { messageId: string; text: string; skill?: SkillRef }) =>
       apiSend(
         'POST',
         `/sessions/${sessionId}/messages/${messageId}/edit`,
-        { text },
+        { text, ...(skill ? { skill } : {}) },
         z.object({ data: editedMessageSchema }),
       ).then((body) => body.data),
-    // The edited text shows at once and what the agent answered to the old one goes; a refused edit puts both back.
-    onMutate: async ({ messageId, text }) => {
+    onMutate: async ({ messageId, text, skill }) => {
       await client.cancelQueries({ queryKey: key });
       const before = client.getQueryData<Message[]>(key);
       const at = before?.findIndex((message) => message.id === messageId) ?? -1;
-      if (before !== undefined && at >= 0) {
-        client.setQueryData<Message[]>(key, [
-          ...before.slice(0, at),
-          { ...(before[at] as Message), parts: [{ kind: 'text', text }] },
-        ]);
-      }
+      if (before === undefined || at < 0) return { before };
+      const pending: PendingEdit = {
+        replaced: messageId,
+        index: at,
+        at: Date.now(),
+        message: { ...(before[at] as Message), parts: [{ kind: 'text', text }], skill: skill ?? null },
+      };
+      pendingEdits.set(sessionId, pending);
+      client.setQueryData<Message[]>(key, [...before.slice(0, at), pending.message]);
       return { before };
     },
     onError: (_error, _input, context) => {
+      pendingEdits.delete(sessionId);
       if (context?.before) client.setQueryData<Message[]>(key, context.before);
     },
     onSuccess: () => void client.invalidateQueries({ queryKey: key }),
+  });
+}
+
+/** Deletes the Session's last prompt and the reply after it, putting back the files the agent edited since; no run starts. */
+export function useDeletePrompt(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string) =>
+      apiSend(
+        'DELETE',
+        `/sessions/${sessionId}/messages/${messageId}`,
+        undefined,
+        z.object({ data: deletedPromptSchema }),
+      ).then((body) => body.data),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
   });
 }
 
@@ -1777,17 +1956,6 @@ export function useFindCode() {
   });
 }
 
-export function usePatchRoute() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; ignored?: boolean; note?: string | null }) => {
-      const { id, ...body } = input;
-      return apiSend('PATCH', `/routes/${id}`, body, z.object({ data: routeViewSchema }));
-    },
-    onSuccess: () => refreshMonitor(client),
-  });
-}
-
 export function useVerifyAlert(id: string) {
   const client = useQueryClient();
   return useMutation({
@@ -2186,6 +2354,33 @@ export function useStorage() {
 }
 
 /** After a cleanup the Sessions, their runs and the sizes all change. */
+/** The ids of every Session the daemon lists: not those kept hidden with a removed Repo. */
+async function listedSessionIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const page: { data: { id: string }[]; meta: { next_cursor: string | null } } = await apiGet(
+      `/sessions?limit=${PAGE_LIMIT_MAX}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      z.object({
+        data: z.array(z.object({ id: z.string() })),
+        meta: z.object({ next_cursor: z.string().nullable() }),
+      }),
+    );
+    for (const one of page.data) ids.add(one.id);
+    cursor = page.meta.next_cursor;
+  } while (cursor !== null);
+  return ids;
+}
+
+/** Runs a delete of many Sessions, then forgets what this browser kept for each one listed before and gone after. */
+async function forgettingDeleted<T>(remove: () => Promise<T>): Promise<T> {
+  const before = await listedSessionIds();
+  const result = await remove();
+  const after = await listedSessionIds();
+  forgetSessions((id) => before.has(id) && !after.has(id));
+  return result;
+}
+
 function useAfterCleanup() {
   const client = useQueryClient();
   return () => {
@@ -2201,8 +2396,10 @@ export function useDeleteSessions() {
   const after = useAfterCleanup();
   return useMutation({
     mutationFn: (body: DeleteSessions) =>
-      apiSend('POST', '/privacy/sessions/delete', body, z.object({ data: deletedSessionsSchema })).then(
-        (result) => result.data,
+      forgettingDeleted(() =>
+        apiSend('POST', '/privacy/sessions/delete', body, z.object({ data: deletedSessionsSchema })).then(
+          (result) => result.data,
+        ),
       ),
     onSuccess: after,
   });

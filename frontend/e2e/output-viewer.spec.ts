@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -9,7 +9,7 @@ const T2 = '2026-11-06T10:10:00.000Z';
 const SHOTS = process.env.VIEWER_SHOTS;
 const UI_SHOTS = process.env.UI_FIXES_SHOTS;
 
-type Served = { body: string; modified_at?: string };
+type Served = { body: string; modified_at?: string; type?: string };
 
 const REPORT = [
   '# Weekly report',
@@ -68,6 +68,30 @@ const FILES: Record<string, Served> = {
   'graph.dot': { body: 'digraph G { api -> db; api -> cache; cache -> db }', modified_at: T1 },
   'bad.dot': { body: 'digraph G { api -> }', modified_at: T1 },
   'page.html': { body: '<h1>Page</h1><script>window.parent.__ran = 1</script>', modified_at: T1 },
+  // Its scripts would change the heading and the title, so a changed heading shows one ran.
+  'live.html': {
+    body: [
+      '<!doctype html><title>Static title</title><h1 id="t">Static</h1>',
+      '<script>document.getElementById("t").textContent = "Inline ran"; document.title = "Inline ran";</script>',
+      '<script src="data:text/javascript,document.getElementById(%22t%22).textContent=%22External%20ran%22"></script>',
+      "<p onmouseover=\"document.getElementById('t').textContent = 'Handler ran'\">hover me</p>",
+      // A refresh would move the frame to a page whose own script runs; the Viewer makes it inert.
+      '<meta http-equiv="refresh" content="0;url=data:text/html,%3Ch1%3EMoved%3C%2Fh1%3E">',
+    ].join('\n'),
+    modified_at: T1,
+  },
+  // Twice as wide as the Viewer's box, so it opens scaled down.
+  'shape.svg': {
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000" viewBox="0 0 2000 1000"><rect width="2000" height="1000" fill="#38c"/><circle cx="1000" cy="500" r="300" fill="#fc3"/></svg>',
+    modified_at: T1,
+  },
+  'long.txt': { body: Array.from({ length: 300 }, (_, at) => `line ${at + 1}`).join('\n'), modified_at: T1 },
+  'doc.pdf': {
+    body: '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
+    type: 'application/pdf',
+    modified_at: T1,
+  },
+  'diagram.md': { body: '# Flow\n\n```mermaid\nflowchart LR\n  A --> B\n```\n', modified_at: T1 },
   'huge.log': { body: `${'x'.repeat(300 * 1024)}END`, modified_at: T1 },
   'huge.json': { body: JSON.stringify({ pad: 'y'.repeat(2 * 1024 * 1024 + 10) }), modified_at: T1 },
   'huge.html': { body: `<h1>Big page</h1><!-- ${'z'.repeat(2 * 1024 * 1024 + 10)} -->`, modified_at: T1 },
@@ -200,7 +224,7 @@ async function open(page: Page, extraMessageText = '') {
     const name = decodeURIComponent(route.request().url().split('/').pop() ?? '');
     const file = FILES[name];
     return file
-      ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: file.body })
+      ? route.fulfill({ status: 200, contentType: file.type ?? 'application/octet-stream', body: file.body })
       : route.fulfill({
           status: 404,
           json: { error: { code: 'not_found', message: `No file ${name} in the output folder` } },
@@ -210,6 +234,36 @@ async function open(page: Page, extraMessageText = '') {
     route.fulfill({ json: { data: { branch: 'main', base: 'origin/main', additions: 0, deletions: 0, files: [] } } }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+}
+
+/** What the operator sees of an image: its size on screen, after any zoom. */
+const shownBox = (image: Locator) =>
+  image.evaluate((img) => {
+    const { left, top, width } = img.getBoundingClientRect();
+    return { left, top, width };
+  });
+
+/** A Ctrl wheel on `target`, as a trackpad pinch arrives. Resolves true when the page's own zoom was stopped. */
+const pinchOn = (target: Locator, deltaY: number) =>
+  target.evaluate((el, travel) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    const event = new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: travel,
+      clientX: left + width / 2,
+      clientY: top + height / 2,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, deltaY);
+
+const heightOf = async (target: Locator) => (await target.boundingBox())?.height ?? 0;
+
+/** A trackpad pinch as Chrome, Edge and Firefox report it: a wheel event with Ctrl held. A negative `deltaY` zooms in. */
+async function pinch(stage: Locator, deltaY: number, at: { x: number; y: number }) {
+  await stage.dispatchEvent('wheel', { ctrlKey: true, deltaY, clientX: at.x, clientY: at.y });
 }
 
 const chip = (page: Page, name: string) =>
@@ -341,10 +395,12 @@ test('Mermaid and Graphviz draw as an image, with zoom, and a bad source shows t
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
   // The drawing is an `<img>`: no SVG sits in the page.
   await expect(viewer.locator('svg')).toHaveCount(0);
-  const before = await image.evaluate((img: HTMLImageElement) => img.clientWidth);
+  const before = (await shownBox(image)).width;
   await viewer.getByRole('button', { name: 'Zoom in' }).click();
-  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.clientWidth)).toBeGreaterThan(before);
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(before);
+  await viewer.getByRole('button', { name: 'Zoom out' }).click();
   await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(before, 0);
   await shot(page, 'mermaid');
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('pre')).toContainText('flowchart LR');
@@ -368,6 +424,210 @@ test('Mermaid and Graphviz draw as an image, with zoom, and a bad source shows t
   const badDot = page.getByRole('dialog', { name: 'bad.dot' });
   await expect(badDot.getByRole('alert')).toContainText('Could not draw it');
   await expect(badDot.locator('pre')).toContainText('digraph G { api -> }');
+});
+
+test('a pinch zooms an image around the cursor, a wheel and a drag pan, a double click fits, and the keys zoom', async ({
+  page,
+}) => {
+  await open(page);
+  await chip(page, 'shape.svg').click();
+  const viewer = page.getByRole('dialog', { name: 'shape.svg' });
+  const stage = viewer.getByRole('application');
+  const image = viewer.getByRole('img', { name: 'shape.svg' });
+  await expect(image).toBeVisible();
+  const fitted = await shownBox(image);
+  expect(fitted.width).toBeLessThan(1100);
+  const area = await stage.boundingBox();
+  if (!area) throw new Error('the zoom box is not on the page');
+  // Right of the middle, on the image: the spot under the cursor stays under it.
+  const at = { x: area.x + area.width / 2 + 150, y: area.y + area.height / 2 };
+  const under = (shown: { left: number; width: number }) => (at.x - shown.left) / shown.width;
+
+  await pinch(stage, -50, at);
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(fitted.width * 1.5);
+  const zoomed = await shownBox(image);
+  expect(under(zoomed)).toBeCloseTo(under(fitted), 2);
+  await pinch(stage, 50, at);
+  await pinch(stage, 50, at);
+  await expect.poll(async () => (await shownBox(image)).width).toBeLessThan(zoomed.width);
+
+  await viewer.getByRole('button', { name: 'Actual size' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(2000, 0);
+  const still = await shownBox(image);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x - 120, at.y - 40, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await shownBox(image)).left).toBeLessThan(still.left - 100);
+  const dragged = await shownBox(image);
+  await page.mouse.wheel(0, 60);
+  await expect.poll(async () => (await shownBox(image)).top).toBeLessThan(dragged.top);
+
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(2000, 0);
+  await stage.dblclick();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await stage.focus();
+  await page.keyboard.press('-');
+  await expect.poll(async () => (await shownBox(image)).width).toBeLessThan(fitted.width);
+  await page.keyboard.press('0');
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(fitted.width, 0);
+  await page.keyboard.press('+');
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(fitted.width);
+  await shot(page, 'image-zoom');
+});
+
+test('a pinch zooms a diagram, and Copy as SVG and Copy as PNG fill the clipboard', async ({ page }) => {
+  await open(page);
+  await chip(page, 'flow.mmd').click();
+  const viewer = page.getByRole('dialog', { name: 'flow.mmd' });
+  const stage = viewer.getByRole('application');
+  const image = viewer.getByRole('img', { name: 'flow.mmd' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
+  const area = await stage.boundingBox();
+  if (!area) throw new Error('the zoom box is not on the page');
+  const before = (await shownBox(image)).width;
+  await pinch(stage, -50, { x: area.x + area.width / 2, y: area.y + area.height / 2 });
+  await expect.poll(async () => (await shownBox(image)).width).toBeGreaterThan(before * 1.5);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(async () => (await shownBox(image)).width).toBeCloseTo(before, 0);
+
+  await viewer.getByRole('button', { name: 'Copy as SVG' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^<svg[\s\S]*<\/svg>$/);
+  await viewer.getByRole('button', { name: 'Copy as PNG' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await navigator.clipboard.read()).flatMap((item) => item.types).includes('image/png')),
+    )
+    .toBe(true);
+});
+
+test('an HTML file scales from its zoom bar and from a pinch inside the page, reflowing in the frame', async ({
+  page,
+}) => {
+  await open(page);
+  await chip(page, 'page.html').click();
+  const viewer = page.getByRole('dialog', { name: 'page.html' });
+  const frame = viewer.locator('iframe');
+  const laidOut = () => frame.evaluate((el: HTMLIFrameElement) => el.clientWidth);
+  const shown = () => frame.evaluate((el: HTMLIFrameElement) => el.getBoundingClientRect().width);
+  const before = await laidOut();
+  const filled = await shown();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  // The page lays out in a narrower window and is scaled up to fill the same box.
+  await expect.poll(laidOut).toBeLessThan(before);
+  expect(await shown()).toBeCloseTo(filled, 0);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await viewer.getByRole('application').focus();
+  await page.keyboard.press('+');
+  await expect.poll(laidOut).toBeLessThan(before);
+  await page.keyboard.press('0');
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await expect(viewer.getByRole('button', { name: 'Actual size' })).toHaveCount(0);
+
+  // A pinch inside the page is a Ctrl wheel its own document gets; the forwarder hands it to the console.
+  const heading = viewer.frameLocator('iframe').getByRole('heading', { name: 'Page' });
+  await heading.dispatchEvent('wheel', { ctrlKey: true, deltaY: -50, bubbles: true, cancelable: true });
+  await expect.poll(laidOut).toBeLessThan(before * 0.8);
+  await heading.dispatchEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true });
+  await expect.poll(laidOut).toBeGreaterThan(before * 0.9);
+  // A wheel without Ctrl is the page's own scroll: nothing is forwarded.
+  const scrolled = await laidOut();
+  await heading.dispatchEvent('wheel', { deltaY: -50, bubbles: true, cancelable: true });
+  await page.waitForTimeout(150);
+  expect(await laidOut()).toBe(scrolled);
+});
+
+test('a Mermaid block in a Markdown file has Expand, which opens the diagram over the file', async ({ page }) => {
+  await open(page);
+  await chip(page, 'diagram.md').click();
+  const file = page.getByRole('dialog', { name: 'diagram.md' });
+  const block = file.locator('pre', { hasText: 'flowchart LR' }).locator('xpath=..');
+  await block.hover();
+  await block.getByRole('button', { name: 'Expand' }).click();
+  const diagram = page.getByRole('dialog', { name: 'block.mmd' });
+  await expect(diagram.getByRole('img', { name: 'block.mmd' })).toBeVisible();
+  await expect(diagram.getByRole('button', { name: 'Zoom in' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(diagram).toHaveCount(0);
+  await expect(file).toBeVisible();
+});
+
+test('a pinch zooms Markdown, JSON, text and CSV by their text size, and stops the console page from zooming', async ({
+  page,
+}) => {
+  await open(page);
+  const files = [
+    { name: 'report.md', probe: (viewer: Locator) => viewer.getByRole('heading', { name: 'Weekly report' }) },
+    { name: 'data.json', probe: (viewer: Locator) => viewer.getByText('"orders"') },
+    { name: 'later.txt', probe: (viewer: Locator) => viewer.locator('pre') },
+    { name: 'sales.csv', probe: (viewer: Locator) => viewer.getByRole('columnheader', { name: 'region' }) },
+  ];
+  for (const { name, probe } of files) {
+    await chip(page, name).click();
+    const viewer = page.getByRole('dialog', { name });
+    const shown = probe(viewer);
+    await expect(shown).toBeVisible();
+    const before = await heightOf(shown);
+    // Ctrl and wheel is what Chrome would take for the page's own zoom; the Viewer takes it and stops it.
+    expect(await pinchOn(shown, -50)).toBe(true);
+    await expect.poll(() => heightOf(shown)).toBeGreaterThan(before * 1.4);
+    await expect(viewer.getByText(/^\d+%$/)).toHaveText('165%');
+    // One wheel step is capped at about 0.6, so two bring 165% down to 60%.
+    await pinchOn(shown, 200);
+    await pinchOn(shown, 200);
+    await expect.poll(() => heightOf(shown)).toBeLessThan(before);
+    await viewer.getByRole('button', { name: 'Fit' }).click();
+    await expect.poll(() => heightOf(shown)).toBeCloseTo(before, 0);
+    await viewer.getByRole('region').focus();
+    await page.keyboard.press('+');
+    await expect.poll(() => heightOf(shown)).toBeGreaterThan(before);
+    await page.keyboard.press('0');
+    await expect.poll(() => heightOf(shown)).toBeCloseTo(before, 0);
+    // Over the header, which zooms nothing, the pinch is still the Viewer's.
+    expect(await pinchOn(viewer.getByRole('heading', { name }), -50)).toBe(true);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('a pinch in long text keeps the line under the cursor where it was', async ({ page }) => {
+  await open(page);
+  await chip(page, 'long.txt').click();
+  const viewer = page.getByRole('dialog', { name: 'long.txt' });
+  const box = viewer.getByRole('region');
+  await expect(viewer.locator('pre')).toContainText('line 300');
+  await box.evaluate((el) => {
+    el.scrollTop = 1000;
+  });
+  const area = await box.boundingBox();
+  if (!area) throw new Error('the scroll box is not on the page');
+  const at = { x: area.x + 120, y: area.y + 150 };
+  const was = await box.evaluate((el) => el.scrollTop);
+  await pinch(box, -50, at);
+  await expect(viewer.getByText(/^\d+%$/)).toHaveText('165%');
+  // The content point under the cursor stays under it: its distance from the top grows by the zoom, less the cursor's.
+  const expected = (was + 150) * Math.exp(0.5) - 150;
+  await expect.poll(async () => Math.abs((await box.evaluate((el) => el.scrollTop)) - expected)).toBeLessThan(8);
+});
+
+test('a PDF scales from its zoom bar and keys, and the page around it does not zoom', async ({ page }) => {
+  await open(page);
+  await chip(page, 'doc.pdf').click();
+  const viewer = page.getByRole('dialog', { name: 'doc.pdf' });
+  const frame = viewer.locator('iframe');
+  const laidOut = () => frame.evaluate((el: HTMLIFrameElement) => el.clientWidth);
+  const before = await laidOut();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(laidOut).toBeLessThan(before);
+  await viewer.getByRole('button', { name: 'Fit' }).click();
+  await expect.poll(laidOut).toBeCloseTo(before, 0);
+  await viewer.getByRole('application').focus();
+  await page.keyboard.press('+');
+  await expect.poll(laidOut).toBeLessThan(before);
+  expect(await pinchOn(viewer.getByRole('heading', { name: 'doc.pdf' }), -50)).toBe(true);
 });
 
 test('the drawing code loads only when a Mermaid or Graphviz file opens, each with its own', async ({ page }) => {
@@ -397,17 +657,39 @@ test('the drawing code loads only when a Mermaid or Graphviz file opens, each wi
   expect(loaded.length).toBeGreaterThan(afterMermaid);
 });
 
-test('HTML stays in a frame with no allow token and runs no script', async ({ page }) => {
+test('HTML stays in a frame that may only run the console’s own script, and its own scripts do not run', async ({
+  page,
+}) => {
   await open(page);
   await chip(page, 'page.html').click();
   const viewer = page.getByRole('dialog', { name: 'page.html' });
   const frame = viewer.locator('iframe');
-  await expect(frame).toHaveAttribute('sandbox', '');
-  await expect(frame).toHaveAttribute('csp', /default-src 'none'/);
+  // `allow-scripts` alone: no `allow-same-origin`, so the page keeps an opaque origin and cannot reach the console.
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+  expect(await frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
+  // The CSP admits one script by its hash: no `unsafe-inline`, no `unsafe-eval`, no host.
+  const csp = ((await frame.getAttribute('csp')) ?? '').split(';').map((directive) => directive.trim());
+  expect(csp).toContain("default-src 'none'");
+  expect(csp.find((directive) => directive.startsWith('script-src'))).toMatch(/^script-src 'sha256-[A-Za-z0-9+/]+=*'$/);
   expect(await page.evaluate(() => (window as unknown as { __ran?: number }).__ran)).toBeUndefined();
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('iframe')).toHaveCount(0);
   await expect(viewer.locator('pre')).toContainText('<h1>Page</h1>');
+  // Download saves the file as it is, not the copy the frame loads.
+  await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'page.html');
+  await page.keyboard.press('Escape');
+
+  // A page whose inline script, external script and event handler would each change the heading shows it unchanged.
+  await chip(page, 'live.html').click();
+  const live = page.getByRole('dialog', { name: 'live.html' });
+  const inside = live.frameLocator('iframe');
+  await expect(inside.getByRole('heading', { name: 'Static' })).toBeVisible();
+  await inside.getByText('hover me').hover();
+  await page.waitForTimeout(300);
+  await expect(inside.getByRole('heading', { name: 'Static' })).toBeVisible();
+  await expect(inside.locator('body')).not.toContainText(/ran/i);
+  await expect(inside.getByRole('heading', { name: 'Moved' })).toHaveCount(0);
+  expect(await live.locator('iframe').evaluate((el: HTMLIFrameElement) => el.contentDocument)).toBeNull();
 });
 
 test('a file over 2 MB, and other text over 256 KB, show their first 256 KB as source with a note', async ({
@@ -431,7 +713,8 @@ test('an HTML file over 2 MB still draws in its frame, and its source is cut', a
   await open(page);
   await chip(page, 'huge.html').click();
   const viewer = page.getByRole('dialog', { name: 'huge.html' });
-  await expect(viewer.locator('iframe')).toHaveAttribute('sandbox', '');
+  // The frame runs only the pinch forwarder: scripts allowed by hash, never the console's origin.
+  await expect(viewer.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
   await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Big page' })).toBeVisible();
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('pre')).toContainText('the rest is cut here');

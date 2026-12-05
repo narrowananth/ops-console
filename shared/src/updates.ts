@@ -16,7 +16,7 @@ export enum UpdateStatus {
   Failed = 'failed',
 }
 
-export const releaseSchema = z.object({
+const releaseSchema = z.object({
   version: z.string(),
   published_at: z.string().nullable(),
   /** The release page on GitHub. */
@@ -52,4 +52,3 @@ export enum UpdateWhen {
 }
 
 export const installUpdateSchema = z.strictObject({ when: z.enum(UpdateWhen) });
-export type InstallUpdate = z.infer<typeof installUpdateSchema>;

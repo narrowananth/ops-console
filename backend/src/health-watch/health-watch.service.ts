@@ -26,10 +26,10 @@ import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
-export const HEALTH_CHECKS = 'health_checks';
+const HEALTH_CHECKS = 'health_checks';
 
 const MINUTE = 60_000;
-export const INTERVAL_MS: Record<HealthInterval, number | null> = {
+const INTERVAL_MS: Record<HealthInterval, number | null> = {
   [HealthInterval.HalfHour]: 30 * MINUTE,
   [HealthInterval.Hour]: 60 * MINUTE,
   [HealthInterval.TwoHours]: 120 * MINUTE,

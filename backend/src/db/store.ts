@@ -36,6 +36,15 @@ export class Store {
     this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
   }
 
+  /** The file's pages: how many, how many are free (left by deletes, reused by new rows) and their size in bytes. */
+  pages(): { total: number; free: number; size: number } {
+    return {
+      total: this.sqlite.pragma('page_count', { simple: true }) as number,
+      free: this.sqlite.pragma('freelist_count', { simple: true }) as number,
+      size: this.sqlite.pragma('page_size', { simple: true }) as number,
+    };
+  }
+
   /** Moves the write-ahead log into the database file without blocking readers or writers. */
   checkpoint(): void {
     this.sqlite.pragma('wal_checkpoint(PASSIVE)');

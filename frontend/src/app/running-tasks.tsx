@@ -1,8 +1,7 @@
 import { SessionState } from '@ops-console/shared';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import { RunTray } from '../agent-runs/run-tray';
 import { useAgentRuns } from '../lib/queries';
+import { SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const NEEDS_YOU: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval];
 
@@ -12,37 +11,10 @@ const NEEDS_YOU: SessionState[] = [SessionState.WaitingInput, SessionState.Waiti
  */
 export function RunningTasks({ collapsed }: { collapsed: boolean }) {
   const runs = useAgentRuns().data ?? [];
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<number | null>(null);
-  const location = useLocation();
+  const { open, setOpen, box, trigger, room } = useSidebarPopover();
   const going = runs.filter((run) => run.running);
   const ended = runs.length - going.length;
   const waiting = going.filter((run) => NEEDS_YOU.includes(run.session.state)).length;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: moving to another page closes the list
-  useEffect(() => setOpen(false), [location.pathname, location.search]);
-  // The list grows up from the button, so it may be as tall as the room above the button's bottom edge.
-  useLayoutEffect(() => {
-    if (!open) return;
-    const fit = () => setRoom(Math.max(240, (box.current?.getBoundingClientRect().bottom ?? window.innerHeight) - 12));
-    fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   const label =
     runs.length === 0
@@ -57,6 +29,7 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
   return (
     <div ref={box} className="relative">
       <button
+        ref={trigger}
         type="button"
         aria-label="Running agents"
         aria-expanded={open}
@@ -82,14 +55,9 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
       {open && (
-        <div
-          role="dialog"
-          aria-label="Agent runs"
-          style={room === null ? undefined : { maxHeight: room }}
-          className="absolute bottom-0 left-full z-50 ml-2 flex max-h-[85vh] w-168 max-w-[calc(100vw-20rem)] flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-lg"
-        >
+        <SidebarPopover label="Agent runs" room={room} width="w-185 max-w-[calc(100vw-20rem)]">
           <RunTray />
-        </div>
+        </SidebarPopover>
       )}
     </div>
   );

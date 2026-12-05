@@ -163,7 +163,7 @@ export const FIX_STAGES: FixStage[] = Object.values(FixStage);
 /** At most this many Samples stay on an Alert, newest first. */
 export const SAMPLE_LIMIT = 25;
 
-export const sampleSchema = z.object({
+const sampleSchema = z.object({
   /** The log source's event id. */
   id: z.string(),
   timestamp: z.string(),
@@ -242,7 +242,7 @@ export const fixSchema = z.object({
 
 export type Fix = z.infer<typeof fixSchema>;
 
-export const alertSchema = z.object({
+const alertSchema = z.object({
   id: z.string(),
   /** The HTTP Route the logs name; null for logs with no request, such as a worker's. */
   route: z.object({ id: z.string(), method: z.string(), path: z.string() }).nullable(),
@@ -378,10 +378,6 @@ export const scanSchema = z.object({
 
 export type Scan = z.infer<typeof scanSchema>;
 
-export const scanDetailSchema = scanSchema.extend({
-  results: z.array(z.object({ route_id: z.string(), error_count: z.number().int(), state: z.enum(RouteState) })),
-});
-
 export const servicesQuerySchema = z.object({ env: z.string().min(1).optional() });
 
 /** `github.com/acme/orders`, with or without a scheme or `.git`; an SSH remote is kept as written. */
@@ -441,7 +437,7 @@ export const NO_ENV = 'no env';
 export const NO_SERVICE = '(no service)';
 
 /** A Service a log source has failing requests for (HTTP status 400 or more) in the range and codes asked about. */
-export const logServiceSchema = z.object({
+const logServiceSchema = z.object({
   name: z.string(),
   /** The envs it logged them in, busiest first. */
   envs: z.array(z.string()),
@@ -487,7 +483,7 @@ export const statusCodeCountSchema = z.object({ code: z.number().int(), count: z
 export type StatusCodeCount = z.infer<typeof statusCodeCountSchema>;
 
 /** An `env` a log source has logs for, which the Monitor can scan. */
-export const monitorEnvSchema = z.object({
+const monitorEnvSchema = z.object({
   name: z.string(),
   /** In the Connector's `environments`: ticked by default. */
   configured: z.boolean(),

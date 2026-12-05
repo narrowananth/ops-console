@@ -1,8 +1,8 @@
-# Claude accounts and CLIProxy
+# Claude accounts
 
-The agent runs on a Claude account. The console keeps its own Claude accounts, and can instead send runs through CLIProxy.
+The agent runs on a Claude account. The console keeps several, moves work between them, and signs each run in through the Claude account hub you pick on the Accounts tab: the Console relay, CLIProxy or Per-account folders.
 
-## Claude accounts
+## Add an account
 
 A Claude account is one Claude subscription signed in on this Mac, named by its email, with its own 5-hour and weekly usage windows. Add each account once, on the Accounts tab of Accounts & Privacy, in one of two ways:
 
@@ -13,14 +13,30 @@ The agent runs under the active account. The Usage tab of Accounts & Privacy sho
 
 ## Moving between accounts
 
-- **Auto-switch** moves the active account when its 5-hour usage reaches the threshold, and carries each Session's conversation over.
+- **Auto-switch** moves the active account when its 5-hour usage reaches the threshold, and carries each Session's conversation over. A run cut off by a limit moves on to the next account with room.
 - **Smart usage** ranks accounts by the weekly quota left per day until the weekly reset, so quota that would go unused is used first. While it is on, the console moves to the top pick on its own.
+- **The threshold** is the share of the 5-hour window, from 50 to 100%, at which both move away from an account. Once every account is past it, they spend each account to 100% before a run stops.
+- **Use** on an account that is not the Smart pick holds it until it is used up or a run on it hits a limit.
 - **Disabled accounts** are skipped by Use, Smart usage, Auto-switch and the retry after a limit. A disabled account stays signed in, and a run already going on it finishes.
+
+When every account is used up, a run stops and starts again by itself a minute after the first account resets, while Auto-switch or Smart usage is on. A new message, a dismiss or Don't resume drops that.
+
+## The Console relay
+
+The Console relay is the default hub. Every run reaches it as its Anthropic API, on `127.0.0.1`, with a key made for that run that stops working when the run ends. The relay sends each request to Anthropic on the Claude account the switching rules pick at that moment, with that account's own sign-in, and a request a usage limit refused goes on the next account with room, as CLIProxy does.
+
+Every run works in one Claude Code home in the data folder, so an integration you sign in to once, Slack or New Relic for example, serves every Claude account, including one you add later, and stays signed in until you disconnect it. Each account keeps its own folder for its Claude sign-in and its usage.
+
+If Anthropic refuses an account through the relay, the relay skips that account for an hour, or until you press Try relay again, and sends the request on your next account. The run stays in the shared home, so its integrations stay signed in. Only if Anthropic refuses every account do runs use each account's own folder, and the Session says so once. The Accounts tab reads Relay: working, or Relay: skipping an account with the reason.
 
 ## CLIProxy
 
-With CLIProxy as the Claude account hub, runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and tracks the quota. Auto-switch and Smart usage pause. The CLIProxy address must be a loopback address, because every prompt and file the agent reads goes there. Runs through CLIProxy show as CLIProxy in Account usage.
+With CLIProxy as the hub, runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and tracks the quota. Auto-switch and Smart usage pause. The CLIProxy address must be a loopback address, because every prompt and file the agent reads goes there. Runs through CLIProxy show as CLIProxy in Account usage.
 
-## What works the same either way
+## Per-account folders
 
-Connectors, MCP Servers and the Google sign-in belong to the console, so they work with any Claude account and with CLIProxy on or off. Switching accounts doesn't lose them.
+With Per-account folders, each run works in its Claude account's own Claude Code folder and talks to Anthropic directly. An integration that Claude Code signs in to, such as Slack, then signs in once per account.
+
+## What works the same with any hub
+
+The console registers each MCP Server in every Claude account. Sign-ins the console makes itself, for Google, Grafana Cloud and the hosted MCP Servers that let it register, work with every Claude account and with CLIProxy on or off, so switching accounts doesn't lose them.

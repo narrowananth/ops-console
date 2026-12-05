@@ -157,7 +157,3 @@ export function MenuHeading({ children }: { children: ReactNode }) {
     </div>
   );
 }
-
-export function MenuRule() {
-  return <hr className="my-1.5 border-0 border-t border-line" />;
-}

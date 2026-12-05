@@ -221,7 +221,7 @@ export function FlowCanvas(props: {
           </span>
           <span className="flex flex-wrap gap-1">
             {shown.slice(0, 3).map((name) => (
-              <span key={name} className="rounded-full bg-accent px-2 py-px text-[11px] font-semibold text-white">
+              <span key={name} className="rounded-full bg-accent px-2 py-px text-[11px] font-semibold text-on-fill">
                 {name}
               </span>
             ))}
@@ -467,7 +467,7 @@ export function FlowCanvas(props: {
                 left: Math.max(8, Math.min(menuAt.x - 170, canvasWidth - 356)),
                 top: menuAt.y + 16,
               }}
-              className="absolute z-20 flex max-h-80 w-85 flex-col gap-0.5 overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-lg"
+              className="absolute z-20 flex max-h-80 w-85 flex-col gap-0.5 overflow-y-auto rounded-lg border border-line bg-popover p-1.5 shadow-lg"
             >
               {props.blocks.map((block) => (
                 <button

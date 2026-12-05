@@ -1969,6 +1969,11 @@ describe('Playbooks in Monitor jobs', () => {
       () => ctx.http.get(`/sessions/${sessionId}`).then((res) => res.body.data.state),
       (state) => state === 'working',
     );
+    // Working comes before the run reaches Claude Code; the stop is meant for a run that did.
+    await until(
+      () => ctx.daemon.sdk.calls.length,
+      (calls) => calls === 1,
+    );
     expect((await ctx.http.post(`/sessions/${sessionId}/stop`, {})).status).toBe(204);
     await until(
       () => ctx.http.get(`/alerts/${alert.id}`).then((res) => res.body.data.status),

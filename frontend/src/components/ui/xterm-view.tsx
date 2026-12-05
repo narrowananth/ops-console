@@ -3,7 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import { type MutableRefObject, useEffect, useRef } from 'react';
 import { sessionToken } from '../../lib/session';
 
-export const TERMINAL_BG = '#0f0e0e';
+const TERMINAL_BG = '#0f0e0e';
 
 const SCROLLBACK_LINES = 5000;
 

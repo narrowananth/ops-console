@@ -39,7 +39,7 @@ export function PanelRail({ label, children }: { label: string; children: ReactN
 }
 
 /** A panel with its side bar, and a chevron that points the way it moves: in to fold, out to open. */
-export function PanelIcon({ open }: { open: boolean }) {
+function PanelIcon({ open }: { open: boolean }) {
   return (
     <svg
       width="18"

@@ -22,6 +22,8 @@ export class NewRelicMcp {
     private readonly reconnect: () => Promise<void>,
     /** Where to call, by Region; the addresses New Relic documents unless a test points elsewhere. */
     private readonly hosts: NewRelicHosts = {},
+    /** The Claude Code folder whose item holds the sign-in: the shared home through the Console relay, else none. */
+    private readonly folder: () => string | null = () => null,
   ) {}
 
   /** The MCP server's two tools as `NewRelicQueries`. */
@@ -34,7 +36,7 @@ export class NewRelicMcp {
     const url = this.hosts[region] ?? NEW_RELIC_MCP_URLS[region];
     return async (use, signal) => {
       const live = async (): Promise<string | null> => {
-        const token = await this.credentials.mcpToken(NEW_RELIC_SERVER, NEW_RELIC_MCP_URLS[region]);
+        const token = await this.credentials.mcpToken(NEW_RELIC_SERVER, NEW_RELIC_MCP_URLS[region], this.folder());
         if (token === null)
           throw new HostedAuthError(
             'Claude Code holds no New Relic sign-in the console can read, or macOS did not allow the read',
@@ -108,7 +110,7 @@ const argumentOf = (properties: string[], kind: RegExp, fallback: string): strin
  * The two tools the console calls. The server documents their names and not their arguments, so the argument names
  * are read from the tool list of the session, and a server without a tool says so in its own terms.
  */
-export async function newRelicTools(tools: HostedTools): Promise<NewRelicQueries> {
+async function newRelicTools(tools: HostedTools): Promise<NewRelicQueries> {
   const offered = await tools.list();
   const need = (name: string) => {
     const found = offered.find((tool) => tool.name === name);

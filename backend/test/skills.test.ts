@@ -138,6 +138,7 @@ describe('Skills on a Playbook', () => {
 });
 
 describe('Skills in a run', () => {
+  const DEFAULTS = ['ops-console-defaults:docs', 'ops-console-defaults:diagrams'];
   const optionsOf = (daemon: AgentDaemon) => daemon.sdk.calls.at(-1)?.options;
 
   async function holdSessionMessage(http: Http, ids: string[]) {
@@ -166,7 +167,7 @@ describe('Skills in a run', () => {
     const plugin = options?.plugins?.[0];
     expect(plugin).toMatchObject({ type: 'local' });
     const folder = (plugin as { path: string }).path;
-    expect(options?.skills).toEqual(['ops-console-skills:debugging', 'ops-console-skills:review']);
+    expect(options?.skills).toEqual(['ops-console-skills:debugging', 'ops-console-skills:review', ...DEFAULTS]);
     expect(JSON.parse(await readFile(path.join(folder, '.claude-plugin', 'plugin.json'), 'utf8'))).toMatchObject({
       name: 'ops-console-skills',
     });
@@ -191,7 +192,10 @@ describe('Skills in a run', () => {
     const { daemon, http } = await start();
     await holdSessionMessage(http, []);
     await converse(daemon, daemon.createSession(), 'go');
-    expect(optionsOf(daemon)).not.toHaveProperty('plugins');
+    // Only the default skills' plugin, and no allowlist.
+    expect(optionsOf(daemon)?.plugins).toEqual([
+      expect.objectContaining({ path: expect.stringMatching(/defaults-[^/]+$/) }),
+    ]);
     expect(optionsOf(daemon)).not.toHaveProperty('skills');
   });
 
@@ -214,10 +218,10 @@ describe('Skills in a run', () => {
     await holdSessionMessage(http, [made.id]);
     const session = daemon.createSession();
     await converse(daemon, session, 'one');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:first-skill']);
+    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:first-skill', ...DEFAULTS]);
     await http.patch(`/skills/${made.id}`, { name: 'renamed-skill' });
     await converse(daemon, session, 'two');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:renamed-skill']);
+    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:renamed-skill', ...DEFAULTS]);
     await http.delete(`/skills/${made.id}`);
     await converse(daemon, session, 'three');
     expect(optionsOf(daemon)).not.toHaveProperty('skills');

@@ -22,7 +22,7 @@ import { MenuButton, MenuHeading, MenuItem } from './menu-button';
 import { bySource, isRunning, stateLabel, stateSentence, stateTone } from './processes';
 
 /** The dock's height until the operator drags it, and its limits. */
-export const TERMINALS_DOCK = { key: 'workspace.session-terminals-height', initial: 260, shortest: 160 };
+const TERMINALS_DOCK = { key: 'workspace.session-terminals-height', initial: 260, shortest: 160 };
 
 /** A folder the Session may run in besides its own worktree: an Opened Repo's. */
 export type RunFolder = { name: string; path: string };

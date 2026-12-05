@@ -29,13 +29,14 @@ opened at all.
    charts. A diagram that does not parse shows the parser's message and the source.
 7. **Graphviz** (`.dot`, `.gv`): the graph drawn as an image. A graph that does not parse shows the message and the
    source.
-8. **HTML, SVG, images, PDF, video, audio and other text** show as they do now. HTML and SVG run no script and reach no
-   network. A type with no preview offers Download.
+8. **HTML, SVG, images, PDF, video, audio and other text** show as they do now. HTML and SVG never run
+   the file's script and reach no network. A type with no preview offers Download.
 9. A file larger than 2 MB shows its first 256 KB as source with a note, and Download has the rest, as now. A rendered
    type never half-parses a cut file.
 10. A fenced block in an agent message with the language `json`, `jsonl`, `csv`, `tsv`, `markdown`, `md`, `mermaid`, `dot`,
     `html`, `svg` or `ops-result` shows an Expand button beside its Copy button. It opens the same Viewer on the block's
-    text, named by its language (`block.json`). Download saves the text with that extension.
+    text, named by its language (`block.json`). Download saves the text with that extension. A fenced block in a Markdown
+    file gets the same Expand.
 11. The Session panel lists every Output file of the Session, newest first, with name and size. A click opens the Viewer.
     The list matches the chips after a reload and in another tab, and is empty with no Output files.
 12. The agent is told the types the Viewer draws: write a table or rows as `.csv` or `.json`, a report as `.md`, a flow or
@@ -68,9 +69,10 @@ opened at all.
 ## Safety
 
 The Viewer renders only what the daemon serves from the Session's output folder, or text already in a message. Nothing it
-draws runs script or loads a remote address: the HTML frame keeps no `allow-*` token and a CSP that blocks every request,
-Markdown drops raw HTML and remote images, Mermaid and Graphviz draw to an image. A link needs the operator's click. No
-change to the agent's reach, the daemon's routes or any Connection.
+draws runs the file's script or loads a remote address: the HTML frame allows script only through a CSP that admits the
+console's own pinch forwarder (`viewer-pinch-zoom`) and blocks every request, Markdown drops raw HTML and remote images,
+Mermaid and Graphviz draw to an image. A link needs the operator's click. No change to the agent's reach, the daemon's
+routes or any Connection.
 
 ## API
 
@@ -79,7 +81,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## UI
 
 - **Viewer**: the existing popup, with a Rendered / Source toggle in its header beside Copy and Download. A table, tree and
-  diagram fill the body; a wide table scrolls inside it. A diagram has zoom in, out and fit.
+  diagram fill the body; a wide table scrolls inside it. Every type with something to enlarge zooms by pinch (`viewer-pinch-zoom`).
 - **File chip**: gets a small icon for the type, as the chips of attachments have.
 - **Code block**: an Expand button beside Copy for the languages in 10.
 - **Session panel**: an Output files section (Behavior 11).
@@ -95,7 +97,7 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## Glossary
 
 - **Viewer**: the popup over the page that opens an attached file, an Output file or a message's code block, rendered by
-  type with a Source toggle, and never runs the file's script.
+  type with a Source toggle, zoomable by trackpad pinch wherever it has something to enlarge, and never runs the file's script.
 
 ## Seams
 

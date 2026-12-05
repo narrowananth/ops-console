@@ -50,6 +50,25 @@ export enum SessionState {
   Failed = 'failed',
 }
 
+/** Why a run or a subagent failed, sorted from its exact error. */
+export enum FailureClass {
+  UsageLimit = 'usage_limit',
+  SignedOut = 'signed_out',
+  /** The model's API answered with an error: overloaded, a server error, a request it refused. */
+  ProviderError = 'provider_error',
+  /** The connection broke: a reset, a timeout, a host that did not resolve. */
+  TransportError = 'transport_error',
+  /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
+  PermissionError = 'permission_error',
+  /** The Run sandbox refused or could not start. */
+  Sandbox = 'sandbox',
+  /** A tool call failed and the run ended on it. */
+  ToolError = 'tool_error',
+  /** The console restarted mid-run. */
+  Interrupted = 'interrupted',
+  Unknown = 'unknown',
+}
+
 /** How a Session's last run ended. A run that ended any way but `done` stays in the Running tray until dismissed. */
 export enum RunOutcome {
   Done = 'done',
@@ -69,6 +88,8 @@ export enum SubagentStatus {
   Done = 'done',
   Failed = 'failed',
   Stopped = 'stopped',
+  /** Cut off when its run ended unfinished; the next Play or Retry tells the agent to resume it from its own transcript. */
+  Interrupted = 'interrupted',
 }
 
 /** What the Agent runs page says about a run: whether to look at it. */
@@ -135,6 +156,11 @@ export enum ApprovalKind {
   ProdWrite = 'prod_write',
   Command = 'command',
   Edit = 'edit',
+  /**
+   * A crucial operation: it asks in every Access mode and offers no "Don't ask again". The summary's first line says what
+   * it does; a line after it names the tool result the request may have come from.
+   */
+  Crucial = 'crucial',
 }
 
 export enum ApprovalStatus {
@@ -226,7 +252,7 @@ export const messageSchema = z.object({
 export type Message = z.infer<typeof messageSchema>;
 
 /** A Session the agent started from another through `spawn_sessions`. */
-export const spawnedSessionSchema = z.object({
+const spawnedSessionSchema = z.object({
   id: z.string(),
   title: z.string(),
   /** The `spawn_sessions` call that started it; the transcript's batch card matches on this. */
@@ -304,7 +330,7 @@ export const sessionSchema = z.object({
 export type Session = z.infer<typeof sessionSchema>;
 
 /** Raw token counts, each priced on its own: the cost is never kept without them. */
-export const tokenCountsSchema = z.object({
+const tokenCountsSchema = z.object({
   input: z.number().int(),
   output: z.number().int(),
   cache_read: z.number().int(),
@@ -314,7 +340,7 @@ export const tokenCountsSchema = z.object({
 export type TokenCounts = z.infer<typeof tokenCountsSchema>;
 
 /** What one agent of a run used: the main agent (`agent_id` null) or one subagent. */
-export const agentUsageSchema = z.object({
+const agentUsageSchema = z.object({
   agent_id: z.string().nullable(),
   tokens: tokenCountsSchema,
   /** From `tokens` and the price table of the model each message ran on. */
@@ -324,7 +350,7 @@ export const agentUsageSchema = z.object({
 export type AgentUsage = z.infer<typeof agentUsageSchema>;
 
 /** What a run used, from the raw token counts of every message, once each. `total` equals main plus every subagent. */
-export const runUsageSchema = z.object({
+const runUsageSchema = z.object({
   total: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
   main: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
   subagents: z.object({ tokens: tokenCountsSchema, cost_usd: z.number() }),
@@ -338,7 +364,7 @@ export const runUsageSchema = z.object({
 export type RunUsage = z.infer<typeof runUsageSchema>;
 
 /** The usage limit a run ended on or waits on. */
-export const runLimitSchema = z.object({
+const runLimitSchema = z.object({
   /** When the run began to wait on the limit; null when the console did not see it. */
   since: z.string().nullable(),
   /** When the account's window resets, when the SDK said. */
@@ -346,6 +372,32 @@ export const runLimitSchema = z.object({
 });
 
 export type RunLimit = z.infer<typeof runLimitSchema>;
+
+/** Resume at reset: a run that ended with every account used up starts again once one has room. */
+const runResumeSchema = z.object({
+  /** When it starts: a minute past the reset. Null when it will not, as through CLIProxy, whose resets are not seen. */
+  at: z.string().nullable(),
+  /** The account that frees up then, by email; null when not known. */
+  account: z.string().nullable(),
+});
+
+export type RunResume = z.infer<typeof runResumeSchema>;
+
+/** Why a run ended badly, as its Run outcome keeps it: the exact error with its Failure class. */
+const runReasonSchema = z.object({
+  failure_class: z.enum(FailureClass),
+  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  message: z.string().nullable(),
+  code: z.string().nullable(),
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: z.boolean().nullable(),
+  resets_at: z.string().nullable(),
+  failed_tool: z.string().nullable(),
+  /** The type of the subagent whose step the run failed on; null for the main agent. */
+  agent_type: z.string().nullable(),
+});
+
+export type RunReason = z.infer<typeof runReasonSchema>;
 
 /** One entry of the Running tray: a Session's run going now, or one that ended without finishing. */
 export const agentRunSchema = z.object({
@@ -372,14 +424,23 @@ export const agentRunSchema = z.object({
   usage: runUsageSchema.nullable(),
   /** The usage limit the run waits on or ended on; null otherwise. */
   limit: runLimitSchema.nullable(),
+  /** Set while Claude Code waits to send a failed API request again: which try is next, of how many, and when. */
+  retry: z
+    .object({ attempt: z.number().int(), max_retries: z.number().int(), retry_at: z.string() })
+    .nullable()
+    .default(null),
+  /** Set for a run that ended on a usage limit: when it resumes on its own, if it does. */
+  resume: runResumeSchema.nullable().default(null),
   /** Milliseconds per phase over the run, in `RunPhase` order. */
   split: z.array(z.object({ phase: z.enum(RunPhase), ms: z.number().int() })),
+  /** Why a run that ended failed, from its Run outcome; null for any other run and for one that ended before outcomes were kept. */
+  reason: runReasonSchema.nullable().default(null),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
 /** One tool call of a run: what the agent did, how long it took and whether it worked. */
-export const runStepSchema = z.object({
+const runStepSchema = z.object({
   id: z.string(),
   /** The subagent that made the call; null for the main agent. */
   agent_id: z.string().nullable(),
@@ -398,7 +459,7 @@ export const runStepSchema = z.object({
 export type RunStep = z.infer<typeof runStepSchema>;
 
 /** Why a run is slow, in rows the page prints under "Why this run is slow". */
-export const slowDiagnosisSchema = z.object({
+const slowDiagnosisSchema = z.object({
   right_now: z.string(),
   likely_cause: z.string(),
   also: z.string().nullable(),
@@ -406,7 +467,7 @@ export const slowDiagnosisSchema = z.object({
 });
 
 /** Why a run ended badly: what happened, the likely cause and what to do, with the raw error under it. */
-export const failureSchema = z.object({
+const failureSchema = z.object({
   kind: z.enum(FailureKind),
   what_happened: z.string(),
   likely_cause: z.string(),
@@ -425,7 +486,7 @@ export type Failure = z.infer<typeof failureSchema>;
  * One phase of the run's own order of work. The set is read from the run: a run that only reads and searches has no
  * Edit or Run tests. `done` means the run has evidence of it, `skipped` that the run went past it with none.
  */
-export const runPhaseStepSchema = z.object({
+const runPhaseStepSchema = z.object({
   id: z.string(),
   label: z.string(),
   state: z.enum(['done', 'now', 'skipped', 'todo']),
@@ -435,6 +496,31 @@ export const runPhaseStepSchema = z.object({
 
 export type RunPhaseStep = z.infer<typeof runPhaseStepSchema>;
 
+/** What the console kept about one run besides its steps. */
+const runFactsSchema = z.object({
+  /** The account the run ran on, `cliproxy` through CLIProxy; null when none can be named. The Session's own account may have changed since. */
+  account_id: z.string().nullable(),
+  /** `RunPurpose`; null for a run kept before purposes were recorded. */
+  purpose: z.string().nullable(),
+  /** Tokens and estimated cost per model the run's messages ran on, dearest first. */
+  models: z.array(z.object({ model: z.string(), tokens: z.number().int(), cost_usd: z.number() })),
+  /** The skill the run's message was sent with; null when it named none. */
+  skill: z.object({ kind: z.string(), name: z.string() }).nullable(),
+  /** Approvals the run asked for. */
+  approvals: z.number().int(),
+  /** Why each failed subagent of the run failed, from the error its summary kept. */
+  subagent_errors: z.array(
+    z.object({
+      agent_id: z.string(),
+      failure_class: z.enum(FailureClass),
+      message: z.string().nullable(),
+      retryable: z.boolean().nullable(),
+    }),
+  ),
+});
+
+export type RunFacts = z.infer<typeof runFactsSchema>;
+
 /** `GET /agent-runs/:id`: one run with its steps, where the time went and why it is slow or failed. */
 export const runDetailSchema = z.object({
   run: agentRunSchema,
@@ -442,6 +528,14 @@ export const runDetailSchema = z.object({
   stages: z.array(runPhaseStepSchema),
   slow: slowDiagnosisSchema.nullable(),
   failure: failureSchema.nullable(),
+  facts: runFactsSchema.default({
+    account_id: null,
+    purpose: null,
+    models: [],
+    skill: null,
+    approvals: 0,
+    subagent_errors: [],
+  }),
 });
 
 export type RunDetail = z.infer<typeof runDetailSchema>;
@@ -466,6 +560,10 @@ export const sessionPatchSchema = z
 
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
 
+/**
+ * A message the operator sends, or the edit of their last one: the text with its attached files listed in it
+ * (`withAttachments`), and the skill picked from the menu.
+ */
 export const sendMessageSchema = z.object({ text: z.string().trim().min(1), skill: skillRefSchema.optional() });
 
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
@@ -634,7 +732,11 @@ export const editedMessageSchema = z.object({
 });
 export type EditedMessage = z.infer<typeof editedMessageSchema>;
 
-export const actionLogRowSchema = z.object({
+/** What deleting the last prompt did to the files. No run starts, so there is no message id. */
+export const deletedPromptSchema = editedMessageSchema.omit({ message_id: true });
+export type DeletedPrompt = z.infer<typeof deletedPromptSchema>;
+
+const actionLogRowSchema = z.object({
   id: z.string(),
   at: z.string(),
   actor: z.enum(ActionActor),
@@ -688,6 +790,14 @@ export const approvalDecisionSchema = z.object({
   trust_session: z.boolean().optional(),
 });
 
+/** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
+const usageErrorSchema = z.object({
+  message: z.string(),
+  reason: z.enum(['auth', 'other']),
+});
+
+export type UsageError = z.infer<typeof usageErrorSchema>;
+
 export const claudeAccountSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -703,6 +813,8 @@ export const claudeAccountSchema = z.object({
   weekly_pct: z.number().nullable(),
   weekly_resets_at: z.string().nullable(),
   usage_seen_at: z.string().nullable(),
+  /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
+  usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
   is_active: z.boolean(),
@@ -734,7 +846,7 @@ export const accountPatchSchema = z.object({ enabled: z.boolean() });
 /** `POST /agent-accounts/:id/logins/code`: the code Anthropic showed, or the address of the page it showed it on. */
 export const signInCodeSchema = z.object({ code: z.string().trim().min(1).max(4096) });
 
-export const smartPickSchema = z.object({ account_id: z.string(), reason: z.string() });
+const smartPickSchema = z.object({ account_id: z.string(), reason: z.string() });
 
 export type SmartPick = z.infer<typeof smartPickSchema>;
 
@@ -746,6 +858,19 @@ export const accountListSchema = z.object({
     smart_pick: smartPickSchema.nullable(),
   }),
 });
+
+/**
+ * `POST /agent-accounts/usage-reads` and `POST /agent-accounts/:id/usage-reads`: the accounts asked about, when the
+ * newest of them was last read (`null` before any read), and whether the read was held back because each one had been
+ * read in the last 30 seconds, so these are the numbers already kept.
+ */
+export const usageReadSchema = z.object({
+  accounts: z.array(claudeAccountSchema),
+  read_at: z.string().nullable(),
+  throttled: z.boolean(),
+});
+
+export type UsageRead = z.infer<typeof usageReadSchema>;
 
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string() });
 
@@ -764,11 +889,14 @@ export const SESSION_DEFAULTS: SessionDefaults = {
   access_mode: AccessMode.Supervised,
 };
 
+/** What the threshold must be, as the page and `PATCH /settings` both say it. */
+export const THRESHOLD_RULE = 'must be a whole number from 1 to 100';
+
 /** `PATCH /settings` key `agent_accounts`. */
 export const agentAccountsSettingSchema = z.object({
   active_account_id: z.string().min(1).nullable(),
   auto_switch: z.boolean(),
-  threshold: z.number().min(50).max(100),
+  threshold: z.number({ error: THRESHOLD_RULE }).int(THRESHOLD_RULE).min(1, THRESHOLD_RULE).max(100, THRESHOLD_RULE),
   smart_usage: z.boolean(),
 });
 
@@ -787,6 +915,30 @@ export const cliProxySettingSchema = z.object({
 });
 
 export type CliProxySetting = z.infer<typeof cliProxySettingSchema>;
+
+/**
+ * How runs sign in to Claude when CLIProxy is off. `relay`: the Console relay, one shared Claude Code home for every run
+ * and the account picked per request; `folders`: each Claude account's own folder, as before the relay.
+ */
+export const accountHubSettingSchema = z.object({ mode: z.enum(['relay', 'folders']) });
+
+export type AccountHubSetting = z.infer<typeof accountHubSettingSchema>;
+
+/** The Console relay as the Accounts page shows it: the hub in use, its self-check, and the accounts it fell back for. */
+export const consoleRelaySchema = z.object({
+  mode: z.enum(['relay', 'cliproxy', 'folders']),
+  /** Whether runs go through the relay now: false only when Anthropic refused every account through it. */
+  serving: z.boolean(),
+  check: z.object({
+    status: z.enum(['working', 'fell_back', 'unchecked']),
+    detail: z.string().nullable(),
+    at: z.string().nullable(),
+  }),
+  /** Accounts the relay skips for now, since Anthropic refused them through it; their requests go to the others. */
+  fallbacks: z.array(z.object({ account_id: z.string(), label: z.string(), reason: z.string(), until: z.string() })),
+});
+
+export type ConsoleRelayView = z.infer<typeof consoleRelaySchema>;
 
 export enum CliProxyStatus {
   /** Answered with the saved key. */
@@ -832,8 +984,10 @@ export enum UsageRange {
   Today = 'today',
   Week = '7d',
   Month = '30d',
-  /** The longest range: usage is kept 90 days. */
+  /** The longest range of what is kept 90 days: By work, By subagent type, Top spenders and failures. */
   Quarter = '90d',
+  /** Every day of the Usage history, which is kept forever. */
+  All = 'all',
 }
 
 /** The account id usage is kept under for runs that went through CLIProxy, which picks the Claude account itself. */
@@ -944,6 +1098,153 @@ export const accountUsageSchema = z.object({
 });
 
 export type AccountUsageReport = z.infer<typeof accountUsageSchema>;
+
+/**
+ * `GET /agent-runs/failures`: failures are kept 90 days, so `all` is refused. `account` is an account id, `cliproxy`, or
+ * `none` for runs that have no account.
+ */
+export const runFailuresQuerySchema = pageQuerySchema.extend({
+  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+  account: z.string().min(1).optional(),
+  /** One or several Failure classes, comma separated. */
+  class: z
+    .string()
+    .min(1)
+    .transform((value) => value.split(','))
+    .pipe(z.array(z.enum(FailureClass)).min(1))
+    .optional(),
+  /** Only failures of a subagent of this type, or of a run whose last failed step ran in one. */
+  agent_type: z.string().min(1).optional(),
+  /** Only failed runs, or only failed subagents. */
+  source: z.enum(['run', 'subagent']).optional(),
+});
+
+export type RunFailuresQuery = z.infer<typeof runFailuresQuerySchema>;
+
+/** A run that ended failed, or a subagent that failed inside a run, with why. */
+export const runFailureSchema = z.object({
+  id: z.string(),
+  source: z.enum(['run', 'subagent']),
+  session_id: z.string(),
+  /** Copied when the run ended, so it stays after the Session is deleted. */
+  session_title: z.string(),
+  session_exists: z.boolean(),
+  run_started_at: z.string(),
+  /** When the run or the subagent ended. */
+  at: z.string(),
+  /** The account the run ended on, `cliproxy` through CLIProxy; null when no account can be named. */
+  account_id: z.string().nullable(),
+  /** `RunPurpose`; null for a subagent of a run that has not ended. */
+  purpose: z.string().nullable(),
+  /** How the run ended; null for a subagent. */
+  outcome: z.enum(RunOutcome).nullable(),
+  failure_class: z.enum(FailureClass),
+  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  message: z.string().nullable(),
+  /** The SDK's error code or result subtype, or the console's own error code. */
+  code: z.string().nullable(),
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: z.boolean().nullable(),
+  /** When the account's usage window resets, for a usage limit. */
+  resets_at: z.string().nullable(),
+  /** The tool of the last failed step. */
+  failed_tool: z.string().nullable(),
+  /** The subagent that failed, or that made the failed step; null for the main agent. */
+  agent_id: z.string().nullable(),
+  agent_type: z.string().nullable(),
+});
+
+export type RunFailure = z.infer<typeof runFailureSchema>;
+
+/** `GET /agent-runs/insights`: the Run outcomes and Usage history of a range of the page; the run detail is kept 90 days. */
+export const runInsightsQuerySchema = z.object({
+  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+});
+
+export type RunInsightsQuery = z.infer<typeof runInsightsQuerySchema>;
+
+const accountOrNone = z.string().nullable();
+
+/** What the runs that ended in a range add up to, and the same split five ways. */
+export const runInsightsSchema = z.object({
+  range: z.enum(UsageRange),
+  from: z.string(),
+  to: z.string(),
+  totals: z.object({
+    runs: z.number().int(),
+    done: z.number().int(),
+    /** Failed, usage limit, signed out or interrupted. */
+    failed: z.number().int(),
+    /** Stopped or paused by the operator. */
+    stopped: z.number().int(),
+    /** Done over done plus failed; null when no run of either. A run the operator stopped counts in neither. */
+    success_rate: z.number().nullable(),
+    tokens: z.number(),
+    cost_usd: z.number(),
+    /** Runs whose time the console kept: the ones that ended with a Run outcome. */
+    timed_runs: z.number().int(),
+    median_ms: z.number().nullable(),
+    p90_ms: z.number().nullable(),
+  }),
+  /** One entry per local day, oldest first. */
+  days: z.array(
+    z.object({
+      date: z.string(),
+      done: z.number().int(),
+      failed: z.number().int(),
+      stopped: z.number().int(),
+      /** Runs counted before outcomes were kept. */
+      other: z.number().int(),
+    }),
+  ),
+  by_account: z.array(
+    z.object({
+      account_id: accountOrNone,
+      runs: z.number().int(),
+      failed: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+    }),
+  ),
+  /** `model` is `''` for the tokens of runs the SDK did not split by model. */
+  by_model: z.array(z.object({ model: z.string(), tokens: z.number(), cost_usd: z.number() })),
+  /** The run detail, so the last 90 days at most. `repo_id` is null for a Session with no Repo; `session_exists` false for a deleted Session. */
+  by_repo: z.array(
+    z.object({
+      repo_id: z.string().nullable(),
+      repo_name: z.string().nullable(),
+      session_exists: z.boolean(),
+      runs: z.number().int(),
+      failed: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+    }),
+  ),
+  by_tool: z.array(
+    z.object({
+      tool: z.string(),
+      calls: z.number().int(),
+      failed: z.number().int(),
+      /** Time the calls ran, without the time they waited on the operator. */
+      total_ms: z.number(),
+      /** Calls that waited on an Approval or an answer, and how long each waited on average; null when none did. */
+      waited_calls: z.number().int(),
+      avg_wait_ms: z.number().nullable(),
+    }),
+  ),
+  /** `type` is `?` for subagents whose type was not kept. */
+  by_subagent_type: z.array(
+    z.object({
+      type: z.string(),
+      agents: z.number().int(),
+      failed: z.number().int(),
+      avg_ms: z.number().nullable(),
+      cost_usd: z.number(),
+    }),
+  ),
+});
+
+export type RunInsightsReport = z.infer<typeof runInsightsSchema>;
 
 /** The most characters one paste into a Skill or Playbook field may hold; a longer paste is refused with an error. */
 export const EDITOR_PASTE_LIMIT = 5000;

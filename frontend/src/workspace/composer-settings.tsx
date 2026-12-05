@@ -127,7 +127,7 @@ export function ComposerSettings({ session }: { session: Session }) {
         <div
           role="dialog"
           aria-label="Model, effort and access"
-          className="absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(34rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-card shadow-lg"
+          className="absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(34rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-lg"
         >
           <div className="flex min-h-0 flex-1 flex-wrap content-start overflow-y-auto">
             <div className="flex min-w-0 flex-[2_1_13rem] flex-col gap-1 p-2">

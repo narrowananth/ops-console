@@ -18,10 +18,10 @@ const MAX_URL_LENGTH = 500;
 /** Who answers: a Loki at its own address, or a Grafana whose data source proxy reaches the Loki. */
 export type LokiWho = 'Loki' | 'Grafana';
 
-export const NOT_A_LOKI = 'that address is not a Loki';
-export const NOT_A_GRAFANA = 'that address is not a Grafana';
+const NOT_A_LOKI = 'that address is not a Loki';
+const NOT_A_GRAFANA = 'that address is not a Grafana';
 export const NO_LOKI_SOURCE = 'that Grafana has no Loki data source';
-export const TOKEN_REFUSED = 'Loki refused the token';
+const TOKEN_REFUSED = 'Loki refused the token';
 export const GRAFANA_TOKEN_REFUSED = 'Grafana refused the token';
 export const tokenRefused = (who: LokiWho): string => (who === 'Grafana' ? GRAFANA_TOKEN_REFUSED : TOKEN_REFUSED);
 

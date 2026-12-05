@@ -22,7 +22,7 @@ const KEYCHAIN_READ_MS = 120_000;
 type Keep = (value: string) => number;
 
 /** `~/x` and a relative path both start at the home folder. */
-export function localPath(given: string): string {
+function localPath(given: string): string {
   const home = os.homedir();
   if (given === '~') return home;
   if (given.startsWith('~/')) return path.join(home, given.slice(2));

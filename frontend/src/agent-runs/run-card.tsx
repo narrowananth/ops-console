@@ -2,12 +2,14 @@ import { type AgentRun, SubagentStatus } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { Elapsed } from '../components/ui/elapsed';
 import { previewOf } from '../workspace/queued-message';
+import { ReasonLine } from './failure-look';
+import { ResumeLine } from './resume-line';
 import { HealthIcon, RunButtons } from './run-controls';
 import { RunDetailPanel } from './run-detail';
 import { ACCESS_NAME, clock, HEALTH, MODEL_NAME, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
 
 /** The time a run spent in each phase, as one strip. */
-export function PhaseStrip({ run }: { run: AgentRun }) {
+function PhaseStrip({ run }: { run: AgentRun }) {
   const total = run.split.reduce((sum, part) => sum + part.ms, 0);
   if (total <= 0) return null;
   return (
@@ -86,11 +88,21 @@ export function RunCard({
           </Link>
           <span className="block truncate text-[11.5px] text-neutral-700">{facts.join(' · ')}</span>
           <span className={`mt-1 block text-[12.5px] ${look.reason}`}>{run.health_reason}</span>
+          {!run.running && run.reason && (
+            <ReasonLine
+              className="mt-1.5"
+              failureClass={run.reason.failure_class}
+              message={run.reason.message}
+              retryable={run.reason.retryable}
+              resetsAt={run.reason.resets_at}
+            />
+          )}
           {session.queued_message !== null && (
             <span className="mt-0.5 block truncate text-[11px] text-info">
               queued: “{previewOf(session.queued_message)}”
             </span>
           )}
+          <ResumeLine run={run} />
           {!open && <PhaseStrip run={run} />}
         </div>
         <div className="flex flex-none flex-col items-end gap-1.5">
