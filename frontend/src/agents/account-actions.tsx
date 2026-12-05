@@ -32,11 +32,8 @@ export function UseIcon() {
   );
 }
 
-/**
- * Reads every signed-in account's usage from Anthropic, then says when. `paused` greys it out with the reason, for
- * CLIProxy, which picks the account and tracks the quota.
- */
-export function RefreshAll({ small = false, paused }: { small?: boolean; paused?: string }) {
+/** Reads every signed-in account's usage from Anthropic, then says when. */
+export function RefreshAll() {
   const read = useReadUsage();
   const readAt = read.data?.data.read_at;
   return (
@@ -54,9 +51,8 @@ export function RefreshAll({ small = false, paused }: { small?: boolean; paused?
         )
       )}
       <Button
-        className={small ? 'px-3 py-1.25 text-xs' : ''}
-        disabled={read.isPending || paused !== undefined}
-        title={paused ?? "Read every signed-in account's usage from Anthropic now"}
+        disabled={read.isPending}
+        title="Read every signed-in account's usage from Anthropic now"
         onClick={() => read.mutate(undefined)}
       >
         {read.isPending ? <Spinner /> : <RefreshIcon />}

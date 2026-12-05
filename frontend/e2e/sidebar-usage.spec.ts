@@ -39,10 +39,16 @@ const hub = (enabled: boolean) => ({
 });
 
 /** The accounts the sidebar lists, and what the popover sends when a button or switch is used. */
-async function listAccounts(page: Page, list: ReturnType<typeof account>[], pick: string | null, proxied = false) {
+async function listAccounts(
+  page: Page,
+  list: ReturnType<typeof account>[],
+  pick: string | null,
+  proxied = false,
+  reads: { hold?: Promise<void>; fail?: string } = {},
+) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   await page.route('**/api/cliproxy**', (route) => route.fulfill({ json: { data: hub(proxied) } }));
-  await page.route('**/api/agent-accounts**', (route) => {
+  await page.route('**/api/agent-accounts**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
@@ -60,6 +66,8 @@ async function listAccounts(page: Page, list: ReturnType<typeof account>[], pick
     sent.push({ method: request.method(), path, body: request.postDataJSON() });
     const target = list.find((one) => path.startsWith(`/agent-accounts/${one.id}`));
     if (path.endsWith('/usage-reads')) {
+      await reads.hold;
+      if (reads.fail) return route.fulfill({ status: 502, json: { error: { code: 'upstream', message: reads.fail } } });
       const read = path === '/agent-accounts/usage-reads' ? list : [target];
       return route.fulfill({ json: { data: { accounts: read, read_at: new Date().toISOString(), throttled: false } } });
     }
@@ -95,7 +103,10 @@ test('the open sidebar has one button with the active account, its two percents 
   await expect(pill).toContainText('ops');
   await expect(pill).toContainText('76 · 58');
   await expect(pill).toContainText('4 accounts');
-  await expect(pill).toHaveAttribute('title', /ops is active: 5-hour 76%, weekly 58%/);
+  await expect(pill).toHaveAttribute(
+    'title',
+    /ops is active\. 5-hour 76%, resets in .*\. Weekly 58%, resets in .*\. 4 accounts\./,
+  );
   await expect(page.getByRole('list', { name: 'Claude accounts' })).toHaveCount(0);
   await expect(popover).toHaveCount(0);
 });
@@ -109,6 +120,17 @@ test('the popover opens beside the sidebar, never over it, with the active accou
 
   await expect(popover).toContainText('Claude accounts');
   await expect(popover).toContainText('4');
+  // One header row: the title, Refresh all and the link out sit on the same line, with the status line under it.
+  const title = await popover.getByText('Claude accounts', { exact: true }).boundingBox();
+  const refreshAll = await popover.getByRole('button', { name: 'Refresh all' }).boundingBox();
+  const out = popover.getByRole('link', { name: 'Open Accounts & Privacy' });
+  const outBox = await out.boundingBox();
+  const middle = (box: typeof title) => (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  expect(Math.abs(middle(title) - middle(refreshAll))).toBeLessThan(4);
+  expect(Math.abs(middle(refreshAll) - middle(outBox))).toBeLessThan(4);
+  await expect(out).toHaveAttribute('title', 'Open Accounts & Privacy');
+  await expect(out).toHaveAttribute('href', '/agents');
+  await expect(popover.getByRole('status').first()).toContainText('Usage seen just now');
   const items = popover.getByRole('listitem');
   expect(await items.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual([
     'ops@example.com',
@@ -139,18 +161,37 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   await expect(popover).toHaveCount(0);
 });
 
-test("Refresh all and an account's Refresh read usage from the popover", async ({ page }) => {
-  const sent = await listAccounts(page, four(), 'a2');
+test("Refresh all and an account's Refresh read usage from the popover, and the status line follows the read", async ({
+  page,
+}) => {
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sent = await listAccounts(page, four(), 'a2', false, { hold });
   const { pill, popover } = await open(page);
   await pill.click();
 
   await popover.getByRole('button', { name: 'Refresh all' }).click();
+  await expect(popover.getByRole('status')).toContainText('Reading…');
+  await expect(popover.getByRole('button', { name: 'Refresh all' })).toBeDisabled();
+  release();
   await expect.poll(() => sent).toEqual([{ method: 'POST', path: '/agent-accounts/usage-reads', body: null }]);
-  await expect(popover.getByRole('status').filter({ hasText: 'Read just now' })).toBeVisible();
+  await expect(popover.getByRole('status')).toContainText('Read just now');
+  await expect(popover.getByRole('button', { name: 'Refresh all' })).toBeEnabled();
 
   await popover.getByRole('button', { name: 'Refresh sam@example.com' }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ method: 'POST', path: '/agent-accounts/a2/usage-reads', body: null });
   expect(sent).toHaveLength(2);
+});
+
+test('a failed read shows in the status line', async ({ page }) => {
+  await listAccounts(page, four(), 'a2', false, { fail: 'Anthropic did not answer' });
+  const { pill, popover } = await open(page);
+  await pill.click();
+
+  await popover.getByRole('button', { name: 'Refresh all' }).click();
+  await expect(popover.getByRole('alert')).toContainText('Anthropic did not answer');
 });
 
 test('Use and the Enable switch work from the popover, and disabling the active account asks first', async ({
@@ -215,7 +256,7 @@ test('twelve accounts scroll inside the popover, and its header stays in view', 
   await expect(popover.getByRole('listitem', { name: 'l@example.com' })).toBeInViewport();
 });
 
-test('the collapsed rail has one gauge button, its dot shows the active 5-hour level, and it opens the same popover beside the rail', async ({
+test('the collapsed rail has one gauge button with the numbers in its tooltip, a dot for the active level, and the popover beside the rail', async ({
   page,
 }) => {
   const list = four();
@@ -225,8 +266,12 @@ test('the collapsed rail has one gauge button, its dot shows the active 5-hour l
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
 
   await expect(pill).toHaveText('');
+  await expect(pill).toHaveAttribute(
+    'title',
+    /ops is active\. 5-hour 95%, resets in .*\. Weekly 40%, resets in .*\. 4 accounts\./,
+  );
+  // Past the 5-hour mark the dot takes the accent colour of the bars.
   await expect(pill.locator('.bg-accent')).toHaveCount(1);
-  await expect(pill.locator('.bg-ok')).toHaveCount(0);
 
   await pill.click();
   await expect(popover.getByRole('listitem')).toHaveCount(4);
@@ -235,6 +280,15 @@ test('the collapsed rail has one gauge button, its dot shows the active 5-hour l
   expect((box?.x ?? 0) >= (side?.x ?? 0) + (side?.width ?? 0)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
+});
+
+test("under both marks the rail dot is the bars' dark colour", async ({ page }) => {
+  await listAccounts(page, four(), 'a2');
+  const { pill } = await open(page);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+
+  await expect(pill.locator('.bg-text')).toHaveCount(1);
+  await expect(pill.locator('.bg-accent')).toHaveCount(0);
 });
 
 test('with CLIProxy on, the button shows its status and the popover pauses Refresh, Use and the switches', async ({
