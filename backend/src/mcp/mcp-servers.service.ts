@@ -48,6 +48,7 @@ import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
 import { launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
+import type { SignInChecks } from './sign-in-checks';
 
 /** Names of the servers that back a Connection. Settings › Connections owns them; the MCP list leaves them out. */
 @Injectable()
@@ -102,7 +103,7 @@ export function splitCommand(text: string): string[] {
 }
 
 @Injectable()
-export class McpServersService implements OnApplicationBootstrap, OnModuleDestroy {
+export class McpServersService implements OnApplicationBootstrap, OnModuleDestroy, SignInChecks {
   private readonly logger = new Logger('mcp');
   private readonly probes = new Map<string, Probed>();
   /** Probes under way, by account and folder. */
@@ -586,6 +587,30 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .then(() => this.answered(server.name))
         .catch((error) => this.logger.warn(`checking the sign-in of ${server.name} failed: ${String(error)}`));
     }
+  }
+
+  async needsSignIn(accountId: string, except: string[], waitMs = 3_000): Promise<{ name: string; label: string }[]> {
+    const [active] = this.activeAccounts();
+    const servers = (await this.servers(true)).filter(
+      (server) => server.registered && server.enabled && server.sign_in !== null && !except.includes(server.name),
+    );
+    // Only the active account is checked anew; a run on another one reads what is kept.
+    if (active?.id === accountId) {
+      const due = servers.filter((server) => {
+        const last = this.checkOf(server.name);
+        return last === null || Date.now() - Date.parse(last.checked_at) >= SIGNED_IN_TTL_MS;
+      });
+      const checked = Promise.all(due.map((server) => this.checkSignedIn(server.name, 'active'))).catch(() => {});
+      await Promise.race([checked, new Promise((resolve) => setTimeout(resolve, waitMs).unref())]);
+    }
+    const label = this.accounts.all().find((account) => account.id === accountId)?.label;
+    return servers.flatMap((server) => {
+      const check = this.checks.get(server.name);
+      const forRun = check && (check.account === null || check.account === label);
+      return forRun && check.result === SignedInResult.NeedsSignIn
+        ? [{ name: server.name, label: labelOf(server.name) }]
+        : [];
+    });
   }
 
   /** The last Signed-in check of a server while it speaks for the account runs use; `null` otherwise. */

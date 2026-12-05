@@ -16,7 +16,7 @@ import type {
   SDKTaskStartedMessage,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
-import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from '@nestjs/common';
 import {
   AccessLevel,
   AccessMode,
@@ -66,6 +66,7 @@ import {
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain, KeychainTimeout } from '../keychain/keychain';
 import { storedEnvVar } from '../mcp/launcher';
+import { SIGN_IN_CHECKS, type SignInChecks } from '../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../monitor/log-source-config';
 import { PlaybooksService } from '../playbooks/playbooks.service';
 import { systemAppend } from '../playbooks/prompts';
@@ -399,6 +400,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(StartupRecovery) recovery: StartupRecovery,
+    @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
     // The conversation goes with its Session, from every account folder it was copied to.
@@ -1136,8 +1138,15 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The code update runs beside the rest of the start-up; `beforeTool` holds the first tool until it ends.
     run.fetching = kind?.refresh && run.workingDir === kind.workingDir(session) ? kind.refresh(session) : null;
-    const { options, skillFolder, key } = await this.buildOptions(run, session, account);
+    const { options, skillFolder, key, unsigned } = await this.buildOptions(run, session, account);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
+    for (const server of unsigned) {
+      run.parts.push({
+        kind: 'step',
+        text: `${server.label} needs a sign-in for ${account.label}: sign in from Integrations`,
+      });
+      this.output(run, run.parts.length - 1);
+    }
 
     // A spare process started by `warm` serves the run when it was started for the same options; otherwise it is dropped.
     const warm = run.warm;
@@ -1246,7 +1255,7 @@ export class AgentRuntime implements OnModuleDestroy {
     run: Run,
     session: SessionRow,
     account: AccountRow,
-  ): Promise<{ options: Options; skillFolder: string | null; key: string }> {
+  ): Promise<{ options: Options; skillFolder: string | null; key: string; unsigned: { label: string }[] }> {
     const kind = this.kinds.get(session.kind);
     const configDir = this.accounts.configDir(account);
     let resume = session.sdkSessionId;
@@ -1302,6 +1311,13 @@ export class AgentRuntime implements OnModuleDestroy {
     const readNotes = scope.none
       ? []
       : CLASSED_SERVERS.filter((name) => connected.includes(name) && !deniedServers.includes(name)).map(toolNote);
+    // A server the run starts that the last Signed-in check found signed out for this account: the agent says so.
+    const unsigned =
+      scope.none || !this.signInChecks ? [] : await this.signInChecks.needsSignIn(account.id, deniedServers);
+    const signInNote =
+      unsigned.length === 0
+        ? ''
+        : `These MCP servers need a sign-in for this Claude account: ${unsigned.map((server) => server.label).join(', ')}. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.`;
     // The console tools this run offers, for `key`: the servers' own objects cannot be compared.
     const tools: string[] = [];
     const options: Options = {
@@ -1436,7 +1452,7 @@ export class AgentRuntime implements OnModuleDestroy {
         type: 'preset',
         preset: 'claude_code',
         append: systemAppend(
-          [instructions, ...readNotes].filter(Boolean).join('\n\n'),
+          [instructions, ...readNotes, signInNote].filter(Boolean).join('\n\n'),
           run.rules,
           outputFolder,
           repoFolders,
@@ -1451,7 +1467,7 @@ export class AgentRuntime implements OnModuleDestroy {
       },
       canUseTool: this.permissionPrompt(run),
     };
-    return { options, skillFolder, key: optionsKey(options, tools) };
+    return { options, skillFolder, key: optionsKey(options, tools), unsigned };
   }
 
   /** Keeps what a model message used, once per message id; the subagent it came from is found by its Task call. */

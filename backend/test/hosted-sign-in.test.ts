@@ -11,7 +11,7 @@ import { KeychainSignIn, RegistrationRefused } from '../src/mcp/hosted-sign-in';
 import { parseEnv, secretsKey } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
-import { type AgentDaemon, api, signIn, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import type { FakeKeychain } from './fakes/keychain';
 import { FakeKeychain as Keys } from './fakes/keychain';
@@ -555,5 +555,32 @@ describe("a per-account sign-in, checked with Claude Code's own token", () => {
       status: 'ok',
       check: { account: 'operator@example.com', detail: expect.stringContaining('macOS did not let') },
     });
+  });
+});
+
+describe('a run that starts a server needing a sign-in', () => {
+  it('says so once in the Session and tells the agent to send the operator to Integrations', async () => {
+    const credentials = new FakeClaudeCredentials();
+    const ctx = await start(credentials);
+    // The account's item holds no sign-in for the tracker.
+    credentials.holdFor(ctx.dirs[0] ?? '', 'another-server', 'unrelated');
+    const id = ctx.daemon.createSession();
+    const socket = await listen(ctx.daemon);
+    await converse(ctx.daemon, id, 'go');
+    socket.close();
+
+    const append = (ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append;
+    expect(append).toContain(
+      'These MCP servers need a sign-in for this Claude account: tracker. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.',
+    );
+    // The line streams with the run's steps, once.
+    const lines = socket.events.filter(
+      (event) =>
+        event.event === 'session.output' &&
+        JSON.stringify(event.data).includes(
+          'tracker needs a sign-in for operator@example.com: sign in from Integrations',
+        ),
+    );
+    expect(lines).toHaveLength(1);
   });
 });
