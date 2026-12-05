@@ -1,5 +1,6 @@
 import { type CliProxy, CliProxyStatus, LOCAL_ADDRESS } from '@ops-console/shared';
 import { useState } from 'react';
+import { clock } from '../agent-runs/run-look';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
@@ -54,12 +55,24 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
       sub="Who signs the agent in to Claude: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
     >
       <div className="divide-y divide-line">
+        {mode === 'relay' && relay && !relay.serving && relay.fallbacks.length > 0 && (
+          <div role="alert" className="flex items-center gap-4 bg-accent-100 px-5 py-3">
+            <div className="flex-1 text-xs text-accent-900">
+              Anthropic refused every account through the Console relay. Runs use each account's own folder until you
+              try the relay again; integrations there need their own sign-in.
+            </div>
+            <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+              Try relay again
+            </Button>
+          </div>
+        )}
         {mode === 'relay' &&
-          relay?.fallbacks.map((fallback) => (
-            <div key={fallback.account_id} role="alert" className="flex items-center gap-4 bg-accent-100 px-5 py-3">
-              <div className="flex-1 text-xs text-accent-900">
-                Console relay could not use {fallback.label}: {fallback.reason}. Using that account's own folder;
-                integrations there need their own sign-in.
+          relay?.serving &&
+          relay.fallbacks.map((fallback) => (
+            <div key={fallback.account_id} role="status" className="flex items-center gap-4 bg-warn/[0.08] px-5 py-3">
+              <div className="flex-1 text-xs text-neutral-800">
+                Console relay skips {fallback.label} until {clock(fallback.until)}: {fallback.reason}. Its requests go
+                to your other accounts, and integrations stay signed in.
               </div>
               <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
                 Try relay again
@@ -80,7 +93,7 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
               <div className={`mt-1 text-xs ${relay.check.status === 'working' ? 'text-ok' : 'text-accent-700'}`}>
                 {relay.check.status === 'working'
                   ? 'Relay: working'
-                  : `Relay: fell back (${relay.check.detail ?? 'Anthropic refused the account'})`}
+                  : `Relay: skipping an account (${relay.check.detail ?? 'Anthropic refused the account'})`}
               </div>
             )}
           </div>

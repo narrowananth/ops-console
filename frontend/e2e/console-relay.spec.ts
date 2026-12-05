@@ -20,28 +20,34 @@ const FALLBACK = {
   until: '2026-12-01T11:00:00.000Z',
 };
 
-test('the hub choice sends the mode, and a relay fallback shows the notice with Try relay again', async ({ page }) => {
+const relayView = (fallbacks: (typeof FALLBACK)[], serving: boolean) => ({
+  mode: 'relay',
+  serving,
+  check: {
+    status: fallbacks.length > 0 ? 'fell_back' : 'working',
+    detail: fallbacks.length > 0 ? `ops@example.com: ${FALLBACK.reason}` : null,
+    at: '2026-12-01T10:00:00.000Z',
+  },
+  fallbacks,
+});
+
+test('a refused account is skipped while the others serve, Try relay again brings it back, and the hub choice sends the mode', async ({
+  page,
+}) => {
   const sent: unknown[] = [];
-  let relay = {
-    mode: 'relay',
-    check: {
-      status: 'fell_back',
-      detail: `ops@example.com: ${FALLBACK.reason}` as string | null,
-      at: '2026-12-01T10:00:00.000Z',
-    },
-    fallbacks: [FALLBACK],
-  };
+  let answered = 0;
+  let relay = relayView([FALLBACK], true);
   await page.route('**/api/cliproxy**', (route) => route.fulfill({ json: { data: HUB } }));
   await page.route('**/api/relay**', (route) => {
-    if (route.request().method() === 'POST') {
-      relay = { ...relay, check: { status: 'working', detail: null, at: '2026-12-01T10:05:00.000Z' }, fallbacks: [] };
-    }
+    if (route.request().method() === 'POST') relay = relayView([], true);
     return route.fulfill({ json: { data: relay } });
   });
   await page.route('**/api/settings', async (route) => {
     if (route.request().method() === 'PATCH') {
       sent.push(route.request().postDataJSON());
-      return route.fulfill({ response: await route.fetch({ method: 'GET' }) });
+      await route.fulfill({ response: await route.fetch({ method: 'GET' }) });
+      answered++;
+      return;
     }
     return route.fallback();
   });
@@ -50,16 +56,39 @@ test('the hub choice sends the mode, and a relay fallback shows the notice with 
 
   const choice = main.getByRole('radiogroup', { name: 'How runs sign in' });
   await expect(choice.getByRole('radio', { name: 'Console relay' })).toHaveAttribute('aria-checked', 'true');
-  await expect(main.getByText(`Relay: fell back (ops@example.com: ${FALLBACK.reason})`)).toBeVisible();
-  const notice = main.getByRole('alert').filter({ hasText: 'Console relay could not use ops@example.com' });
-  await expect(notice).toContainText(
-    `Console relay could not use ops@example.com: ${FALLBACK.reason}. Using that account's own folder; integrations there need their own sign-in.`,
-  );
+  await expect(main.getByText(`Relay: skipping an account (ops@example.com: ${FALLBACK.reason})`)).toBeVisible();
+  // One account refused: the others carry its requests, in the same home, so nothing is an alert.
+  const notice = main.getByRole('status').filter({ hasText: 'Console relay skips ops@example.com' });
+  await expect(notice).toContainText(FALLBACK.reason);
+  await expect(notice).toContainText('Its requests go to your other accounts, and integrations stay signed in.');
+  await expect(main.getByRole('alert').filter({ hasText: 'refused every account' })).toHaveCount(0);
 
   await notice.getByRole('button', { name: 'Try relay again' }).click();
   await expect(main.getByText('Relay: working')).toBeVisible();
-  await expect(main.getByRole('alert').filter({ hasText: 'Console relay could not use' })).toHaveCount(0);
+  await expect(main.getByRole('status').filter({ hasText: 'Console relay skips' })).toHaveCount(0);
 
   await choice.getByRole('radio', { name: 'Per-account folders' }).click();
   await expect.poll(() => sent).toContainEqual({ account_hub: { mode: 'folders' } });
+  // The save is answered here, never by the shared daemon, before the test ends.
+  await expect.poll(() => answered).toBe(sent.length);
+});
+
+test('when every account is refused, the alert says runs use their own folders until the relay is tried again', async ({
+  page,
+}) => {
+  let relay = relayView([FALLBACK, { ...FALLBACK, account_id: 'acc-2', label: 'dev@example.com' }], false);
+  await page.route('**/api/cliproxy**', (route) => route.fulfill({ json: { data: HUB } }));
+  await page.route('**/api/relay**', (route) => {
+    if (route.request().method() === 'POST') relay = relayView([], true);
+    return route.fulfill({ json: { data: relay } });
+  });
+  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  const main = page.getByRole('main');
+  const alert = main.getByRole('alert').filter({ hasText: 'refused every account' });
+  await expect(alert).toContainText(
+    "Anthropic refused every account through the Console relay. Runs use each account's own folder until you try the relay again; integrations there need their own sign-in.",
+  );
+  await expect(main.getByRole('status').filter({ hasText: 'Console relay skips' })).toHaveCount(0);
+  await alert.getByRole('button', { name: 'Try relay again' }).click();
+  await expect(alert).toHaveCount(0);
 });
