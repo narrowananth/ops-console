@@ -370,7 +370,10 @@ fails them and expires their Approvals.
 Smart usage moves work to the best-ranked signed-in Claude account on its own, and Auto-switch does
 it at a usage threshold when Smart usage is off, as the design shows. Both leave the Held account
 (`agent_account_hold`) until it is used up. A run cut off by a limit tries each account it has not
-tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. Anthropic's terms may read
+tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. Before an account
+counts as used up or is picked, its usage is read live (queued, at most once per account in 30 seconds).
+Once every account is past the threshold, a second pass spends each to 100%, most room first; when all
+are spent the run waits for Resume at reset, which works while either toggle is on. Anthropic's terms may read
 this as getting around usage limits; the operator accepted that risk
 (`docs/specs/02-settings-agents.md`, Safety), and both toggles can be turned off. An account's name
 is its email, each is added once, and usage is also read for accounts with no run going every 5 minutes, one account after

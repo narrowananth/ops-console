@@ -1214,13 +1214,13 @@ export class AgentRuntime implements OnModuleDestroy {
         const next = this.cliProxy.enabled()
           ? null
           : result === ErrorCode.RateLimited
-            ? this.accounts.switchAfterRejection(tried)
+            ? await this.accounts.switchAfterRejection(tried)
             : result === ErrorCode.Unauthorized
               ? this.accounts.signInFailed(account.id)
               : null;
         if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) {
           this.noteEarliestReset(run);
-          allUsedUp = this.accounts.setting().auto_switch;
+          allUsedUp = this.accounts.switching();
         }
         if (next === null || tried.has(next.id)) break;
         if (!this.mayResume(run.sessionId)) {

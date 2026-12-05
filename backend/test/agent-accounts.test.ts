@@ -8,6 +8,7 @@ import { type AgentDaemon, api, converse, gate, listen, signIn, startAgentDaemon
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
@@ -419,6 +420,25 @@ describe('usage read from Anthropic', () => {
     expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 40, weekly_pct: 36 });
   });
 
+  it('clears a stored 100% when a read finds the window not started, as after a reset on claude.ai', async () => {
+    const daemon = await start();
+    const [primary] = (await accounts(daemon)).data;
+    const configDir = path.join(daemon.dataDir, 'accounts', String(primary?.id));
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 100, resetsAt: hoursFromNow(2) },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 100 });
+
+    daemon.usage.set(configDir, {
+      fiveHour: { pct: 0, resetsAt: null },
+      weekly: { pct: 60, resetsAt: hoursFromNow(72) },
+    });
+    await daemon.app.get(AccountsService).pollUsage();
+    expect((await accounts(daemon)).data[0]).toMatchObject({ five_hour_pct: 0, five_hour_resets_at: null });
+  });
+
   it('keeps the last usage when Anthropic does not answer, and skips accounts that are signed out', async () => {
     const daemon = await start();
     const [primary] = (await accounts(daemon)).data;
@@ -630,6 +650,30 @@ describe('Auto-switch', () => {
     expect((await accounts(daemon)).meta.active_account_id).toBe(quiet.id);
   });
 
+  it('keeps the active account past the threshold until it is spent, then moves to the one with most room', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const { events, close } = await listen(daemon);
+    const more = await addSignedIn(daemon, 'more');
+    const less = await addSignedIn(daemon, 'less');
+    await pollUsage(daemon, [
+      [more.configDir, 97, 10],
+      [less.configDir, 99, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    await reportUsage(daemon, 96, 10);
+    expect((await accounts(daemon)).meta.active_account_id).toBe(primary?.id);
+
+    // Rate-limit events move the account at most every 10 seconds.
+    vi.setSystemTime(Date.now() + 11_000);
+    await reportUsage(daemon, 100, 10);
+    expect((await accounts(daemon)).meta.active_account_id).toBe(more.id);
+    expect(switched(events).at(-1)).toMatchObject({ from: primary?.id, to: more.id, reason: 'auto' });
+    close();
+  });
+
   it('keeps the active account when no other has headroom, or when Auto-switch is off', async () => {
     const daemon = await start();
     const [primary] = (await accounts(daemon)).data;
@@ -814,12 +858,79 @@ describe('a run rejected for its limit', () => {
     expect(await converse(daemon, id, 'go')).toMatchObject({ state: 'idle', account_id: busy.id });
   });
 
+  it('moves to an account a live read shows has room, though its stored usage said spent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    await pollUsage(daemon, [[personal.configDir, 100, 40]]);
+    // The operator reset its usage on claude.ai: a read now finds the 5-hour window not started.
+    daemon.usage.set(personal.configDir, {
+      fiveHour: { pct: 0, resetsAt: null },
+      weekly: { pct: 40, resetsAt: hoursFromNow(48) },
+    });
+    vi.setSystemTime(Date.now() + 31_000);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect(await converse(daemon, id, 'go')).toMatchObject({ state: 'idle', account_id: personal.id });
+    expect((await accounts(daemon)).data.find((account) => account.id === personal.id)).toMatchObject({
+      five_hour_pct: 0,
+    });
+  });
+
+  it('spends every account past the threshold, most room first, before the run stops', async () => {
+    const daemon = await start();
+    const roomy = await addSignedIn(daemon, 'roomy');
+    const most = await addSignedIn(daemon, 'most');
+    const least = await addSignedIn(daemon, 'least');
+    await pollUsage(daemon, [
+      [roomy.configDir, 50, 10],
+      [most.configDir, 96, 10],
+      [least.configDir, 98, 10],
+    ]);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    for (let at = 0; at < 4; at++) daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([
+      daemon.home,
+      roomy.configDir,
+      most.configDir,
+      least.configDir,
+    ]);
+  });
+
+  it('skips accounts that are signed out or whose usage read says the sign-in failed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const daemon = await start();
+    const out = await addSignedIn(daemon, 'out');
+    const broken = await addSignedIn(daemon, 'broken');
+    await pollUsage(daemon, [
+      [out.configDir, 10, 10],
+      [broken.configDir, 5, 5],
+    ]);
+    await api(daemon).post(`/agent-accounts/${out.id}/logout`);
+    daemon.usage.set(broken.configDir, new Error('OAuth token has expired'));
+    vi.setSystemTime(Date.now() + 31_000);
+    const [primary] = (await accounts(daemon)).data;
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    const id = daemon.createSession();
+    daemon.sdk.script({ rejected: true });
+    expect((await converse(daemon, id, 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
   it('ends rate_limited when every account is used up, waiting on the one that resets first', async () => {
     const daemon = await start();
     const soon = await addSignedIn(daemon, 'soon');
     const later = await addSignedIn(daemon, 'later');
     daemon.usage.set(soon.configDir, {
-      fiveHour: { pct: 99, resetsAt: hoursFromNow(1) },
+      fiveHour: { pct: 100, resetsAt: hoursFromNow(1) },
       weekly: { pct: 50, resetsAt: hoursFromNow(48) },
     });
     daemon.usage.set(later.configDir, {

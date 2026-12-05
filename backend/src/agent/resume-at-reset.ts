@@ -4,15 +4,15 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
-import { claudeAccounts, sessions } from '../db/schema';
+import { claudeAccounts, sessions, settings as settingRows } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { RunRegistry } from './runs';
 import type { SessionRow } from './sessions.service';
 
-/** "Resume runs when an account frees up": on unless the operator turns it off. */
-export const RESUME_AT_RESET = 'resume_at_reset';
+/** A switch of its own that Resume at reset once had; it now follows Auto-switch and Smart usage. */
+const OLD_SWITCH = 'resume_at_reset';
 /** The Sessions waiting to resume at a reset, kept in settings so a restart keeps them. */
 export const PENDING_RESUMES = 'pending_resumes';
 
@@ -55,7 +55,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
-    registry.register({ key: RESUME_AT_RESET, schema: z.boolean(), default: true });
+    store.write((tx) => tx.delete(settingRows).where(eq(settingRows.key, OLD_SWITCH)).run());
     registry.register({ key: PENDING_RESUMES, schema: pendingSchema, default: {} });
   }
 
@@ -124,6 +124,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
         this.cancel(sessionId);
         continue;
       }
+      await this.accounts.liveCheck();
       if (this.accounts.roomAt(now) === null) {
         const next = this.accounts.firstFree(now);
         if (next !== null && next.at > entry.resets_at) {
@@ -140,8 +141,9 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  /** On while Auto-switch or Smart usage is: both move runs between accounts. */
   private enabled(): boolean {
-    return this.settings.get(RESUME_AT_RESET, z.boolean());
+    return this.accounts.switching();
   }
 
   private pending(): Pending {

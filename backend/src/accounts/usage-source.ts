@@ -5,7 +5,21 @@ import { claudeEnv } from '../claude-cli/claude-cli';
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
 
 /** One usage window: percent used (0 to 100) and when it resets. */
-export type UsageWindow = { pct: number; resetsAt: string };
+export type UsageWindow = { pct: number; resetsAt: string | null };
+
+type SdkWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
+
+/**
+ * The windows of a full read. A window with no reset time has not started: nothing was used since it last reset, as
+ * claude.ai's "starts with your first message" says. It reads 0%, so a limit stored before a reset does not linger.
+ */
+export function readingOf(limits: { five_hour?: SdkWindow; seven_day?: SdkWindow }): Omit<UsageReading, 'email'> {
+  const windowOf = (window: SdkWindow): UsageWindow =>
+    window?.resets_at
+      ? { pct: window.utilization ?? 0, resetsAt: new Date(window.resets_at).toISOString() }
+      : { pct: 0, resetsAt: null };
+  return { fiveHour: windowOf(limits.five_hour), weekly: windowOf(limits.seven_day) };
+}
 
 /** `email` is the account Claude Code answered as, which can differ from the one the folder was added for. */
 export type UsageReading = { email?: string; fiveHour: UsageWindow | null; weekly: UsageWindow | null };
@@ -76,12 +90,7 @@ export class SdkUsageSource implements UsageSource {
       const { account } = await probe.initializationResult();
       const usage = await probe.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
       if (!usage.rate_limits_available || !usage.rate_limits) return null;
-      const { five_hour: fiveHour, seven_day: weekly } = usage.rate_limits;
-      const windowOf = (window: typeof fiveHour): UsageWindow | null =>
-        window?.utilization != null && window.resets_at
-          ? { pct: window.utilization, resetsAt: new Date(window.resets_at).toISOString() }
-          : null;
-      return { email: account?.email, fiveHour: windowOf(fiveHour), weekly: windowOf(weekly) };
+      return { email: account?.email, ...readingOf(usage.rate_limits) };
     } catch (error) {
       if (timedOut) throw new Error(`Claude Code did not answer within ${TIMEOUT_MS / 1000} s`);
       throw error;

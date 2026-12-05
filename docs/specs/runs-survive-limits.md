@@ -56,7 +56,19 @@ with no word about them. The agent starts that work again from scratch.
     one; with none known, it is dropped.
 19. A waiting resume survives a daemon restart.
 20. Through CLIProxy no resume is armed, and the tray says the run does not resume on its own.
-21. "Resume runs when an account frees up" on the Accounts page turns it on or off; it is on by default.
+21. Resume at reset, and the moves of Behavior 1, work while Auto-switch or Smart usage is on; there is no switch of
+    their own. A `resume_at_reset` setting an earlier version stored is deleted at start.
+22. A usage read whose 5-hour or weekly window has not started (claude.ai's "starts with your first message", as after
+    a reset) writes it as 0% with no reset time, clearing a stored limit. A run's rate-limit event, which carries part
+    of the picture, leaves the windows it does not name as they were.
+23. Before a cut-off run moves on, and whenever an account reads at or past the threshold, the console reads usage live
+    for the accounts it is about to skip or pick, queued behind any read going and at most once per account in 30
+    seconds. An account the database called spent that reads as having room is used.
+24. The second pass: once every account is past the threshold, a cut-off run takes the account with the most room left
+    below 100%, then the next. Auto-switch and Smart usage keep the active account until it is spent, then move to the
+    one with the most room. A run stops and waits for Resume at reset only when every account reads 100%.
+25. An account that is signed out, or whose live read says its sign-in no longer works, is skipped, and the active
+    account moves off it.
 
 ## Settled
 
@@ -72,7 +84,13 @@ with no word about them. The agent starts that work again from scratch.
 - **Env var after a stop only**: following t3code, a turn that ended on a failed request is not re-run by Claude Code.
   A resume at reset follows a refused request, so it does not set it either.
 - **Resume at reset in settings**: `pending_resumes` maps a Session to its reset, the run it belongs to and the account
-  that frees up; `resume_at_reset` is the switch. The daemon looks every 30 seconds, so a restart picks them up.
+  that frees up. The daemon looks every 30 seconds, so a restart picks them up.
+- **Two switches**: Auto-switch and Smart usage both move runs between accounts, so either one turns on the moves and
+  Resume at reset.
+- **Second pass stays put**: the active account is spent to 100% before the next one, so two accounts near the top do
+  not trade places at every rate-limit event.
+- **Live reads are debounced**: an account read in the last 30 seconds keeps that read, so a burst of limits does not
+  start a Claude Code process per account each time.
 - **When it resumes**: a minute past the reset the Session's `run_limit_resets_at` names. That is the earliest of the
   accounts' resets and the run's own limit, and the one `run_outcomes.resets_at` copies.
 
@@ -101,7 +119,7 @@ INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
 ## API
 
 `GET /agent-runs` adds `retry`: `{ attempt, max_retries, retry_at }` or null. `subagents[].status` gains
-`interrupted`. `GET /settings` lists `agent_account_hold`, `resume_at_reset` (boolean) and `pending_resumes`.
+`interrupted`. `GET /settings` lists `agent_account_hold` and `pending_resumes`.
 
 `GET /agent-runs` adds `resume`: `{ at, account }` or null. `at` is when the run starts again, null through CLIProxy;
 `account` is the email of the account that frees up, null when not known.
@@ -129,10 +147,11 @@ INSERT INTO settings (key, value) VALUES ('agent_account_hold', 'null');
 
 ## Seams
 
-- **Daemon + SQLite, accounts** (`backend/test/agent-accounts.test.ts`): 1 to 6, 11, 12, 15.
+- **Daemon + SQLite, accounts** (`backend/test/agent-accounts.test.ts`): 1 to 6, 11, 12, 15, 22 to 25.
+- **Unit** (`backend/test/usage-source.test.ts`): 22.
 - **Daemon + SQLite, runs** (`backend/test/agent-sessions.test.ts`): 7 to 10, 13, 14.
 - **Daemon + SQLite, resume at reset** (`backend/test/resume-at-reset.test.ts`, `backend/test/cliproxy.test.ts`): 16, 18
-  to 20.
+  to 21.
 - **Browser** (`frontend/e2e/session-links.spec.ts`): the tray parts of 7, 14 and 17.
 
 ## Out of scope

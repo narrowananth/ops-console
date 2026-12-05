@@ -187,6 +187,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     for (const login of this.logins.values()) login.abort.abort();
   }
 
+  /** Auto-switch or Smart usage is on: runs move between accounts, and a run every account stopped resumes at reset. */
+  switching(): boolean {
+    const setting = this.setting();
+    return setting.auto_switch || setting.smart_usage;
+  }
+
   setting(): AgentAccountsSetting {
     return this.settings.get(AGENT_ACCOUNTS, agentAccountsSettingSchema);
   }
@@ -624,14 +630,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * going is skipped: its run reports usage itself. One failing account keeps its last values and its error.
    */
   private async readUsage(
-    only: string | null,
+    only: string | ReadonlySet<string> | null,
     mode: 'scheduled' | 'forced' | 'manual',
+    decideAfter = true,
   ): Promise<{ asked: number; held: number }> {
     let asked = 0;
     let held = 0;
-    const rows = this.rows().filter(
-      (row) => row.signedIn && row.configDir !== null && (only === null || row.id === only),
-    );
+    const picked = (id: string) => only === null || (typeof only === 'string' ? id === only : only.has(id));
+    const rows = this.rows().filter((row) => row.signedIn && row.configDir !== null && picked(row.id));
     for (const row of rows) {
       if (this.runs.onAccount(row.id)) continue;
       if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
@@ -663,13 +669,23 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         this.logger.debug(`usage of "${row.label}" not read: ${failure.message}`);
       }
     }
-    this.autoSwitch();
+    if (decideAfter) this.decide();
     return { asked, held };
   }
 
   /**
-   * Windows missing from `reading` keep their last values. With `skipSame`, numbers equal to the stored ones write
-   * nothing. Returns whether the numbers changed.
+   * The live check before an account counts as spent or is picked: a fresh read of every signed-in account but those in
+   * `exclude`, queued behind any read going. An account read in the last `USAGE_READ_GAP_MS` keeps that read.
+   */
+  async liveCheck(exclude: ReadonlySet<string> = new Set()): Promise<void> {
+    const ids = new Set(this.rows().flatMap((row) => (exclude.has(row.id) ? [] : [row.id])));
+    await this.enqueueRead(() => this.readUsage(ids, 'manual', false));
+  }
+
+  /**
+   * A full read from Anthropic carries both windows, so it replaces what was stored, a limit included. Windows missing
+   * from a partial reading (a run's rate-limit event) keep their last values. With `skipSame`, numbers equal to the
+   * stored ones write nothing. Returns whether the numbers changed.
    */
   private writeUsage(accountId: string, reading: UsageReading, skipSame = false): boolean {
     if (skipSame) {
@@ -702,16 +718,19 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch is off or every account
+   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch and Smart usage are off or every account
    * the run has not `tried` (the rejected one among them) is used up. The active account comes first while it has room,
-   * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet. Moving
-   * makes the account active with reason `rate_limited`.
+   * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet; once
+   * every one is past the threshold, the one with the most room left below 100%. A live read of each account comes
+   * first, so a limit stored before a reset does not count. Moving makes the account active with reason `rate_limited`.
    */
-  switchAfterRejection(tried: ReadonlySet<string>): AccountRow | null {
+  async switchAfterRejection(tried: ReadonlySet<string>): Promise<AccountRow | null> {
+    if (!this.switching()) return null;
+    await this.liveCheck(tried);
     const setting = this.setting();
-    if (!setting.auto_switch) return null;
     const { ranked, unread } = this.order(tried);
-    const open = [...ranked, ...unread];
+    // Every account is past the threshold: the second pass spends what each has left.
+    const open = ranked.length + unread.length > 0 ? [...ranked, ...unread] : this.spare(tried);
     const active = setting.active_account_id;
     const next = active !== null && open.includes(active) ? active : (open[0] ?? null);
     if (next === null) return null;
@@ -719,18 +738,17 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.get(next);
   }
 
-  /** When the first used-up account has room again, for a run that found none; null when Auto-switch is off or no reset is known. */
+  /** When the first used-up account has room again, for a run that found none; null when neither Auto-switch nor Smart usage is on, or no reset is known. */
   earliestReset(): string | null {
-    return this.setting().auto_switch ? (this.firstFree()?.at ?? null) : null;
+    return this.switching() ? (this.firstFree()?.at ?? null) : null;
   }
 
-  /** The used-up account that has room again first, and when; null when none is used up or no reset is known. */
+  /** The spent account (100%) that has room again first, and when; null when none is spent or no reset is known. */
   firstFree(now = new Date()): { at: string; accountId: string } | null {
-    const threshold = this.setting().threshold;
     const free = this.rows()
       .filter((row) => row.signedIn && row.enabled)
       .flatMap((row) => {
-        const at = freeAt(usageOf(row), threshold, now);
+        const at = freeAt(usageOf(row), 100, now);
         return at === null ? [] : [{ at, accountId: row.id }];
       });
     return free.sort((a, b) => a.at.localeCompare(b.at))[0] ?? null;
@@ -742,9 +760,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   roomAt(now: Date): AccountRow | null {
     const { ranked } = this.order(new Set(), now);
+    const open = ranked.length > 0 ? ranked : this.spare(new Set(), now);
     const active = this.setting().active_account_id;
-    if (active !== null && ranked.includes(active)) return this.get(active);
-    const next = ranked[0];
+    if (active !== null && open.includes(active)) return this.get(active);
+    const next = open[0];
     if (next === undefined) return null;
     this.switchTo(next, SwitchReason.Auto);
     return this.get(next);
@@ -819,6 +838,23 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * Held account stays until it is used up; then the hold ends and the usual pick follows.
    */
   private autoSwitch(): void {
+    this.decide();
+    // An account counts as spent on stored numbers only until a live read says otherwise, as after a reset on claude.ai.
+    const setting = this.setting();
+    const now = new Date();
+    const limited = this.rows().some(
+      (row) => row.signedIn && row.enabled && usedUp(usageOf(row), setting.threshold, now),
+    );
+    if (!limited || !this.switching() || this.cliProxy.enabled()) return;
+    void this.liveCheck()
+      .then(() => this.decide())
+      .catch((error: unknown) => {
+        this.logger.debug(`live usage check failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }
+
+  /** The move Smart usage or Auto-switch makes on the numbers stored now. */
+  private decide(): void {
     // CLIProxy picks the account itself.
     if (this.cliProxy.enabled()) return;
     const setting = this.setting();
@@ -833,9 +869,47 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       this.switchTo(pick.account_id, SwitchReason.Smart);
       return;
     }
-    if (!setting.auto_switch || !active || !usedUp(usageOf(active), setting.threshold, now)) return;
+    if (!this.switching() || !active) return;
+    const failed = this.signInRefused(active.id);
+    if (!failed && !usedUp(usageOf(active), setting.threshold, now)) return;
     const next = this.candidate(active.id);
-    if (next !== null) this.switchTo(next, SwitchReason.Auto);
+    if (next !== null) {
+      this.switchTo(next, SwitchReason.Auto);
+      return;
+    }
+    // Second pass: every account is past the threshold. The active one is spent to 100%, then the one with most room.
+    if (!failed && !usedUp(usageOf(active), 100, now)) return;
+    const spare = this.spare(new Set([active.id]), now)[0];
+    if (spare !== undefined) this.switchTo(spare, SwitchReason.Auto);
+  }
+
+  /** The account's last usage read failed because its sign-in no longer works: no run goes on it. */
+  private signInRefused(id: string): boolean {
+    return this.usageErrors.get(id)?.reason === 'auth';
+  }
+
+  /**
+   * The second pass, once every account is past the threshold: the signed-in, enabled accounts not in `exclude` with
+   * room left below 100%, most room first.
+   */
+  private spare(exclude: ReadonlySet<string>, now = new Date()): string[] {
+    return this.rows()
+      .filter(
+        (row) =>
+          !exclude.has(row.id) &&
+          row.signedIn &&
+          row.enabled &&
+          !this.signInRefused(row.id) &&
+          row.fiveHourPct !== null &&
+          !usedUp(usageOf(row), 100, now),
+      )
+      .map((row) => {
+        const fiveHour = effectivePct(row.fiveHourPct, row.fiveHourResetsAt, now) ?? 0;
+        const weekly = effectivePct(row.weeklyPct, row.weeklyResetsAt, now) ?? 0;
+        return { id: row.id, room: 100 - Math.max(fiveHour, weekly) };
+      })
+      .sort((a, b) => b.room - a.room)
+      .map((one) => one.id);
   }
 
   /** The best account to move to that is not `excludeId`, among those with known usage; null when none has room. */
@@ -850,7 +924,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private order(exclude: ReadonlySet<string>, now = new Date()): { ranked: string[]; unread: string[] } {
     const setting = this.setting();
     const open = this.rows().filter(
-      (row) => !exclude.has(row.id) && row.signedIn && row.enabled && !usedUp(usageOf(row), setting.threshold, now),
+      (row) =>
+        !exclude.has(row.id) &&
+        row.signedIn &&
+        row.enabled &&
+        !this.signInRefused(row.id) &&
+        !usedUp(usageOf(row), setting.threshold, now),
     );
     const read = (row: AccountRow) => row.fiveHourPct !== null && (!setting.smart_usage || row.weeklyPct !== null);
     const ranked = setting.smart_usage
