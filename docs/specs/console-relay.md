@@ -22,7 +22,7 @@ natively, with no extra program, and runs must never fail because of it.
 3. The first time the relay is used, the home gets the MCP servers of the active account (or the first) and every
    account's transcripts, nothing overwritten. No Keychain item is copied: each integration signs in once in the home.
 4. Each run reaches the relay, on `127.0.0.1`, as its Anthropic API, with a key made for its Session. The key lives in
-   memory and is refused once the run ends. The relay takes `/v1/messages` and `/v1/models` and refuses every other path,
+   memory and is refused once the run ends. The relay takes `/v1/messages`, `/v1/messages/count_tokens` and `/v1/models` and refuses every other path,
    any other key, and a request over 64 MB.
 5. The relay sends each request to Anthropic with the OAuth token of the Claude account the switching rules hold at that
    moment (held pick, Auto-switch, Smart usage, threshold), read from that account's own Claude Code item and held in
@@ -64,7 +64,7 @@ The agent's tools, Access modes and approvals are unchanged. The relay key reach
 commands can read it; it reaches only the relay on this Mac and is refused once the run ends. No account's OAuth token
 reaches a run, a log, a response or the browser: the relay reads it from the account's own Claude Code item when it
 sends a request, holds it in memory, and never writes the item. The relay listens on `127.0.0.1` only, compares keys in
-constant time, caps a request at 64 MB and forwards two paths alone.
+constant time, caps a request at 64 MB and forwards three paths alone.
 
 ## Database
 
