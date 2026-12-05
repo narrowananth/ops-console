@@ -1,6 +1,7 @@
 import {
   type ClaudeAccount,
   CliProxyStatus,
+  CONNECTOR_SERVERS,
   HealthArea,
   HealthStatus,
   isFailing,
@@ -20,6 +21,7 @@ import {
   useNeedsYouCount,
   useRepos,
 } from '../lib/queries';
+import { accountsToSignIn } from '../mcp/sign-in-section';
 import { lastAddress } from './last-address';
 import { RunningTasks } from './running-tasks';
 import { useUi } from './ui-store';
@@ -115,9 +117,17 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
+  // A per-account sign-in another Claude account still lacks counts too, on its Connector or its own row.
   const attention =
-    connectors.filter((connector) => NEEDS_ATTENTION.includes(connector.status)).length +
-    servers.filter((server) => server.used_by === null && NEEDS_ATTENTION.includes(server.status)).length;
+    connectors.filter(
+      (connector) =>
+        NEEDS_ATTENTION.includes(connector.status) ||
+        accountsToSignIn(servers.find((server) => server.name === CONNECTOR_SERVERS[connector.id]?.name)).length > 0,
+    ).length +
+    servers.filter(
+      (server) =>
+        server.used_by === null && (NEEDS_ATTENTION.includes(server.status) || accountsToSignIn(server).length > 0),
+    ).length;
   return {
     '/monitor':
       open > 0 ? { text: String(open), tip: `${open} Alerts not yet resolved or dismissed`, tone: 'alert' } : undefined,

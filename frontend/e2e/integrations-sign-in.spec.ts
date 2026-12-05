@@ -120,8 +120,17 @@ test('a per-account server names the accounts, offers Use for every account and 
   const row = main.getByRole('listitem', { name: 'tracker' });
   await expect(row).toContainText('● reachable, sign-in not checked');
   await expect(row).toContainText('one@example.com');
+  // An account signed in since still needs this server's sign-in: the row and the sidebar ask for it.
+  await expect(row).toContainText('needs a sign-in for two@example.com');
+  await expect(page.getByRole('navigation').getByRole('link', { name: /Integrations/ })).toContainText('1');
+  const fromRow = page.waitForRequest((request) => request.url().endsWith('/api/mcp-servers/tracker/sign-ins'));
+  await row.getByRole('button', { name: 'Sign in for the other accounts' }).click();
+  expect((await fromRow).method()).toBe('POST');
 
-  await row.getByRole('button', { name: 'Manage', exact: true }).click();
+  await row
+    .getByRole('button', { name: /tracker/ })
+    .first()
+    .click();
   const section = main.getByRole('complementary', { name: 'Integration' }).getByRole('region', { name: 'Sign-in' });
   await expect(section).toContainText('Signed in: one@example.com · Not signed in: two@example.com');
 

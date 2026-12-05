@@ -17,7 +17,9 @@ export class FakeClaudeCredentials implements ClaudeCredentials {
     this.tokens.delete(name);
   }
 
-  /** Per Claude account folder, what its own item holds, by server name; a folder with none has no item. */
+  /** Every account has an item, holding no sign-in where none was given; else a folder given none has no item. */
+  everyItemExists = false;
+  /** Per Claude account folder, what its own item holds, by server name. */
   private readonly accounts = new Map<string, Map<string, StoredToken>>();
 
   /** The item of the account at `configDir` holds `token` for the server `name`; it exists from the first call. */
@@ -36,7 +38,9 @@ export class FakeClaudeCredentials implements ClaudeCredentials {
     this.reads.push({ name, url });
     if (this.refused) return { unread: "macOS did not let the console read Claude Code's sign-in" };
     const held = this.accounts.get(configDir);
-    if (!held) return { unread: 'Claude Code keeps no sign-in item for this account' };
+    if (!held) {
+      return this.everyItemExists ? { none: true } : { unread: 'Claude Code keeps no sign-in item for this account' };
+    }
     const token = held.get(name);
     return token ? { token } : { none: true };
   }

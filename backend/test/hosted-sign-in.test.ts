@@ -540,6 +540,27 @@ describe("a per-account sign-in, checked with Claude Code's own token", () => {
     });
   });
 
+  it('names an account added later as needing the sign-in another account holds, with no page open', async () => {
+    const credentials = new FakeClaudeCredentials();
+    credentials.everyItemExists = true;
+    const ctx = await start(credentials);
+    credentials.holdFor(ctx.dirs[0] ?? '', 'tracker', ctx.host.issueTokens().access_token);
+    await addAccount(ctx, 'third@example.com');
+    expect(
+      await until(
+        () => find(ctx),
+        (server) => server?.sign_in?.accounts_missing.includes('third@example.com') === true,
+        'the new account named',
+      ),
+    ).toMatchObject({
+      sign_in: {
+        holder: 'per_account',
+        accounts_signed_in: ['operator@example.com'],
+        accounts_missing: ['second@example.com', 'third@example.com'],
+      },
+    });
+  });
+
   it("reads sign-in not checked, with the reason, when macOS refuses the read of Claude Code's item", async () => {
     const credentials = new FakeClaudeCredentials();
     credentials.refused = true;

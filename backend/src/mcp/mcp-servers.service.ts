@@ -150,8 +150,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     @Inject(HostedSignIns) private readonly hosted: HostedSignIns,
     @Optional() @Inject(ReposService) private readonly repos?: ReposService,
   ) {
+    // The new account gets every server, and the per-account sign-ins are read again so their rows name it.
     accounts.onAccountReady((id) =>
-      this.registerIn(id).catch((error) => this.logger.warn(`registering servers in a new account failed: ${error}`)),
+      this.registerIn(id)
+        .then(() => this.checkSignedInWhenDue())
+        .catch((error) => this.logger.warn(`registering servers in a new account failed: ${error}`)),
     );
   }
 
