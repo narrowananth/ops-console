@@ -36,6 +36,8 @@ const SIZE = {
 };
 /** Room after the run's end, so the last tick's label and the now label show whole. */
 const END_ROOM = 72;
+/** How far before the now line a tick's label would reach the now label, which sits just after the line. */
+const NOW_ROOM = 64;
 
 /** Tick spacings the axis picks from, in milliseconds: the smallest that keeps its labels a tick width apart. */
 const TICK_MS = [1e3, 2e3, 5e3, 10e3, 15e3, 30e3, 60e3, 120e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 7200e3];
@@ -294,17 +296,19 @@ export function Timeline({
   const drawn = more ? pickable : pickable.slice(0, LANES_SHOWN);
   const lanes: Lane[] = [...(clock.main ? [clock.main] : []), ...drawn];
 
+  const live = run.running;
   const tickMs = TICK_MS.find((one) => one * px >= size.tick) ?? (TICK_MS.at(-1) as number);
   const ticks: { at: number; clock: string; elapsed: string }[] = [];
   for (let at = Math.ceil(start / tickMs) * tickMs; at <= end; at += tickMs) {
     if (folded.some((gap) => at > gap.start && at < gap.end)) continue;
+    // A tick whose label would run under the now label is left out; the now line marks that time.
+    if (live && layout.x(at) > innerWidth - NOW_ROOM) continue;
     ticks.push({
       at,
       clock: tickMs < 60_000 ? clockSeconds(at) : clockOf(at),
       elapsed: `+${legendMs(at - start)}`,
     });
   }
-  const live = run.running;
 
   const hover = (segment: Segment, lane: Lane, event: { clientX: number; clientY: number }) =>
     setTip({
@@ -414,7 +418,8 @@ export function Timeline({
           {run.running ? 'The run has made no calls yet.' : 'The console kept no calls for this run.'}
         </p>
       ) : (
-        <div className="relative rounded-xl border border-line bg-card">
+        // Its own stacking context: the axis and name column stay under the run card's sticky header when the page scrolls.
+        <div className="relative isolate rounded-xl border border-line bg-card">
           <div
             ref={scroller}
             onPointerDown={startPan}
@@ -471,8 +476,8 @@ export function Timeline({
                     {live && (
                       <span
                         data-testid="now-label"
-                        className="absolute top-1 z-10 -translate-x-1/2 rounded-full bg-accent px-2 py-px font-mono text-[11px] text-on-fill"
-                        style={{ left: innerWidth }}
+                        className="absolute top-1 z-10 rounded-full bg-accent px-2 py-px font-mono text-[11px] text-on-fill"
+                        style={{ left: innerWidth + 3 }}
                       >
                         now
                       </span>

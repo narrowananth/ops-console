@@ -1311,6 +1311,35 @@ test('the timeline names each lane with its type and short id, and keeps the nam
   expect(left).toBeCloseTo(before, 0);
 });
 
+test('the timeline passes under the run card header when the page scrolls, axis and names included', async ({
+  page,
+}) => {
+  const timeline = await openLimitTimeline(page);
+  await timeline.getByRole('button', { name: 'Show 4 more' }).click();
+  await page.setViewportSize({ width: 1440, height: 600 });
+  const header = page.getByRole('button', { name: /^Hide details of / }).locator('xpath=..');
+  // Scroll the page a little at a time until the axis is under the stuck header, then ask what is drawn on top there.
+  const result = await header.evaluate((node) => {
+    let box = node.parentElement;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const axis = document.querySelector('[data-testid="timeline-axis"]');
+    if (!box || !axis) return 'nothing to scroll';
+    box.scrollTop = 0;
+    for (let step = 0; step < 600; step++) {
+      const top = node.getBoundingClientRect();
+      const under = axis.getBoundingClientRect();
+      if (under.top > top.top + 4 && under.top < top.bottom - 12) {
+        const y = under.top + 6;
+        const hits = [under.left + 20, under.left + 300].map((x) => node.contains(document.elementFromPoint(x, y)));
+        return hits.every(Boolean) ? 'header on top' : `timeline on top: ${hits.join(', ')}`;
+      }
+      box.scrollTop += 6;
+    }
+    return 'never under the header';
+  });
+  expect(result).toBe('header on top');
+});
+
 test('the timeline axis has regular ticks and stays in view while the lanes scroll', async ({ page }) => {
   const timeline = await openLimitTimeline(page);
   await timeline.getByRole('button', { name: 'Show 4 more' }).click();
