@@ -1313,13 +1313,13 @@ export class AgentRuntime implements OnModuleDestroy {
           result = ErrorCode.UpstreamFailed;
           if (!run.silent) run.error = { message: error instanceof Error ? error.message : String(error), code: null };
         }
-        // Anthropic refused the account through the Console relay: the run starts again in the account's own folder.
+        // Anthropic refused every account through the Console relay: the run starts again in its account's own folder.
         const fellBack = this.relay.takeFallback(run.sessionId);
         if (fellBack !== null && !relayFellBack) {
           relayFellBack = true;
           run.parts.push({
             kind: 'step',
-            text: `Console relay could not use ${fellBack.label}: ${fellBack.reason}. Using that account's own folder; integrations there need their own sign-in.`,
+            text: `No Claude account works through the Console relay now (last: ${fellBack.label}: ${fellBack.reason}). Using that account's own folder until the relay is tried again; integrations there need their own sign-in.`,
           });
           this.output(run, run.parts.length - 1);
           run.resumeAt = null;
@@ -1724,7 +1724,7 @@ export class AgentRuntime implements OnModuleDestroy {
       env: {
         ...claudeEnv(configDir),
         ...(await this.cliProxy.env()),
-        ...(await this.relay.envFor(session.id, account.id)),
+        ...(await this.relay.envFor(session.id)),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),

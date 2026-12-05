@@ -76,7 +76,7 @@ type Answer = { status: number; headers: IncomingHttpHeaders; body: IncomingMess
 const SIGN_IN_FILE = /^(\.credentials\.json|\.claude\.json|settings.*\.json)$/;
 /** A request to Anthropic that moves no byte for this long is given up; a long thought still streams its pings. */
 const IDLE_MS = 5 * 60_000;
-/** How long runs on an account Anthropic refused through the relay use its own folder before the relay is tried again. */
+/** How long the relay skips an account Anthropic refused through it before it tries that account again. */
 const COOL_OFF_MS = 60 * 60_000;
 /** A token is used from memory this long when its end is unknown or far, then read from the item again. */
 const fresh = (token: StoredToken, at: number) =>
@@ -115,7 +115,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly refreshed = new Map<string, { at: number; token: string | null }>();
   private readonly refreshing = new Map<string, Promise<StoredToken | null>>();
   private migrated: Promise<void> | null = null;
-  /** Accounts Anthropic refused through the relay, until when, and why. */
+  /** Accounts Anthropic refused through the relay, skipped until when, and why. */
   private readonly cooling = new Map<string, { label: string; reason: string; until: number }>();
   /** Sessions whose run met a fallback, for the run to start again in the account's folder. */
   private readonly fellBack = new Map<string, { label: string; reason: string }>();
@@ -179,32 +179,37 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Whether a run on `accountId` goes through the relay: it is on, and Anthropic has not refused that account through it
-   * within the cool-off.
+   * Whether runs go through the relay, as through CLIProxy: it is on, and at least one signed-in, enabled account is not
+   * skipped. One refused account never moves a run out of the shared home; only every account refused does.
    */
-  usableFor(accountId: string): boolean {
-    if (!this.on()) return false;
-    const cooling = this.cooling.get(accountId);
-    if (cooling && cooling.until <= Date.now()) this.cooling.delete(accountId);
-    return !this.cooling.has(accountId);
+  serving(): boolean {
+    return this.on() && this.accounts.anyUsable(this.skipped());
   }
 
   /** The Claude Code folder a Session's runs and transcripts live in: the shared home, or its account's own. */
   runDir(accountId: string): string {
-    return this.usableFor(accountId) ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+    return this.serving() ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+  }
+
+  /** The accounts the relay skips now, as Anthropic refused them through it within the cool-off. */
+  private skipped(): Set<string> {
+    for (const [id, cooling] of this.cooling) if (cooling.until <= Date.now()) this.cooling.delete(id);
+    return new Set(this.cooling.keys());
   }
 
   /**
-   * The relay could not use an account: runs on it go to its own folder for an hour, or until the operator tries the
-   * relay again. `sessionId` names the run that found it, which then starts again there. Logged with no token.
+   * Anthropic refused an account through the relay: the relay skips it for an hour, or until the operator tries the
+   * relay again, and its requests go to the other accounts. Logged with no token.
    */
-  private fallBack(account: AccountRow, reason: string, sessionId: string | null): void {
+  private skip(account: AccountRow, reason: string): void {
     this.cooling.set(account.id, { label: account.label, reason, until: Date.now() + COOL_OFF_MS });
-    if (sessionId !== null) this.fellBack.set(sessionId, { label: account.label, reason });
-    this.logger.warn(`Console relay could not use ${account.label}: ${reason}; its runs use its own folder for now`);
+    this.logger.warn(`Console relay skips ${account.label} for now: ${reason}; its requests go to the other accounts`);
   }
 
-  /** The fallback a run's request met, once; `null` when the relay served it. */
+  /**
+   * The fallback a run's request met, once: no account's sign-in worked through the relay, so the run starts again in its
+   * account's own folder. `null` when the relay served it.
+   */
   takeFallback(sessionId: string): { label: string; reason: string } | null {
     const found = this.fellBack.get(sessionId) ?? null;
     this.fellBack.delete(sessionId);
@@ -219,9 +224,10 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   view(): ConsoleRelayView {
-    for (const [id, cooling] of this.cooling) if (cooling.until <= Date.now()) this.cooling.delete(id);
+    this.skipped();
     return {
       mode: this.mode(),
+      serving: this.serving(),
       check: this.checked,
       fallbacks: [...this.cooling].map(([id, cooling]) => ({
         account_id: id,
@@ -234,7 +240,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * One request through the relay's own path that spends no quota, for the active account: Anthropic's model list.
-   * It works, or the account falls back as a run's request would, and the Accounts page says which.
+   * It works, or the account is skipped as a run's request would skip it, and the Accounts page says which.
    */
   async selfCheck(): Promise<void> {
     const account = this.pick();
@@ -255,11 +261,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
         this.checked = { status: 'working', detail: null, at };
         return;
       }
-      this.fallBack(account, refused.reason, null);
+      this.skip(account, refused.reason);
       this.checked = { status: 'fell_back', detail: `${account.label}: ${refused.reason}`, at };
     } catch (error) {
       if (error instanceof Unreadable) {
-        this.fallBack(account, error.message, null);
+        this.skip(account, error.message);
         this.checked = { status: 'fell_back', detail: `${account.label}: ${error.message}`, at };
         return;
       }
@@ -276,8 +282,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
    * What a run's Claude Code needs to go through the relay: its address and the Session's key, which lives until the
    * run ends. Empty while the relay is off. The home is ready before the first one is handed out.
    */
-  async envFor(sessionId: string, accountId: string): Promise<Record<string, string>> {
-    if (!this.usableFor(accountId)) return {};
+  async envFor(sessionId: string): Promise<Record<string, string>> {
+    if (!this.serving()) return {};
     await this.prepareHome();
     await this.dropHomeHooks();
     let key = this.bySession.get(sessionId);
@@ -393,44 +399,62 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     const body = await readCapped(request, MAX_BODY);
     if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
 
-    let account = this.pick();
+    // As CLIProxy does: the request goes on the account the switching rules hold, and moves on to the next account when
+    // Anthropic refuses that one's sign-in or it is at its limit, each account tried once. The run stays in the home.
+    const tried = new Set<string>();
+    let account = this.pick(tried);
     if (account === null)
       return deny(response, 401, 'authentication_error', 'no Claude account is signed in and enabled');
     const headers = request.headers as Record<string, string | string[]>;
     const method = request.method ?? 'POST';
-    let answer: Answer;
-    try {
-      answer = await this.send(account, method, headers, url, body, gone.signal);
-      if (answer.status === 401) {
-        // Anthropic refused the token: Claude Code refreshes it once, and the request goes again with the new one.
-        await drain(answer.body);
-        answer = await this.send(account, method, headers, url, body, gone.signal, answer.token);
+    let refusedLast: { answer: Answer; body: Buffer } | null = null;
+    for (;;) {
+      tried.add(account.id);
+      let answer: Answer | null = null;
+      let refused: { reason: string; body: Buffer | null } | null = null;
+      try {
+        answer = await this.send(account, method, headers, url, body, gone.signal);
+        if (answer.status === 401) {
+          // Anthropic refused the token: Claude Code refreshes it once, and the request goes again with the new one.
+          await drain(answer.body);
+          answer = await this.send(account, method, headers, url, body, gone.signal, answer.token);
+        }
+        refused = await this.refusal(answer);
+      } catch (error) {
+        if (!(error instanceof Unreadable)) throw error;
+        refused = { reason: error.message, body: null };
       }
-    } catch (error) {
-      if (!(error instanceof Unreadable)) throw error;
-      // No sign-in to send: the run starts again in the account's own folder.
-      this.fallBack(account, error.message, session.sessionId);
-      return deny(response, 401, 'authentication_error', `Console relay could not use ${account.label}`);
-    }
-    const refused = await this.refusal(answer);
-    if (refused !== null) {
-      this.fallBack(account, refused.reason, session.sessionId);
-      return replay(response, answer, refused.body);
-    }
-    if (answer.status === 429 && answer.headers['anthropic-ratelimit-unified-status'] === 'rejected') {
-      // A usage limit: the account is marked, and the request goes once more on the next account with room.
-      const limited = await buffer(answer.body);
+      if (refused !== null) {
+        this.skip(account, refused.reason);
+        if (answer !== null && refused.body !== null) refusedLast = { answer, body: refused.body };
+        const next = this.pick(tried);
+        if (next !== null) {
+          account = next;
+          continue;
+        }
+        // No account's sign-in works through the relay: the last resort, the run starts again in its account's folder.
+        this.fellBack.set(session.sessionId, { label: account.label, reason: refused.reason });
+        return refusedLast
+          ? replay(response, refusedLast.answer, refusedLast.body)
+          : deny(response, 401, 'authentication_error', `Console relay could not use ${account.label}`);
+      }
+      if (answer === null) return deny(response, 502, 'api_error', 'Anthropic did not answer');
+      if (answer.status === 429 && answer.headers['anthropic-ratelimit-unified-status'] === 'rejected') {
+        // A usage limit: the account is marked, and the request goes on the next account with room.
+        const limited = await buffer(answer.body);
+        this.noteUsage(account.id, answer.headers);
+        const next = await this.accounts.switchAfterRejection(new Set([...tried, ...this.skipped()])).catch(() => null);
+        if (next === null || tried.has(next.id)) return replay(response, answer, limited);
+        account = next;
+        continue;
+      }
       this.noteUsage(account.id, answer.headers);
-      const next = await this.accounts.switchAfterRejection(new Set([account.id])).catch(() => null);
-      if (next === null || next.id === account.id) return replay(response, answer, limited);
-      account = next;
-      answer = await this.send(account, method, headers, url, body, gone.signal);
+      session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
+      response.writeHead(answer.status, passOn(answer.headers));
+      // An upstream failure ends the answer, and an answer that ends early closes the upstream.
+      await pipeline(answer.body, response).catch(() => {});
+      return;
     }
-    this.noteUsage(account.id, answer.headers);
-    session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
-    response.writeHead(answer.status, passOn(answer.headers));
-    // An upstream failure ends the answer, and an answer that ends early closes the upstream.
-    await pipeline(answer.body, response).catch(() => {});
   }
 
   /**
@@ -461,13 +485,20 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return null;
   }
 
-  /** The account the switching rules hold now: the active one, signed in and enabled. */
-  private pick(): AccountRow | null {
+  /**
+   * The account a request goes on: the active one, which the switching rules hold, unless the relay skips it or the
+   * request already `tried` it; then the best other account with room, without making it active.
+   */
+  private pick(tried: ReadonlySet<string> = new Set()): AccountRow | null {
+    const skip = new Set([...tried, ...this.skipped()]);
+    let active: AccountRow | null = null;
     try {
-      return this.accounts.active();
+      active = this.accounts.active();
     } catch {
-      return null;
+      active = null;
     }
+    if (active !== null && !skip.has(active.id)) return active;
+    return this.accounts.bestOther(skip);
   }
 
   /** The account's OAuth token, kept in memory; near its end Claude Code refreshes it through a usage read first. */

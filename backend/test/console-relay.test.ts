@@ -188,7 +188,7 @@ const accounts = async (ctx: Ctx) =>
 describe('the Console relay', () => {
   it("forwards a run's request with the picked account's own token and streams the answer back as it comes", async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const env = await ctx.relay.envFor('session-1');
     const release = ctx.upstream.hold();
     const answer = await ask(env);
     expect(answer.status).toBe(200);
@@ -215,7 +215,7 @@ describe('the Console relay', () => {
   it('moves to the next account on a usage-limit 429 and sends the same request once more', async () => {
     const ctx = await start();
     ctx.upstream.limited.add('tok-one-account');
-    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const env = await ctx.relay.envFor('session-1');
     const answer = await ask(env);
     expect(answer.status).toBe(200);
     expect(await answer.text()).toContain('"token":"tok-tw"');
@@ -233,16 +233,14 @@ describe('the Console relay', () => {
   it("reads Anthropic's usage headers into the account that served the request", async () => {
     const ctx = await start();
     ctx.upstream.fiveHour = 0.37;
-    await (
-      await ask(await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? ''))
-    ).text();
+    await (await ask(await ctx.relay.envFor('session-1'))).text();
     const one = (await accounts(ctx)).find((account) => account.email === 'operator@example.com');
     expect(one?.five_hour_pct).toBe(37);
   });
 
   it('takes only the calls Claude Code makes, and no key once the hub is no longer the relay', async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const env = await ctx.relay.envFor('session-1');
     const call = (method: string, route: string) =>
       fetch(`${env.ANTHROPIC_BASE_URL}${route}`, {
         method,
@@ -265,7 +263,7 @@ describe('the Console relay', () => {
 
   it('refuses a key once its run ended, any other key, and any path but the API', async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const env = await ctx.relay.envFor('session-1');
     expect((await ask(env, '/v1/messages', 'ocr-made-up')).status).toBe(401);
     expect((await ask(env, '/api/oauth/profile')).status).toBe(404);
     ctx.relay.end('session-1');
@@ -300,9 +298,7 @@ describe('the Console relay', () => {
       if (dir === ctx.daemon.home) ctx.credentials.claude.set(dir, { accessToken: 'tok-one-fresh', expiresAt: null });
       return read(dir);
     };
-    const answer = await ask(
-      await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? ''),
-    );
+    const answer = await ask(await ctx.relay.envFor('session-1'));
     expect(answer.status).toBe(200);
     await answer.text();
     expect(ctx.upstream.seen.map((request) => request.headers.authorization)).toEqual([
@@ -334,7 +330,7 @@ describe('the Console relay', () => {
 
   it("stops Anthropic's answer when Claude Code goes away mid-stream", async () => {
     const ctx = await start();
-    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const env = await ctx.relay.envFor('session-1');
     // Claude Code goes away while Anthropic has not answered yet, and again once it streams.
     let begin: () => void = () => {};
     ctx.upstream.slowStart = new Promise((resolve) => {
@@ -549,27 +545,34 @@ describe('when the relay cannot use an account', () => {
     ],
   ];
   for (const [what, refusal] of refusals) {
-    it(`starts the run again in the account's own folder after ${what}, and says so once`, async () => {
+    it(`skips the account after ${what} and serves the request on the next one, the run staying in the home`, async () => {
       const ctx = await start();
       ctx.upstream.refused.set('tok-one-account', refusal);
       ctx.daemon.sdk.script({ callApi: true });
-      ctx.daemon.sdk.script({ text: 'Done in the own folder.' });
       const id = ctx.daemon.createSession();
       const session = await converse(ctx.daemon, id, 'go');
       expect(session.state).toBe('idle');
-      const dirs = ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR);
-      expect(dirs).toEqual([ctx.relay.home, ctx.daemon.home]);
-      expect(ctx.daemon.sdk.calls[1]?.options.env?.ANTHROPIC_BASE_URL).toBeUndefined();
+      // As through CLIProxy: one run, in the shared home, its request answered on the second account.
+      expect(ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR)).toEqual([ctx.relay.home]);
+      expect(ctx.upstream.seen.map((one) => one.headers.authorization)).toContain('Bearer tok-two-account');
+      expect(JSON.stringify((await api(ctx.daemon).get(`/sessions/${id}/messages`)).body.data)).not.toContain(
+        'own folder',
+      );
       const view = (await api(ctx.daemon).get('/relay')).body.data;
+      expect(view.serving).toBe(true);
       expect(view.fallbacks).toMatchObject([
         { label: 'operator@example.com', reason: expect.stringContaining(String(refusal.status)) },
       ]);
-      // The account stays signed in: the relay, not its sign-in, failed.
+      // The account stays signed in and active: the relay, not its sign-in, failed.
       expect((await accounts(ctx)).find((one) => one.email === 'operator@example.com')).toMatchObject({
         is_active: true,
       });
 
-      // Try relay again puts the account back on the relay.
+      // The next request skips the refused account at once, and Try relay again puts it back.
+      const seen = ctx.upstream.seen.length;
+      ctx.daemon.sdk.script({ callApi: true });
+      await converse(ctx.daemon, ctx.daemon.createSession(), 'next');
+      expect(ctx.upstream.seen.slice(seen).map((one) => one.headers.authorization)).toEqual(['Bearer tok-two-account']);
       ctx.upstream.refused.clear();
       expect((await api(ctx.daemon).post('/relay/retry')).body.data).toMatchObject({
         fallbacks: [],
@@ -580,18 +583,32 @@ describe('when the relay cannot use an account', () => {
     });
   }
 
-  it("falls back the same way when the account's Claude sign-in cannot be read", async () => {
+  it('skips an account whose Claude sign-in cannot be read the same way', async () => {
     const ctx = await start();
     ctx.credentials.claude.delete(ctx.daemon.home);
     ctx.daemon.sdk.script({ callApi: true });
     await converse(ctx.daemon, ctx.daemon.createSession(), 'go');
-    expect(ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR)).toEqual([
-      ctx.relay.home,
-      ctx.daemon.home,
-    ]);
+    expect(ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR)).toEqual([ctx.relay.home]);
+    expect(ctx.upstream.seen.at(-1)?.headers.authorization).toBe('Bearer tok-two-account');
     expect((await api(ctx.daemon).get('/relay')).body.data.fallbacks).toMatchObject([
       { reason: 'its Claude sign-in could not be read from the Keychain' },
     ]);
+  });
+
+  it("starts the run again in its account's own folder only when every account is refused", async () => {
+    const ctx = await start();
+    for (const token of ['tok-one-account', 'tok-two-account'])
+      ctx.upstream.refused.set(token, refusals[0]?.[1] ?? { status: 401, body: {} });
+    ctx.daemon.sdk.script({ callApi: true });
+    ctx.daemon.sdk.script({ text: 'Done in the own folder.' });
+    const id = ctx.daemon.createSession();
+    expect((await converse(ctx.daemon, id, 'go')).state).toBe('idle');
+    const dirs = ctx.daemon.sdk.calls.map((call) => call.options.env?.CLAUDE_CONFIG_DIR);
+    expect(dirs).toEqual([ctx.relay.home, ctx.daemon.home]);
+    expect(ctx.daemon.sdk.calls[1]?.options.env?.ANTHROPIC_BASE_URL).toBeUndefined();
+    const view = (await api(ctx.daemon).get('/relay')).body.data;
+    expect(view.serving).toBe(false);
+    expect(view.fallbacks).toHaveLength(2);
   });
 
   it('checks itself once with a model list that spends no quota, and reads a refusal there as a fallback', async () => {

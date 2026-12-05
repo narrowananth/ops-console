@@ -927,12 +927,14 @@ export type AccountHubSetting = z.infer<typeof accountHubSettingSchema>;
 /** The Console relay as the Accounts page shows it: the hub in use, its self-check, and the accounts it fell back for. */
 export const consoleRelaySchema = z.object({
   mode: z.enum(['relay', 'cliproxy', 'folders']),
+  /** Whether runs go through the relay now: false only when Anthropic refused every account through it. */
+  serving: z.boolean(),
   check: z.object({
     status: z.enum(['working', 'fell_back', 'unchecked']),
     detail: z.string().nullable(),
     at: z.string().nullable(),
   }),
-  /** Accounts whose runs use their own folder for now, since Anthropic refused them through the relay. */
+  /** Accounts the relay skips for now, since Anthropic refused them through it; their requests go to the others. */
   fallbacks: z.array(z.object({ account_id: z.string(), label: z.string(), reason: z.string(), until: z.string() })),
 });
 

@@ -927,6 +927,22 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       .map((one) => one.id);
   }
 
+  /** Whether any account not in `exclude` is signed in and enabled, used up or not. */
+  anyUsable(exclude: ReadonlySet<string>): boolean {
+    return this.rows().some((row) => !exclude.has(row.id) && row.signedIn && row.enabled);
+  }
+
+  /**
+   * The account a request moves to when the active one cannot take it: the best ranked of the signed-in, enabled
+   * accounts not in `exclude`, then one with no usage read yet, then the one with most room below 100%. It is not made
+   * active. Null when none is left.
+   */
+  bestOther(exclude: ReadonlySet<string>): AccountRow | null {
+    const { ranked, unread } = this.order(exclude);
+    const id = ranked[0] ?? unread[0] ?? this.spare(exclude)[0] ?? null;
+    return id === null ? null : this.get(id);
+  }
+
   /** The best account to move to that is not `excludeId`, among those with known usage; null when none has room. */
   private candidate(excludeId: string): string | null {
     return this.order(new Set([excludeId])).ranked[0] ?? null;
