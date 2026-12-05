@@ -1518,6 +1518,32 @@ describe('Render Connector', () => {
     );
   });
 
+  it('reconnects with the key the Keychain holds when none is pasted, and registers the server where it went missing', async () => {
+    const ctx = await start();
+    await connectWith(ctx, KEY);
+    await ready(ctx, 'the connect');
+    // Claude Code wrote the second account's file without the server.
+    const file = path.join(ctx.dirs[1] as string, '.claude.json');
+    const config = JSON.parse(await readFile(file, 'utf8'));
+    delete config.mcpServers.render;
+    await writeFile(file, JSON.stringify(config));
+
+    expect((await api(ctx.daemon).post('/connectors/render/connect', {})).status).toBe(202);
+    await until(
+      () => serverIn(ctx.dirs[1] as string) ?? null,
+      (entry) => entry !== null,
+      'the server registered again',
+    );
+    await ready(ctx, 'the reconnect');
+    expect(JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}')).toEqual({ RENDER_AUTH: `Bearer ${KEY}` });
+
+    // Once disconnected, the key held goes with the server and a Connect needs one again.
+    await api(ctx.daemon).delete('/connectors/render/credentials');
+    const refused = await api(ctx.daemon).post('/connectors/render/connect', {});
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+  });
+
   it('reads a number that only looks like a refusal as a failure, and a refusal as a refused key', async () => {
     const ctx = await start();
     for (const dir of ctx.dirs)

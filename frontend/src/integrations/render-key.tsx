@@ -30,7 +30,7 @@ export function RenderStep({ connector, pending, cancelling, onConnect, onCancel
           Create an API key in the Render dashboard
         </a>
         . The console keeps it in the macOS Keychain and never shows it again.
-        {connected && ' Paste a new key to replace the one it holds.'}
+        {connected && ' Reconnect uses the key it holds; paste a new key to replace it.'}
       </p>
       {connector.status_detail && !waiting && (
         <div role="alert" className="text-xs text-accent-700">
@@ -40,9 +40,10 @@ export function RenderStep({ connector, pending, cancelling, onConnect, onCancel
       <div className="flex gap-2">
         <Button
           variant={connected ? 'secondary' : 'primary'}
-          disabled={pending || waiting || key.trim() === ''}
+          disabled={pending || waiting || (key.trim() === '' && !connected)}
           onClick={() => {
-            onConnect({ api_key: key.trim() });
+            // An empty field on Reconnect keeps the one the Keychain holds.
+            onConnect(key.trim() === '' ? {} : { api_key: key.trim() });
             // The key is gone from the page once sent; a refused one is typed again.
             setKey('');
           }}

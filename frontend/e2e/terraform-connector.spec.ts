@@ -79,7 +79,11 @@ test('Connect sends the trimmed token, the field empties, and the pane shows Rec
   expect((await sent).postDataJSON()).toEqual({ api_key: KEY });
 
   await expect(keyField(pane)).toHaveValue('');
-  await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
+  // Reconnect with the field empty keeps the one the Keychain holds; a new one typed replaces it.
+  await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
+  const again = page.waitForRequest((request) => request.url().endsWith('/api/connectors/terraform/connect'));
+  await pane.getByRole('button', { name: 'Reconnect' }).click();
+  expect((await again).postDataJSON()).toEqual({});
   await keyField(pane).fill('tfe_new_token_456');
   await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
   await expect(pane.getByRole('button', { name: 'Disconnect…' })).toBeVisible();
@@ -124,7 +128,7 @@ test('a token HCP Terraform refuses reads needs auth with its reason, and Reconn
   await expect(pane.getByText('◐ needs auth')).toBeVisible();
   await expect(pane.getByRole('alert')).toHaveText(reason);
   await expect(card(main)).toContainText('Reconnect');
-  await expect(connectButton(pane)).toBeDisabled();
+  await expect(connectButton(pane)).toBeEnabled();
   await keyField(pane).fill(KEY);
   await expect(connectButton(pane)).toBeEnabled();
 });
