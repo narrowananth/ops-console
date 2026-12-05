@@ -446,9 +446,11 @@ export class AgentRuntime implements OnModuleDestroy {
     resumes.use(async (sessionId) => {
       if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
     });
-    // The conversation goes with its Session, from every account folder it was copied to.
+    // The conversation goes with its Session, from every account folder it was copied to, and so does a resume at the
+    // reset waiting for its run.
     sessions.onRemoved(async (id, row) => {
       this.dropWarm(id);
+      this.resumes.cancel(id);
       if (row.sdkSessionId === null) return;
       await this.transcripts.remove(
         row.sdkSessionId,

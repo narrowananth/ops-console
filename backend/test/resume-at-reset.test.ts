@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { AccountsService } from '../src/accounts/accounts.service';
-import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import { PENDING_RESUMES, ResumeAtReset } from '../src/agent/resume-at-reset';
+import { SettingsService } from '../src/settings/settings.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -92,6 +94,23 @@ describe('Resume at reset', () => {
     expect(await runOf(daemon, id)).toBeUndefined();
     await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('forgets the resume of a Session that is deleted', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    await usedUntil(daemon, personal.configDir, hoursFromNow(1));
+    const id = await limitedRun(daemon);
+    const pending = () => daemon.app.get(SettingsService).get(PENDING_RESUMES, z.record(z.string(), z.unknown()));
+    expect(Object.keys(pending())).toEqual([id]);
+
+    expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
+    await until(
+      () => Object.keys(pending()).length,
+      (count) => count === 0,
+      'the resume to go',
+    );
+    expect(await runOf(daemon, id)).toBeUndefined();
   });
 
   it('waits for the next reset when every account is still used up at the first', async () => {

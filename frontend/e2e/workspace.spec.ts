@@ -347,6 +347,47 @@ test('Stop ends a run waiting on the operator, and Delete waits until it has', a
   await expect(card.getByRole('button', { name: 'Delete' })).toBeEnabled();
 });
 
+test('deleting a Session forgets its Draft, files, picks and edits in this browser, and leaves other Sessions’', async ({
+  page,
+}) => {
+  await repoRoutes(
+    page,
+    [repo('r1', 'apis', 2)],
+    [session('s1', 'r1', 'engage platform'), session('s2', 'r1', 'other')],
+  );
+  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/sessions/s1', (route) =>
+    route.request().method() === 'DELETE' ? route.fulfill({ status: 204 }) : route.fallback(),
+  );
+  const file = [{ name: 'shot.png', path: '/data/attachments/s1/a.png', size: 3, type: 'image/png' }];
+  const kept: Record<string, unknown> = {
+    'workspace.draft.session.s1': 'half a thought',
+    'workspace.attachments.s1': file,
+    'workspace.element-picks.s1': [],
+    'browser.element-picks.s1': [],
+    'workspace.edit.s1.u1': { text: 'edited', skills: [], carried: [], error: null },
+    'workspace.edit-attachments.s1.u1': file,
+    'workspace.edit-picks.s1.u1': [],
+    'workspace.draft.session.s2': 'keep me',
+  };
+  await page.addInitScript((values) => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    for (const [key, value] of Object.entries(values))
+      localStorage.setItem(`ops-console:${key}`, JSON.stringify(value));
+  }, kept);
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const card = page.getByRole('complementary', { name: 'Session' });
+  await card.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog', { name: 'Delete this Session?' }).getByRole('button', { name: 'Delete' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => Object.keys(localStorage).filter((key) => /^ops-console:.*\.s[12](\.|$)/.test(key))),
+    )
+    .toEqual(['ops-console:workspace.draft.session.s2']);
+});
+
 test('every message the operator sent copies; the last one edits, reverts the files and runs again', async ({
   page,
   context,

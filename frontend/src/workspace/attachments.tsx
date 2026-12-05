@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
 import { readStored, setStored, useStored, writeStored } from '../lib/remember';
+import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
 
 /** A file in the message being written: uploading, saved, or refused. Its name is unique in the message. */
 export type FileItem = {
@@ -54,6 +55,14 @@ function dropLive(list: string, leave: (item: LiveItem) => boolean): void {
     }),
   );
 }
+
+// A deleted Session's uploads stop: one that ends later is not kept.
+onSessionsForgotten((gone) => {
+  for (const list of [...liveLists.keys()]) {
+    const id = sessionOfKey(list);
+    if (id !== null && gone(id)) dropLive(list, () => true);
+  }
+});
 
 const subscribeLive = (notify: () => void) => {
   liveWatchers.add(notify);

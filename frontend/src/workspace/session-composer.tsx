@@ -316,6 +316,7 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
   const { reverted } = result;
   const close = useRef(onClose);
   close.current = onClose;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new note starts its own three seconds
   useEffect(() => {
     const timer = setTimeout(() => close.current(), REVERT_NOTE_MS);
     return () => clearTimeout(timer);
