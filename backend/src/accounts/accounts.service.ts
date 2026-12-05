@@ -187,6 +187,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     for (const login of this.logins.values()) login.abort.abort();
   }
 
+  /** Auto-switch or Smart usage is on: runs move between accounts, and a run every account stopped resumes at reset. */
+  switching(): boolean {
+    const setting = this.setting();
+    return setting.auto_switch || setting.smart_usage;
+  }
+
   setting(): AgentAccountsSetting {
     return this.settings.get(AGENT_ACCOUNTS, agentAccountsSettingSchema);
   }
@@ -703,14 +709,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch is off or every account
+   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch and Smart usage are off or every account
    * the run has not `tried` (the rejected one among them) is used up. The active account comes first while it has room,
    * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet. Moving
    * makes the account active with reason `rate_limited`.
    */
   switchAfterRejection(tried: ReadonlySet<string>): AccountRow | null {
     const setting = this.setting();
-    if (!setting.auto_switch) return null;
+    if (!this.switching()) return null;
     const { ranked, unread } = this.order(tried);
     const open = [...ranked, ...unread];
     const active = setting.active_account_id;
@@ -720,9 +726,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.get(next);
   }
 
-  /** When the first used-up account has room again, for a run that found none; null when Auto-switch is off or no reset is known. */
+  /** When the first used-up account has room again, for a run that found none; null when neither Auto-switch nor Smart usage is on, or no reset is known. */
   earliestReset(): string | null {
-    return this.setting().auto_switch ? (this.firstFree()?.at ?? null) : null;
+    return this.switching() ? (this.firstFree()?.at ?? null) : null;
   }
 
   /** The used-up account that has room again first, and when; null when none is used up or no reset is known. */

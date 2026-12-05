@@ -2,6 +2,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import { settings } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -26,9 +28,9 @@ async function addSignedIn(daemon: AgentDaemon, label: string): Promise<{ id: st
   return { id: added.body.data.account.id, configDir };
 }
 
-/** The account's 5-hour window is full until `resetsAt`, as the usage poll reads it. */
+/** The account's 5-hour window is spent until `resetsAt`, as the usage poll reads it. */
 async function usedUntil(daemon: AgentDaemon, configDir: string, resetsAt: string) {
-  daemon.usage.set(configDir, { fiveHour: { pct: 99, resetsAt }, weekly: { pct: 20, resetsAt: hoursFromNow(48) } });
+  daemon.usage.set(configDir, { fiveHour: { pct: 100, resetsAt }, weekly: { pct: 20, resetsAt: hoursFromNow(48) } });
   await daemon.app.get(AccountsService).pollUsage();
 }
 
@@ -122,13 +124,14 @@ describe('Resume at reset', () => {
     expect((await runOf(daemon, late)).resume).toBeNull();
   });
 
-  it('does not resume with the setting off', async () => {
+  it('does not resume with Auto-switch and Smart usage both off', async () => {
     const daemon = await start();
     const personal = await addSignedIn(daemon, 'personal');
     const resetsAt = hoursFromNow(1);
     await usedUntil(daemon, personal.configDir, resetsAt);
     const id = await limitedRun(daemon);
-    expect((await api(daemon).patch('/settings', { resume_at_reset: false })).status).toBe(200);
+    const off = { active_account_id: personal.id, auto_switch: false, threshold: 95, smart_usage: false };
+    expect((await api(daemon).patch('/settings', { agent_accounts: off })).status).toBe(200);
 
     expect((await runOf(daemon, id)).resume).toBeNull();
     await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
@@ -146,6 +149,26 @@ describe('Resume at reset', () => {
     expect((await runOf(daemon, id)).resume).toBeNull();
     await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('drops the switch of its own it once had, and resumes while Auto-switch or Smart usage is on', async () => {
+    const first = await start();
+    first.app.get<Store>(STORE).write((tx) => {
+      tx.insert(settings).values({ key: 'resume_at_reset', value: 'false' }).run();
+    });
+    await running.pop()?.stop();
+
+    const daemon = await start({ dataDir: first.dataDir });
+    expect((await api(daemon).get('/settings')).body.data).not.toHaveProperty('resume_at_reset');
+    const off = { active_account_id: null, auto_switch: false, threshold: 95, smart_usage: true };
+    await api(daemon).patch('/settings', {
+      agent_accounts: { ...off, active_account_id: (await api(daemon).get('/agent-accounts')).body.data[0].id },
+    });
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+    expect((await runOf(daemon, id)).resume).toMatchObject({ account: 'personal@example.com' });
   });
 
   it('keeps a waiting resume across a daemon restart', async () => {

@@ -392,8 +392,9 @@ function Switches({
         <div className="flex-1">
           <div className="font-semibold">Auto-switch accounts</div>
           <div className="text-xs text-neutral-700">
-            When the active account reaches {setting.threshold}% of its usage window, the session moves to the next
-            account with headroom. Context carries over.
+            When the active account reaches {setting.threshold}% of its 5-hour window, the session moves to the next
+            account with room. Once every account is past {setting.threshold}%, each is used to 100%, most room first.
+            When all are spent, runs wait and carry on a minute after the first account resets. Context carries over.
           </div>
         </div>
         {setting.auto_switch && (
@@ -424,7 +425,8 @@ function Switches({
           <div className="font-semibold">Smart usage</div>
           <div className="text-xs text-neutral-700">
             Uses the account whose weekly quota would otherwise go unused first: weekly % left ÷ days until weekly
-            reset. Accounts with a full 5-hour window are skipped.
+            reset. Accounts past the threshold are skipped until every one is; a run stopped by limits carries on when
+            the first account resets.
           </div>
         </div>
         <Toggle label="Smart usage" checked={setting.smart_usage} onChange={(smart_usage) => save({ smart_usage })} />
@@ -717,20 +719,6 @@ function AccountsPane() {
                 setting={setting}
                 onChange={(next) => patch.mutate({ agent_accounts: next })}
               />
-              <div className="flex items-center gap-4 border-t border-line px-5 py-4">
-                <div className="flex-1">
-                  <div className="font-semibold">Resume runs when an account frees up</div>
-                  <div className="text-xs text-neutral-700">
-                    A run that stopped because every account was used up starts again a minute after the first one
-                    resets, and carries on where it stopped.
-                  </div>
-                </div>
-                <Toggle
-                  label="Resume runs when an account frees up"
-                  checked={settings.data?.data.resume_at_reset ?? true}
-                  onChange={(resume_at_reset) => patch.mutate({ resume_at_reset })}
-                />
-              </div>
               {pick && (
                 <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
                   <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used

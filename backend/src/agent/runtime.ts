@@ -1211,7 +1211,7 @@ export class AgentRuntime implements OnModuleDestroy {
               : null;
         if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) {
           this.noteEarliestReset(run);
-          allUsedUp = this.accounts.setting().auto_switch;
+          allUsedUp = this.accounts.switching();
         }
         if (next === null || tried.has(next.id)) break;
         if (!this.mayResume(run.sessionId)) {
