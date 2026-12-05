@@ -1,6 +1,8 @@
+import { mkdir, readdir, utimes, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BATCH_ROWS, KEEP_DAYS, Retention } from '../src/agent/retention';
+import { BATCH_ROWS, KEEP_DAYS, ORPHAN_TRANSCRIPT_DAYS, Retention } from '../src/agent/retention';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, gate, startAgentDaemon } from './agent-fixtures';
 
@@ -170,5 +172,24 @@ describe('giving the pruned space back', () => {
 
     expect(pages(store).free).toBeGreaterThan(0);
     hold.open();
+  });
+});
+
+describe('sweeping transcripts no Session holds', () => {
+  it("deletes an old orphan from the Console relay's home and an account folder, and keeps a held or recent one", async () => {
+    const { daemon, store, retention } = await start();
+    const id = daemon.createSession();
+    store.write((tx) => tx.run(sql`update sessions set sdk_session_id = 'held' where id = ${id}`));
+    const old = new Date(Date.now() - (ORPHAN_TRANSCRIPT_DAYS + 1) * DAY);
+    const folders = [path.join(daemon.dataDir, 'claude-home'), daemon.home].map((home) =>
+      path.join(home, 'projects', '-repo'),
+    );
+    for (const folder of folders) {
+      await mkdir(folder, { recursive: true });
+      for (const name of ['held', 'orphan', 'fresh']) await writeFile(path.join(folder, `${name}.jsonl`), '{}\n');
+      for (const name of ['held', 'orphan']) await utimes(path.join(folder, `${name}.jsonl`), old, old);
+    }
+    expect(await retention.sweepTranscripts()).toBe(2);
+    for (const folder of folders) expect((await readdir(folder)).sort()).toEqual(['fresh.jsonl', 'held.jsonl']);
   });
 });

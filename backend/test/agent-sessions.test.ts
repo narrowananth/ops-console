@@ -1,12 +1,13 @@
-import { readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
-import { runAgents } from '../src/db/schema';
+import { runAgents, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
@@ -419,7 +420,7 @@ describe('attachments', () => {
 });
 
 describe('deleting a Session', () => {
-  it('is refused while its run goes, then removes the row and its transcript and keeps the Action Log', async () => {
+  it('is refused while its run goes, then removes the row and its transcripts and keeps the Action Log', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     const hold = gate();
@@ -439,8 +440,18 @@ describe('deleting a Session', () => {
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',
     );
+    // A conversation the run held in the Console relay's home goes too.
+    const store = daemon.app.get<Store>(STORE);
+    const sdkId = store.db.select({ id: sessions.sdkSessionId }).from(sessions).where(eq(sessions.id, id)).get()?.id;
+    const shared = path.join(daemon.dataDir, 'claude-home', 'projects', '-repo');
+    await mkdir(shared, { recursive: true });
+    await writeFile(path.join(shared, `${sdkId}.jsonl`), '{}\n');
     expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
     expect((await api(daemon).get(`/sessions/${id}`)).status).toBe(404);
+    await until(
+      () => readdir(shared),
+      (left) => left.length === 0,
+    );
     const log = await api(daemon).get('/action-log');
     expect(log.body.data).toEqual([
       expect.objectContaining({ session_id: null, command: 'git status', outcome: 'ok' }),

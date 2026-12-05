@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { StartupQueue } from '../common/startup-queue';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -69,6 +70,7 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -88,7 +90,10 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly failed = (error: unknown): void =>
     this.logger.warn(`pruning failed: ${error instanceof Error ? error.message : error}`);
 
-  /** Deletes the transcripts of conversations no Session holds any more, such as one a first-message edit replaced. */
+  /**
+   * Deletes the transcripts of conversations no Session holds any more, such as one a first-message edit replaced, from
+   * the Console relay's home and every account folder.
+   */
   async sweepTranscripts(): Promise<number> {
     const held = new Set(
       this.store.db
@@ -98,7 +103,7 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
         .flatMap((row) => (row.id === null ? [] : [row.id])),
     );
     const removed = await this.transcripts.sweep(
-      this.accounts.all().map((account) => account.configDir),
+      [this.relay.home, ...this.accounts.all().map((account) => account.configDir)],
       held,
       ORPHAN_TRANSCRIPT_DAYS * DAY_MS,
     );
