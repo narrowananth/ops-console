@@ -177,7 +177,8 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Claude account hub' })).toContainText('connected');
+  await expect(page.getByRole('button', { name: 'Claude accounts' })).toContainText('CLIProxy');
+  await expect(page.getByRole('button', { name: 'Claude accounts' })).toContainText('connected');
 
   await page.getByLabel('CLIProxy address').fill('https://proxy.example.com');
   await expect(page.getByRole('button', { name: 'Save' }).first()).toBeDisabled();

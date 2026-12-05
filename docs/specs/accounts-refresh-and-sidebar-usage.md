@@ -1,7 +1,7 @@
 # Accounts refresh and sidebar usage
 
 **Status:** shipped
-**Design:** The Accounts & Privacy screen and the sidebar in `design/ops-console.html` and `design/ops-console-sidebar.html`. Both departures are drawn there: Refresh all and the two-line account card, and the Claude usage panel and its collapsed rail.
+**Design:** The Accounts & Privacy screen and the sidebar in `design/ops-console.html` and `design/ops-console-sidebar.html`. Both departures are drawn there: Refresh all and the two-line account card, and the Claude accounts button, its collapsed gauge and the popover.
 
 ## Problem
 
@@ -28,10 +28,11 @@ Account card
 
 Sidebar
 
-12. The open sidebar shows a Claude usage panel in place of the active-account card. It lists every signed-in account, A to Z: a short name (the email before the `@`, or the whole email when two accounts share it), a 5-hour and a weekly bar with their percent, ACTIVE on the active account, PICK on the Smart pick while Smart usage is on and more than one account is signed in, and a "!" when the last read failed. A disabled account is dimmed. A bar takes the accent colour from 90% for the 5-hour window and from 80% for the weekly one, as on the Accounts page.
-13. Hovering a row shows its email and plan, each window's percent and when it resets, the smart note or "Disabled: skipped by Use, Smart pick and failover", why the last read failed, and when usage was last seen.
-14. The panel title opens Accounts & Privacy. The list stops growing at 172 px and scrolls. With no signed-in account the panel is absent. With CLIProxy on, the CLIProxy status stands in, as before, and the collapsed rail shows nothing.
-15. The collapsed rail shows each signed-in account as a pair of micro-bars, 5-hour above weekly, the active account ringed and a disabled one dimmed. It holds five accounts, the active one always among them, then "+N". A click opens the list of Behavior 12 and 13 beside the rail. Escape, a click elsewhere or moving to another page closes it; the title opens Accounts & Privacy.
+12. The open sidebar shows one button in the footer, styled like the agent runs button. It names the active account by its short name (the email before the `@`, or the whole email when two accounts share it), gives its 5-hour and weekly percent, and counts the accounts: "ops 76 · 58 4 accounts". A dot takes the accent colour from 90% of the 5-hour window. With no active account it reads "No active account". With no account at all the button is absent.
+13. Clicking the button opens a popover beside the sidebar, like the agent runs one: it starts 8px past the sidebar's edge and never overlaps it. The header reads "Claude accounts", the count, Refresh all (spinner, then "Read just now") and a link to Accounts & Privacy. Escape, a click outside and moving to another page close it, and Escape returns focus to the button. A confirm question inside takes the Escape first.
+14. The popover lists every account, however many, in a list that scrolls under the fixed header: the active account first, then the Smart pick, then the rest A to Z. A row shows the label, the plan, ACTIVE, PICK or DISABLED, the 5-hour and weekly bars with percent and reset, the smart note and when usage was seen, and why the last read failed, as the card does. Its icon buttons are Refresh (this account), Use (not for the active account, disabled for a disabled one) and the Enable switch, which asks first when it would disable the active account. A signed-out account says "Not signed in" with a Sign in link to Accounts & Privacy; an account signing in says so, with a link to Open Accounts.
+15. With the sidebar collapsed the button is a gauge icon whose dot takes the colour of the active account's 5-hour level, and it opens the same popover beside the rail.
+16. With CLIProxy on, the open button reads "CLIProxy" with its status in place of the numbers, and the collapsed dot shows the status. The popover says CLIProxy picks the account and tracks the quota; Refresh all, Use, Refresh and every switch are dimmed with "CLIProxy picks the account".
 
 ## Settled
 
@@ -40,8 +41,9 @@ Sidebar
 - **Held read**: not an error. The answer says it was held, and carries the time of the read it returns.
 - **Failure text**: the console cannot see why Claude Code failed beyond its text. A text naming a 401, "unauthorized", "not logged in", a `/login` hint, or a token, session or credential as expired, revoked or invalid reads as an expired sign-in. A bare "expired" does not: a TLS failure says "certificate has expired". Anything else reads as a failed read.
 - **Memory**: the failure and the read times are kept in memory. Nothing is stored; no migration.
-- **Short name**: the email before the `@`; the full email when two signed-in accounts share it.
+- **Short name**: the email before the `@`; the full email when two accounts share it.
 - **Colour**: the sidebar uses the Accounts page's thresholds, not the Auto-switch threshold.
+- **Popover**: shared with the agent runs tray, which it makes start 8px past the sidebar's edge as well; before, the tray began 6px inside it.
 - **Remove**: asks first. It did not before.
 
 ## Not required
@@ -81,15 +83,17 @@ Unchanged payload. It also fires when a read fails, so each tab reads the accoun
 ## UI
 
 - **Accounts & Privacy, Claude Code accounts**: the header holds Refresh all (with "Read just now" beside it), then the two add buttons. The card follows Behavior 9 to 11. Loading, empty and error states are the page's own.
-- **Sidebar**: Claude usage panel when open, usage rail and popover when collapsed.
+- **Sidebar**: the Claude accounts button, a pill open and a gauge collapsed, and its popover.
+- **Popover**: the header holds the title, the count, Refresh all and the link; the list holds a row per account, in the card's states: signing in, signed out, signed in, disabled, a failed read, CLIProxy. Loading and error follow the account list's own.
 
 ## Rejected
 
 - **A faster timer**: Anthropic answers 429 to a client that asks often, and Claude Code then holds off for minutes. The operator's click is the extra read.
 - **An error for a click inside the window**: pressing Refresh twice would look like a failure. It returns the last read instead.
-- **Rings in the rail**: two bars read the same as the open panel's, so one picture serves both.
+- **A list in the open sidebar**: ten accounts do not fit beside the nav; a popover has the room and is how the agent runs tray already works.
+- **Micro-bars in the collapsed rail**: they did not read; one gauge icon opens the full list.
 - **One account at a time in the sidebar, with a "see all" link**: it does not answer how to track every account.
-- **A hover card of its own**: the browser's hover hint carries the same lines for far less code.
+- **Hover cards on a row**: the popover shows what the hover hint did, in the row.
 
 ## Glossary
 
@@ -98,7 +102,7 @@ Unchanged payload. It also fires when a read fails, so each tab reads the accoun
 ## Seams
 
 - **Daemon** (`backend/test/agent-accounts.test.ts`, `backend/test/usage-failure.test.ts`): 1 to 7, 8 (the failure is on the listed account). Behavior 5's run going is pinned by the existing test "leaves an account alone while its run goes".
-- **Browser** (`frontend/e2e/accounts.spec.ts`, `frontend/e2e/sidebar-usage.spec.ts`): 1, 6, 7, 9 to 15.
+- **Browser** (`frontend/e2e/accounts.spec.ts`, `frontend/e2e/sidebar-usage.spec.ts`): 1, 6, 7, 9 to 16.
 
 ## Out of scope
 
