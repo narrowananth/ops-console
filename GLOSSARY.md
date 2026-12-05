@@ -78,8 +78,10 @@ _Avoid_: proxy mode, account manager
 The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
 sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
 moves a request a usage limit refused to the next account with room. Every run then works in one Claude Code home, so an
-integration signed in once serves every Claude account. When Anthropic refuses an account through it, or that account's
-sign-in cannot be read, runs on that account work in the account's own folder for an hour, or until Try relay again.
+integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
+Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
+hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account
+refused do runs work in their accounts' own folders.
 _Avoid_: built-in proxy, gateway
 
 **Claude Code home**:

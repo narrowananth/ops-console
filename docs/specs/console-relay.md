@@ -16,9 +16,10 @@ natively, with no extra program, and runs must never fail because of it.
 
 1. The Claude account hub offers three choices on the Accounts page: Console relay (the default), CLIProxy, and
    Per-account folders. CLIProxy works as before. Per-account folders is the console as it was before the relay.
-2. With the Console relay every run works in one Claude Code home in the data folder. MCP Servers register, read and
-   sign in there, so an integration signed in once, Slack and New Relic included, serves every Claude account, one added
-   later and a switch mid-run alike. Sign in for the other accounts does not show in this mode.
+2. With the Console relay every run works in one Claude Code home in the data folder, as with CLIProxy. MCP Servers
+   register, read and sign in there, so an integration signed in once, Slack and New Relic included, serves every Claude
+   account, one added later and a switch mid-run alike, and stays signed in until the operator disconnects it. Sign in
+   for the other accounts does not show in this mode.
 3. The first time the relay is used, the home gets the MCP servers of the active account (or the first) and every
    account's transcripts, nothing overwritten. No Keychain item is copied: each integration signs in once in the home.
 4. Each run reaches the relay, on `127.0.0.1`, as its Anthropic API, with a key made for its Session. The key lives in
@@ -28,27 +29,35 @@ natively, with no extra program, and runs must never fail because of it.
    moment (held pick, Auto-switch, Smart usage, threshold), read from that account's own Claude Code item and held in
    memory. A token near its end is refreshed by Claude Code itself, through a usage read under the account's folder; a 401
    gets one such refresh and one more try. Answers stream back as they come.
-6. A 429 that says the account's usage limit is reached marks the account limited and sends the same request once more on
-   the next account with room. Anthropic's unified rate-limit headers update each account's usage live. A run counts for
-   the account that served most of its requests.
+6. A 429 that says the account's usage limit is reached marks the account limited and sends the same request on the
+   next account with room, each account tried once. Anthropic's unified rate-limit headers update each account's usage
+   live. A run counts for the account that served most of its requests.
 7. When Anthropic refuses an account through the relay (a 401 or 403 after a fresh token, or a 400 about
-   authentication, OAuth or a beta), or the account's Claude sign-in cannot be read, the account falls back: its runs use
-   its own folder for an hour, or until Try relay again. The run that met it starts again in that folder at once and the
-   Session says once: "Console relay could not use <account>: <reason>. Using that account's own folder; integrations
-   there need their own sign-in." The account is not signed out. The daemon log records it with no token.
+   authentication, OAuth or a beta), or the account's Claude sign-in cannot be read, the relay skips that account for an
+   hour, or until Try relay again, and sends the same request on the next signed-in, enabled account, best ranked first.
+   The run stays in the home, so its integrations stay signed in. The active account does not change and is not signed
+   out. The daemon log records it with no token.
+7a. Only when Anthropic refuses every signed-in, enabled account does the relay stop serving: the run that met it starts
+   again in its account's own folder and the Session says once: "No Claude account works through the Console relay now
+   (last: <account>: <reason>). Using that account's own folder until the relay is tried again; integrations there need
+   their own sign-in." Runs use their accounts' folders until Try relay again or the first skip ends.
 8. A conversation moves to the folder its run works in from its newest copy, in the home, the account's folder or the
    folder of the account the Session last ran on, so resume and fork find it in either mode.
 9. At start, with the relay chosen and an account active, the relay lists Anthropic's models once through its own path,
-   which spends no quota. The Accounts page reads "Relay: working", or "Relay: fell back (reason)" with the fallback of
-   Behavior 7. Each fallback shows the notice of Behavior 7 with Try relay again, which clears every fallback and checks
-   again.
+   which spends no quota. The Accounts page reads "Relay: working", or "Relay: skipping an account (reason)" with the
+   skip of Behavior 7. Each skipped account shows a notice, "Console relay skips <account> until <time>: <reason>. Its
+   requests go to your other accounts, and integrations stay signed in.", with Try relay again, which clears every skip
+   and checks again. With every account refused (Behavior 7a), one alert says so instead.
 10. Through the relay, the New Relic logs Connector reads its sign-in from the home's item.
 
 ## Settled
 
 - **Default**: Console relay. It needs the daemon's relay configuration; without it, runs use each account's folder.
 - **Terms risk**: the relay reads each account's Claude sign-in and sends requests with it, which Anthropic's Claude Code legal page says developers may not do ("may not collect, store, or intermediate Claude.ai credentials"). The operator chose the relay as the default, the way CLIProxy works, and accepts that risk. `TERMS.md` tells users; Per-account folders avoid it.
-- **Cool-off**: one hour per account, or until Try relay again; in memory, so a restart tries the relay again.
+- **Cool-off**: a refused account is skipped for one hour, or until Try relay again; in memory, so a restart tries it
+  again.
+- **Refused account**: skipped, as CLIProxy skips an account it cannot use, so the run keeps the home and its
+  integrations; the account's own folder is the last resort, with every account refused.
 - **Attribution**: per run, to the account that served most of its requests.
 - **Self-check**: a model list, once at start and on Try relay again.
 
@@ -87,7 +96,8 @@ Try relay again: clears every fallback, runs the self-check, and answers as `GET
 ## UI
 
 Accounts page, Claude account hub: the choice "How runs sign in" (Console relay, CLIProxy, Per-account folders), the
-relay's status line, and one notice per fallback with Try relay again. The CLIProxy rows stay as they were.
+relay's status line, one notice per skipped account with Try relay again, and one alert when every account is refused.
+The CLIProxy rows stay as they were.
 
 ## Rejected
 
@@ -97,6 +107,8 @@ relay's status line, and one notice per fallback with Try relay again. The CLIPr
   refresh tokens break copies.
 - **Failing the run when the relay is refused**: the relay is new and unverified against Anthropic; a run must still
   work.
+- **Moving a run to its account's own folder when that one account is refused**: the run lost the home's integration
+  sign-ins while other accounts could serve it; CLIProxy moves on to the next account instead.
 
 ## Glossary
 

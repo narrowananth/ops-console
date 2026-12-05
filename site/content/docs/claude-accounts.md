@@ -23,11 +23,11 @@ When every account is used up, a run stops and starts again by itself a minute a
 
 ## The Console relay
 
-The Console relay is the default hub. Every run reaches it as its Anthropic API, on `127.0.0.1`, with a key made for that run that stops working when the run ends. The relay sends each request to Anthropic on the Claude account the switching rules pick at that moment, with that account's own sign-in, and a request a usage limit refused goes once more on the next account with room.
+The Console relay is the default hub. Every run reaches it as its Anthropic API, on `127.0.0.1`, with a key made for that run that stops working when the run ends. The relay sends each request to Anthropic on the Claude account the switching rules pick at that moment, with that account's own sign-in, and a request a usage limit refused goes on the next account with room, as CLIProxy does.
 
-Every run works in one Claude Code home in the data folder, so an integration you sign in to once, Slack or New Relic for example, serves every Claude account, including one you add later. Each account keeps its own folder for its Claude sign-in and its usage.
+Every run works in one Claude Code home in the data folder, so an integration you sign in to once, Slack or New Relic for example, serves every Claude account, including one you add later, and stays signed in until you disconnect it. Each account keeps its own folder for its Claude sign-in and its usage.
 
-If Anthropic refuses an account through the relay, that account falls back to its own folder for an hour, or until you press Try relay again, and the Session says so once. The run that met it starts again in that folder at once. The Accounts tab reads Relay: working, or Relay: fell back with the reason.
+If Anthropic refuses an account through the relay, the relay skips that account for an hour, or until you press Try relay again, and sends the request on your next account. The run stays in the shared home, so its integrations stay signed in. Only if Anthropic refuses every account do runs use each account's own folder, and the Session says so once. The Accounts tab reads Relay: working, or Relay: skipping an account with the reason.
 
 ## CLIProxy
 

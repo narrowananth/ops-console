@@ -351,10 +351,11 @@ Console relay (the Claude account hub's default) every run's `CLAUDE_CONFIG_DIR`
 `/v1/models` alone, caps a body at 64 MB, and sends each request to Anthropic with the OAuth token of the account the
 switching rules hold at that moment, read from that account's own Claude Code Keychain item, kept in memory and never
 written; near its end Claude Code refreshes it through a usage read under the account's folder. A 429 that a usage limit
-refused moves the request once to the next account with room. The usage headers of every answer update that account's
-usage. An account Anthropic refuses through the relay, or whose sign-in cannot be read, falls back: its runs work in its
-own folder for an hour, the run that met it starts again there with a line saying so, and the Accounts page shows the
-notice with Try relay again. A self-check at start (one model list, no quota) reports the relay working or fallen back.
+refused moves the request to the next account with room, each tried once. The usage headers of every answer update that
+account's usage. An account Anthropic refuses through the relay, or whose sign-in cannot be read, is skipped for an hour
+and the request goes on the next account, the run staying in the home; the Accounts page shows the skip with Try relay
+again. With every account refused, the run that met it starts again in its account's own folder with a line saying so.
+A self-check at start (one model list, no quota) reports the relay working or skipping an account.
 The home is made once from the active account's MCP servers and every account's transcripts, never its sign-in files;
 a hook found in its settings is removed before each run. A `PreToolUse` hook writes the
 Action Log row before every Bash and MCP call and holds a PROD write for an Approval in every

@@ -48,9 +48,10 @@ The relay key reaches the run's environment, so a run's commands can read it. It
 is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages`,
 `/v1/messages/count_tokens` and `/v1/models` alone, caps a request at 64 MB and compares keys in constant time. It depends
 on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
-an account through the relay, or its sign-in cannot be read, runs on that account work in the account's own folder for an
-hour, where an integration Claude Code signs in to needs its own sign-in; the run says so and the Accounts page offers Try
-relay again. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
+an account through the relay, or its sign-in cannot be read, the relay skips that account for an hour and sends the
+request on the next account, so the run keeps the home and its integration sign-ins, as with CLIProxy; the Accounts page
+offers Try relay again. Only with every account refused do runs work in their accounts' own folders, where an
+integration Claude Code signs in to needs its own sign-in, and the run says so. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
 there is removed before each run, and its sign-in and settings files count as sign-in files for the Crucial operation
 check ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
 
