@@ -1,4 +1,5 @@
 // Builds the opsconsole.org site into site/dist: `node site/build.mjs`. No dependencies.
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -291,6 +292,12 @@ const MOON =
   '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 /** One full page around `body`. `url` is the page's path, such as `/docs/install/`. */
+/** Each stylesheet and script's content hash, set by `build`, so a changed file is fetched fresh past any cache. */
+const versions = new Map();
+
+/** An asset's address with its content hash, when the build has read it. */
+const asset = (name) => `/assets/${name}${versions.has(name) ? `?v=${versions.get(name)}` : ''}`;
+
 export function layout({ title, description, url, body, bodyClass = '' }) {
   const full =
     title === 'Ops Console' ? 'Ops Console: a local console on top of Claude Code' : `${title} · Ops Console`;
@@ -314,15 +321,15 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <link rel="canonical" href="${ORIGIN}${url}">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" media="(prefers-color-scheme: light)">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
-<script src="/assets/theme.js"></script>
+<script src="${asset('theme.js')}"></script>
 <link rel="preload" href="/assets/fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/styles.css">
+<link rel="stylesheet" href="${asset('styles.css')}">
 <meta property="og:title" content="${escapeHtml(full)}">
 <meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:url" content="${ORIGIN}${url}">
 <meta property="og:type" content="website">
 <meta property="og:image" content="${ORIGIN}/assets/logo.png">
-<script src="/assets/site.js" defer></script>
+<script src="${asset('site.js')}" defer></script>
 </head>
 <body${bodyClass ? ` class="${bodyClass}"` : ''}>
 <a class="skip" href="#main">Skip to content</a>
@@ -411,6 +418,10 @@ function pager(slug) {
 export async function build() {
   await rm(path.join(here, 'dist'), { recursive: true, force: true });
   await cp(path.join(here, 'assets'), path.join(here, 'dist', 'assets'), { recursive: true });
+  for (const name of ['styles.css', 'theme.js', 'site.js']) {
+    const content = await readFile(path.join(here, 'assets', name));
+    versions.set(name, createHash('sha256').update(content).digest('hex').slice(0, 10));
+  }
   const pages = [];
 
   const home = await read(path.join(here, 'content', 'index.html'));

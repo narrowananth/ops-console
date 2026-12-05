@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -129,7 +130,11 @@ test('the build writes every page, with the links Google asks of a home page', a
     assert.match(html, /<title>[^<]+<\/title>/, page);
     assert.match(html, /href="\/privacy\/"/, `${page} links the privacy policy`);
     assert.match(html, /href="\/terms\/"/, `${page} links the terms`);
-    assert.match(html, /<script src="\/assets\/theme\.js"><\/script>/, `${page} sets the theme before it paints`);
+    assert.match(
+      html,
+      /<script src="\/assets\/theme\.js\?v=[0-9a-f]{10}"><\/script>/,
+      `${page} sets the theme before it paints`,
+    );
     assert.match(html, /data-theme-toggle/, `${page} has the theme button`);
   }
   const privacy = await readFile(path.join(dist, 'privacy', 'index.html'), 'utf8');
@@ -355,12 +360,26 @@ test('every page offers both favicons by colour scheme before theme.js runs, so 
     const head = html.slice(0, html.indexOf('</head>'));
     const light = head.indexOf('href="/assets/favicon.svg" media="(prefers-color-scheme: light)"');
     const dark = head.indexOf('href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)"');
-    const script = head.indexOf('<script src="/assets/theme.js"></script>');
+    const script = head.search(/<script src="\/assets\/theme\.js\?v=[0-9a-f]{10}"><\/script>/);
     assert.ok(light > -1 && dark > -1, `${page} has both favicons`);
     assert.ok(script > Math.max(light, dark), `${page} runs theme.js after the icon links it swaps`);
   }
   const icon = await readFile(path.join(dist, 'assets', 'favicon-dark.svg'), 'utf8');
   assert.match(icon, /<svg/);
+});
+
+test('every page links its stylesheet and scripts by content hash, so a deploy is never read from a stale cache', async () => {
+  const pages = await build();
+  const css = await readFile(path.join(dist, 'assets', 'styles.css'));
+  const hash = createHash('sha256').update(css).digest('hex').slice(0, 10);
+  for (const page of pages) {
+    const html = await readFile(path.join(dist, page, page.endsWith('/') ? 'index.html' : ''), 'utf8');
+    assert.ok(
+      html.includes(`<link rel="stylesheet" href="/assets/styles.css?v=${hash}">`),
+      `${page} links the current stylesheet`,
+    );
+    assert.match(html, /<script src="\/assets\/site\.js\?v=[0-9a-f]{10}" defer><\/script>/);
+  }
 });
 
 test('the docs home lists every page under its sidebar group, and each page marks itself and links its neighbours', async () => {

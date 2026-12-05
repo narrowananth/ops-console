@@ -261,10 +261,13 @@ button {
   padding: 0.4375rem 0.75rem;
   border-radius: var(--r-md);
   white-space: nowrap;
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
 }
 .nav a:hover {
   color: var(--text);
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .nav a:where([aria-current="page"]) {
   color: var(--text);
@@ -1095,26 +1098,28 @@ button {
   text-transform: uppercase;
   color: var(--muted);
 }
+/* As the console's own sidebar: a tint on hover; the page you are on is a raised card in heavier type, with no bar. */
 .docs-side a {
   display: block;
-  padding: 0.4375rem 0.75rem;
+  padding: 0.5625rem 0.75rem;
   color: var(--text-2);
   font-size: 0.9375rem;
   line-height: 1.35;
   text-decoration: none;
   border-radius: var(--r-md);
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
 }
 .docs-side a:hover {
   color: var(--text);
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 .docs-side a:where([aria-current="page"]) {
   color: var(--text);
-  font-weight: 700;
+  font-weight: 800;
   background: var(--card);
-  box-shadow:
-    inset 3px 0 0 var(--accent),
-    var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 .docs-toc {
   display: flex;
