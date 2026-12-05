@@ -94,14 +94,15 @@ const open = async (page: Page) => {
   };
 };
 
-test('the open sidebar has one button with the active account, its two percents and the count, and no list', async ({
+test('the open sidebar has one card with the active account, its two windows as labelled bars and the count, and no list', async ({
   page,
 }) => {
   await listAccounts(page, four(), 'a2');
   const { pill, popover } = await open(page);
 
   await expect(pill).toContainText('ops');
-  await expect(pill).toContainText('76 · 58');
+  await expect(pill).toContainText(/5-hour\s*76%/);
+  await expect(pill).toContainText(/Weekly\s*58%/);
   await expect(pill).toContainText('4 accounts');
   await expect(pill).toHaveAttribute(
     'title',

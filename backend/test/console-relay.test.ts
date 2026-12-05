@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -9,9 +9,11 @@ import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { HostedServers } from '../src/connectors/hosted-servers';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { FakeConnectorTools } from './fakes/connector-tools';
+import { FakeKeychain } from './fakes/keychain';
 import { FakeMcpHost, json, type ToolDef } from './fakes/oauth-mcp';
 import { FakeProbe } from './fakes/probe';
 
@@ -176,6 +178,44 @@ async function ask(env: Record<string, string>, route = '/v1/messages?beta=true'
     body: JSON.stringify({ model: 'claude-sonnet-4-5', messages: [{ role: 'user', content: 'hi' }], stream: true }),
   });
 }
+
+const SHOPIFY = { type: 'stdio', command: 'npx', args: ['-y', '@shopify/dev-mcp@latest'], env: {} };
+const DOCS = { type: 'stdio', command: 'docs-mcp', args: ['stdio'], env: {} };
+
+/** Writes one server into a folder's `.claude.json`, keeping the rest, as a registration under another hub left it. */
+async function hold(dir: string, name: string, entry: Record<string, unknown>): Promise<void> {
+  const file = path.join(dir, '.claude.json');
+  const config = JSON.parse(await readFile(file, 'utf8').catch(() => '{}'));
+  config.mcpServers = { ...config.mcpServers, [name]: entry };
+  await writeFile(file, JSON.stringify(config));
+}
+
+/** Writes one local scope server, of the folder MCP Servers gives local scope, into a folder's `.claude.json`. */
+async function writeLocal(dir: string, local: string, name: string, entry: Record<string, unknown>): Promise<void> {
+  const file = path.join(dir, '.claude.json');
+  const config = JSON.parse(await readFile(file, 'utf8').catch(() => '{}'));
+  config.projects = { ...config.projects, [local]: { mcpServers: { [name]: entry } } };
+  await writeFile(file, JSON.stringify(config));
+}
+
+/** The local scope servers a folder's `.claude.json` registers. */
+const heldLocal = async (dir: string, local: string): Promise<Record<string, unknown>> =>
+  JSON.parse(await readFile(path.join(dir, '.claude.json'), 'utf8').catch(() => '{}')).projects?.[local]?.mcpServers ??
+  {};
+
+/** The servers a folder's `.claude.json` registers. */
+const held = async (dir: string): Promise<Record<string, unknown>> =>
+  JSON.parse(await readFile(path.join(dir, '.claude.json'), 'utf8').catch(() => '{}')).mcpServers ?? {};
+
+const serverOf = async (daemon: AgentDaemon, name: string) =>
+  (
+    (await api(daemon).get('/mcp-servers')).body.data as {
+      name: string;
+      status: string;
+      status_detail: string | null;
+      registered: boolean;
+    }[]
+  ).find((server) => server.name === name);
 
 const accounts = async (ctx: Ctx) =>
   (await api(ctx.daemon).get('/agent-accounts')).body.data as {
@@ -425,7 +465,118 @@ describe('the Console relay', () => {
     expect(ctx.probe.asked.filter((dir) => dir !== ctx.relay.home && dir.includes('accounts'))).toEqual([]);
   });
 
-  it('adds each server the home lacks, skips a file it cannot copy, never copies a sign-in file, and closes the home', async () => {
+  it('gives the home and every account each server one of them lacks when the hub changes, and reads it where runs work', async () => {
+    const ctx = await start();
+    await ctx.relay.prepareHome();
+    // Registered before the home kept every server: one in the accounts alone, one in the home alone.
+    for (const dir of [ctx.daemon.home, ctx.second]) await hold(dir, 'shopify', SHOPIFY);
+    await hold(ctx.relay.home, 'docs', DOCS);
+
+    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    for (const dir of [ctx.daemon.home, ctx.second])
+      await expect.poll(async () => (await held(dir)).docs, { timeout: 10_000 }).toEqual(DOCS);
+    await expect.poll(async () => (await held(ctx.relay.home)).shopify, { timeout: 10_000 }).toEqual(SHOPIFY);
+    await expect.poll(async () => (await serverOf(ctx.daemon, 'docs'))?.status, { timeout: 10_000 }).toBe('ok');
+
+    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'relay' } });
+    await expect.poll(async () => (await serverOf(ctx.daemon, 'shopify'))?.status, { timeout: 10_000 }).toBe('ok');
+    await expect.poll(async () => (await serverOf(ctx.daemon, 'docs'))?.status, { timeout: 10_000 }).toBe('ok');
+  });
+
+  it('registers a server the home lacks on Reconnect, so it reads in the home instead of no signed-in account', async () => {
+    const ctx = await start();
+    await ctx.relay.prepareHome();
+    for (const dir of [ctx.daemon.home, ctx.second]) await hold(dir, 'shopify', SHOPIFY);
+    expect(await serverOf(ctx.daemon, 'shopify')).toMatchObject({
+      status: 'fail',
+      status_detail: 'no signed-in Claude account',
+    });
+
+    await api(ctx.daemon).post('/mcp-servers/shopify/checks');
+    expect((await held(ctx.relay.home)).shopify).toEqual(SHOPIFY);
+    await expect.poll(async () => (await serverOf(ctx.daemon, 'shopify'))?.status, { timeout: 10_000 }).toBe('ok');
+  });
+
+  it("registers a Connector's server in the home on Connect when only an account holds it", async () => {
+    const daemon = await startAgentDaemon({
+      relay: { upstream: 'http://127.0.0.1:9', credentials: new FakeClaudeCredentials() },
+      modules: [
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: LAUNCHER }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+      ],
+    });
+    running.push(daemon);
+    const relay = daemon.app.get(ConsoleRelay);
+    await relay.prepareHome();
+    await hold(daemon.home, 'shopify', SHOPIFY);
+
+    await api(daemon).post('/connectors/shopify/connect', {});
+    const connector = async () =>
+      ((await api(daemon).get('/connectors')).body.data as { id: string; status: string }[]).find(
+        (one) => one.id === 'shopify',
+      );
+    await expect.poll(async () => (await connector())?.status, { timeout: 10_000 }).toBe('ok');
+    expect((await held(relay.home)).shopify).toEqual(SHOPIFY);
+  });
+
+  it('removes a server from the home too under Per-account folders, so picking the relay again brings none back', async () => {
+    const ctx = await start();
+    await ctx.relay.prepareHome();
+    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    const target = 'https://mcp.example.com/mcp';
+    await api(ctx.daemon).post('/mcp-servers', { name: 'tracker', transport: 'http', target, scope: 'user' });
+    expect((await held(ctx.relay.home)).tracker).toMatchObject({ url: target });
+
+    await api(ctx.daemon).delete('/mcp-servers/tracker/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
+    for (const dir of [ctx.relay.home, ctx.daemon.home, ctx.second]) expect((await held(dir)).tracker).toBeUndefined();
+    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'relay' } });
+    await expect.poll(async () => (await serverOf(ctx.daemon, 'tracker'))?.registered, { timeout: 10_000 }).toBe(false);
+    for (const dir of [ctx.relay.home, ctx.daemon.home, ctx.second]) expect((await held(dir)).tracker).toBeUndefined();
+  });
+
+  it("holds a server's Hosted bridge in every folder while the console holds its sign-in, in place of its address", async () => {
+    const keychain = new FakeKeychain();
+    const daemon = await startAgentDaemon({
+      relay: { upstream: 'http://127.0.0.1:9', credentials: new FakeClaudeCredentials() },
+      keychain,
+      modules: [McpServersModule.forRoot({ probe: new FakeProbe(), launcher: LAUNCHER })],
+    });
+    running.push(daemon);
+    const relay = daemon.app.get(ConsoleRelay);
+    await relay.prepareHome();
+    const url = 'https://mcp.example.com/mcp';
+    const bridge = {
+      type: 'stdio',
+      command: LAUNCHER,
+      args: ['mcp-exec', 'tracker', '--', LAUNCHER, 'hosted-mcp', 'tracker', 'http', url],
+      env: {},
+    };
+    // Use for every account, pressed under Per-account folders by an older console: the home kept the address.
+    await keychain.set('mcp-sign-in:tracker', '{}');
+    await keychain.set('mcp:tracker', JSON.stringify({ OPS_CONSOLE_BRIDGE_KEY: 'bridge-key' }));
+    await hold(daemon.home, 'tracker', bridge);
+    await hold(relay.home, 'tracker', { type: 'http', url });
+    // Edited to another address in the account: a bridge to the old one is not the same server.
+    const moved = {
+      type: 'stdio',
+      command: LAUNCHER,
+      args: ['mcp-exec', 'moved', '--', LAUNCHER, 'hosted-mcp', 'moved', 'http', 'https://old.example.com/mcp'],
+      env: {},
+    };
+    await keychain.set('mcp-sign-in:moved', '{}');
+    await keychain.set('mcp:moved', JSON.stringify({ OPS_CONSOLE_BRIDGE_KEY: 'moved-key' }));
+    await hold(daemon.home, 'moved', { type: 'http', url: 'https://new.example.com/mcp' });
+    await hold(relay.home, 'moved', moved);
+
+    await api(daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    await expect.poll(async () => (await held(relay.home)).tracker, { timeout: 10_000 }).toEqual(bridge);
+    expect((await held(daemon.home)).tracker).toEqual(bridge);
+    expect((await held(daemon.home)).moved).toEqual({ type: 'http', url: 'https://new.example.com/mcp' });
+    expect((await held(relay.home)).moved).toEqual(moved);
+  });
+
+  it("copies every account's transcripts, skips a file it cannot copy, never copies a sign-in file, and closes the home", async () => {
     const upstream = new FakeAnthropic();
     await upstream.start();
     running.push({ stop: () => upstream.close() });
@@ -436,14 +587,6 @@ describe('the Console relay', () => {
     const relay = daemon.app.get(ConsoleRelay);
     await mkdir(relay.home, { recursive: true, mode: 0o755 });
     await chmod(relay.home, 0o755);
-    await writeFile(
-      path.join(relay.home, '.claude.json'),
-      JSON.stringify({ mcpServers: { notion: { type: 'http', url: 'https://mcp.notion.com/mcp' } } }),
-    );
-    await writeFile(
-      path.join(daemon.home, '.claude.json'),
-      JSON.stringify({ mcpServers: { slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } } }),
-    );
     const good = path.join(daemon.home, 'projects', '-work-good');
     const locked = path.join(daemon.home, 'projects', '-work-locked');
     await mkdir(good, { recursive: true });
@@ -453,8 +596,6 @@ describe('the Console relay', () => {
     await writeFile(path.join(locked, 'sdk-2.jsonl'), 'secret', { mode: 0o000 });
 
     await relay.prepareHome();
-    const home = JSON.parse(await readFile(path.join(relay.home, '.claude.json'), 'utf8'));
-    expect(Object.keys(home.mcpServers).sort()).toEqual(['notion', 'slack']);
     expect(await readFile(path.join(relay.home, 'projects', '-work-good', 'sdk-1.jsonl'), 'utf8')).toBe(
       '{"type":"user"}\n',
     );
@@ -462,34 +603,59 @@ describe('the Console relay', () => {
     expect((await stat(relay.home)).mode & 0o777).toBe(0o700);
   });
 
-  it("seeds the home from the active account's servers and every account's transcripts, once", async () => {
+  it('at start gives the home and every account each server another one holds, but none removed or left without its secrets', async () => {
     const upstream = new FakeAnthropic();
     await upstream.start();
     running.push({ stop: () => upstream.close() });
-    const daemon = await startAgentDaemon({
+    const options = () => ({
       relay: { upstream: upstream.url, credentials: new FakeClaudeCredentials() },
+      modules: [McpServersModule.forRoot({ probe: new FakeProbe(), launcher: LAUNCHER })],
     });
-    running.push(daemon);
+    const before = await startAgentDaemon(options());
+    // Removed by the console under Per-account folders.
+    await api(before).patch('/settings', { account_hub: { mode: 'folders' } });
+    const old = { name: 'old', transport: 'http', target: 'https://mcp.example.com/old', scope: 'user' };
+    await api(before).post('/mcp-servers', old);
+    await api(before).delete('/mcp-servers/old/credentials');
+    await before.app.get(McpServersService).settled();
+    // Back on the relay, where the home's servers are listed.
+    await api(before).patch('/settings', { account_hub: { mode: 'relay' } });
+    await before.stop();
+    // As an older console left the folders: the home kept the removed server, and each side lacks one the other holds.
+    const home = path.join(before.dataDir, 'claude-home');
+    const local = await realpath(path.join(before.dataDir, 'mcp-local'));
+    await hold(home, 'old', { type: 'http', url: old.target });
+    await hold(home, 'docs', DOCS);
     await writeFile(
-      path.join(daemon.home, '.claude.json'),
-      JSON.stringify({
-        oauthAccount: { emailAddress: 'operator@example.com' },
-        mcpServers: { slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } },
-      }),
+      path.join(before.home, '.claude.json'),
+      JSON.stringify({ oauthAccount: { emailAddress: 'operator@example.com' } }),
     );
-    const project = path.join(daemon.home, 'projects', '-work-repo');
-    await mkdir(project, { recursive: true });
-    await writeFile(path.join(project, 'sdk-1.jsonl'), '{"type":"user"}\n');
+    await hold(before.home, 'shopify', SHOPIFY);
+    // A deleted Connection's server: its launcher entry stayed and its Keychain item went.
+    await hold(before.home, 'pg-gone', {
+      type: 'stdio',
+      command: LAUNCHER,
+      args: ['mcp-exec', 'pg-gone', '--', 'pg-mcp'],
+      env: {},
+    });
+    // One server in user scope in the account and local scope in the home: each folder already holds it.
+    await hold(before.home, 'scoped', DOCS);
+    await writeLocal(home, local, 'scoped', SHOPIFY);
 
-    const relay = daemon.app.get(ConsoleRelay);
-    await relay.prepareHome();
-    const home = JSON.parse(await readFile(path.join(relay.home, '.claude.json'), 'utf8'));
-    expect(home.mcpServers).toEqual({ slack: { type: 'http', url: 'https://mcp.slack.com/mcp' } });
+    const daemon = await startAgentDaemon({ ...options(), dataDir: before.dataDir });
+    running.push(daemon);
+    // The removed server only the home kept leaves it, and no account gets it.
+    await expect
+      .poll(async () => Object.keys(await held(home)).sort(), { timeout: 10_000 })
+      .toEqual(['docs', 'shopify']);
+    await expect
+      .poll(async () => Object.keys(await held(daemon.home)).sort(), { timeout: 10_000 })
+      .toEqual(['docs', 'pg-gone', 'scoped', 'shopify']);
+    expect(await serverOf(daemon, 'old')).toMatchObject({ registered: false });
+    expect(await heldLocal(daemon.home, local)).toEqual({});
+    expect(await heldLocal(home, local)).toEqual({ scoped: SHOPIFY });
     // The account's own sign-in record stays in its folder.
-    expect(home.oauthAccount).toBeUndefined();
-    expect(await readFile(path.join(relay.home, 'projects', '-work-repo', 'sdk-1.jsonl'), 'utf8')).toBe(
-      '{"type":"user"}\n',
-    );
+    expect(JSON.parse(await readFile(path.join(home, '.claude.json'), 'utf8')).oauthAccount).toBeUndefined();
   });
 });
 

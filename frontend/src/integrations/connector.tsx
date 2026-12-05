@@ -6,6 +6,7 @@ import {
   ConnectorId,
   type HealthItem,
   HealthStatus,
+  isFailing,
   isGoogleConnector,
   type McpServer,
 } from '@ops-console/shared';
@@ -191,6 +192,12 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           />
         )}
         {NOTES[connector.id] && <div className="text-xs text-neutral-700">{NOTES[connector.id]}</div>}
+        {/* Its own check passed, but the MCP Server runs use fails: the card and the health bar say so too. */}
+        {connector.status === HealthStatus.Ok && hosted?.registered && hosted.enabled && isFailing(hosted.status) && (
+          <div role="alert" className="text-xs text-accent-700">
+            MCP Server {hosted.name}: {hosted.status_detail ?? 'not answering'}
+          </div>
+        )}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
             {error.message}

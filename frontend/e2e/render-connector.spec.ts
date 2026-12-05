@@ -75,7 +75,11 @@ test('Connect sends the trimmed key, the field empties, and the pane shows Recon
   expect((await sent).postDataJSON()).toEqual({ api_key: KEY });
 
   await expect(keyField(pane)).toHaveValue('');
-  await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
+  // Reconnect with the field empty keeps the one the Keychain holds; a new one typed replaces it.
+  await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
+  const again = page.waitForRequest((request) => request.url().endsWith('/api/connectors/render/connect'));
+  await pane.getByRole('button', { name: 'Reconnect' }).click();
+  expect((await again).postDataJSON()).toEqual({});
   await keyField(pane).fill('rnd_new_key_456');
   await expect(pane.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
   await expect(pane.getByRole('button', { name: 'Disconnect…' })).toBeVisible();
@@ -118,7 +122,7 @@ test("a key Render refuses reads needs auth with Render's reason, and Reconnect 
   await expect(pane.getByText('◐ needs auth')).toBeVisible();
   await expect(pane.getByRole('alert')).toHaveText(reason);
   await expect(main.getByRole('listitem', { name: 'Render' })).toContainText('Reconnect');
-  await expect(connectButton(pane)).toBeDisabled();
+  await expect(connectButton(pane)).toBeEnabled();
   await keyField(pane).fill(KEY);
   await expect(connectButton(pane)).toBeEnabled();
 });

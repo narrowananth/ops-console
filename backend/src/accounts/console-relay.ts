@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, copyFile, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import {
   createServer,
   request as httpRequest,
@@ -27,7 +27,6 @@ import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
-import { readEntry, readRegistered, writeEntry } from '../mcp/claude-config';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
@@ -171,7 +170,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   mode(): HubMode {
     if (this.cliProxy.enabled()) return 'cliproxy';
     const { mode } = this.settings.get<AccountHubSetting>(ACCOUNT_HUB, accountHubSettingSchema);
-    return mode === 'relay' && this.config && this.server ? 'relay' : 'folders';
+    return mode === 'relay' && this.available() ? 'relay' : 'folders';
+  }
+
+  /**
+   * Whether runs could go through the relay: it is configured and listening, whichever hub the operator picked. Its
+   * home then keeps every MCP server, so picking the relay finds each one registered there.
+   */
+  available(): boolean {
+    return this.config !== undefined && this.server !== null;
   }
 
   on(): boolean {
@@ -330,9 +337,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Makes the home once: the MCP servers of the active account (or the first), copied into the home's config, and every
-   * account's transcripts, so a Session resumes and forks where it left off. Nothing is overwritten, and no Keychain
-   * item is written: the home's MCP sign-ins are made once, in the home.
+   * Makes the home once: every account's transcripts, so a Session resumes and forks where it left off. Nothing is
+   * overwritten. MCP Servers keeps the home's servers, as it keeps every account's, and no Keychain item is written:
+   * the home's MCP sign-ins are made once, in the home.
    */
   prepareHome(): Promise<void> {
     this.migrated ??= this.migrate().catch((error: unknown) => {
@@ -342,29 +349,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return this.migrated;
   }
 
-  private async migrate(): Promise<void> {
+  /** The home's folder, made when it is missing. Only the operator reads it: it holds every run's conversations. */
+  async makeHome(): Promise<void> {
     await mkdir(this.home, { recursive: true, mode: 0o700 });
-    // Only the operator reads the home: it holds every run's conversations.
     await chmod(this.home, 0o700);
-    const all = this.accounts.all();
-    const seed = all.find((account) => account.id === this.accounts.activeId()) ?? all[0];
-    // Local scope servers are keyed by the folder MCP Servers gives them, as it names it.
-    const localDir = path.join(path.dirname(this.home), 'mcp-local');
-    await mkdir(localDir, { recursive: true });
-    const local = await realpath(localDir);
-    if (seed) {
-      const have = new Set((await readRegistered(this.home, local)).map((entry) => `${entry.scope}\n${entry.name}`));
-      for (const entry of await readRegistered(seed.configDir, local)) {
-        if (have.has(`${entry.scope}\n${entry.name}`)) continue;
-        try {
-          const written = await readEntry(seed.configDir, local, entry.scope, entry.name);
-          if (written !== null) await writeEntry(this.home, local, entry.scope, entry.name, written);
-        } catch (error) {
-          this.logger.warn(`could not copy the MCP server ${entry.name} into the home: ${String(error)}`);
-        }
-      }
-    }
-    for (const account of all) {
+  }
+
+  private async migrate(): Promise<void> {
+    await this.makeHome();
+    for (const account of this.accounts.all()) {
       const from = path.join(account.configDir, 'projects');
       const files = await readdir(from, { recursive: true, withFileTypes: true }).catch(() => []);
       for (const file of files) {

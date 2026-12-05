@@ -29,7 +29,7 @@ export function TerraformStep({ connector, pending, cancelling, onConnect, onCan
           Create a user or team API token in HCP Terraform
         </a>
         . The console keeps it in the macOS Keychain and never shows it again.
-        {connected && ' Paste a new token to replace the one it holds.'}
+        {connected && ' Reconnect uses the token it holds; paste a new token to replace it.'}
       </p>
       {connector.status_detail && !waiting && (
         <div role="alert" className="text-xs text-accent-700">
@@ -39,9 +39,10 @@ export function TerraformStep({ connector, pending, cancelling, onConnect, onCan
       <div className="flex gap-2">
         <Button
           variant={connected ? 'secondary' : 'primary'}
-          disabled={pending || waiting || key.trim() === ''}
+          disabled={pending || waiting || (key.trim() === '' && !connected)}
           onClick={() => {
-            onConnect({ api_key: key.trim() });
+            // An empty field on Reconnect keeps the one the Keychain holds.
+            onConnect(key.trim() === '' ? {} : { api_key: key.trim() });
             // The token is gone from the page once sent; a refused one is typed again.
             setKey('');
           }}

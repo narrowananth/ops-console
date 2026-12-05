@@ -146,6 +146,10 @@ The Install button runs Homebrew, and Homebrew is not installed. Install it from
 
 Homebrew's first error line shows on the row until you try again or press Sync. Run the `brew install` command in a terminal to see the whole message. `pup`, `bkt`, `slashdocs`, `npx` and `brew` have no Install button. The row says where to get them.
 
+### An integration reads `no signed-in Claude account`
+
+The Claude Code folder your runs use does not register that MCP Server. A console older than 0.1.88 could leave a server out of the Claude Code home when it was added under CLIProxy or Per-account folders. From 0.1.88 the console adds every missing server at start and whenever you switch hub, so updating fixes it. Press Reconnect on the Connector, or on the MCP Server, to add it at once. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
+
 ## When it is not here
 
 Run `ops-console status`, copy the last lines of `~/Library/Logs/ops-console/daemon.log`, and note the version from `ops-console --version`. Open an issue on the [issue tracker](https://github.com/narrowananth/ops-console/issues) with them. The repo is public, so remove secrets, connection strings and customer data from the log first.

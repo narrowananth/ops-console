@@ -257,8 +257,8 @@ export class ConnectorsService implements OnModuleDestroy {
   async connect(id: ConnectorId, input: ConnectInput = {}): Promise<void> {
     // The Log folder has no sign-in: choosing it connects, or is refused, before this answers.
     if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder, input.setup);
-    // A key-only Connector's key is required: without one nothing starts.
-    if (id === ConnectorId.Render || id === ConnectorId.Terraform) pastedKey(id, input);
+    // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
+    if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null)) pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
     const parked = id === ConnectorId.LokiLogs ? this.parkedTarget(id, input.setup) : null;
     if (id === ConnectorId.LokiLogs) {
@@ -592,6 +592,16 @@ export class ConnectorsService implements OnModuleDestroy {
     );
   }
 
+  /**
+   * The `Bearer <key>` a connected key-only Connector's server holds in the Keychain; `null` with none, or once the
+   * Connector is off: a Disconnect's removal may still be deleting it.
+   */
+  private async heldKey(id: ConnectorId): Promise<string | null> {
+    const server = CONNECTOR_SERVERS[id];
+    if (!server || this.row(id).status === HealthStatus.Off) return null;
+    return (await this.mcp.envOf(server.name))[keyEnv(id)] ?? null;
+  }
+
   private async signIn(
     id: ConnectorId,
     signal: AbortSignal,
@@ -698,8 +708,9 @@ export class ConnectorsService implements OnModuleDestroy {
       case ConnectorId.Terraform: {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         // The key reaches the server through the Keychain and the launcher, never Claude Code's config. A key that
-        // differs from the stored one registers the server again.
-        await this.mcp.ensureRegistered(server, { [`${id.toUpperCase()}_AUTH`]: `Bearer ${pastedKey(id, input)}` });
+        // differs from the stored one registers the server again; Reconnect with none keeps the one held.
+        const held = input.api_key === undefined ? await this.heldKey(id) : null;
+        await this.mcp.ensureRegistered(server, { [keyEnv(id)]: held ?? `Bearer ${pastedKey(id, input)}` });
         const found = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(found, config, true));
         return;
@@ -1609,6 +1620,9 @@ function unreachable(error: unknown): Reading {
 const REFUSED_KEY = /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|forbidden|invalid (?:api )?(?:key|token))\b/i;
 
 /** The key or token a key-only Connector's Connect needs, trimmed by the body's schema; 422 `validation_failed` without one. */
+/** The env var a key-only Connector's server reads its `Authorization` value from. */
+const keyEnv = (id: ConnectorId): string => `${id.toUpperCase()}_AUTH`;
+
 function pastedKey(id: ConnectorId, input: ConnectInput): string {
   const noun = id === ConnectorId.Terraform ? 'API token' : 'API key';
   if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);

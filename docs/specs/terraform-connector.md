@@ -66,7 +66,7 @@ Returns twenty-one Connectors in the fixed order, Terraform after Render. Its `v
 
 ### `POST /connectors/terraform/connect`
 
-Body `{ "api_key": "<token>" }`, 8 to 200 characters. Answers 202. A missing, blank, shorter or longer token answers `validation_failed`.
+Body `{ "api_key": "<token>" }`, 8 to 200 characters. Answers 202. With no `api_key` the server is registered again with the token the Keychain holds, where an account or the Claude Code home lacks it, and checked. A blank, shorter or longer token answers `validation_failed`, as does a missing one while no token is held.
 
 ### `DELETE /connectors/terraform/sign-in`, `DELETE /connectors/terraform/credentials`
 
@@ -74,7 +74,7 @@ Cancel and Disconnect, as for every Connector. Disconnect removes the stored tok
 
 ## UI
 
-- **Connector pane**: Terraform's brand icon, a masked "Terraform API token" field with a link to HCP Terraform's token page, and Connect. A note: "HCP Terraform, US only; use a user or team token; an organization token cannot start runs." and what asks. After Connect the field is empty and the pane shows Reconnect and Disconnect.
+- **Connector pane**: Terraform's brand icon, a masked "Terraform API token" field with a link to HCP Terraform's token page, and Connect. A note: "HCP Terraform, US only; use a user or team token; an organization token cannot start runs." and what asks. After Connect the field is empty and the pane shows Reconnect and Disconnect. Reconnect with the field empty keeps the token held; a token typed replaces it.
 - **States**: off, connected, `auth` with the reason (a token HCP Terraform refused), `fail` when the server is off.
 
 ## Rejected

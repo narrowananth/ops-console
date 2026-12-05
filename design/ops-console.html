@@ -79,16 +79,35 @@
   .foot { padding: 14px; display: flex; flex-direction: column; gap: 12px; flex: none; }
   .active-tag { border-radius: 999px; background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); padding: 1px 8px; font: 800 9.5px var(--sans); letter-spacing: .06em; }
   .up-wrap { position: relative; }
-  .up-pill { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 12px; text-align: left; cursor: pointer; transition: background-color .15s; }
-  .up-pill:hover, .up-icon:hover { background: var(--n200); }
-  .up-pill .nm { flex: 1; min-width: 0; font: 600 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .up-pill .v { font: 12px var(--mono); }
-  .up-pill .c { font: 11px var(--mono); color: var(--n700); }
-  .up-lvl { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--text); } /* the bars' colours: dark, and the accent from 90% (5-hour) or 80% (weekly) */
+  .up-pill { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+  .up-pill:hover, .up-icon:hover { background: var(--n100); border-color: var(--divider); }
+  .up-pill .bd { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .up-pill .t1 { display: flex; align-items: baseline; gap: 8px; }
+  .up-pill .nm { flex: 1; min-width: 0; font: 600 13px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .up-pill .nm b { font: 600 13px var(--mono); }
+  .up-pill .c { flex: none; font-size: 11px; color: var(--n700); }
+  .up-pill .sub { font-size: 11px; color: var(--n700); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .up-pill .chev { flex: none; color: var(--n500); }
+  /* The active account's initial: dark, and the accent once a window is past 90% (5-hour) or 80% (weekly). */
+  .up-av { width: 28px; height: 28px; flex: none; align-self: flex-start; display: grid; place-items: center; border-radius: 50%; background: var(--text); color: var(--card); font: 800 12px var(--sans); text-transform: uppercase; }
+  .up-av.hot { background: var(--accent); color: var(--on-fill); }
+  .up-m { display: grid; grid-template-columns: 40px 1fr 32px; align-items: center; gap: 8px; font-size: 11px; color: var(--n700); }
+  .up-m i { display: block; height: 5px; border-radius: 999px; background: var(--n200); overflow: hidden; }
+  .up-m i b { display: block; height: 100%; border-radius: 999px; background: var(--text); }
+  .up-m.hot i b { background: var(--accent); }
+  .up-m .p { text-align: right; font: 11px var(--mono); color: var(--n800); }
+  .up-m.hot .p { color: var(--accent-700); font-weight: 600; }
+  /* The runs card's tile: accent while a run goes, with a live dot; solid accent while one waits on you. */
+  .up-tile { position: relative; width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--r); background: var(--accent-100); color: var(--accent-700); }
+  .up-tile.idle { background: var(--n200); color: var(--n600); }
+  .up-tile .ping { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--card); animation: up-pulse 1.4s ease-in-out infinite; }
+  .up-pill.you { border-color: var(--accent-300); background: var(--accent-100); color: var(--accent-900); }
+  .up-pill.you .up-tile { background: var(--accent); color: var(--on-fill); }
+  .up-pill.you .sub { color: var(--accent-700); font-weight: 600; }
+  .up-lvl { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--text); }
   .up-lvl.hot { background: var(--accent); }
-  .up-icon { display: none; position: relative; width: 100%; height: 34px; align-items: center; justify-content: center; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
-  .up-icon .up-lvl { position: absolute; top: 4px; right: 10px; box-shadow: 0 0 0 2px var(--card); }
-  /* The footer pads 14px, so 22px clears the sidebar's edge by 8px. */
+  .up-icon { display: none; position: relative; width: 100%; height: 40px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); color: var(--text); cursor: pointer; }
+  .up-icon .up-lvl { position: absolute; top: 6px; right: 10px; box-shadow: 0 0 0 2px var(--card); }
   .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
   .up-pop.on { display: flex; }
   .up-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
@@ -116,11 +135,14 @@
   .up-tabs button .mono { font-size: 10.5px; opacity: .7; }
   .up-tabs button.on { border-color: var(--text); background: var(--text); color: var(--card); font-weight: 600; }
   .up-sec { padding: 12px 16px 4px; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--n700); }
-  .up-lvl.live { background: var(--accent); animation: up-pulse 1.4s ease-in-out infinite; }
   @keyframes up-pulse { 50% { opacity: .4; } }
-  .collapsed .rt .up-pill { display: flex; justify-content: center; }
-  .collapsed .rt .up-pill .nm { flex: none; }
-  .collapsed .rt .up-pill .rest { display: none; }
+  /* Collapsed, the runs card is its pulse icon over the count. */
+  .collapsed .rt .up-pill { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 0; }
+  .collapsed .rt .up-pill .bd, .collapsed .rt .up-pill .chev { display: none; }
+  .collapsed .rt .up-pill .up-tile { width: auto; height: auto; background: none; color: var(--accent); }
+  .collapsed .rt .up-pill .up-tile .ping { display: none; }
+  .collapsed .rt .up-pill .cnt { display: block; }
+  .up-pill .cnt { display: none; font: 600 11px var(--mono); color: var(--accent-700); }
   .foot-row { display: flex; gap: 8px; }
   .foot-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--line); background: var(--card); font-size: 12px; }
   .foot-btn:hover { background: var(--n200); }
@@ -538,7 +560,7 @@
     </nav>
     <div class="foot">
       <div class="up-wrap rt">
-        <button class="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Running agents" title="1 agent run going, 1 waiting on you, 1 ended"><span class="up-lvl live"></span><span class="nm"><b>1</b><span class="rest"> running · 1 ended</span></span></button>
+        <button class="up-pill you" aria-expanded="false" aria-haspopup="dialog" aria-label="Running agents" title="1 agent run going, 1 waiting on you, 1 ended"><span class="up-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="ping"></span></span><span class="cnt">1</span><span class="bd"><span class="nm"><b>1</b> running</span><span class="sub">1 needs you · 1 ended</span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <div class="up-pop wide" role="dialog" aria-label="Agent runs">
           <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. A run's Session stays.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
           <div class="up-tabs" role="tablist" aria-label="Filter runs"><button class="on" role="tab" aria-selected="true">All <span class="mono">3</span></button><button role="tab">Going <span class="mono">2</span></button><button role="tab">Needs you <span class="mono">1</span></button><button role="tab">Ended <span class="mono">1</span></button><span style="flex:1"></span><span class="mono xs muted">48k tokens · $0.42 today</span></div>
@@ -546,8 +568,8 @@
         </div>
       </div>
       <div class="up-wrap">
-        <!-- CLIProxy on: the pill reads "CLIProxy" with its status ("connected", "unreachable", "refused", "no key", "unchecked") in place of the numbers and the count; the popover's status line reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.", and Refresh all, Use, Refresh and every switch are dimmed with "CLIProxy picks the account". With no active account the pill reads "No active account". -->
-        <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><span class="up-lvl"></span><span class="nm">ops</span><span class="v">76 · 58</span><span class="c">6 accounts</span></button>
+        <!-- The card shows the active account's initial and name, the count, and its 5-hour and weekly windows as labelled bars; a window past 90% (5-hour) or 80% (weekly) turns its bar, its percent and the initial to the accent. CLIProxy on: the card reads "CLIProxy" with its status ("connected", "unreachable", "refused", "no key", "unchecked") in place of the count, and "Picks the account" in place of the bars; the popover's status line reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.", and Refresh all, Use, Refresh and every switch are dimmed with "CLIProxy picks the account". With no active account the card reads "No active account" over "Pick one to run agents on". -->
+        <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><span class="up-av">o</span><span class="bd"><span class="t1"><span class="nm">ops</span><span class="c">6 accounts</span></span><span class="up-m">5-hour<i><b style="width:76%"></b></i><span class="p">76%</span></span><span class="up-m">Weekly<i><b style="width:58%"></b></i><span class="p">58%</span></span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button class="up-icon" id="up-icon" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5.6 18.4A9 9 0 1 1 18.4 18.4"/><path d="m12 12 4-4"/><circle cx="12" cy="12" r="1.2"/></svg><span class="up-lvl"></span></button>
         <div class="up-pop" id="up-pop" role="dialog" aria-label="Claude accounts">
           <div class="up-h"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><button class="up-pb" title="Read every signed-in account's usage from Anthropic now"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="up-pb icon" href="#agents" data-page="agents" aria-label="Open Accounts &amp; Privacy" title="Open Accounts &amp; Privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>

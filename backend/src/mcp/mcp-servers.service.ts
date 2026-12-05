@@ -31,12 +31,13 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
-import { ConsoleRelay, HOME_ID } from '../accounts/console-relay';
+import { ConsoleRelay, HOME_ID, type HubMode } from '../accounts/console-relay';
 import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from '../claude-cli/claude-cli';
 import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
+import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
 import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
 import { disabledMcpServers, removedMcpServers } from '../db/schema';
@@ -44,7 +45,16 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
-import { configFile, type RegisteredServer, readEntry, readProject, readRegistered, writeEntry } from './claude-config';
+import {
+  configFile,
+  type RegisteredServer,
+  readEntry,
+  readProject,
+  readRawEntries,
+  readRegistered,
+  writeEntries,
+  writeEntry,
+} from './claude-config';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
@@ -86,6 +96,8 @@ const OTHER_PROBE_TTL_MS = 10 * 60_000;
 const SIGNED_IN_TTL_MS = 2 * 60_000;
 /** A Remove or registration still queued this long after a stop is left for the next start. */
 const STOP_WAIT_MS = 5_000;
+/** The settings that pick the hub runs sign in through: the operator's choice, and CLIProxy turned on or off. */
+const HUB_SETTINGS = ['account_hub', 'cliproxy'];
 
 type Account = ReturnType<AccountsService['all']>[number];
 /** How a read treats the kept Probes: `fresh` runs a new one and waits, `lazy` runs one in the background when due, `kept` runs none. */
@@ -122,8 +134,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   /** Background Removes, one after another. */
   private queue: Promise<void> = Promise.resolve();
   /**
-   * Registrations, one after another. Each copies the entry `claude mcp add` wrote into every other account's config
-   * file by reading and writing the whole file, so two at once can overwrite each other and lose a server.
+   * Writes to the config files, one after another (`inTurn`): registrations, copies between folders and removals. Each
+   * reads and writes a whole `.claude.json`, so two at once can overwrite each other and lose a server.
    */
   private registering: Promise<void> = Promise.resolve();
   /** Bumped when the config changes, so a Probe started before then is not kept. */
@@ -137,6 +149,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   private readonly checking = new Map<string, Promise<void>>();
   /** A per-account server's sign-in in each Claude account, by server and account id, as the last check read it. */
   private readonly accountReads = new Map<string, Map<string, boolean>>();
+  /** The hub the readings were last made for; `null` before the first. */
+  private hub: HubMode | null = null;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -150,6 +164,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     @Inject(KEYCHAIN_HANDOVER) private readonly handover: KeychainHandoverTracker,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(HostedSignIns) private readonly hosted: HostedSignIns,
+    @Inject(WsHub) events: WsHub,
     @Optional() @Inject(ConsoleRelay) private readonly relay?: ConsoleRelay,
     @Optional() @Inject(ReposService) private readonly repos?: ReposService,
   ) {
@@ -159,16 +174,46 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .then(() => this.checkSignedInWhenDue())
         .catch((error) => this.logger.warn(`registering servers in a new account failed: ${error}`)),
     );
+    events.tap((event) => {
+      if (event.event !== 'settings.updated' || !event.data.keys.some((key) => HUB_SETTINGS.includes(key))) return;
+      void this.hubChanged().catch((error) => this.logger.warn(`reading the servers for the new hub failed: ${error}`));
+    });
   }
 
-  /** Starts the first Probe, so the list has a reading before Settings opens; it waits for the Keychain handover. */
+  /**
+   * Starts the first Probe, so the list has a reading before Settings opens; it waits for the Keychain handover. Every
+   * folder gets the servers it lacks first, so none reads missing in the folder runs use.
+   */
   onApplicationBootstrap(): void {
     this.startup.add('bind launcher items to their commands', () =>
       this.bindLaunched().catch((error) => this.logger.warn(`binding launcher items failed: ${String(error)}`)),
     );
-    this.startup.add('first Probe', () =>
-      this.servers().catch((error) => this.logger.warn(`first Probe failed: ${String(error)}`)),
-    );
+    this.startup.add('first Probe', async () => {
+      await this.fill().catch((error) => this.logger.warn(`copying servers between folders failed: ${String(error)}`));
+      this.hub = this.relay?.mode() ?? null;
+      await this.servers().catch((error) => this.logger.warn(`first Probe failed: ${String(error)}`));
+    });
+  }
+
+  /**
+   * The hub runs sign in through changed: every folder gets the servers it lacks, the readings of the old hub's folder
+   * stop speaking, the folder runs use now is read at once, and its sign-ins are checked again. Each server whose
+   * reading moved sends `connection.checked`.
+   */
+  private async hubChanged(): Promise<void> {
+    const mode = this.relay?.mode() ?? null;
+    if (mode === this.hub) return;
+    this.hub = mode;
+    // A copy that fails leaves the folders as they were; the readings below still follow the hub.
+    await this.fill().catch((error) => this.logger.warn(`copying servers between folders failed: ${String(error)}`));
+    this.invalidate();
+    const [active] = this.activeAccounts();
+    if (active) {
+      const local = await this.localDir();
+      const names = (await readRegistered(active.configDir, local)).map((entry) => entry.name);
+      await this.probeOf(active, local, names, 'fresh');
+    }
+    await this.checkSignedInWhenDue();
   }
 
   /**
@@ -275,22 +320,15 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return this.checkLater(name);
   }
 
-  /** Reconnect: registers the server where it is missing, then reads that one server in the active account. */
+  /**
+   * Reconnect: registers the server in each folder that lacks it, the Claude Code home included whatever the hub, then
+   * reads that one server in the active account.
+   */
   async reconnect(name: string): Promise<McpServer> {
     const current = this.require(await this.servers(), name);
     if (!current.registered)
       throw new ApiError(409, ErrorCode.InvalidState, `${name} is removed; authenticate to add it again`);
-    const views = await this.views('kept');
-    const have = views.find((view) => view.entries.has(name))?.entries.get(name);
-    let changed = false;
-    if (have) {
-      for (const view of views) {
-        if (view.entries.has(name)) continue;
-        await this.claude.mcpAdd(toAdd(have), await this.target(view.account));
-        changed = true;
-      }
-    }
-    if (changed) this.invalidate();
+    await this.fill(this.folders(), name);
     return this.checkLater(name);
   }
 
@@ -341,9 +379,10 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     if (server.sign_in?.holder !== SignInHolder.PerAccount) {
       throw new ApiError(409, ErrorCode.InvalidState, `${name} has no per-account sign-in`);
     }
-    const missing = this.accounts
-      .all()
-      .filter((account) => account.signedIn && server.sign_in?.accounts_missing.includes(account.label));
+    // Through the Console relay the one missing is the Claude Code home, named every account.
+    const missing = this.accountList().filter(
+      (account) => account.signedIn && server.sign_in?.accounts_missing.includes(account.label),
+    );
     void this.signIn(name, missing).catch((error) => {
       this.logger.warn(`signing in to ${name} in the other accounts failed: ${String(error)}`);
     });
@@ -513,35 +552,159 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /**
-   * Copies every server another account registers into the account `id` when it lacks it: an account added after a
+   * Copies every server another folder registers into the account `id` when it lacks it: an account added after a
    * server, or signed in again, gets the servers and the Hosted bridges at once. Claude Code's own sign-ins stay per
    * account.
    */
   private async registerIn(id: string): Promise<void> {
-    const local = await this.localDir();
-    const all = this.accountList();
-    const account = all.find((item) => item.id === id);
-    if (!account) return;
-    const have = new Set(
-      (await readRegistered(account.configDir, local)).map((entry) => `${entry.scope}\n${entry.name}`),
-    );
-    const run = this.registering.then(async () => {
+    const account = this.folders().find((item) => item.id === id);
+    if (account) await this.fill([account]);
+  }
+
+  /**
+   * Copies into each of `targets` every server another folder registers under a name it lacks, or only `only`: the
+   * Claude Code home and every Claude account then hold the same servers, so a change of hub or of account finds each
+   * one there. A folder can lack one when it was registered under another hub, or when Claude Code rewrote the file
+   * meanwhile. The copy is the entry as the first folder holding it wrote it, the active account's first; nothing a
+   * folder holds is overwritten, and sign-ins stay where they were made. Left out: a server being removed, one the
+   * operator removed, and a launcher entry whose Keychain item went with its server (a deleted Connection's). A removed
+   * server only the home still holds is left from a Remove made before the home kept every server, and leaves the home.
+   * A server some folders reach through its Hosted bridge and others at the same address directly is set the same in
+   * all: the bridge while the console holds its sign-in, the address else.
+   */
+  private async fill(targets: Account[] = this.folders(), only?: string): Promise<void> {
+    await this.homeReady();
+    await this.inTurn(async () => {
+      const local = await this.localDir();
+      const sources = this.registrationOrder();
+      const read = async (folder: Account) => ({
+        entries: await readRegistered(folder.configDir, local),
+        raw: await readRawEntries(folder.configDir, local),
+      });
+      const held = new Map(await Promise.all(sources.map(async (source) => [source.id, await read(source)] as const)));
+      const holders = new Map<string, { folder: Account; entry: RegisteredServer }[]>();
+      for (const source of sources) {
+        for (const entry of held.get(source.id)?.entries ?? []) {
+          if (only !== undefined && entry.name !== only) continue;
+          holders.set(entry.name, [...(holders.get(entry.name) ?? []), { folder: source, entry }]);
+        }
+      }
+      const removed = new Set(
+        this.store.db
+          .select()
+          .from(removedMcpServers)
+          .all()
+          .map((row) => row.name),
+      );
+      const changes = new Map<string, { scope: McpScope; name: string; entry: unknown | null; keep?: boolean }[]>();
+      const change = (
+        folder: Account,
+        item: { scope: McpScope; name: string; entry: unknown | null; keep?: boolean },
+      ) => changes.set(folder.id, [...(changes.get(folder.id) ?? []), item]);
+      const rawOf = (folder: Account, entry: RegisteredServer) =>
+        held.get(folder.id)?.raw.find((item) => item.scope === entry.scope && item.name === entry.name)?.entry ?? null;
+
+      for (const [name, all] of holders) {
+        if (this.leaving.has(name)) continue;
+        if (removed.has(name)) {
+          for (const { folder, entry } of all) {
+            if (all.every((one) => one.folder.id === HOME_ID) && targets.some((target) => target.id === HOME_ID))
+              change(folder, { scope: entry.scope, name, entry: null });
+          }
+          continue;
+        }
+        const pick = await this.canonical(name, all);
+        if (pick === null) continue;
+        const copy = rawOf(pick.folder, pick.entry);
+        if (copy === null) continue;
+        for (const target of targets) {
+          const there = (held.get(target.id)?.entries ?? []).filter((entry) => entry.name === name);
+          if (there.length === 0) {
+            change(target, { scope: pick.entry.scope, name, entry: copy, keep: true });
+            continue;
+          }
+          // The other kind, bridge or address, of the same server at the same address: it becomes the one kept.
+          for (const entry of there) {
+            if (
+              !pick.replaces ||
+              !this.sameServer(entry, pick.entry) ||
+              this.bridged(entry) === this.bridged(pick.entry)
+            )
+              continue;
+            if (entry.scope !== pick.entry.scope) change(target, { scope: entry.scope, name, entry: null });
+            change(target, { scope: pick.entry.scope, name, entry: copy });
+          }
+        }
+      }
+
       let copied = false;
-      for (const source of this.registrationOrder().filter((item) => item.id !== id)) {
-        for (const entry of await readRegistered(source.configDir, local)) {
-          const key = `${entry.scope}\n${entry.name}`;
-          if (have.has(key) || this.leaving.has(entry.name)) continue;
-          const written = await readEntry(source.configDir, local, entry.scope, entry.name);
-          if (written === null) continue;
-          await writeEntry(account.configDir, local, entry.scope, entry.name, written);
-          have.add(key);
+      for (const target of targets) {
+        const list = changes.get(target.id) ?? [];
+        // One write per folder: Claude Code rewrites the file too, and each write is a chance to cross one of its own.
+        if (list.length === 0) continue;
+        try {
+          await writeEntries(target.configDir, local, list);
           copied = true;
+        } catch (error) {
+          // A file Claude Code is writing reads as no JSON and is left alone; the next fill copies again.
+          this.logger.warn(`could not copy MCP servers into ${target.label}'s config: ${String(error)}`);
         }
       }
       if (copied) this.invalidate();
     });
-    this.registering = run.catch(() => undefined);
-    await run;
+  }
+
+  /**
+   * The entry every folder should hold for `name`, from the folders holding it in order: the first one, or where some
+   * reach the same address through the Hosted bridge and others directly, the first of the kind the console's sign-in
+   * calls for (`replaces`). `null` for a launcher entry whose Keychain item is gone, or a Keychain that does not answer.
+   */
+  private async canonical(
+    name: string,
+    all: { folder: Account; entry: RegisteredServer }[],
+  ): Promise<{ folder: Account; entry: RegisteredServer; replaces: boolean } | null> {
+    const [first] = all;
+    if (!first) return null;
+    let pick = first;
+    let replaces = false;
+    const mixed = all.some(
+      (one) => this.bridged(one.entry) !== this.bridged(first.entry) && this.sameServer(one.entry, first.entry),
+    );
+    if (mixed) {
+      const bridge = await this.hosted.held(name).catch(() => null);
+      const found = bridge === null ? undefined : all.find((one) => this.bridged(one.entry) === bridge);
+      if (found) {
+        pick = found;
+        replaces = true;
+      }
+    }
+    if (unwrapLauncher(this.config.launcher, pick.entry.command, pick.entry.args) === null)
+      return { ...pick, replaces };
+    try {
+      // The launcher hands a server the values of its Keychain item: wait until the items are this app's.
+      await this.handover.idle();
+      return Object.keys(await this.storedEnv(name)).length > 0 ? { ...pick, replaces } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether an entry is a Hosted bridge. */
+  private bridged(entry: RegisteredServer): boolean {
+    return this.bridgeOf(entry) !== null;
+  }
+
+  /** Whether two entries reach the same hosted address, one through the bridge or both directly. */
+  private sameServer(a: RegisteredServer, b: RegisteredServer): boolean {
+    const address = (entry: RegisteredServer) => this.bridgeOf(entry)?.url ?? entry.url;
+    const one = address(a);
+    const two = address(b);
+    return one !== null && two !== null && trimSlash(one) === trimSlash(two);
+  }
+
+  /** The Claude Code home's folder, made when the relay could serve runs: entries are written into it under any hub. */
+  private async homeReady(): Promise<void> {
+    if (this.relay?.available()) await this.relay.makeHome();
   }
 
   /** A removed http or sse server is registered again from its row; a stdio one needs its env vars first. */
@@ -620,8 +783,10 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const servers = (await this.servers(true)).filter(
       (server) => server.registered && server.enabled && server.sign_in !== null && !except.includes(server.name),
     );
+    // Through the Console relay a run on any account works in the Claude Code home, whose sign-ins it reads.
+    const runsIn = this.relay?.serving() ? active?.id : accountId;
     // Only the active account is checked anew; a run on another one reads what is kept.
-    if (active?.id === accountId) {
+    if (active !== undefined && active.id === runsIn) {
       const due = servers.filter((server) => {
         const last = this.checkOf(server.name);
         return last === null || Date.now() - Date.parse(last.checked_at) >= SIGNED_IN_TTL_MS;
@@ -629,7 +794,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const checked = Promise.all(due.map((server) => this.checkSignedIn(server.name, 'active'))).catch(() => {});
       await Promise.race([checked, new Promise((resolve) => setTimeout(resolve, waitMs).unref())]);
     }
-    const label = this.accountList().find((account) => account.id === accountId)?.label;
+    const label = this.accountList().find((account) => account.id === runsIn)?.label;
     return servers.flatMap((server) => {
       // A name a config file holds reaches the run's system prompt: only a plain one does.
       if (!createMcpServerSchema.shape.name.safeParse(server.name).success) return [];
@@ -907,7 +1072,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         const at = addressOf(item.entry);
         return at === null || trimSlash(at) === trimSlash(spec.target);
       });
-    if (found?.registered && same && sameOAuth && sameAddress) return false;
+    if (found?.registered && same && sameOAuth && sameAddress) {
+      // Registered, but maybe not in every folder: the one runs use must hold it for Connect to sign in there.
+      await this.fill(this.folders(), spec.name);
+      return false;
+    }
     // A bridge to the old address goes, with the sign-in made for it: the new address is signed in to again.
     if (!sameAddress && previous.some((item) => this.bridgeOf(item.entry) !== null)) {
       await this.hosted.forget(spec.name);
@@ -1009,7 +1178,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const current = this.require(await this.servers(), name);
     if (!current.registered) return current;
     const repo = this.repoFor(current.scope, current.repo_id ?? undefined);
-    const registered = await this.registrations(name);
+    // Leaving before anything is awaited, so no copy between folders puts it back while it goes.
     this.leaving.add(name);
     this.store.write((tx) => {
       tx.insert(removedMcpServers)
@@ -1017,7 +1186,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .onConflictDoNothing()
         .run();
     });
-    this.queue = this.queue.then(() => this.unregister(name, current.scope, registered, repo));
+    // Where it is registered is read in turn, once every write queued before has landed.
+    this.queue = this.queue.then(() => this.inTurn(() => this.unregister(name, current.scope, repo)));
     return this.get(name);
   }
 
@@ -1026,17 +1196,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return this.queue;
   }
 
-  private async unregister(
-    name: string,
-    scope: McpScope,
-    registered: { account: Account; entry: RegisteredServer }[],
-    repo: { id: string; path: string } | null,
-  ): Promise<void> {
-    const signedOut = repo ? this.accountList() : registered.map(({ account }) => account);
-    // Project scope is one file in the Repo, so one `claude mcp remove` removes it for every account.
-    const removeIn = repo ? registered.slice(0, 1) : registered;
+  private async unregister(name: string, scope: McpScope, repo: { id: string; path: string } | null): Promise<void> {
     let failure: string | null = null;
     try {
+      const registered = await this.registrations(name);
+      const signedOut = repo ? this.folders() : registered.map(({ account }) => account);
+      // Project scope is one file in the Repo, so one `claude mcp remove` removes it for every account.
+      const removeIn = repo ? registered.slice(0, 1) : registered;
       await Promise.all(
         signedOut.map((account) =>
           this.claude.mcpLogout(name, account.configDir).catch(() => {
@@ -1045,7 +1211,10 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         ),
       );
       await Promise.all(
-        removeIn.map(async ({ account }) => this.claude.mcpRemove(name, scope, await this.target(account, repo))),
+        // Each folder in the scope it holds the server in.
+        removeIn.map(async ({ account, entry }) =>
+          this.claude.mcpRemove(name, repo ? scope : entry.scope, await this.target(account, repo)),
+        ),
       );
       await this.dropEnv(name);
       await this.hosted.forget(name);
@@ -1072,8 +1241,16 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Adds (or, when `previous` is given, replaces) the server in every account; a failure undoes the accounts done. */
   private register(...args: Parameters<McpServersService['registerNow']>): Promise<void> {
-    const run = this.registering.then(() => this.registerNow(...args));
-    // A failure rejects the caller and leaves the next registration free to start.
+    return this.inTurn(() => this.registerNow(...args));
+  }
+
+  /**
+   * Runs `work` once every write to the config files queued before it has finished: a registration, a copy between
+   * folders or a removal. Each reads a whole `.claude.json` and writes it back, so two at once can lose an entry. A
+   * failure rejects the caller and leaves the next one free to start.
+   */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.registering.then(work);
     this.registering = run.then(
       () => undefined,
       () => undefined,
@@ -1101,6 +1278,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const spec = await this.specOf(name, scope, transport, target, env, headers, oauth);
     const touched: Account[] = [];
     const local = await this.localDir();
+    await this.homeReady();
     try {
       // A launcher server's values are bound to the command registered here, word for word.
       if (Object.keys(env).length > 0)
@@ -1108,7 +1286,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
-      const [first, ...others] = repo ? this.accountList().slice(0, 1) : this.registrationOrder();
+      const [first, ...others] = repo ? this.folders().slice(0, 1) : this.registrationOrder();
       if (first) {
         const where = await this.target(first, repo);
         const old = previous?.find((item) => item.account.id === first.id) ?? (repo ? previous?.[0] : undefined);
@@ -1156,14 +1334,25 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
-  /** Every Claude account's folder, and with the Console relay on the shared home first. */
+  /** The folders read for a server's state: every Claude account's, and with the Console relay on the shared home first. */
   private accountList(): Account[] {
     return this.relay?.on() ? [this.relay.homeAccount(), ...this.accounts.all()] : this.accounts.all();
   }
 
-  /** Every account, the active one first: it is registered through `claude mcp` and the rest copy its entry. */
+  /**
+   * The folders a server is registered in and removed from: every Claude account's, and the Claude Code home whenever
+   * the relay could serve runs, whichever hub runs use now. Each holds every server, so a change of hub needs none added.
+   * The folders runs use come first, as `accountList` orders them: code that reads one entry reads theirs.
+   */
+  private folders(): Account[] {
+    if (!this.relay?.available()) return this.accounts.all();
+    const home = this.relay.homeAccount();
+    return this.relay.on() ? [home, ...this.accounts.all()] : [...this.accounts.all(), home];
+  }
+
+  /** Every folder, the active account first: it is registered through `claude mcp` and the rest copy its entry. */
   private registrationOrder(): Account[] {
-    const all = this.accountList();
+    const all = this.folders();
     const active = all.find((account) => account.id === this.accounts.activeId());
     return active ? [active, ...all.filter((account) => account !== active)] : all;
   }
@@ -1266,7 +1455,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   private async registered(): Promise<RegisteredServer[]> {
     const local = await this.localDir();
-    return (await Promise.all(this.accountList().map((account) => readRegistered(account.configDir, local)))).flat();
+    return (await Promise.all(this.folders().map((account) => readRegistered(account.configDir, local)))).flat();
   }
 
   /** Registers a Connection's server in every account, replacing the one there. The env vars go to the Keychain. */
@@ -1285,14 +1474,16 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Removes a Connection's server from every account and the Keychain; no row is kept. */
   async unregisterConnectionServer(name: string): Promise<void> {
-    // Each account has its own config file, so the removals cannot clash.
-    await Promise.all(
-      (await this.registrations(name)).map(async ({ account, entry }) =>
-        this.claude.mcpRemove(name, entry.scope, await this.target(account)),
-      ),
-    );
-    await this.dropEnv(name);
-    this.invalidate();
+    await this.inTurn(async () => {
+      // Each account has its own config file, so the removals cannot clash.
+      await Promise.all(
+        (await this.registrations(name)).map(async ({ account, entry }) =>
+          this.claude.mcpRemove(name, entry.scope, await this.target(account)),
+        ),
+      );
+      await this.dropEnv(name);
+      this.invalidate();
+    });
   }
 
   private async localDir(): Promise<string> {
@@ -1315,7 +1506,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /** Reads the config files only: the Probe takes seconds and says nothing about where a server is registered. */
   private async registrations(name: string): Promise<{ account: Account; entry: RegisteredServer }[]> {
-    const accounts = this.accountList();
+    const accounts = this.folders();
     for (const repo of this.repos?.folders() ?? []) {
       const entry = (await readProject(repo.path)).find((item) => item.name === name);
       if (entry && accounts[0]) return [{ account: accounts[0], entry }];
@@ -1497,8 +1688,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .all()
         .map((row) => row.name),
     );
+    // A removed server only the Claude Code home still holds is left from a Remove made before the home kept every
+    // server, not one added again: it stays removed, and the next copy between folders takes it out of the home.
+    const leftover = (name: string) =>
+      removed.some((row) => row.name === name) &&
+      views.every((view) => view.account.id === HOME_ID || !view.entries.has(name));
     const userNames = [...new Set(views.flatMap((view) => [...view.entries.keys()]))].filter(
-      (name) => !leaving.has(name),
+      (name) => !leaving.has(name) && !leftover(name),
     );
     const project = (await this.projectItems(read)).filter(
       (item) => !userNames.includes(item.name) && !leaving.has(item.name),
@@ -1696,19 +1892,6 @@ function readOf(account: Account, probed: Probed, name: string): Reading {
     detail: `${account.label}: ${server.error ?? 'did not finish starting'}`,
     tools: [],
   };
-}
-
-function toAdd(entry: RegisteredServer): McpServerToAdd {
-  return entry.transport === McpTransport.Stdio
-    ? { name: entry.name, scope: entry.scope, transport: 'stdio', command: entry.command, args: entry.args }
-    : {
-        name: entry.name,
-        scope: entry.scope,
-        transport: entry.transport as 'http' | 'sse',
-        url: entry.url ?? '',
-        headers: entry.headers,
-        oauth: entry.oauth,
-      };
 }
 
 /** A blank value in an edit keeps the stored one. */

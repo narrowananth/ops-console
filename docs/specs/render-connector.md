@@ -109,7 +109,7 @@ object, and a `PATCH` with any field answers `validation_failed`. The key is nev
 
 ### `POST /connectors/render/connect`
 
-Body `{ "api_key": "<key>" }`, 8 to 200 characters. Answers 202. A missing, blank, shorter or longer key answers `validation_failed`.
+Body `{ "api_key": "<key>" }`, 8 to 200 characters. Answers 202. With no `api_key` the server is registered again with the key the Keychain holds, where an account or the Claude Code home lacks it, and checked. A blank, shorter or longer key answers `validation_failed`, as does a missing one while no key is held.
 
 ### `DELETE /connectors/render/sign-in`, `DELETE /connectors/render/credentials`
 
@@ -120,7 +120,7 @@ Cancel and Disconnect, as for every Connector. Disconnect removes the stored key
 - **Connector pane**: Render's brand icon, a masked "Render API key" field with a link to the dashboard page that creates
   one, and Connect. A note: "Create the key with Read only to let Sessions read your services, deploys and logs, or with
   Read and write to let approved changes run. A change asks you first, a deploy or an environment change always asks, and
-  Full access skips the first." After Connect the field is empty and the pane shows Reconnect and Disconnect.
+  Full access skips the first." After Connect the field is empty and the pane shows Reconnect and Disconnect. Reconnect with the field empty keeps the key held; a key typed replaces it.
 - **States**: off, connected, `auth` with the reason (a key Render refused), `fail` when the server is off.
 
 ## Rejected
