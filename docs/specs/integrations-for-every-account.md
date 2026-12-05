@@ -87,10 +87,20 @@ refuses on a real call still read green, and a run on another account met a sign
 The agent's tools on each server are the same; the Access mode and Tool classes govern them as before. What changes is
 where the sign-in lives. The refresh token stays in the Keychain and the daemon's memory, and only the daemon refreshes.
 The bridge, a process Claude Code starts outside the Run sandbox through the launcher, holds its key and, while it
-runs, an access token in memory. A run's commands can read `runtime.json` and call the API as the operator
-(ADR 0006), but the token endpoint also wants the bridge's key, which only the launcher reads from the Keychain, so the
-agent cannot fetch a token there. It can reach the server only through the bridge's tools. No Claude config, transcript,
-log or response holds a token.
+runs, an access token in memory. No Claude config, transcript, log or response holds a token.
+
+The sign-in item keeps the address it was made for, and a token goes to that address only: the token route refuses a
+bridge that names another, and the Signed-in check calls nowhere else. A run's commands can read `runtime.json` and call
+the API as the operator (ADR 0006), but the token route also wants the bridge's key, and the API refuses an MCP Server
+that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var, so a run cannot register a command that the
+launcher would hand that key to.
+
+A run's commands can still write an account's Claude config file directly, and the launcher hands a server's Keychain
+values to whatever command that file names for the server. A run that rewrites it can get the bridge's key, then an
+access token for the server's own address, as it could already get the Google bridge's refresh token or a Connection's
+password. With the Sign-in guard of the full release, the agent's writes to `.claude.json`, `.credentials.json` and
+`settings*.json` are refused; that guard is a list of paths and commands it denies, not a wall, and a command it does
+not foresee still writes the file.
 
 ## Database
 

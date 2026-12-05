@@ -52,6 +52,8 @@ export abstract class FakeMcpHost {
   tokenFailure: number | null = null;
   /** The authorization page the metadata names, when not the fake's own. */
   authorizationEndpoint: string | null = null;
+  /** A refused request whose body holds this text gets its 401 late, after the others. */
+  slowRefusal: string | null = null;
   /** The bearer of every MCP request, accepted or not. */
   readonly seenTokens: (string | undefined)[] = [];
   /** A token that lists tools is refused on every tool call, as a sign-in the service revoked behind a cached session. */
@@ -161,6 +163,9 @@ export abstract class FakeMcpHost {
     this.seenTokens.push(token);
     const calling = this.refuseToolCalls && body.includes('"tools/call"');
     if (this.refuse === 'unauthorized' || calling || token === undefined || !this.accepted.has(token)) {
+      if (this.slowRefusal !== null && body.includes(this.slowRefusal)) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
       response.writeHead(401, {
         'content-type': 'application/json',
         'www-authenticate': `Bearer resource_metadata="${this.origin}/.well-known/oauth-protected-resource"`,

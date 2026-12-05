@@ -226,6 +226,27 @@ describe('the Daemon sign-in', () => {
     expect(ctx.host.refreshes).toBe(before + 1);
   });
 
+  it('tells the daemon the token a refused call sent, so a late refusal spends no second refresh', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    ctx.host.rotateRefreshTokens = true;
+    const tools = await bridge(ctx, ctx.dirs[0] ?? '');
+    await tools.call('search', { query: 'warm' });
+    const before = ctx.host.refreshes;
+
+    ctx.host.expireAccessTokens();
+    ctx.host.slowRefusal = 'late';
+    const answers = await Promise.all([
+      tools.call('search', { query: 'late' }),
+      tools.call('search', { query: 'early' }),
+    ]);
+    expect(answers).toEqual([
+      { content: [{ type: 'text', text: 'found late' }] },
+      { content: [{ type: 'text', text: 'found early' }] },
+    ]);
+    expect(ctx.host.refreshes).toBe(before + 1);
+  });
+
   it('deletes the sign-in from the Keychain when the server is removed', async () => {
     const ctx = await start();
     await signInOnce(ctx);
