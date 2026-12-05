@@ -390,7 +390,7 @@ export function useCliProxy(poll = false) {
   });
 }
 
-/** The Console relay: its self-check and the accounts it fell back for. */
+/** The Console relay: its self-check and the accounts it skips. */
 export function useConsoleRelay() {
   return useQuery({
     queryKey: queryKeys.relay,
