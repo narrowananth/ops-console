@@ -615,7 +615,8 @@ test('an HTML file over 2 MB still draws in its frame, and its source is cut', a
   await open(page);
   await chip(page, 'huge.html').click();
   const viewer = page.getByRole('dialog', { name: 'huge.html' });
-  await expect(viewer.locator('iframe')).toHaveAttribute('sandbox', '');
+  // The frame runs only the pinch forwarder: scripts allowed by hash, never the console's origin.
+  await expect(viewer.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
   await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Big page' })).toBeVisible();
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('pre')).toContainText('the rest is cut here');
