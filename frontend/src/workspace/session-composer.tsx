@@ -1,13 +1,15 @@
 import type { Repo } from '@ops-console/shared';
 import { type EditedMessage, type Message, type Session, SessionState, type SkillRef } from '@ops-console/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
 import { PlayRun } from '../agents/play-run';
 import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
+import { responseAction } from '../agents/transcript';
 import { PaperClip } from '../components/ui/attachment-viewer';
+import { ClockIcon, PauseCircleIcon, SendIcon, TrashIcon, UndoIcon } from '../components/ui/icons';
 import { useRunQueue, useSendMessage, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
@@ -15,7 +17,7 @@ import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { DeleteQueued } from './delete-queued';
 import { sessionDraftKey } from './links';
-import { CHIP_CLASS } from './mentions';
+import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
 import { draftPicksKey, useElementPicks } from './picked-elements';
@@ -132,98 +134,112 @@ export function SessionComposer({
           {session.last_error}
         </div>
       )}
-      {queued !== null && (
-        <QueuedNote
-          text={queued}
-          held={!busy}
-          sending={queue.sendNow.isPending}
-          onSendNow={() => queue.sendNow.mutate()}
-          sessionId={id}
-          onCancel={() => {
-            // The message comes back as the operator wrote it: the files it listed are attached again, and the
-            // elements it carried wait beside the box, instead of the list of paths showing in the text.
-            const back = unpackMessage(queued);
-            attachments.restore(listedAsSaved(back.files));
-            setCarried((now) => [...now, ...back.picks]);
-            setText((current) => (current.trim() === '' ? back.text : `${back.text}\n\n${current}`));
-            queue.takeBack.mutate();
-          }}
-        />
-      )}
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
-      <MessageBox
-        session={session}
-        repos={repos}
-        commands={commands}
-        draft={draft}
-        label="Message"
-        handle={editor}
-        takesPicks={takesPicks}
-        placeholder={
-          running
-            ? 'The agent is working. Type the next message: it sends when the run ends.'
-            : 'Ask anything. @ files, $ skills, / commands, # connections, & repos'
-        }
-        // The first key is the operator's turn to speak: the agent can start up meanwhile.
-        onFirstKey={() => warmSession(id)}
-        onSubmit={submit}
-        status={
-          send.isError && (
-            <span role="alert" className="text-xs text-accent-700">
-              {send.error.message}
-            </span>
-          )
-        }
-        toolbar={
-          <>
-            <ComposerSettings session={session} />
-            <PlayRun sessionId={id} />
-            {busy && <StopRun sessionId={id} round />}
-            {(!busy || !empty) && (
-              <button
-                type="button"
-                aria-label={running ? 'Queue' : 'Send'}
-                title={
-                  running
-                    ? 'The agent is working. The message waits and sends when the run ends.'
-                    : uploading
-                      ? 'Waiting for the attached files to upload'
-                      : 'Enter sends. Shift+Enter adds a new line.'
-                }
-                disabled={empty || queued !== null || uploading || send.isPending || queue.queue.isPending}
-                onClick={submit}
-                className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
-              >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden
+      {/* The queued message sits on the box's top edge; the box, drawn after it, covers its lower rim. */}
+      <div className="flex flex-col">
+        {queued !== null && (
+          <QueuedNote
+            text={queued}
+            held={!busy}
+            sending={queue.sendNow.isPending}
+            onSendNow={() => queue.sendNow.mutate()}
+            sessionId={id}
+            onCancel={() => {
+              // The message comes back as the operator wrote it: the files it listed are attached again, and the
+              // elements it carried wait beside the box, instead of the list of paths showing in the text.
+              const back = unpackMessage(queued);
+              attachments.restore(listedAsSaved(back.files));
+              setCarried((now) => [...now, ...back.picks]);
+              setText((current) => (current.trim() === '' ? back.text : `${back.text}\n\n${current}`));
+              queue.takeBack.mutate();
+            }}
+          />
+        )}
+        <MessageBox
+          session={session}
+          repos={repos}
+          commands={commands}
+          draft={draft}
+          label="Message"
+          handle={editor}
+          takesPicks={takesPicks}
+          placeholder={
+            running
+              ? 'The agent is working. Type the next message: it sends when the run ends.'
+              : 'Ask anything. @ files, $ skills, / commands, # connections, & repos'
+          }
+          // The first key is the operator's turn to speak: the agent can start up meanwhile.
+          onFirstKey={() => warmSession(id)}
+          onSubmit={submit}
+          status={
+            send.isError && (
+              <span role="alert" className="text-xs text-accent-700">
+                {send.error.message}
+              </span>
+            )
+          }
+          toolbar={
+            <>
+              <ComposerSettings session={session} />
+              <PlayRun sessionId={id} />
+              {busy && <StopRun sessionId={id} round />}
+              {(!busy || !empty) && (
+                <button
+                  type="button"
+                  aria-label={running ? 'Queue' : 'Send'}
+                  title={
+                    running
+                      ? 'The agent is working. The message waits and sends when the run ends.'
+                      : uploading
+                        ? 'Waiting for the attached files to upload'
+                        : 'Enter sends. Shift+Enter adds a new line.'
+                  }
+                  disabled={empty || queued !== null || uploading || send.isPending || queue.queue.isPending}
+                  onClick={submit}
+                  className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
                 >
-                  <path d="M12 19V5M5 12l7-7 7 7" />
-                </svg>
-              </button>
-            )}
-          </>
-        }
-      />
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden
+                  >
+                    <path d="M12 19V5M5 12l7-7 7 7" />
+                  </svg>
+                </button>
+              )}
+            </>
+          }
+        />
+      </div>
     </div>
   );
 }
 
 /**
- * A queued message as the operator wrote it: their words with a chip where each file sat, the files they did not place
- * as chips after it, and a chip for each element it carries. The list of paths the console appended stays out of sight.
+ * A queued message as the operator wrote it: their words in two lines with a chip where each file sat, then a row with
+ * the skill it opens with, the files they did not place, the elements it carries and More, which opens it in place.
+ * The list of paths the console appended stays out of sight.
  */
 function QueuedText({ message }: { message: string }) {
   const { text, files, picks } = unpackMessage(message);
   const placed = new Set([...text.matchAll(/\[📎 ([^\]\n]+)\]/g)].map((match) => match[1]));
   const loose = files.filter((file) => !placed.has(file.name));
+  const skill = /^[$/]([a-z0-9:-]+)(?=\s|$)/.exec(text)?.[0];
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const words = useRef<HTMLDivElement>(null);
+  // More shows only when two lines do not hold the text.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new message is measured again
+  useLayoutEffect(() => {
+    const box = words.current;
+    if (box && !open) setCut(box.scrollHeight > box.clientHeight + 1);
+  }, [message, open]);
   const chip = (key: string, label: string, title: string) => (
     <span key={key} title={title} className={`${CHIP_CLASS.file} align-middle`}>
       <PaperClip />
@@ -231,22 +247,46 @@ function QueuedText({ message }: { message: string }) {
     </span>
   );
   return (
-    <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap text-text">
-      {text.split(/\[📎 ([^\]\n]+)\]/).map((piece, index) =>
-        // biome-ignore lint/suspicious/noArrayIndexKey: pieces sit by position and never reorder
-        index % 2 === 1 ? chip(`f${index}`, piece, piece) : <span key={index}>{piece}</span>,
+    <>
+      <div ref={words} className={`min-w-0 break-words whitespace-pre-wrap text-text ${open ? '' : 'line-clamp-2'}`}>
+        {text.split(/\[📎 ([^\]\n]+)\]/).map((piece, index) =>
+          // biome-ignore lint/suspicious/noArrayIndexKey: pieces sit by position and never reorder
+          index % 2 === 1 ? chip(`f${index}`, piece, piece) : <span key={index}>{piece}</span>,
+        )}
+      </div>
+      {(skill || loose.length > 0 || picks.length > 0 || cut || open) && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {skill && (
+            <span title={skill} className={CHIP_CLASS.skill}>
+              {describeMention(skill).label}
+            </span>
+          )}
+          {loose.map((file) => chip(`l${file.path}`, file.name, file.path))}
+          {picks.map((pick) => (
+            <span key={pick.block} title={`${pick.selector} on ${pick.page}`} className={CHIP_CLASS.file}>
+              Element {pick.selector || pick.page}
+            </span>
+          ))}
+          {(cut || open) && (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((now) => !now)}
+              className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 hover:text-accent-600"
+            >
+              {open ? 'Less' : 'More'}
+            </button>
+          )}
+        </div>
       )}
-      {loose.map((file) => chip(`l${file.path}`, file.name, file.path))}
-      {picks.map((pick) => (
-        <span key={pick.block} title={`${pick.selector} on ${pick.page}`} className={CHIP_CLASS.file}>
-          Element {pick.selector || pick.page}
-        </span>
-      ))}
-    </span>
+    </>
   );
 }
 
-/** The message waiting for the run to end, with a way to take it back. */
+/**
+ * The message waiting for the run to end, as a tinted card the composer's top edge tucks over: Queued while the run
+ * goes, On hold after Stop. Icon buttons send it now, take it back into the box to edit, or delete it after asking.
+ */
 function QueuedNote({
   text,
   held,
@@ -264,43 +304,62 @@ function QueuedNote({
   onCancel: () => void;
 }) {
   return (
-    <div role="status" className="flex items-start gap-2 rounded-lg border border-line bg-card px-3 py-2 text-xs">
-      <span className="flex-none font-semibold text-neutral-700">{held ? 'On hold' : 'Queued'}</span>
-      <QueuedText message={text} />
-      <button
-        type="button"
-        disabled={sending}
-        onClick={onSendNow}
-        title={
-          held
-            ? 'You stopped the run, so this did not send. Send it now.'
-            : 'Stop the run and send this message now instead of waiting for the run to end.'
-        }
-        className="cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-text hover:text-accent-700 disabled:cursor-default disabled:opacity-50"
-      >
-        Send now
-      </button>
-      <button
-        type="button"
-        onClick={onCancel}
-        className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 hover:text-accent-600"
-      >
-        Take back
-      </button>
-      <DeleteQueued
-        sessionId={sessionId}
-        button={(open) => (
+    <div
+      role="status"
+      className={`relative -mb-5 rounded-t-3xl border border-b-0 px-3.5 pt-1.5 pb-7 text-[13px] ${held ? 'border-divider bg-neutral-100' : 'border-accent-200 bg-accent-100'}`}
+    >
+      <div className="flex min-h-7 items-center gap-2">
+        <span
+          className={`flex flex-none items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] uppercase [&>svg]:size-3.5 ${held ? 'text-neutral-700' : 'text-accent-700'}`}
+        >
+          {held ? <PauseCircleIcon /> : <ClockIcon />}
+          {held ? 'On hold' : 'Queued'}
+        </span>
+        <span className="min-w-0 truncate text-xs text-neutral-600">
+          {held ? 'The run was stopped: send it when you are ready' : 'Sends when the run ends'}
+        </span>
+        <span className="ml-auto flex flex-none items-center gap-0.5">
           <button
             type="button"
+            aria-label="Send now"
             disabled={sending}
-            onClick={open}
-            title="Delete this message: it is not sent and does not come back into the box."
-            className="cursor-pointer border-0 bg-transparent p-0 text-xs text-neutral-700 hover:text-accent-700 disabled:cursor-default disabled:opacity-50"
+            onClick={onSendNow}
+            title={
+              held
+                ? 'Send now: you stopped the run, so this did not send.'
+                : 'Send now: stop the run and send this message instead of waiting for the run to end.'
+            }
+            className={responseAction}
           >
-            Delete
+            <SendIcon />
           </button>
-        )}
-      />
+          <button
+            type="button"
+            aria-label="Take back"
+            onClick={onCancel}
+            title="Take back to edit: the message goes back into the box with its files."
+            className={responseAction}
+          >
+            <UndoIcon />
+          </button>
+          <DeleteQueued
+            sessionId={sessionId}
+            button={(open) => (
+              <button
+                type="button"
+                aria-label="Delete"
+                disabled={sending}
+                onClick={open}
+                title="Delete this message: it is not sent and does not come back into the box."
+                className={responseAction}
+              >
+                <TrashIcon />
+              </button>
+            )}
+          />
+        </span>
+      </div>
+      <QueuedText message={text} />
     </div>
   );
 }

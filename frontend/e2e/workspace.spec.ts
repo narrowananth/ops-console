@@ -1351,6 +1351,27 @@ test('Send now sends the queued message of a run that is going, and Take back pu
   await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toHaveCount(0);
 });
 
+test('a queued message is a card on the composer: two lines with More, its skill as a chip, and icon buttons', async ({
+  page,
+}) => {
+  const daemonState = await routeQueue(page);
+  daemonState.queued = `$pr ${'also check the guest cart total when shipping is missing. '.repeat(8)}`;
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const note = page.getByRole('status').filter({ hasText: 'Queued' });
+  await expect(note).toContainText('Sends when the run ends');
+  await expect(note.getByTitle('$pr')).toBeVisible();
+  // Icon-only buttons, named for screen readers and tests, with the action in the tip.
+  for (const name of ['Send now', 'Take back', 'Delete']) {
+    await expect(note.getByRole('button', { name, exact: true })).toHaveText('');
+  }
+  await expect(note.getByRole('button', { name: 'Take back' })).toHaveAttribute('title', /^Take back to edit/);
+  const more = note.getByRole('button', { name: 'More' });
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(note.getByRole('button', { name: 'Less' })).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('a queued message shows the operator’s words and file chips, and Take back brings it back without the file list', async ({
   page,
 }) => {

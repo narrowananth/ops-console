@@ -326,9 +326,14 @@ Adds `branch: string | null`.
   text in place with Cancel and Revert and rerun (`02-settings-agents` Behavior 8a). A note above the composer then
   names the files put back with their line counts, or says why none were, until closed or the next Send.
   Enter sends and Shift+Enter adds a line. While the agent works the box stays open and Send reads Queue: the
-  message waits in a "Queued" note with Send now, Take back and Delete, and sends when the run ends. The daemon keeps the
-  queued message, so the Agent runs page shows it too (`agent-runs-page` Behavior 13). Send now stops the run and sends
-  it at once. When the operator stops the run, the note reads "On hold" and the message does not send until Send now.
+  message waits in a card on the composer's top edge, the box's width, tinted, with a clock and "Queued" and the hint
+  "Sends when the run ends", and sends when the run ends. The card shows the message in two lines with a chip where
+  each file sat, a row with the skill it opens with, the files it did not place and its elements, and More, which opens
+  the whole message in place. Send now (paper plane), Take back (arrow back, "Take back to edit") and Delete (trash)
+  are icon buttons named for screen readers, with the action in the tip, the size of a sent message's buttons. The
+  daemon keeps the queued message, so the Agent runs page shows it too (`agent-runs-page` Behavior 13). Send now stops
+  the run and sends it at once. When the operator stops the run, the card reads "On hold" with a pause icon, turns
+  grey, and the message does not send until Send now.
   Take back puts it in the box. Delete asks first, then drops it: it is not sent, nothing comes back into the box and
   what was typed since stays; it works on a Queued and an On hold message, and a refusal shows in the question with the
   message kept. Its draft is kept per Session.

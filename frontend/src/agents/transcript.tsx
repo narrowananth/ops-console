@@ -474,7 +474,8 @@ function MessageParts({ message, sessionId }: { message: Message; sessionId: str
   });
 }
 
-const responseAction =
+/** An icon button under a message; the queued message above the composer uses the same. */
+export const responseAction =
   'flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-not-allowed disabled:opacity-60';
 
 /** An action that appears while the message is hovered or has focus inside it. */
