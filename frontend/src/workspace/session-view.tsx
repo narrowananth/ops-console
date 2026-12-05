@@ -529,7 +529,6 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                       diff={diff.data}
                       servers={servers.data ?? []}
                       hasBrowser={hasBrowser}
-                      hasDiff={showDiff}
                       browserPort={noTab ? sessionPort(servers.data ?? []) : null}
                       terminalsRunning={runningCount}
                       terminalsOpen={terminalsOpen}

@@ -443,7 +443,6 @@ export function SessionPanel({
   diff,
   servers,
   hasBrowser,
-  hasDiff,
   browserPort,
   terminalsRunning,
   terminalsOpen,
@@ -466,7 +465,6 @@ export function SessionPanel({
   diff: SessionDiff | undefined;
   servers: LocalServer[];
   hasBrowser: boolean;
-  hasDiff: boolean;
   /** A server of this Session is listening on this port and no browser tab shows it. */
   browserPort: number | null;
   /** Processes of this Session that are running. */
@@ -575,11 +573,6 @@ export function SessionPanel({
                   {terminalsRunning}
                 </span>
               )}
-            </Row>
-          )}
-          {hasDiff && (
-            <Row icon={<DiffIcon />} onClick={() => onOpen('diff')} title="Show what this Session's branch changes">
-              Diff
             </Row>
           )}
         </Section>
