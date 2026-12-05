@@ -7,6 +7,7 @@ import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/us
 import { Button, Spinner } from '../components/ui/button';
 import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { OpensBeside } from './running-tasks';
 import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const PROXIED = 'CLIProxy picks the account';
@@ -26,7 +27,25 @@ function ordered(list: ClaudeAccount[], pickId: string | null): ClaudeAccount[] 
   return ascending(list, (account) => account.label).sort((a, b) => rank(a) - rank(b));
 }
 
-const shown = (pct: number | null) => (pct === null ? '–' : Math.round(pct));
+/** One window of the active account on the sidebar card: its name, a thin bar and the percent. */
+function Meter({ label, pct, hot }: { label: string; pct: number | null; hot: boolean }) {
+  return (
+    <span className="grid grid-cols-[40px_minmax(0,1fr)_32px] items-center gap-2">
+      <span className="text-[11px] leading-4 text-neutral-700">{label}</span>
+      <span aria-hidden className="block h-1.25 overflow-hidden rounded-full bg-neutral-200">
+        <span
+          className={`block h-full rounded-full transition-[width] duration-500 ${hot ? 'bg-accent' : 'bg-text'}`}
+          style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
+        />
+      </span>
+      <span
+        className={`text-right font-mono text-[11px] leading-4 tabular-nums ${hot ? 'font-semibold text-accent-700' : 'text-neutral-800'}`}
+      >
+        {pct === null ? '–' : `${Math.round(pct)}%`}
+      </span>
+    </span>
+  );
+}
 
 /** "5-hour 76%, resets in 1h 12m". */
 const windowText = (name: string, pct: number | null, resetsAt: string | null) =>
@@ -287,10 +306,11 @@ function GaugeIcon() {
 }
 
 /**
- * The sidebar's Claude accounts: one button in the footer, like the agent runs tray, that opens a popover beside the
- * sidebar with every account's usage and its actions (`AccountsPopover`). Open, the button names the active account
- * with its 5-hour and weekly percent and counts the accounts; collapsed, it is a gauge whose dot takes the colour of
- * the active account's 5-hour level. With CLIProxy on, its status stands in for the numbers and the actions pause.
+ * The sidebar's Claude accounts: one card in the footer, like the agent runs tray, that opens a popover beside the
+ * sidebar with every account's usage and its actions (`AccountsPopover`). Open, the card shows the active account's
+ * initial and name, counts the accounts, and draws its 5-hour and weekly windows as labelled bars; the initial and a
+ * bar take the accent once a window is past its mark. Collapsed, it is a gauge whose dot takes that colour. With
+ * CLIProxy on, its status stands in for the bars and the actions pause.
  */
 export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const list = useAgentAccounts().data;
@@ -322,6 +342,8 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
     : active
       ? `${shortName(active, accounts)} is active. ${windowText('5-hour', active.five_hour_pct, active.five_hour_resets_at)}. ${windowText('Weekly', active.weekly_pct, active.weekly_resets_at)}. ${count}.`
       : `${count}. None is active.`;
+  const name = proxied ? 'CLIProxy' : active ? shortName(active, accounts) : 'No active account';
+  const status = connected ? 'connected' : (hub?.status ?? '').replace('_', ' ');
   return (
     <div ref={box} className="relative">
       <button
@@ -332,29 +354,50 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         aria-haspopup="dialog"
         title={title}
         onClick={() => setOpen(!open)}
-        className={`relative flex h-8.5 w-full cursor-pointer items-center gap-2 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200 ${
-          collapsed ? 'justify-center' : ''
-        }`}
+        className={`group relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg border bg-card text-left text-xs text-text shadow-sm transition-colors ${
+          open ? 'border-divider' : 'border-line hover:border-divider hover:bg-neutral-100'
+        } ${collapsed ? 'h-10 justify-center' : 'px-2.5 py-2.5'}`}
       >
         {collapsed ? (
           <>
             <GaugeIcon />
-            <span aria-hidden className={`absolute top-1 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`} />
+            <span aria-hidden className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`} />
           </>
         ) : (
           <>
-            <span aria-hidden className={`size-2 flex-none rounded-full ${level}`} />
-            <span className="min-w-0 flex-1 truncate text-left font-mono font-semibold">
-              {proxied ? 'CLIProxy' : active ? shortName(active, accounts) : 'No active account'}
+            <span
+              aria-hidden
+              className={`grid size-7 flex-none place-items-center self-start rounded-full text-[12px] font-extrabold uppercase ${
+                level === 'bg-accent'
+                  ? 'bg-accent text-on-fill'
+                  : level === 'bg-text'
+                    ? 'bg-text text-card'
+                    : 'bg-neutral-300 text-neutral-700'
+              }`}
+            >
+              {name.charAt(0)}
             </span>
-            <span className="flex-none font-mono">
-              {proxied
-                ? connected
-                  ? 'connected'
-                  : (hub?.status ?? '').replace('_', ' ')
-                : active && `${shown(active.five_hour_pct)} · ${shown(active.weekly_pct)}`}
+            <span className="flex min-w-0 flex-1 flex-col gap-1.25">
+              <span className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-semibold">{name}</span>
+                {proxied ? (
+                  <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>{status}</span>
+                ) : (
+                  <span className="flex-none text-[11px] text-neutral-700">{count}</span>
+                )}
+              </span>
+              {proxied ? (
+                <span className="truncate text-[11px] leading-4 text-neutral-700">Picks the account</span>
+              ) : active ? (
+                <>
+                  <Meter label="5-hour" pct={active.five_hour_pct} hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT} />
+                  <Meter label="Weekly" pct={active.weekly_pct} hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT} />
+                </>
+              ) : (
+                <span className="truncate text-[11px] leading-4 text-neutral-700">Pick one to run agents on</span>
+              )}
             </span>
-            {!proxied && <span className="flex-none font-mono text-[11px] text-neutral-700">{count}</span>}
+            <OpensBeside />
           </>
         )}
       </button>

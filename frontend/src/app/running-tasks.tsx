@@ -5,9 +5,49 @@ import { SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const NEEDS_YOU: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval];
 
+/** A pulse line, drawn like the other rail icons. */
+function ActivityIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M3 12h4l3-8 4 16 3-8h4" />
+    </svg>
+  );
+}
+
+/** The arrow at the end of a sidebar card: its popover opens beside the sidebar. */
+export function OpensBeside() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      className="flex-none self-center text-neutral-500 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-700"
+    >
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
 /**
  * The sidebar's tray of every agent run in any Session: the ones going now, with their subagents, and the ones that
- * stopped, were paused or ran out of usage, which stay until dismissed (`RunTray`).
+ * stopped, were paused or ran out of usage, which stay until dismissed (`RunTray`). Its card shows how many go, with a
+ * live ping while one does, and under it what waits on the operator or ended; a run waiting on the operator tints it.
  */
 export function RunningTasks({ collapsed }: { collapsed: boolean }) {
   const runs = useAgentRuns().data ?? [];
@@ -26,6 +66,33 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
         ]
           .filter(Boolean)
           .join(', ');
+  const live = going.length > 0;
+  const tile = (
+    <span
+      aria-hidden
+      className={`relative grid size-7 flex-none place-items-center rounded-md transition-colors ${
+        waiting > 0
+          ? 'bg-accent text-on-fill'
+          : live
+            ? 'bg-accent-100 text-accent-700'
+            : 'bg-neutral-200 text-neutral-600'
+      }`}
+    >
+      <ActivityIcon />
+      {live && (
+        <span className="absolute -top-0.75 -right-0.75 flex size-2.5">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+          <span className="relative inline-flex size-2.5 rounded-full bg-accent ring-2 ring-card" />
+        </span>
+      )}
+    </span>
+  );
+  const sub =
+    waiting > 0
+      ? [`${waiting} ${waiting === 1 ? 'needs' : 'need'} you`, ended > 0 ? `${ended} ended` : null]
+      : live
+        ? ['working', ended > 0 ? `${ended} ended` : null]
+        : [ended > 0 ? `${ended} ended` : 'Nothing going'];
   return (
     <div ref={box} className="relative">
       <button
@@ -35,23 +102,40 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
         aria-expanded={open}
         title={label}
         onClick={() => setOpen(!open)}
-        className={`flex h-8.5 w-full cursor-pointer items-center gap-2 border px-2.5 text-xs transition-colors ${
+        className={`group flex w-full cursor-pointer items-center gap-2.5 rounded-lg border text-left text-xs shadow-sm transition-colors ${
           waiting > 0
-            ? 'border-accent-300 bg-accent-100 text-accent-900'
-            : 'border-line bg-card text-text hover:bg-neutral-200'
-        } ${collapsed ? 'justify-center' : ''}`}
+            ? 'border-accent-300 bg-accent-100 text-accent-900 hover:bg-accent-200'
+            : open
+              ? 'border-divider bg-card text-text'
+              : 'border-line bg-card text-text hover:border-divider hover:bg-neutral-100'
+        } ${collapsed ? 'flex-col justify-center gap-0.5 py-1.5' : 'px-2.5 py-2'}`}
       >
-        <span
-          aria-hidden
-          className={`size-2 flex-none rounded-full ${going.length > 0 ? 'animate-pulse bg-accent' : ended > 0 ? 'bg-accent-300' : 'bg-neutral-400'}`}
-        />
         {collapsed ? (
-          <span className="font-mono font-semibold">{going.length}</span>
+          <>
+            <span className={live || waiting > 0 ? 'text-accent' : 'text-neutral-600'}>
+              <ActivityIcon />
+            </span>
+            <span
+              className={`font-mono text-[11px] leading-4 font-semibold ${live ? 'text-accent-700' : 'text-neutral-700'}`}
+            >
+              {going.length}
+            </span>
+          </>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-left font-mono">
-            <b>{going.length}</b> running
-            {ended > 0 && <span className="text-neutral-700"> · {ended} ended</span>}
-          </span>
+          <>
+            {tile}
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-[13px] leading-5">
+                <b className="font-mono font-semibold">{going.length}</b> running
+              </span>
+              <span
+                className={`truncate text-[11px] leading-4 ${waiting > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'}`}
+              >
+                {sub.filter(Boolean).join(' · ')}
+              </span>
+            </span>
+            <OpensBeside />
+          </>
         )}
       </button>
       {open && (
