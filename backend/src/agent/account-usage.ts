@@ -62,7 +62,7 @@ const workOf = (purpose: string | null, kind: string) =>
 /**
  * The accounts, local days, work and agents the runs add up to. Pure: the service reads the rows and accounts. The four
  * figures, the days and the accounts come from the Usage history, kept forever; By work, By subagent type and Top
- * spenders from the run detail, kept 90 days, so for All time they cover the last 90 days.
+ * spenders from the run detail, kept 90 days, so All time has none of them.
  */
 export function accountUsageOf(input: {
   /** The Usage history. */
@@ -148,12 +148,14 @@ export function accountUsageOf(input: {
     bucket.subagents += row.subagents;
   }
 
-  // The run detail is kept 90 days: a longer range reads what is left of it.
-  const detailFrom = [from, rangeDays(UsageRange.Quarter, now).from].sort().at(-1) ?? from;
-  const rows = input.rows.filter((row) => {
-    const day = localDay(new Date(row.finishedAt));
-    return day >= detailFrom && day <= to && (only === undefined || row.accountId === only);
-  });
+  // The run detail is kept 90 days: All time reads none of it.
+  const rows =
+    query.range === UsageRange.All
+      ? []
+      : input.rows.filter((row) => {
+          const day = localDay(new Date(row.finishedAt));
+          return day >= from && day <= to && (only === undefined || row.accountId === only);
+        });
   const byWork = new Map<string, Bucket>();
   const byType = new Map<
     string,
@@ -294,10 +296,12 @@ export class AccountUsage {
         .where(and(gte(runDaily.day, from), lte(runDaily.day, to)))
         .all(),
     };
-    // Rows a day wider than the range at both ends, so the machine's days decide, not the UTC ones.
+    // Rows a day wider than the range at both ends, so the machine's days decide, not the UTC ones. All time shows
+    // only the Usage history, so it reads no run detail.
     const since = new Date(now.getTime() - 92 * DAY_MS).toISOString();
-    const rows = this.log.usageRowsSince(since);
-    const agents = this.log.agentsSince(since);
+    const detail = query.range !== UsageRange.All;
+    const rows = detail ? this.log.usageRowsSince(since) : [];
+    const agents = detail ? this.log.agentsSince(since) : [];
     const ids = [...new Set(rows.map((row) => row.sessionId))];
     const live = ids.length === 0 ? [] : this.store.db.select().from(sessions).where(inArray(sessions.id, ids)).all();
     const facts = new Map<string, SessionFacts>(live.map((row) => [row.id, { title: row.title, kind: row.kind }]));

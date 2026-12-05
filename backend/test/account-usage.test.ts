@@ -348,7 +348,7 @@ describe('account usage from real runs', () => {
     expect((await api(daemon).get('/agent-accounts/usage?range=year')).status).toBe(400);
   });
 
-  it('reads the four figures, days and accounts of All time from the Usage history, and By work from the last 90 days', async () => {
+  it('reads All time from the Usage history alone: the four figures, days and accounts, and no run detail', async () => {
     const daemon = await startAgentDaemon();
     running.push(daemon);
     daemon.sdk.script({ usage: { id: 'm1', input: 1000, output: 100 } }, { text: 'done' });
@@ -378,7 +378,8 @@ describe('account usage from real runs', () => {
       subagents: 2,
       cost_usd: 0.5,
     });
-    expect(all.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
+    expect([all.work, all.subagent_types, all.runs]).toEqual([[], [], []]);
+    expect(quarter.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
   });
 
   it('keeps every subagent of a run, nested ones too, with how each ended; one still going when the run ends ends with it', async () => {
