@@ -1,8 +1,9 @@
 import { type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
-import { ICON_BUTTON, RefreshAll, RefreshIcon, UseIcon } from '../agents/account-actions';
+import { Pill, PillLink } from '../agent-runs/run-controls';
+import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
-import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
+import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
 import { Button, Spinner } from '../components/ui/button';
 import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
@@ -26,6 +27,12 @@ function ordered(list: ClaudeAccount[], pickId: string | null): ClaudeAccount[] 
 }
 
 const shown = (pct: number | null) => (pct === null ? '–' : Math.round(pct));
+
+/** "5-hour 76%, resets in 1h 12m". */
+const windowText = (name: string, pct: number | null, resetsAt: string | null) =>
+  pct === null
+    ? `${name} no usage yet`
+    : [`${name} ${Math.round(pct)}%`, resetsIn(resetsAt)].filter(Boolean).join(', ');
 
 function Badge({ tone, title, children }: { tone: 'ok' | 'accent' | 'muted'; title: string; children: string }) {
   const look = {
@@ -188,7 +195,18 @@ function AccountItem({
   );
 }
 
-/** The popover: a header with Refresh all and the way to Accounts & Privacy, and every account in a scrolling list. */
+function OpenIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+
+/**
+ * The popover: a header row like the agent runs one, with the title and count, Refresh all and a link out to Accounts &
+ * Privacy; a slim line under it for what the last read did; and every account in a scrolling list.
+ */
 function AccountsPopover({
   accounts,
   pickId,
@@ -198,26 +216,53 @@ function AccountsPopover({
   pickId: string | null;
   proxied: boolean;
 }) {
+  const read = useReadUsage();
+  const readAt = read.data?.data.read_at;
+  const seen = accounts
+    .map((account) => account.usage_seen_at)
+    .filter((at) => at !== null)
+    .sort()
+    .at(-1);
+  const status = proxied
+    ? 'CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.'
+    : read.isPending
+      ? 'Reading…'
+      : read.isError
+        ? read.error.message
+        : readAt
+          ? `Read ${ago(readAt)}`
+          : seen
+            ? `Usage seen ${ago(seen)}`
+            : 'Not read yet';
   return (
     <>
-      <header className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2 border-b border-divider px-4 py-3">
+      <header className="flex flex-none items-center gap-3 px-4 py-3">
         <b className="text-[14px]">Claude accounts</b>
         <span className="font-mono text-[11px] text-neutral-700">{accounts.length}</span>
         <span className="flex-1" />
-        <RefreshAll small paused={proxied ? PROXIED : undefined} />
-        <NavLink
-          to="/agents"
-          title="Opens Accounts & Privacy"
-          className="inline-flex cursor-pointer items-center whitespace-nowrap rounded-md border border-divider bg-card px-3 py-1.25 text-xs font-semibold text-text no-underline shadow-sm hover:bg-neutral-200 hover:text-text"
+        <Pill
+          disabled={read.isPending || proxied}
+          title={proxied ? PROXIED : "Read every signed-in account's usage from Anthropic now"}
+          onClick={() => read.mutate(undefined)}
         >
-          Accounts & Privacy →
-        </NavLink>
+          {read.isPending ? <Spinner /> : <RefreshIcon />}
+          Refresh all
+        </Pill>
+        <PillLink
+          to="/agents"
+          aria-label="Open Accounts & Privacy"
+          title="Open Accounts & Privacy"
+          className="size-7.5 justify-center p-0!"
+        >
+          <OpenIcon />
+        </PillLink>
       </header>
-      {proxied && (
-        <div role="status" className="border-b border-divider bg-accent-100 px-4 py-2 text-xs text-accent-900">
-          CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.
-        </div>
-      )}
+      <div
+        role={read.isError && !proxied ? 'alert' : 'status'}
+        className={`flex-none border-b border-divider px-4 pb-2 text-[11px] ${read.isError && !proxied ? 'text-accent-700' : 'text-neutral-700'}`}
+      >
+        {status}
+      </div>
       <ul aria-label="Claude accounts" className="m-0 min-h-0 flex-1 list-none divide-y divide-line overflow-auto p-0">
         {accounts.map((account) => (
           <AccountItem
@@ -234,11 +279,22 @@ function AccountsPopover({
   );
 }
 
+/** A speedometer: an arc open at the bottom, a needle and its hub, drawn like the other rail icons. */
 function GaugeIcon() {
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <path d="M4 18a8 8 0 1 1 16 0" />
-      <path d="m12 18 4-5" />
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <path d="M5.6 18.4A9 9 0 1 1 18.4 18.4" />
+      <path d="m12 12 4-4" />
+      <circle cx="12" cy="12" r="1.2" />
     </svg>
   );
 }
@@ -261,21 +317,23 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
 
   const active = signedIn.find((account) => account.is_active);
   const connected = hub?.status === CliProxyStatus.Connected;
-  const hot = active?.five_hour_pct != null && active.five_hour_pct >= FIVE_HOUR_HOT;
+  // The dot takes the bars' colours: dark, and the accent once either window is past its mark.
+  const hot =
+    active !== undefined && ((active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT || (active.weekly_pct ?? 0) >= WEEKLY_HOT);
   const level = proxied
     ? connected
-      ? 'bg-ok'
+      ? 'bg-text'
       : 'bg-accent'
     : active
       ? hot
         ? 'bg-accent'
-        : 'bg-ok'
+        : 'bg-text'
       : 'bg-neutral-400';
   const count = `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`;
   const title = proxied
     ? `CLIProxy ${connected ? 'connected' : (hub?.status ?? '').replace('_', ' ')}. ${count}.`
     : active
-      ? `${count}. ${shortName(active, accounts)} is active: 5-hour ${shown(active.five_hour_pct)}%, weekly ${shown(active.weekly_pct)}%.`
+      ? `${shortName(active, accounts)} is active. ${windowText('5-hour', active.five_hour_pct, active.five_hour_resets_at)}. ${windowText('Weekly', active.weekly_pct, active.weekly_resets_at)}. ${count}.`
       : `${count}. None is active.`;
   return (
     <div ref={box} className="relative">
@@ -294,7 +352,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         {collapsed ? (
           <>
             <GaugeIcon />
-            <span aria-hidden className={`absolute top-1.5 right-3.5 size-2 rounded-full ring-2 ring-card ${level}`} />
+            <span aria-hidden className={`absolute top-1 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`} />
           </>
         ) : (
           <>

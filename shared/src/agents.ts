@@ -884,11 +884,14 @@ export const SESSION_DEFAULTS: SessionDefaults = {
   access_mode: AccessMode.Supervised,
 };
 
+/** What the threshold must be, as the page and `PATCH /settings` both say it. */
+export const THRESHOLD_RULE = 'must be a whole number from 1 to 100';
+
 /** `PATCH /settings` key `agent_accounts`. */
 export const agentAccountsSettingSchema = z.object({
   active_account_id: z.string().min(1).nullable(),
   auto_switch: z.boolean(),
-  threshold: z.number().min(50).max(100),
+  threshold: z.number({ error: THRESHOLD_RULE }).int(THRESHOLD_RULE).min(1, THRESHOLD_RULE).max(100, THRESHOLD_RULE),
   smart_usage: z.boolean(),
 });
 

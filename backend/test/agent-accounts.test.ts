@@ -1077,18 +1077,33 @@ describe('removing an account', () => {
 });
 
 describe('the agent_accounts setting', () => {
-  it('refuses a threshold outside 50 to 100', async () => {
+  it('refuses a threshold that is not a whole number from 1 to 100, and names the threshold', async () => {
     const daemon = await start();
     const { meta } = await accounts(daemon);
-    for (const threshold of [40, 101]) {
+    const patch = (threshold: unknown) =>
+      api(daemon).patch('/settings', {
+        agent_accounts: { active_account_id: meta.active_account_id, auto_switch: true, threshold, smart_usage: true },
+      });
+    for (const threshold of [0, -5, 101, 95.5, 0.5, '90', null]) {
+      const response = await patch(threshold);
+      expect(response.status, String(threshold)).toBe(400);
+      expect(response.body.error).toEqual({
+        code: 'validation_failed',
+        message: expect.stringMatching(/agent_accounts.*threshold/),
+      });
+    }
+    expect((await accounts(daemon)).meta).toEqual(meta);
+  });
+
+  it('keeps a threshold from 1 to 100', async () => {
+    const daemon = await start();
+    const { meta } = await accounts(daemon);
+    for (const threshold of [1, 40, 100]) {
       const response = await api(daemon).patch('/settings', {
         agent_accounts: { active_account_id: meta.active_account_id, auto_switch: true, threshold, smart_usage: true },
       });
-      expect(response.status).toBe(400);
-      expect(response.body.error).toEqual({
-        code: 'validation_failed',
-        message: expect.stringContaining('agent_accounts'),
-      });
+      expect(response.status, String(threshold)).toBe(200);
+      expect(response.body.data.agent_accounts.threshold).toBe(threshold);
     }
   });
 });
