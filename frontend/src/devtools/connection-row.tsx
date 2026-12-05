@@ -36,7 +36,7 @@ export function ConnectionRow({
       <span
         aria-hidden
         className={`flex size-4 flex-none items-center justify-center rounded-[5px] border transition-colors ${
-          on ? 'border-accent bg-accent text-white' : 'border-neutral-400 bg-card'
+          on ? 'border-accent bg-accent text-on-fill' : 'border-neutral-400 bg-card'
         }`}
       >
         {on && (

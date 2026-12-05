@@ -180,7 +180,7 @@ function GitUrlTile() {
               type="submit"
               disabled={!address.ok || !nameOk || folder === null}
               title={folder === null ? 'Choose a clone folder first' : undefined}
-              className="min-w-36 flex-none cursor-pointer border-0 border-l border-accent bg-accent px-5 font-heading text-sm font-semibold text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:border-neutral-300 disabled:bg-neutral-200 disabled:text-neutral-700"
+              className="min-w-36 flex-none cursor-pointer border-0 border-l border-accent bg-accent px-5 font-heading text-sm font-semibold text-on-fill hover:bg-accent-600 disabled:cursor-not-allowed disabled:border-neutral-300 disabled:bg-neutral-200 disabled:text-neutral-700"
             >
               Clone &amp; import
             </button>
@@ -300,7 +300,7 @@ function GitUrlTile() {
         <div role="status" className="flex items-center gap-2 text-xs">
           <span
             aria-hidden
-            className="flex size-4 flex-none items-center justify-center rounded-full bg-ok text-[10px] font-extrabold text-white"
+            className="flex size-4 flex-none items-center justify-center rounded-full bg-ok text-[10px] font-extrabold text-on-fill"
           >
             ✓
           </span>

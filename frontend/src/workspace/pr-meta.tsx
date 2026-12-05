@@ -19,7 +19,7 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md'
   return (
     <span
       aria-hidden
-      className={`flex flex-none items-center justify-center rounded-full bg-info font-semibold text-white ${size === 'md' ? 'size-9 text-[13px]' : 'size-6 text-[10px]'}`}
+      className={`flex flex-none items-center justify-center rounded-full bg-info font-semibold text-on-fill ${size === 'md' ? 'size-9 text-[13px]' : 'size-6 text-[10px]'}`}
     >
       {initials(name)}
     </span>

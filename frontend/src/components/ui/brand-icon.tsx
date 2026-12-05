@@ -104,7 +104,7 @@ export function BrandIcon({ brand, size = 'md' }: { brand: BrandSlug; size?: key
   return (
     <span
       title={title}
-      className={`inline-flex flex-none items-center justify-center shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)] ${SIZES[size]}`}
+      className={`inline-flex flex-none items-center justify-center shadow-[inset_0_0_0_1px_var(--color-line)] ${SIZES[size]}`}
       style={{ background: hex }}
     >
       <svg viewBox={viewBox ?? '0 0 24 24'} className="size-full" fill={inkOn(hex)} aria-hidden>

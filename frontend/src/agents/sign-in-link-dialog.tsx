@@ -87,7 +87,7 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-auto w-[min(560px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/35"
+      className="m-auto w-[min(560px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <div className="flex items-center gap-3 px-5 pt-5 pb-1">
         <BrandIcon brand="claude" />

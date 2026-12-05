@@ -144,7 +144,7 @@ export const Markdown = memo(function Markdown({ source, className = '' }: { sou
               key={key}
               lang={block.lang}
               text={block.text}
-              className="m-0 overflow-auto rounded-lg bg-neutral-900 p-3 font-mono text-xs text-neutral-100"
+              className="m-0 overflow-auto rounded-lg bg-code p-3 font-mono text-xs text-code-text"
             />
           );
         }

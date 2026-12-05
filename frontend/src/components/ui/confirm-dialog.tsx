@@ -58,7 +58,7 @@ export function ConfirmDialog({
         // A click on the dialog element itself, not its box, landed on the backdrop.
         if (event.target === event.currentTarget && !pending) onCancel();
       }}
-      className="m-auto w-[min(420px,calc(100vw-32px))] rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-neutral-900/35"
+      className="m-auto w-[min(420px,calc(100vw-32px))] rounded-xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <div className="flex flex-col gap-2 px-5 pt-5 pb-4">
         <h2 id="confirm-title" className="m-0 font-heading text-base">

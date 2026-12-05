@@ -97,7 +97,7 @@ function StateTag({ state }: { state: PathwayState }) {
   }
   if (state === 'failed') {
     return (
-      <span className="rounded-full bg-accent-700 px-2 py-0.5 text-xs font-semibold tracking-[0.04em] text-white uppercase">
+      <span className="rounded-full bg-accent-700 px-2 py-0.5 text-xs font-semibold tracking-[0.04em] text-on-fill uppercase">
         Failed
       </span>
     );
@@ -131,7 +131,7 @@ function Node({ state, number }: { state: PathwayState; number: number }) {
   const base = 'relative flex size-7 flex-none items-center justify-center rounded-full';
   if (state === 'done') {
     return (
-      <span aria-hidden className={`${base} bg-ok text-white`}>
+      <span aria-hidden className={`${base} bg-ok text-on-fill`}>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
           <path
             d="M2.5 6.2 5 8.5l4.5-5"
@@ -147,7 +147,7 @@ function Node({ state, number }: { state: PathwayState; number: number }) {
   }
   if (state === 'failed') {
     return (
-      <span aria-hidden className={`${base} bg-accent-700 text-white`}>
+      <span aria-hidden className={`${base} bg-accent-700 text-on-fill`}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
           <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
@@ -209,7 +209,7 @@ export function PathwayProgress({ steps }: { steps: PathwayStep[] }) {
 const PILL: Record<PathwayState, string> = {
   running: 'bg-accent-100 text-accent-700',
   done: 'bg-ok/15 text-ok',
-  failed: 'bg-accent-700 text-white',
+  failed: 'bg-accent-700 text-on-fill',
   skipped: 'bg-neutral-200 text-neutral-700',
   pending: 'bg-neutral-200 text-neutral-700',
 };

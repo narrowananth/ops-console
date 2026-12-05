@@ -15,7 +15,7 @@ export const SEVERITY_TIP: Record<Severity, string> = {
 };
 
 const TONE: Record<Severity, string> = {
-  [Severity.High]: 'bg-accent text-white',
+  [Severity.High]: 'bg-accent text-on-fill',
   [Severity.Medium]: 'bg-warn/15 text-warn',
   [Severity.Low]: 'bg-neutral-200 text-neutral-700',
 };

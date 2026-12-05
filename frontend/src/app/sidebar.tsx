@@ -29,9 +29,9 @@ export function Logo({ size = 28 }: { size?: number }) {
       className="block flex-none rounded-[22%]"
     >
       <rect width="32" height="32" className="fill-accent" />
-      <path d="M8 9.5l7 6.5-7 6.5" fill="none" className="stroke-white" strokeWidth="3.2" strokeLinecap="square" />
-      <rect x="17" y="20" width="8" height="3.2" className="fill-white" />
-      <rect x="25" y="4" width="3" height="3" className="fill-white" />
+      <path d="M8 9.5l7 6.5-7 6.5" fill="none" className="stroke-on-fill" strokeWidth="3.2" strokeLinecap="square" />
+      <rect x="17" y="20" width="8" height="3.2" className="fill-on-fill" />
+      <rect x="25" y="4" width="3" height="3" className="fill-on-fill" />
     </svg>
   );
 }
@@ -153,7 +153,7 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
 }
 
 const BADGE = {
-  alert: 'rounded-full bg-accent px-1.75 text-white',
+  alert: 'rounded-full bg-accent px-1.75 text-on-fill',
   attention: 'rounded-full bg-accent-100 px-1.75 text-accent-700',
   count: 'text-neutral-700',
 };

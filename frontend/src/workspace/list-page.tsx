@@ -46,7 +46,7 @@ export function ListPage({
             {badge > 0 && (
               <span
                 aria-hidden
-                className="absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center font-mono text-[9px] leading-3.5 font-semibold text-white"
+                className="absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-accent px-1 text-center font-mono text-[9px] leading-3.5 font-semibold text-on-fill"
               >
                 {badge}
               </span>

@@ -257,7 +257,7 @@ export function HealthBar({ area, action }: { area: HealthArea; action?: (item: 
           />
           <section
             aria-label="Needs attention"
-            className="absolute top-full right-5 z-50 mt-1.5 w-[min(680px,calc(100vw-48px))] rounded-xl border border-accent-300 bg-card p-3 text-xs text-accent-900 shadow-lg"
+            className="absolute top-full right-5 z-50 mt-1.5 w-[min(680px,calc(100vw-48px))] rounded-xl border border-accent-300 bg-popover p-3 text-xs text-accent-900 shadow-lg"
           >
             <ul aria-label="Failing items" className="m-0 flex max-h-96 list-none flex-col gap-2 overflow-auto p-0">
               {failing.map((item) => (

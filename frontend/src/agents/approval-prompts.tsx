@@ -65,7 +65,7 @@ function ApprovalCard({
             {prod && (
               <span
                 title="This touches production data. It always needs your Approval, whatever the Access mode."
-                className="rounded-full bg-accent px-2 py-px text-xs font-semibold tracking-normal text-white"
+                className="rounded-full bg-accent px-2 py-px text-xs font-semibold tracking-normal text-on-fill"
               >
                 PROD
               </span>

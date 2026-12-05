@@ -97,7 +97,7 @@ export function QuestionPanel({
     >
       <div className="flex items-center gap-2">
         {question.header && (
-          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tracking-wide text-white uppercase">
+          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tracking-wide text-on-fill uppercase">
             {question.header}
           </span>
         )}

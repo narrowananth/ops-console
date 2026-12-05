@@ -152,7 +152,7 @@ export function Overview(props: {
                 <div className="flex items-center gap-2">
                   <b className="truncate text-[15px]">{running.name}</b>
                   <span
-                    className={`rounded-full px-2 py-px text-[10px] font-semibold tracking-[0.04em] uppercase ${holder ? 'bg-accent text-white' : 'bg-neutral-200'}`}
+                    className={`rounded-full px-2 py-px text-[10px] font-semibold tracking-[0.04em] uppercase ${holder ? 'bg-accent text-on-fill' : 'bg-neutral-200'}`}
                   >
                     {holder ? 'Yours' : 'Built-in · read only'}
                   </span>
