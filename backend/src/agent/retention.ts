@@ -6,6 +6,7 @@ import { AccountsService } from '../accounts/accounts.service';
 import { StartupQueue } from '../common/startup-queue';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RunRegistry } from './runs';
 import { skillRunsDir } from './skill-plugin';
 import { Transcripts } from './transcripts';
 
@@ -25,6 +26,13 @@ export const BATCH_ROWS = 250;
 /** A pause between batches, so requests, the socket and runs go first. */
 const PAUSE_MS = 25;
 const CHECK_EVERY_MS = DAY_MS;
+
+/**
+ * A prune that leaves this share of the file's pages free, or this many bytes, rebuilds the file. The file has no
+ * auto-vacuum, so deleted rows leave free pages in it until a rebuild.
+ */
+export const COMPACT_SHARE = 0.05;
+export const COMPACT_BYTES = 20 * 1024 * 1024;
 
 /** A transcript no Session holds is deleted after this long without a write. */
 export const ORPHAN_TRANSCRIPT_DAYS = 14;
@@ -60,6 +68,7 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(RunRegistry) private readonly runs: RunRegistry,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -127,10 +136,28 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
         await pause(pauseMs);
       }
     }
-    // Keeps the write-ahead log from holding the deleted pages; free pages are reused by new rows.
-    if (total > 0) this.store.checkpoint();
-    if (total > 0) this.logger.log(`pruned ${total} rows older than ${KEEP_DAYS} days`);
+    if (total === 0) return 0;
+    this.logger.log(`pruned ${total} rows older than ${KEEP_DAYS} days`);
+    this.reclaim();
     return total;
+  }
+
+  /**
+   * Gives the pruned space back to the disk. The rebuild holds the daemon (about a second for 200 MB), so it runs only
+   * when the prune left enough free and no agent run is going; otherwise the free pages are reused by new rows and the
+   * next daily pass looks again.
+   */
+  private reclaim(): void {
+    const { total, free, size } = this.store.pages();
+    if ((free < total * COMPACT_SHARE && free * size < COMPACT_BYTES) || this.runs.sessionIds().length > 0) {
+      // Keeps the write-ahead log from holding the deleted pages.
+      this.store.checkpoint();
+      return;
+    }
+    this.store.compact();
+    const after = this.store.pages();
+    const freed = Math.max(0, total * size - after.total * after.size);
+    this.logger.log(`rebuilt the database after pruning: ${(freed / 1024 / 1024).toFixed(1)} MB freed`);
   }
 
   /** The oldest `batch` rows past `before`, by the column's index; table and column come from `RETAINED` only. */
