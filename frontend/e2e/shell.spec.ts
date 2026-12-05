@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -310,6 +310,57 @@ test('slashdocs asks for its server, saves it, then connects through its CLI', a
 test('a client route loads the shell on a fresh page', async ({ page }) => {
   await page.goto(`${daemon.url}/pull-requests#token=${daemon.token}`);
   await expect(page.getByRole('link', { name: 'Pull requests' })).toHaveClass(/font-extrabold/);
+});
+
+/**
+ * How far the tab's icon is from the sidebar logo: the largest gap of any colour channel, tile and glyph both. The page
+ * reads the icon the link points at, and a canvas turns the logo's oklch and the icon's hex into the same sRGB.
+ */
+const iconFromLogo = (page: Page) =>
+  page.evaluate(async () => {
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const tile = document.querySelector('[aria-label="Ops Console logo"] rect');
+    const glyph = document.querySelector('[aria-label="Ops Console logo"] path');
+    const href = document.querySelector('link[rel="icon"]')?.getAttribute('href');
+    if (!canvas || !tile || !glyph || !href) return Number.POSITIVE_INFINITY;
+    const rgb = (css: string | null | undefined) => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = css ?? 'transparent';
+      canvas.fillRect(0, 0, 1, 1);
+      return Array.from(canvas.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    };
+    const icon = new DOMParser().parseFromString(await (await fetch(href)).text(), 'image/svg+xml');
+    const pairs = [
+      [rgb(getComputedStyle(tile).fill), rgb(icon.querySelector('rect')?.getAttribute('fill'))],
+      [rgb(getComputedStyle(glyph).stroke), rgb(icon.querySelector('path')?.getAttribute('stroke'))],
+    ];
+    return Math.max(
+      ...pairs.flatMap(([logo = [], tab = []]) => logo.map((value, at) => Math.abs(value - (tab[at] ?? 0)))),
+    );
+  });
+
+test('the tab icon follows the console’s theme and looks like the sidebar logo in each', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute('href', '/favicon-dark.svg');
+  await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
+
+  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(icon).toHaveAttribute('href', '/favicon.svg');
+  await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
+
+  await page.reload();
+  await expect(icon).toHaveAttribute('href', '/favicon.svg');
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(icon).toHaveAttribute('href', '/favicon-dark.svg');
+
+  // The daemon serves both from the built UI, not the page that stands in for an unknown address.
+  for (const href of ['/favicon.svg', '/favicon-dark.svg']) {
+    const answer = await page.request.get(`${daemon.url}${href}`);
+    expect(answer.status()).toBe(200);
+    expect(answer.headers()['content-type']).toContain('image/svg+xml');
+  }
 });
 
 test('without a token the shell asks to sign in', async ({ page }) => {

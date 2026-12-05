@@ -7,7 +7,7 @@ import { ApiError } from '../lib/api';
 import { useHealth, useUpdates } from '../lib/queries';
 import { forgetToken, sessionToken } from '../lib/session';
 import { Shell } from './shell';
-import { useUi } from './ui-store';
+import { type Theme, useUi } from './ui-store';
 
 const BrowserWindow = lazy(async () => ({ default: (await import('../browser/browser-window')).BrowserWindow }));
 /** A Session's browser tab in a window of its own: it opens from the Browser panel and has no sidebar. */
@@ -76,10 +76,14 @@ function SignIn() {
   );
 }
 
+/** The tab's icon in each theme, drawn like the sidebar logo in that theme. */
+const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-dark.svg' };
+
 export function App() {
   const theme = useUi((state) => state.theme);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
     <div className="theme-anim flex h-screen min-h-160 flex-col bg-bg font-body text-text">
