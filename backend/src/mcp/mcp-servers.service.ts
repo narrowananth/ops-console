@@ -15,6 +15,7 @@ import {
   CONNECTOR_SERVERS,
   type ConnectorId,
   type CreateMcpServer,
+  createMcpServerSchema,
   ErrorCode,
   HealthStatus,
   McpAuth,
@@ -418,7 +419,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     } catch (error) {
       if (!(error instanceof RegistrationRefused)) throw error;
       await this.unbridge(name, target);
-      this.hosted.refuse(name, error.message);
+      if (error.lasting) this.hosted.refuse(name, error.message);
       return this.signIn(name, await fallBack(), signal);
     }
     if (signal.aborted) return this.get(name);
@@ -626,6 +627,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
     const label = this.accounts.all().find((account) => account.id === accountId)?.label;
     return servers.flatMap((server) => {
+      // A name a config file holds reaches the run's system prompt: only a plain one does.
+      if (!createMcpServerSchema.shape.name.safeParse(server.name).success) return [];
       const check = this.checks.get(server.name);
       const forRun = check && (check.account === null || check.account === label);
       return forRun && check.result === SignedInResult.NeedsSignIn

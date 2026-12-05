@@ -70,9 +70,14 @@ function mapped(error: unknown, signal?: AbortSignal): Error {
   if (error instanceof UnauthorizedError || error instanceof OAuthError)
     return new HostedAuthError('the sign-in was refused');
   if (error instanceof SseError && error.code === 401) return new HostedAuthError('the sign-in was refused');
-  // SSE's message endpoint answers a refused token with a plain error naming the status.
-  if (error instanceof Error && /\(HTTP 401\)/.test(error.message))
+  // SSE's message endpoint answers a refused token with a plain error naming the status; a server's own error never.
+  if (
+    !(error instanceof McpError) &&
+    error instanceof Error &&
+    /^Error POSTing to endpoint \(HTTP 401\)/.test(error.message)
+  ) {
     return new HostedAuthError('the sign-in was refused');
+  }
   if (error instanceof StreamableHTTPError) {
     if (error.code === 401) return new HostedAuthError('the sign-in was refused');
     if (error.code === 429) return new HostedRateLimited('rate limit reached');

@@ -16,9 +16,11 @@ import {
   OAuthClientInformationFullSchema,
   type OAuthClientInformationMixed,
   type OAuthClientMetadata,
+  OAuthMetadataSchema,
   type OAuthTokens,
   OAuthTokensSchema,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { checkResourceAllowed } from '@modelcontextprotocol/sdk/shared/auth-utils.js';
 import { ErrorCode } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
@@ -36,13 +38,25 @@ const itemSchema = z.object({
   tokens: OAuthTokensSchema.optional(),
   /** When `tokens` arrived, in ms since the epoch: `expires_in` counts from then. */
   obtained_at: z.number().optional(),
+  /** Where the sign-in was made, kept so a refresh goes there and nowhere a later discovery might point. */
+  server: z.object({ issuer: z.string(), metadata: OAuthMetadataSchema, resource: z.string().optional() }).optional(),
   /** The server the sign-in was made for: its tokens go to that address and no other. */
   url: z.string().optional(),
 });
 type Item = z.infer<typeof itemSchema>;
 
-/** The server will not let the console register a client of its own: it keeps Claude Code's per-account sign-in. */
-export class RegistrationRefused extends Error {}
+/**
+ * The server will not let the console register a client of its own: it keeps Claude Code's per-account sign-in.
+ * `lasting` is false when the server only gave no way to tell, so the refusal is not kept for the next Connect.
+ */
+export class RegistrationRefused extends Error {
+  constructor(
+    message: string,
+    readonly lasting = true,
+  ) {
+    super(message);
+  }
+}
 
 /** A registration answer that turns the console's client away for good; any other failure is worth a retry. */
 const REFUSING = new Set(['invalid_client_metadata', 'unapproved_software_statement', 'invalid_redirect_uri']);
@@ -247,16 +261,15 @@ export class KeychainSignIn {
     const item = await this.store.read();
     const url = item.url ?? this.serverUrl;
     const refreshToken = item.tokens?.refresh_token;
-    if (!url || !item.client || !refreshToken) throw new HostedAuthError(`${label} needs signing in again`);
+    const server = item.server;
+    if (!url || !item.client || !refreshToken || !server) throw new HostedAuthError(`${label} needs signing in again`);
     let tokens: OAuthTokens;
     try {
-      const found = await discoverOAuthServerInfo(url);
-      const resource = found.resourceMetadata?.resource;
-      tokens = await refreshAuthorization(found.authorizationServerUrl, {
-        metadata: found.authorizationServerMetadata,
+      tokens = await refreshAuthorization(server.issuer, {
+        metadata: server.metadata,
         clientInformation: item.client,
         refreshToken,
-        ...(resource ? { resource: new URL(resource) } : {}),
+        ...(server.resource ? { resource: new URL(server.resource) } : {}),
       });
     } catch (error) {
       // Only the server's own word that the grant or the client is no good ends the sign-in.
@@ -332,7 +345,7 @@ export class KeychainSignIn {
       });
       // A timeout or a decline while `auth` still runs is picked up by the await below, not left unhandled.
       code.catch(() => {});
-      const client = await this.register(url, redirect, signal);
+      const { client, server: authServer } = await this.register(url, redirect, signal);
       const provider = new Provider(this.store, label, scope, { redirect, state, onUrl }, url, client);
       const started = await auth(provider, { serverUrl: url, ...(scope ? { scope } : {}) }).catch((error: unknown) => {
         if (signal.aborted) throw signal.reason ?? error;
@@ -348,6 +361,7 @@ export class KeychainSignIn {
       });
       if (finished !== 'AUTHORIZED')
         throw new ApiError(409, ErrorCode.InvalidState, `${label} did not accept the sign-in`);
+      await this.store.write({ server: authServer });
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
@@ -360,7 +374,11 @@ export class KeychainSignIn {
    * Dynamic client registration, done here so only a definite answer reads as a refusal: a 401, a 403 or a refused
    * client metadata. A 5xx, a 429, a 404 or no answer is worth a retry.
    */
-  private async register(url: string, redirect: string, signal: AbortSignal): Promise<OAuthClientInformationMixed> {
+  private async register(
+    url: string,
+    redirect: string,
+    signal: AbortSignal,
+  ): Promise<{ client: OAuthClientInformationMixed; server: NonNullable<Item['server']> }> {
     const { label, scope } = this.options;
     const refused = () =>
       new RegistrationRefused(`${label} does not let Ops Console register: it signs in per Claude account`);
@@ -373,10 +391,22 @@ export class KeychainSignIn {
         ? new HostedUnreachable(reasonOf(error))
         : new ApiError(502, ErrorCode.UpstreamFailed, `${label} did not answer its sign-in metadata`);
     }
-    const metadata = found.authorizationServerMetadata;
-    if (metadata === undefined) {
-      throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} publishes no sign-in metadata`);
+    const parsed = OAuthMetadataSchema.safeParse(found.authorizationServerMetadata);
+    // No metadata says nothing for sure: Claude Code may still sign in, and the next Connect asks again.
+    if (!parsed.success) {
+      throw new RegistrationRefused(`${label} publishes no sign-in metadata Ops Console can use`, false);
     }
+    const metadata = parsed.data;
+    const resource = found.resourceMetadata?.resource;
+    // A token for another resource would be sent to this address: such a sign-in is not made.
+    if (resource !== undefined && !checkResourceAllowed({ requestedResource: url, configuredResource: resource })) {
+      throw new ApiError(409, ErrorCode.InvalidState, `${label} names a resource other than ${url}`);
+    }
+    const server = {
+      issuer: String(found.authorizationServerUrl),
+      metadata,
+      ...(resource === undefined ? {} : { resource }),
+    };
     if (!metadata.registration_endpoint) throw refused();
     const asked = scope ?? found.resourceMetadata?.scopes_supported?.join(' ');
     let answer: Response;
@@ -401,7 +431,7 @@ export class KeychainSignIn {
     const body: unknown = await answer.json().catch(() => null);
     if (answer.ok) {
       const client = OAuthClientInformationFullSchema.safeParse(body);
-      if (client.success) return client.data;
+      if (client.success) return { client: client.data, server };
       throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} answered the registration in a form it cannot read`);
     }
     const code = z.object({ error: z.string() }).safeParse(body);
