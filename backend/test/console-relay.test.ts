@@ -240,6 +240,29 @@ describe('the Console relay', () => {
     expect(one?.five_hour_pct).toBe(37);
   });
 
+  it('takes only the calls Claude Code makes, and no key once the hub is no longer the relay', async () => {
+    const ctx = await start();
+    const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');
+    const call = (method: string, route: string) =>
+      fetch(`${env.ANTHROPIC_BASE_URL}${route}`, {
+        method,
+        headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`, 'content-type': 'application/json' },
+        ...(method === 'GET' ? {} : { body: '{}' }),
+      });
+    expect((await call('POST', '/v1/messages/count_tokens')).status).toBe(200);
+    expect((await call('GET', '/v1/models?limit=5')).status).toBe(200);
+    for (const [method, route] of [
+      ['GET', '/v1/messages'],
+      ['POST', '/v1/models'],
+      ['POST', '/v1/messages/batches'],
+      ['DELETE', '/v1/messages'],
+    ] as const) {
+      expect((await call(method, route)).status, `${method} ${route}`).toBe(404);
+    }
+    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    expect((await ask(env)).status).toBe(401);
+  });
+
   it('refuses a key once its run ended, any other key, and any path but the API', async () => {
     const ctx = await start();
     const env = await ctx.relay.envFor('session-1', (await accounts(ctx)).find((one) => one.is_active)?.id ?? '');

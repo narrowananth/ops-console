@@ -50,6 +50,8 @@ export enum SignedInResult {
   NeedsSignIn = 'needs_sign_in',
   /** It answered, and there is no safe call that checks the sign-in. */
   NotChecked = 'not_checked',
+  /** The server answers with no token at all: it needs no sign-in. */
+  NoSignIn = 'no_sign_in',
 }
 
 export const signedInCheckSchema = z.object({

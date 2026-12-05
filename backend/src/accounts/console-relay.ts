@@ -50,8 +50,8 @@ export type HubMode = 'relay' | 'cliproxy' | 'folders';
 /** The id the Claude Code home stands under where a Claude account would. */
 export const HOME_ID = 'console-relay';
 
-/** The paths Claude Code calls for a run; every other path is refused. */
-const PATHS = ['/v1/messages', '/v1/models'];
+/** The calls Claude Code makes for a run, by method and path; every other is refused. */
+const CALLS = new Set(['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /v1/models']);
 /** A request body larger than this is refused: a long conversation with images stays well below it. */
 const MAX_BODY = 64 * 1024 * 1024;
 /** A token this close to its end is refreshed first: Claude Code refreshes it as it reads the account's usage. */
@@ -384,10 +384,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       if (!response.writableFinished) gone.abort();
     });
     const url = new URL(request.url ?? '/', 'http://relay');
-    if (!PATHS.some((allowed) => url.pathname === allowed || url.pathname.startsWith(`${allowed}/`))) {
+    if (!CALLS.has(`${request.method} ${url.pathname}`)) {
       return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
     }
-    const session = this.match(keyOf(request.headers));
+    // A key handed out while the hub was the relay is no good once it is not.
+    const session = this.on() ? this.match(keyOf(request.headers)) : null;
     if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
     const body = await readCapped(request, MAX_BODY);
     if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
