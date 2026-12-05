@@ -721,13 +721,33 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** When the first used-up account has room again, for a run that found none; null when Auto-switch is off or no reset is known. */
   earliestReset(): string | null {
-    const setting = this.setting();
-    if (!setting.auto_switch) return null;
-    const now = new Date();
-    const resets = this.rows()
+    return this.setting().auto_switch ? (this.firstFree()?.at ?? null) : null;
+  }
+
+  /** The used-up account that has room again first, and when; null when none is used up or no reset is known. */
+  firstFree(now = new Date()): { at: string; accountId: string } | null {
+    const threshold = this.setting().threshold;
+    const free = this.rows()
       .filter((row) => row.signedIn && row.enabled)
-      .flatMap((row) => freeAt(usageOf(row), setting.threshold, now) ?? []);
-    return resets.sort()[0] ?? null;
+      .flatMap((row) => {
+        const at = freeAt(usageOf(row), threshold, now);
+        return at === null ? [] : [{ at, accountId: row.id }];
+      });
+    return free.sort((a, b) => a.at.localeCompare(b.at))[0] ?? null;
+  }
+
+  /**
+   * For a run resuming at a reset: the active account when it has room at `now`, else the best account with room, made
+   * active with reason `auto`. Null when every account is still used up; one with no usage read does not count.
+   */
+  roomAt(now: Date): AccountRow | null {
+    const { ranked } = this.order(new Set(), now);
+    const active = this.setting().active_account_id;
+    if (active !== null && ranked.includes(active)) return this.get(active);
+    const next = ranked[0];
+    if (next === undefined) return null;
+    this.switchTo(next, SwitchReason.Auto);
+    return this.get(next);
   }
 
   /**
@@ -827,9 +847,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * The signed-in, enabled accounts not in `exclude` and not used up. `ranked` holds those with usage read, best first:
    * the Smart rank when Smart usage is on, otherwise lowest 5-hour usage first. `unread` holds the rest.
    */
-  private order(exclude: ReadonlySet<string>): { ranked: string[]; unread: string[] } {
+  private order(exclude: ReadonlySet<string>, now = new Date()): { ranked: string[]; unread: string[] } {
     const setting = this.setting();
-    const now = new Date();
     const open = this.rows().filter(
       (row) => !exclude.has(row.id) && row.signedIn && row.enabled && !usedUp(usageOf(row), setting.threshold, now),
     );

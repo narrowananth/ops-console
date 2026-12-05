@@ -368,6 +368,16 @@ export const runLimitSchema = z.object({
 
 export type RunLimit = z.infer<typeof runLimitSchema>;
 
+/** Resume at reset: a run that ended with every account used up starts again once one has room. */
+export const runResumeSchema = z.object({
+  /** When it starts: a minute past the reset. Null when it will not, as through CLIProxy, whose resets are not seen. */
+  at: z.string().nullable(),
+  /** The account that frees up then, by email; null when not known. */
+  account: z.string().nullable(),
+});
+
+export type RunResume = z.infer<typeof runResumeSchema>;
+
 /** Why a run ended badly, as its Run outcome keeps it: the exact error with its Failure class. */
 export const runReasonSchema = z.object({
   failure_class: z.enum(FailureClass),
@@ -414,6 +424,8 @@ export const agentRunSchema = z.object({
     .object({ attempt: z.number().int(), max_retries: z.number().int(), retry_at: z.string() })
     .nullable()
     .default(null),
+  /** Set for a run that ended on a usage limit: when it resumes on its own, if it does. */
+  resume: runResumeSchema.nullable().default(null),
   /** Milliseconds per phase over the run, in `RunPhase` order. */
   split: z.array(z.object({ phase: z.enum(RunPhase), ms: z.number().int() })),
   /** Why a run that ended failed, from its Run outcome; null for any other run and for one that ended before outcomes were kept. */

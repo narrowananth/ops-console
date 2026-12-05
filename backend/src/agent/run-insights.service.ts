@@ -9,6 +9,7 @@ import {
   type RunReason,
 } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
+import { ResumeAtReset } from './resume-at-reset';
 import {
   activityOf,
   classifyFailure,
@@ -40,6 +41,7 @@ export class RunInsights {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(RunStepsLog) private readonly log: RunStepsLog,
     @Inject(RunReasons) private readonly reasons: RunReasons,
+    @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
   ) {}
 
   /** Every run going, then every run that ended unfinished and was not dismissed. */
@@ -169,6 +171,7 @@ export class RunInsights {
       usage: usage ? runUsageOf(usage) : null,
       limit: limitOf(row),
       retry: run?.retry ?? null,
+      resume: this.resumes.viewOf(row, running),
       split:
         row.runStartedAt === null
           ? []

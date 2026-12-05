@@ -267,6 +267,8 @@ const agentSettingsSchema = z.object({
       agent_accounts: agentAccountsSettingSchema,
       /** Optional so a daemon that does not send it yet still parses. */
       health_checks: healthChecksSettingSchema.optional(),
+      /** Resume at reset; optional for the same reason. */
+      resume_at_reset: z.boolean().optional(),
     })
     .loose(),
 });
@@ -292,6 +294,7 @@ export function usePatchSettings() {
       agent_accounts?: AgentAccountsSetting;
       cliproxy?: CliProxySetting;
       health_checks?: HealthChecksSetting;
+      resume_at_reset?: boolean;
       repos?: ReposSetting;
       privacy?: PrivacySetting;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
@@ -1240,6 +1243,11 @@ export function useRunControls(sessionId: string) {
     }),
     dismiss: useMutation({
       mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}`, undefined, z.undefined()),
+      onSettled: settled,
+    }),
+    /** Don't resume: the run waiting for an account to free up stays ended. */
+    cancelResume: useMutation({
+      mutationFn: () => apiSend('DELETE', `/agent-runs/${sessionId}/resume`, undefined, z.undefined()),
       onSettled: settled,
     }),
   };
