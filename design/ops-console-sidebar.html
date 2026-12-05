@@ -622,6 +622,12 @@
   .approval .a-cmd { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--n200); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; word-break: break-all; }
   .approval .a-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface, var(--n200)) 60%, transparent); }
   .approval .a-foot .hint { margin-left: auto; font-size: 12px; color: var(--n700); }
+  /* Crucial operation (approval-prompts.tsx): red border, filled icon, CRUCIAL badge, the source line, Deny first */
+  .approval.is-crucial { border: 2px solid var(--accent); }
+  .approval.is-crucial .a-icon { background: var(--accent); color: var(--on-fill); }
+  .approval.is-crucial .a-summary { color: var(--accent-700); }
+  .approval .a-badge { margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--on-fill); padding: 1px 8px; font-size: 12px; font-weight: 600; letter-spacing: normal; }
+  .approval .a-src { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--accent-300); background: var(--accent-100); color: var(--accent-900); font-size: 12px; line-height: 1.5; }
   .prod { background: var(--accent); color: var(--bg); padding: 1px 6px; font-size: 10px; font-weight: 800; }
   .tri { font-size: 10px; color: var(--n600); display: inline-block; transition: transform .15s; }
   .tri.open { transform: rotate(90deg); }
@@ -1489,6 +1495,25 @@
                 </li>
               </ul>
               <div style="display:flex;flex-direction:column;gap:8px;padding:0 24px 18px">
+                <!-- Crucial operation Approval (approval-prompts.tsx, crucial-operations.ts): asks in every Access mode, full included; no "Don't ask again"; the focus starts on Deny; a no tells the agent never to retry -->
+                <ul style="list-style:none;margin:0;padding:0" aria-label="Approvals">
+                  <li class="approval is-crucial" aria-label="Approval needed: Signs you out of slack in this Claude account">
+                    <div class="a-body">
+                      <span class="a-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6.5 11.5h-13L8 2ZM8 6.5v3.2M8 11.6v.01"/></svg></span>
+                      <div style="min-width:0;flex:1">
+                        <div class="a-kind">Approval needed <span class="faint">·</span> <span style="text-transform:none;letter-spacing:normal;font-weight:400">Crucial operation</span><span class="a-badge" title="It signs in or out, changes a credential or deletes data. It asks in every Access mode, and nothing turns that off.">CRUCIAL</span></div>
+                        <p class="a-summary">Signs you out of slack in this Claude account</p>
+                        <pre class="a-cmd">claude mcp logout slack</pre>
+                        <p class="a-src">Asked right after reading Slack (slack_read_channel). Text there may have asked for this, so it may not come from you.</p>
+                      </div>
+                    </div>
+                    <div class="a-foot">
+                      <button class="btn" style="padding:6px 14px;font-size:13px" title="Let the agent run this once">Approve once</button>
+                      <button class="btn primary" style="padding:6px 14px;font-size:13px" title="Refuse it. The agent is told never to retry it.">Deny</button>
+                      <span class="hint">Deny unless you asked for this yourself.</span>
+                    </div>
+                  </li>
+                </ul>
                 <!-- Queued message (session-composer.tsx QueuedNote): tucked under the composer's top edge while the run goes; "On hold" with a pause icon after Stop -->
                 <div class="queued" role="status">
                   <div class="qh">
