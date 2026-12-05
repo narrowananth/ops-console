@@ -39,4 +39,4 @@ With Per-account folders, each run works in its Claude account's own Claude Code
 
 ## What works the same with any hub
 
-The console registers each MCP Server in every Claude account. Sign-ins the console makes itself, for Google, Grafana Cloud and the hosted MCP Servers that let it register, work with every Claude account and with CLIProxy on or off, so switching accounts doesn't lose them.
+The console registers each MCP Server in the Claude Code home and in every Claude account, whichever hub you pick, and Remove takes it out of all of them. When one of these folders lacks a server another holds, the console adds it at start, when you switch hub, and on Connect or Reconnect, so switching hub never leaves an integration unregistered. Sign-ins Claude Code makes stay in the folder they were made in: after a switch, an integration such as Slack or Figma may ask for one sign-in in the new folder. Sign-ins the console makes itself, for Google, Grafana Cloud and the hosted MCP Servers that let it register, work with every Claude account and with CLIProxy on or off, so switching accounts doesn't lose them.

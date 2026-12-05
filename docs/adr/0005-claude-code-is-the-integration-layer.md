@@ -40,7 +40,10 @@ with a key made per run. The relay sends each request to Anthropic with the OAut
 switching rules pick for it, read from that account's own Claude Code item and never written, and moves a request a usage
 limit refused to the next account with room, as CLIProxy does. An integration signed in once in the home, Slack and New
 Relic included, serves every account, one added later and an account switch mid-run alike. CLIProxy, and each account's
-own folder, stay as choices of the Claude account hub.
+own folder, stay as choices of the Claude account hub. Whichever is picked, the home and every account's folder hold the
+same MCP servers: the console registers and removes each in all of them, and copies one a folder lacks at start, on a
+change of hub and on Connect or Reconnect, so a change of hub finds every integration registered where runs now work.
+Only the sign-ins Claude Code makes stay in the folder they were made in.
 
 ## Consequences
 

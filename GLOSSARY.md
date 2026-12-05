@@ -59,7 +59,7 @@ account with its reason.
 
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
-the alert when one breaks or recovers.
+the alert when one breaks or recovers. An MCP server a Connector stands for counts under that Connector.
 
 **Sign-in by link**:
 Adding a Claude account without a browser tab on this Mac: the console shows Anthropic's sign-in
@@ -86,7 +86,8 @@ _Avoid_: built-in proxy, gateway
 
 **Claude Code home**:
 The one Claude Code folder every run shares through the Console relay: its MCP servers, their sign-ins and the
-transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage.
+transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage. Under any hub the home and every
+account's folder hold the same MCP servers, so a change of hub finds each one registered; their sign-ins stay per folder.
 
 **Auto-switch**:
 With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the
