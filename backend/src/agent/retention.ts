@@ -36,7 +36,7 @@ const COMPACT_SHARE = 0.05;
 const COMPACT_BYTES = 20 * 1024 * 1024;
 
 /** A transcript no Session holds is deleted after this long without a write. */
-const ORPHAN_TRANSCRIPT_DAYS = 14;
+export const ORPHAN_TRANSCRIPT_DAYS = 14;
 /** A run's Skill folder is deleted by the start-up sweep once it is this old: a run that old is long over. */
 const SKILL_FOLDER_HOURS = 24;
 const FIRST_CHECK_MS = 60_000;
