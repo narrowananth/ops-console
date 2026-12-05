@@ -481,6 +481,8 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
   await box.press('End');
   await box.pressSequentially(' $p');
   await expect(page.getByRole('listbox')).toContainText('pr');
+  // The edit box sits near the top of the conversation: the menu opens where it has room and shows whole.
+  await expect(page.getByRole('listbox')).toBeInViewport({ ratio: 1 });
   await box.press('Escape');
   for (let n = 0; n < 3; n++) await box.press('Backspace');
   await box.pressSequentially(' in dark mode');

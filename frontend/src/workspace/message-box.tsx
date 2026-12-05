@@ -11,7 +11,8 @@ import {
   withAttachments,
   withElementPicks,
 } from '@ops-console/shared';
-import { type ReactNode, type RefObject, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { apiBlob } from '../lib/api';
@@ -127,6 +128,8 @@ export function MessageBox({
   const id = session.id;
   const { text, setText, attachments, elements } = draft;
   const own = useRef<MessageEditorHandle>(null);
+  // The box the menus open against.
+  const frame = useRef<HTMLDivElement>(null);
   const editor = handle ?? own;
   // The `$`, `@`, `/`, `#` or `&` word before the cursor, which a menu is open for.
   const [token, setToken] = useState<Token | null>(null);
@@ -272,6 +275,7 @@ export function MessageBox({
     <>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping files is a shortcut; Attach files does the same */}
       <div
+        ref={frame}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes('Files')) return;
           event.preventDefault();
@@ -289,7 +293,7 @@ export function MessageBox({
         }}
         className={`relative rounded-3xl border bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-accent-400 focus-within:shadow-[0_0_0_3px_var(--color-accent-100)] ${dropping ? 'border-dashed border-accent-400 bg-accent-100' : 'border-divider'}`}
       >
-        {composerMenus.menu}
+        {composerMenus.menu && <MenuLayer anchor={frame}>{composerMenus.menu}</MenuLayer>}
         <PickedChips
           picks={elements.picks}
           thumb={(name) => attachments.find(name)?.preview ?? null}
@@ -385,5 +389,52 @@ export function MessageBox({
         />
       )}
     </>
+  );
+}
+
+/** Room between a menu and the box, a menu's tallest, and the room above under which it opens below instead. */
+const MENU_GAP = 6;
+const MENU_MAX = 288;
+const MENU_FLIP = 200;
+
+/**
+ * Draws a composer menu over the page, outside any list that scrolls, so it always shows whole: above the box when
+ * there is room, else below it, no taller than the room, scrolling inside. It follows the box as it scrolls and grows.
+ */
+function MenuLayer({ anchor, children }: { anchor: RefObject<HTMLElement>; children: ReactNode }) {
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const box = anchor.current;
+    if (!box) return;
+    const measure = () => {
+      const at = box.getBoundingClientRect();
+      const above = at.top - MENU_GAP * 2;
+      const below = window.innerHeight - at.bottom - MENU_GAP * 2;
+      const up = above >= MENU_FLIP || above >= below;
+      setPlace({
+        position: 'fixed',
+        left: at.left,
+        width: at.width,
+        maxHeight: Math.max(0, Math.min(MENU_MAX, up ? above : below)),
+        ...(up ? { bottom: window.innerHeight - at.top + MENU_GAP } : { top: at.bottom + MENU_GAP }),
+      });
+    };
+    measure();
+    const grows = new ResizeObserver(measure);
+    grows.observe(box);
+    window.addEventListener('scroll', measure, true);
+    window.addEventListener('resize', measure);
+    return () => {
+      grows.disconnect();
+      window.removeEventListener('scroll', measure, true);
+      window.removeEventListener('resize', measure);
+    };
+  }, [anchor]);
+  if (place === null) return null;
+  return createPortal(
+    <div style={place} className="z-50 flex flex-col">
+      {children}
+    </div>,
+    document.body,
   );
 }

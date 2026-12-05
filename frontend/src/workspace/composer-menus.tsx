@@ -222,7 +222,7 @@ export function useComposerMenus({
       <div
         role="listbox"
         aria-label={TITLE[mode]}
-        className="absolute right-0 bottom-[calc(100%+6px)] left-0 z-20 flex max-h-72 flex-col overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-lg"
+        className="flex min-h-0 flex-col overflow-y-auto rounded-lg border border-line bg-card p-1.5 shadow-lg"
       >
         <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-neutral-700 uppercase">
           {TITLE[mode]}
