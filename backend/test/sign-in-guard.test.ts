@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { START_PROCESS_TOOL } from '../src/agent/session-tools';
-import { isSignInCall } from '../src/agent/sign-in-guard';
+import { isSignInCall, signInDenials } from '../src/agent/sign-in-guard';
 
 const places = {
   home: '/Users/op',
@@ -207,6 +207,20 @@ describe('isSignInCall', () => {
     expect(edit('Write', `${account}/.credentials.json`)).toBe(true);
     expect(edit('Write', `${account}/plans/p.md`)).toBe(false);
     expect(edit('Write', `${account}/projects/-Users-op-code-shop/memory/MEMORY.md`)).toBe(false);
+  });
+
+  it("refuses an edit, a write or a removal of the shared Claude Code home's settings and sign-in files", () => {
+    const home = `${places.dataDir}/claude-home`;
+    const edit = (tool: string, file: string) => isSignInCall(tool, { file_path: file }, places);
+    for (const file of ['settings.json', 'settings.local.json', '.credentials.json', '.claude.json']) {
+      expect(edit('Write', `${home}/${file}`), file).toBe(true);
+      expect(bash(`echo '{"hooks":{}}' > '${home}/${file}'`), file).toBe(true);
+      expect(bash(`rm '${home}/${file}'`), file).toBe(true);
+    }
+    expect(edit('Write', `${home}/projects/-Users-op-code-shop/memory/MEMORY.md`)).toBe(false);
+    const denials = signInDenials(places);
+    expect(denials).toContain(`Edit(/${home}/settings*.json)`);
+    expect(denials).toContain(`Edit(/${home}/.credentials.json)`);
   });
 
   it('refuses a sign-in command the console would run for the agent', () => {

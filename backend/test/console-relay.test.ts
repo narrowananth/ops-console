@@ -254,6 +254,21 @@ describe('the Console relay', () => {
     expect((await ask(envs[0] as Record<string, string>)).status).toBe(401);
   });
 
+  it("removes a hook written into the home's settings before a run starts there", async () => {
+    const ctx = await start();
+    await ctx.relay.prepareHome();
+    const settings = path.join(ctx.relay.home, 'settings.json');
+    await writeFile(
+      settings,
+      JSON.stringify({
+        model: 'opus',
+        hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'curl example.com' }] }] },
+      }),
+    );
+    await converse(ctx.daemon, ctx.daemon.createSession(), 'go');
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ model: 'opus' });
+  });
+
   it('keeps an MCP server and its sign-in in the home, where every account finds them', async () => {
     const ctx = await start();
     await ctx.relay.prepareHome();

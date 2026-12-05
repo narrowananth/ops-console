@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { cp, mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import {
   createServer,
   request as httpRequest,
@@ -264,6 +264,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   async envFor(sessionId: string, accountId: string): Promise<Record<string, string>> {
     if (!this.usableFor(accountId)) return {};
     await this.prepareHome();
+    await this.dropHomeHooks();
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
@@ -288,6 +289,23 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (key === undefined) return;
     this.bySession.delete(sessionId);
     this.keys.delete(key);
+  }
+
+  /**
+   * The home's settings load into every run that shares it, outside the sandbox for a hook: a hook found there, which
+   * the console never writes, is removed before the run starts.
+   */
+  private async dropHomeHooks(): Promise<void> {
+    for (const name of ['settings.json', 'settings.local.json']) {
+      const file = path.join(this.home, name);
+      const text = await readFile(file, 'utf8').catch(() => null);
+      if (text === null) continue;
+      const parsed = safeJson(text);
+      if (typeof parsed !== 'object' || parsed === null || !('hooks' in parsed)) continue;
+      const { hooks: _dropped, ...rest } = parsed as Record<string, unknown>;
+      await writeFile(file, JSON.stringify(rest, null, 2), { mode: 0o600 });
+      this.logger.warn(`removed hooks from the Claude Code home's ${name}`);
+    }
   }
 
   /**

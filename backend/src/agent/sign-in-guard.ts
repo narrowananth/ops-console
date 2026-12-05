@@ -159,6 +159,9 @@ export function signInDenials({ home, dataDir }: Omit<GuardPlaces, 'workingDir'>
   const files = [
     path.join(dataDir, 'accounts', '*', '.credentials.json'),
     path.join(dataDir, 'accounts', '*', 'settings*.json'),
+    // The Claude Code home every run shares through the Console relay: its settings load into every later run.
+    path.join(dataDir, 'claude-home', '.credentials.json'),
+    path.join(dataDir, 'claude-home', 'settings*.json'),
     '/**/.claude.json',
     '/**/.claude/.credentials.json',
     path.join(home, '.claude', 'settings*.json'),
@@ -600,6 +603,12 @@ function isCredentialPath(file: string, places: GuardPlaces, removal: boolean): 
   if (
     path.dirname(target) === realPath(path.join(places.home, '.claude')).toLowerCase() &&
     /^settings.*\.json$/.test(name)
+  )
+    return true;
+  // The Claude Code home's settings and sign-in load into every run that shares it.
+  if (
+    path.dirname(target) === realPath(path.join(places.dataDir, 'claude-home')).toLowerCase() &&
+    ACCOUNT_FILE.test(name)
   )
     return true;
   const accounts = realPath(path.join(places.dataDir, 'accounts')).toLowerCase();
