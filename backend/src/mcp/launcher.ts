@@ -19,40 +19,31 @@ export async function storedEnvVar(keychain: Keychain, server: string, name: str
 }
 
 /**
- * Stored beside a server's env vars: the exact command and arguments the console registered for it, as JSON. The
- * launcher hands the values to that command and no other, so a config file a run rewrote cannot borrow them.
+ * The Keychain key beside `mcp:<name>` holding the exact command and arguments the console registered for the server, as
+ * JSON. The launcher hands the server's values to that command and no other, so a config file a run rewrote cannot
+ * borrow them.
  */
-export const ARGV_KEY = '@argv';
+export const argvKey = (server: string) => `mcp-argv:${server}`;
 
-/** A server's env vars with the command they belong to, as the item stores them. */
-export function bindArgv(env: Record<string, string>, argv: string[]): Record<string, string> {
-  return { ...env, [ARGV_KEY]: JSON.stringify(argv) };
-}
-
-/** The env vars stored under `mcp:<name>`, without the command they are bound to; anything unreadable is none. */
+/** The env vars stored under `mcp:<name>`; anything unreadable is no env vars. */
 export function parseEnv(stored: string): Record<string, string> {
   try {
-    const { [ARGV_KEY]: _bound, ...env } = envSchema.parse(JSON.parse(stored));
-    return env;
+    return envSchema.parse(JSON.parse(stored));
   } catch {
     return {};
   }
 }
 
-/** The command an item's values are bound to; `null` when it names none. */
-export function boundArgv(stored: string): string[] | null {
+/** Whether the launcher may hand a server's values to `argv`: only the very command `bound` names, word for word. */
+export function handsTo(bound: string | null, argv: string[]): boolean {
+  if (bound === null) return false;
+  let words: string[];
   try {
-    const bound = envSchema.parse(JSON.parse(stored))[ARGV_KEY];
-    return bound === undefined ? null : z.array(z.string()).parse(JSON.parse(bound));
+    words = z.array(z.string()).parse(JSON.parse(bound));
   } catch {
-    return null;
+    return false;
   }
-}
-
-/** Whether the launcher may hand an item's values to `argv`: only the very command the console registered. */
-export function handsTo(stored: string, argv: string[]): boolean {
-  const bound = boundArgv(stored);
-  return bound !== null && bound.length === argv.length && bound.every((word, index) => word === argv[index]);
+  return words.length === argv.length && words.every((word, index) => word === argv[index]);
 }
 
 /** Variables that make Node or the dynamic loader run code of the caller's choosing in a process holding secrets. */
@@ -167,7 +158,7 @@ export async function runMcpExec(
   if (!name || dash !== 1 || !command) return 2;
   await waitForHandover(flag, HANDOVER_LIMIT_MS);
   const stored = await keychain.get(secretsKey(name));
-  if (stored !== null && !handsTo(stored, argv.slice(dash + 1))) {
+  if (stored !== null && !handsTo(await keychain.get(argvKey(name)), argv.slice(dash + 1))) {
     process.stderr.write(
       `mcp-exec: ${name}'s Keychain values are for the command Ops Console registered, not this one\n`,
     );

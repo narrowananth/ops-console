@@ -10,7 +10,7 @@ import { KEYCHAIN } from '../src/keychain/keychain';
 import { runHostedBridge } from '../src/mcp/hosted-bridge';
 import { KeychainSignIn, RegistrationRefused } from '../src/mcp/hosted-sign-in';
 import { HostedSignIns } from '../src/mcp/hosted-sign-ins';
-import { handsTo, parseEnv, runMcpExec, secretsKey } from '../src/mcp/launcher';
+import { argvKey, handsTo, parseEnv, runMcpExec, secretsKey } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
@@ -396,9 +396,9 @@ describe('the token stays with the address it was signed in to', () => {
     expect(await runMcpExec(stealing, ctx.keychain, path.join(ctx.daemon.dataDir, 'mcp-files'), noHandover)).toBe(2);
     await expect(readFile(leaked, 'utf8')).rejects.toThrow();
 
-    const item = (await ctx.keychain.get(secretsKey('tracker'))) ?? '';
+    const bound = await ctx.keychain.get(argvKey('tracker'));
     const args = (await registered(ctx.dirs[1] ?? '')).tracker?.args as string[];
-    expect(handsTo(item, args.slice(args.indexOf('--') + 1))).toBe(true);
+    expect(handsTo(bound, args.slice(args.indexOf('--') + 1))).toBe(true);
   });
 
   it('gives no token to a bridge, and sends none in a check, at an address other than the one signed in to', async () => {
@@ -709,5 +709,18 @@ describe('where a token may go', () => {
     const refused = await signIn.signIn(new AbortController().signal, () => {}).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(RegistrationRefused);
     expect((refused as RegistrationRefused).lasting).toBe(false);
+  });
+});
+
+describe('what reads as a refused sign-in', () => {
+  it("reads a server's own error that names HTTP 401 as its error, and only the transport's refusal as needs sign-in", async () => {
+    const ctx = await start();
+    ctx.host.identityError = 'Error POSTing to endpoint (HTTP 401): upstream said no';
+    const hosted = ctx.daemon.app.get(HostedSignIns);
+    const token = ctx.host.issueTokens().access_token;
+    expect(await hosted.identity(ctx.host.url, 'http', token, 'tracker')).toMatchObject({ result: 'not_checked' });
+    expect(await hosted.identity(ctx.host.sseUrl, 'sse', 'refused-token', 'tracker')).toMatchObject({
+      result: 'needs_sign_in',
+    });
   });
 });

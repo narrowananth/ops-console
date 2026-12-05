@@ -47,7 +47,7 @@ import { configFile, type RegisteredServer, readEntry, readProject, readRegister
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
-import { bindArgv, boundArgv, launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
+import { argvKey, launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -178,9 +178,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     for (const entry of await this.registered()) {
       if (done.has(entry.name) || unwrapLauncher(this.config.launcher, entry.command, entry.args) === null) continue;
       done.add(entry.name);
-      const stored = await this.keychain.get(secretsKey(entry.name));
-      if (stored === null || boundArgv(stored) !== null) continue;
-      await this.keychain.set(secretsKey(entry.name), JSON.stringify(bindArgv(parseEnv(stored), entry.args.slice(3))));
+      if ((await this.keychain.get(secretsKey(entry.name))) === null) continue;
+      if ((await this.keychain.get(argvKey(entry.name))) !== null) continue;
+      await this.keychain.set(argvKey(entry.name), JSON.stringify(entry.args.slice(3)));
     }
   }
 
@@ -1190,12 +1190,14 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   private async saveEnv(name: string, env: Record<string, string>, argv: string[]): Promise<void> {
-    await this.keychain.set(secretsKey(name), JSON.stringify(bindArgv(env, argv)));
+    await this.keychain.set(secretsKey(name), JSON.stringify(env));
+    await this.keychain.set(argvKey(name), JSON.stringify(argv));
     this.envs.set(name, env);
   }
 
   private async dropEnv(name: string): Promise<void> {
     await this.keychain.delete(secretsKey(name));
+    await this.keychain.delete(argvKey(name));
     this.envs.set(name, {});
   }
 
