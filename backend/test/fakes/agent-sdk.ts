@@ -422,6 +422,12 @@ export class FakeAgentSdk implements AgentSdk {
           denials.push({ tool_name: step.tool, tool_use_id: id, tool_input: step.input });
           await result(message, true);
         };
+        // The `skills` list hides every other skill from the main agent, and the Skill tool refuses it before any hook.
+        const skill = step.tool === 'Skill' ? String(step.input.skill ?? '') : null;
+        if (skill !== null && !step.agent && Array.isArray(options.skills) && !options.skills.includes(skill)) {
+          await result(`Unknown skill: ${skill}`, true);
+          continue;
+        }
 
         const pre = await hooks(
           'PreToolUse',
@@ -496,9 +502,17 @@ export class FakeAgentSdk implements AgentSdk {
     });
   }
 
-  /** `Bash(<prefix>:*)`, tool names and a trailing `*` on a tool name, as Claude Code reads deny rules. */
+  /**
+   * `Bash(<prefix>:*)`, `Skill(<name>)`, tool names and a trailing `*` on a tool name, as Claude Code reads deny rules.
+   * A plugin's skill answers to its own name too, as Claude Code keeps it as an alias of `<plugin>:<name>`.
+   */
   private disallowed(rules: string[], tool: string, input: Record<string, unknown>): boolean {
     return rules.some((rule) => {
+      const skill = /^Skill\((.+)\)$/.exec(rule);
+      if (skill) {
+        const name = String(input.skill ?? '');
+        return tool === 'Skill' && (name === skill[1] || name.slice(name.lastIndexOf(':') + 1) === skill[1]);
+      }
       const bash = /^Bash\((.+):\*\)$/.exec(rule);
       if (bash)
         return (

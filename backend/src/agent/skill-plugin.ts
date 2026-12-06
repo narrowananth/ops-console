@@ -89,6 +89,21 @@ export async function writeDefaultSkills(folder: string): Promise<void> {
   });
 }
 
+/**
+ * Bundled skills: the ones Claude Code itself ships. `ship` and `steward` act on the Git host, which ADR 0002 keeps for
+ * the console; a Trigger run takes the method of `verify`, `run` and `code-review` from its Playbook.
+ */
+const BUNDLED_SKILLS = ['ship', 'steward', 'verify', 'run', 'code-review'];
+
+/**
+ * The deny rules that keep the bundled skills from a Trigger run and its subagents, which the `skills` list does not
+ * reach. Claude Code matches `Skill(<name>)` on a plugin's skill of that name too, so a name the run holds stays open.
+ */
+export function bundledSkillDenials(held: SkillCopy[]): string[] {
+  const names = new Set(held.map((skill) => skill.name));
+  return BUNDLED_SKILLS.filter((name) => !names.has(name)).map((name) => `Skill(${name})`);
+}
+
 /** Cleanup never hides why a run failed: a folder that cannot be removed stays in the temp folder. */
 export const removeSkillPlugin = (folder: string): Promise<void> =>
   rm(folder, { recursive: true, force: true }).catch(() => {});

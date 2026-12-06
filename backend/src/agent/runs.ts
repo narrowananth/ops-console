@@ -143,6 +143,10 @@ export const isOperatorChat = (run: {
   prAction: PrAction | null;
 }): boolean => run.onFinish === null && run.purpose === RunPurpose.Chat && !run.readOnly && run.prAction === null;
 
+/** A run for a Trigger: a job's turn, a Reply in thread or a pull request action Round. It sees only the skills it is given. */
+export const isTriggerRun = (run: { purpose: RunPurpose; prAction: PrAction | null }): boolean =>
+  run.purpose !== RunPurpose.Chat || run.prAction !== null;
+
 export class RunRegistry {
   private readonly runs = new Map<string, Run>();
 

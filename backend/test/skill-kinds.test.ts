@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SessionKind, SKILL_LIMITS } from '@ops-console/shared';
+import { AccessMode, SessionKind, SKILL_LIMITS } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
@@ -481,6 +481,42 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
       'the second run',
     );
     expect(lastCall(daemon)?.prompt).toMatch(/^Use the "ops-console-skills:caveman-review" skill for this task\.\n\n/);
+  });
+
+  it("runs /ship and /steward only as the console's own skill of that name, and refuses them with none (button-run-skill-allowlist 6)", async () => {
+    const { daemon, http } = await start();
+    // A Project skill of that name is the Repo's, not the console's.
+    await projectSkill('ship', 'Project copy.');
+    const session = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, session, 'first');
+    const calls = daemon.sdk.calls.length;
+
+    for (const text of ['/ship the spec', '/steward']) {
+      const refused = await http.post(`/sessions/${session}/messages`, { text });
+      expect([refused.status, refused.body.error.code], text).toEqual([404, 'skill_not_found']);
+      expect(refused.body.error.message, text).toMatch(/the console pushes and opens pull requests/);
+    }
+    // An edit to `/ship` is refused before any file goes back.
+    const last = (await http.get(`/sessions/${session}/messages`)).body.data.findLast(
+      (m: { role: string }) => m.role === 'user',
+    );
+    const edited = await http.post(`/sessions/${session}/messages/${last.id}/edit`, { text: '/ship' });
+    expect([edited.status, edited.body.error.code]).toEqual([404, 'skill_not_found']);
+    expect(daemon.sdk.rewinds).toEqual([]);
+    expect(daemon.sdk.calls.length).toBe(calls);
+    expect((await http.get(`/sessions/${session}`)).body.data.state).toBe('idle');
+
+    // The console's own skill runs, and no deny rule by name stops the agent loading it.
+    await http.post('/skill-packs/ops-console/install');
+    await custom(http, 'steward');
+    daemon.sdk.script({ tool: 'Skill', input: { skill: 'ops-console-skills:ship' } }, { text: 'Done.' });
+    await converse(daemon, session, '/ship the spec');
+    expect(lastCall(daemon)?.prompt).toBe('Use the "ops-console-skills:ship" skill for this task.\n\nthe spec');
+    expect(daemon.sdk.ran).toEqual([{ tool: 'Skill', input: { skill: 'ops-console-skills:ship' } }]);
+    await converse(daemon, session, '/steward watch the checks');
+    expect(lastCall(daemon)?.prompt).toBe(
+      'Use the "ops-console-skills:steward" skill for this task.\n\nwatch the checks',
+    );
   });
 });
 

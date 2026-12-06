@@ -240,6 +240,10 @@ A skill the console gives every run except a pull request action's, for document
 only, with no install: the Skills page and the `$` menu do not list it, and a Playbook can neither attach nor drop it. A skill
 the Playbook holds or the Repo or folder provides for the same output comes first.
 
+**Bundled skill**:
+A skill Claude Code itself ships, such as `verify`, `run`, `code-review`, `ship` and `steward`. Not a Built-in skill, which
+the console ships in a Skill pack.
+
 **Skill message**:
 A Session message that starts with `$` (or `/`) and a skill's name, followed by a free note that is the task. It runs that skill and
 not the Playbook, for that message only. Any other message runs the Playbook.

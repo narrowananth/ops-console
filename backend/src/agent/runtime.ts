@@ -125,7 +125,7 @@ import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
-import { isOperatorChat, type Run, RunRegistry, type RunSummary } from './runs';
+import { isOperatorChat, isTriggerRun, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
 import {
@@ -150,6 +150,7 @@ import {
 } from './sessions.service';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import {
+  bundledSkillDenials,
   defaultSkillNames,
   defaultSkillsFolder,
   removeSkillPlugin,
@@ -836,8 +837,8 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   async edit(sessionId: string, messageId: string, text: string, picked?: SkillRef): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
-    // A picked skill that is gone is refused before any file goes back.
-    if (picked) this.skillMenu.resolve(session, text, picked);
+    // A picked skill that is gone, or a `/ship` with no console skill to take it, is refused before any file goes back.
+    this.skillMenu.resolve(session, text, picked);
     const { before, reverted, revert_error } = await this.rewindToPrompt(session, messageId, 'edited');
     // The first message has nothing before it: the conversation starts over.
     const run = this.beginMessage(
@@ -1645,10 +1646,20 @@ export class AgentRuntime implements OnModuleDestroy {
     const attached = this.attachments.existingFolder(run.sessionId);
     // A run the operator started writes its files for them in the Session's output folder (a read-only run has none).
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
+    // A pull request action Round loads no skill but a skill message's own: its Playbook's Skills are text in its opening
+    // prompt.
+    const held = run.prAction === null || !run.onlyHeldSkills ? run.skills : [];
     // The run's Skills sit in a folder of their own that the Run sandbox lets it read.
-    const skillFolder = run.skills.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
+    const skillFolder = held.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
     // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
     const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
+    // A Trigger run sees only the skills it is given. A Session message under a Playbook that holds Skills is limited to
+    // them; any other Session message, a skill message too, sees every skill in reach.
+    const trigger = isTriggerRun(run);
+    const skillList =
+      trigger || (skillFolder !== null && run.onlyHeldSkills)
+        ? [...skillNames(held), ...(defaultsFolder === null ? [] : defaultSkillNames())]
+        : null;
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
@@ -1710,10 +1721,8 @@ export class AgentRuntime implements OnModuleDestroy {
             plugins: [skillFolder, defaultsFolder]
               .filter((folder) => folder !== null)
               .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
-            ...(skillFolder !== null && run.onlyHeldSkills
-              ? { skills: [...skillNames(run.skills), ...(defaultsFolder === null ? [] : defaultSkillNames())] }
-              : {}),
           }),
+      ...(skillList === null ? {} : { skills: skillList }),
       model: session.model,
       effort: SDK_EFFORT[session.effort],
       permissionMode: PERMISSION_MODES[session.accessMode],
@@ -1817,6 +1826,9 @@ export class AgentRuntime implements OnModuleDestroy {
         ...(run.readOnly ? READ_ONLY_DENIALS : []),
         // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
         ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
+        // A Session message gets none: `Skill(ship)` would stop the Ops Console pack's `ship` too. The console refuses a
+        // `/ship` or `/steward` it has no skill for (`SkillMenuService.resolve`).
+        ...(trigger ? bundledSkillDenials(held) : []),
         // Not offered, so the agent does not plan around them; a Read list refuses a call that arrives (`beforeTool`).
         ...toolRefusals(),
         ...run.deny,
