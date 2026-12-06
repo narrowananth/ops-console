@@ -27,7 +27,7 @@ import { useAddress } from '../lib/remember';
 import { returnState } from '../lib/return-to';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
-import { inWords, NO_SKILL_LINES, TRIGGER_GROUPS, TRIGGER_TIPS, type TriggerKind, triggerKind } from './labels';
+import { NO_SKILL_LINES, TRIGGER_GROUPS, TRIGGER_TIPS, type TriggerKind, triggerKind, triggerWords } from './labels';
 import { SourceTag } from './source-tag';
 
 /** The Dropdown value for a Trigger running its built-in Trigger skill. */
@@ -153,11 +153,7 @@ function TriggerPanel({ view }: { view: TriggerView }) {
         </section>
       )}
       {trigger !== Trigger.SessionMessage && (
-        <HelpersCard
-          helpers={view.helpers}
-          pending={patch.isPending}
-          onSave={(ids) => save({ helper_ids: ids })}
-        />
+        <HelpersCard helpers={view.helpers} pending={patch.isPending} onSave={(ids) => save({ helper_ids: ids })} />
       )}
       {(trigger === Trigger.Verify || trigger === Trigger.Fix) && (
         <SettingsCard view={view} pending={patch.isPending} onSave={save} />
@@ -273,7 +269,8 @@ function SkillCard({
 }
 
 /** The pack of a Built-in skill's id, `builtin:<pack id>/<skill name>`; null for a Custom Skill. */
-const packOfId = (id: string) => (id.startsWith(BUILTIN_ID_PREFIX) ? (id.slice(BUILTIN_ID_PREFIX.length).split('/')[0] ?? null) : null);
+const packOfId = (id: string) =>
+  id.startsWith(BUILTIN_ID_PREFIX) ? (id.slice(BUILTIN_ID_PREFIX.length).split('/')[0] ?? null) : null;
 
 const kindOf = (helper: HelperSkill) => (helper.source === SkillSource.Builtin ? SkillKind.Builtin : SkillKind.Custom);
 
@@ -348,7 +345,9 @@ function HelpersCard({
           <Button
             className="self-start px-2.5 py-1 text-xs"
             disabled={full || pending}
-            title={full ? `A Trigger holds ${TRIGGER_LIMITS.helpers} Helper skills at most. Remove one first.` : undefined}
+            title={
+              full ? `A Trigger holds ${TRIGGER_LIMITS.helpers} Helper skills at most. Remove one first.` : undefined
+            }
             aria-expanded={listing}
             onClick={() => setListing(!listing)}
           >
@@ -468,8 +467,8 @@ function UpgradeNotice({ notice }: { notice: MigrationNotice }) {
         </Button>
       </div>
       <p className={note}>
-        Each Trigger now runs one skill. Each Playbook you made became a Custom Skill holding its rules and steps, and
-        a Trigger that ran it runs that Skill now.
+        Each Trigger now runs one skill. Each Playbook you made became a Custom Skill holding its rules and steps, and a
+        Trigger that ran it runs that Skill now.
       </p>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {notice.map((row) => {
@@ -495,10 +494,9 @@ function UpgradeNotice({ notice }: { notice: MigrationNotice }) {
 function becameWords(row: MigrationNotice[number]): string {
   const runs = row.triggers.filter((trigger) => SKILL_TRIGGERS.includes(trigger));
   const chats = row.triggers.filter((trigger) => !SKILL_TRIGGERS.includes(trigger));
-  const names = (triggers: Trigger[]) => inWords(triggers.map((trigger) => TRIGGER_LABELS[trigger].label));
   const words = [
-    runs.length > 0 ? `${names(runs)} ${runs.length === 1 ? 'runs' : 'run'} it.` : '',
-    chats.length > 0 ? `It ran on ${names(chats)}: call it with $${row.skill} when you want it.` : '',
+    runs.length > 0 ? `${triggerWords(runs)} ${runs.length === 1 ? 'runs' : 'run'} it.` : '',
+    chats.length > 0 ? `It ran on ${triggerWords(chats)}: call it with $${row.skill} when you want it.` : '',
   ].filter(Boolean);
   return words.length > 0 ? words.join(' ') : 'It ran on no Trigger.';
 }

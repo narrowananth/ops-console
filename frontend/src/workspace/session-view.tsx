@@ -22,6 +22,7 @@ import { BellIcon, BookIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import {
+  useAlert,
   useBrowserTabCount,
   useDeletePrompt,
   useDeleteSession,
@@ -43,7 +44,7 @@ import {
   warmSession,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { PlaybookLink } from '../playbooks/job-steps';
+import { Followed, lastJob } from '../triggers/job-steps';
 import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
@@ -489,32 +490,19 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                           : null
                       }
                       links={
-                        session.alert_id || session.playbook ? (
+                        session.alert_id ? (
                           <>
-                            {session.alert_id && (
-                              <Link
-                                to={alertPath(session.alert_id)}
-                                title="Open the Monitor Alert this Session verifies and fixes"
-                                className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-text no-underline hover:bg-neutral-200"
-                              >
-                                <span className="flex w-4 flex-none justify-center text-neutral-700">
-                                  <BellIcon />
-                                </span>
-                                Alert →
-                              </Link>
-                            )}
-                            {session.playbook && (
-                              <div className="flex items-center gap-3 px-3 py-2 text-sm">
-                                <span className="flex w-4 flex-none justify-center text-neutral-700">
-                                  <BookIcon />
-                                </span>
-                                <PlaybookLink
-                                  playbook={session.playbook}
-                                  label={`Playbook: ${session.playbook.name}`}
-                                  title="The agent follows this Playbook's rules in every message here. Open it to read or change them."
-                                />
-                              </div>
-                            )}
+                            <Link
+                              to={alertPath(session.alert_id)}
+                              title="Open the Monitor Alert this Session verifies and fixes"
+                              className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-text no-underline hover:bg-neutral-200"
+                            >
+                              <span className="flex w-4 flex-none justify-center text-neutral-700">
+                                <BellIcon />
+                              </span>
+                              Alert →
+                            </Link>
+                            <AlertSkill alertId={session.alert_id} />
                           </>
                         ) : null
                       }
@@ -568,3 +556,18 @@ const SESSION_STATE: Record<SessionState, PathwayState> = {
   [SessionState.WaitingApproval]: 'running',
   [SessionState.Failed]: 'failed',
 };
+
+/** The skill the Alert's last Verification or Fix followed, under the Alert link; nothing before its first job. */
+function AlertSkill({ alertId }: { alertId: string }) {
+  const alert = useAlert(alertId);
+  const job = alert.data ? lastJob(alert.data) : null;
+  if (!job || (!job.skill && !job.playbook)) return null;
+  return (
+    <div className="flex items-center gap-3 px-3 py-2 text-sm">
+      <span className="flex w-4 flex-none justify-center text-neutral-700">
+        <BookIcon />
+      </span>
+      <Followed job={job} />
+    </div>
+  );
+}

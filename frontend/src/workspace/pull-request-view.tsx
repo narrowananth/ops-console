@@ -1,11 +1,11 @@
 import {
-  PlaybookTrigger,
   PrAction,
   PrMergeState,
   PrReviewEvent,
   PrReviewState,
   PrState,
   type PullRequestDetail,
+  Trigger,
 } from '@ops-console/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -17,8 +17,8 @@ import { item, menu } from '../components/ui/item';
 import { Markdown } from '../components/ui/markdown';
 import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { useTriggerPlaybook } from '../playbooks/job-steps';
-import { withPlaybook } from '../playbooks/labels';
+import { useTrigger } from '../triggers/job-steps';
+import { withSkill } from '../triggers/labels';
 import { AddressCommentsDialog } from './address-comments';
 import { AgentReviewDialog } from './agent-review-dialog';
 import { sessionPath } from './links';
@@ -76,9 +76,9 @@ function Loaded(props: {
   const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'files', 'commits']), 'overview');
   const [descriptionFolded, toggleDescription] = useFold('description');
   const viewed = useViewed(pr);
-  const reviewPlaybook = useTriggerPlaybook(PlaybookTrigger.ReviewPr);
-  const addressPlaybook = useTriggerPlaybook(PlaybookTrigger.AddressComments);
-  const checkPlaybook = useTriggerPlaybook(PlaybookTrigger.CheckReply);
+  const reviewSkill = useTrigger(Trigger.ReviewPr)?.skill;
+  const addressSkill = useTrigger(Trigger.AddressComments)?.skill;
+  const checkSkill = useTrigger(Trigger.CheckReply)?.skill;
   // One Session serves the three buttons: while its turn runs, all of them wait.
   const working = sessionWorking(pr);
   const reviewing = roundWorking(pr, PrAction.Review);
@@ -128,7 +128,7 @@ function Loaded(props: {
             ? 'Starting…'
             : reviewed
               ? 'Reviewed at this commit'
-              : withPlaybook('Agent Review', reviewPlaybook)}
+              : withSkill('Review PR', reviewSkill)}
       </Button>
       {!pr.is_mine && (
         <Button
@@ -249,7 +249,7 @@ function Loaded(props: {
                 onClick={() => setPicking(true)}
               >
                 {start.isPending && start.variables?.action === PrAction.AddressComments && <Spinner />}
-                {withPlaybook('Address comments', addressPlaybook)}
+                {withSkill('Address comments', addressSkill)}
               </Button>
             )}
             {(replied > 0 || checking) && (
@@ -260,7 +260,7 @@ function Loaded(props: {
                 onClick={() => startAction({ action: PrAction.CheckReplies })}
               >
                 {start.isPending && start.variables?.action === PrAction.CheckReplies && <Spinner />}
-                {withPlaybook('Check replies', checkPlaybook)}
+                {withSkill('Check replies', checkSkill)}
                 {replied > 0 && ` · ${replied}`}
               </Button>
             )}

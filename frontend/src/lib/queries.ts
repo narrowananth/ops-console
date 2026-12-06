@@ -175,8 +175,6 @@ export const queryKeys = {
   pullRequestLists: ['pull-requests', 'list'] as const,
   pullRequestRepoLists: ['pull-requests', 'repo'] as const,
   monitor: ['monitor'] as const,
-  /** Every Alert's detail and Report versions: where a job's step rows show. */
-  alertDetails: ['monitor', 'alert'] as const,
   /** Log source reads for the Services pane: a monitor event does not refresh them, since each one reads the source. */
   logSource: ['log-source'] as const,
   /** The log groups the CloudWatch picker lists for a profile and region. */
@@ -1988,32 +1986,11 @@ export function useUndoDismissal(id: string) {
   });
 }
 
-/** The kinds of job whose Skill steps the agent records. */
-export type StepJob = 'report' | 'fix';
-
-/** Skips the job's running step: its run stops and the job goes on; `job_step.updated` brings the change. */
-export function useSkipRunningStep(kind: StepJob, id: string) {
-  return useMutation({
-    mutationFn: () => apiSend('POST', `/jobs/${kind}/${id}/skip-step`, undefined, z.undefined()),
-  });
-}
-
-/** A failed job's retry; `skip` passes over its failed step first. */
-type JobRetry = { id: string; skip?: boolean };
-
-export function useRetryReport() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, skip = false }: JobRetry) =>
-      apiSend('POST', `/reports/${id}/retry`, { skip }, z.object({ data: reportSchema })),
-    onSuccess: () => refreshMonitor(client),
-  });
-}
-
+/** Runs a failed Fix's stage again and carries on from there. */
 export function useRetryFix(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (skip: boolean) => apiSend('POST', `/fixes/${id}/retry`, { skip }, z.object({ data: fixSchema })),
+    mutationFn: () => apiSend('POST', `/fixes/${id}/retry`, undefined, z.object({ data: fixSchema })),
     onSuccess: () => refreshMonitor(client),
   });
 }

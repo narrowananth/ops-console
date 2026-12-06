@@ -175,7 +175,10 @@ export function Shell() {
             <Route
               path="/triggers"
               element={
-                <Page title="Triggers" sub="The skill the agent follows when each Trigger starts it, and the skills it may load">
+                <Page
+                  title="Triggers"
+                  sub="The skill the agent follows when each Trigger starts it, and the skills it may load"
+                >
                   <Loading>
                     <TriggersView />
                   </Loading>

@@ -470,7 +470,7 @@ export function SessionPanel({
   /** Processes of this Session that are running. */
   terminalsRunning: number;
   terminalsOpen: boolean;
-  /** Rows for the Alert and the Playbook this Session belongs to. */
+  /** Rows for the Alert this Session belongs to and the skill its last job followed. */
   links: ReactNode;
   remove: { disabled: boolean; title: string; error: string | null; onDelete: () => void };
   onOpen: (surface: Surface) => void;

@@ -6,13 +6,8 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-/** Every test starts with no Skill and no Playbook of the operator's. */
+/** Every test starts with no Skill of the operator's and no pack installed; a deleted Skill leaves every Trigger. */
 async function reset(request: APIRequestContext) {
-  const playbooks = await request.get(api('/playbooks'), { headers: auth });
-  const held = (await playbooks.json()) as { data: { items: { id: string; builtin: boolean }[] } };
-  for (const playbook of held.data.items.filter((item) => !item.builtin)) {
-    await request.delete(api(`/playbooks/${playbook.id}`), { headers: auth });
-  }
   await request.delete(api('/skill-packs/caveman/install'), { headers: auth });
   await request.delete(api('/skill-packs/ops-console/install'), { headers: auth });
   const skills = await request.get(api('/skills'), { headers: auth });
@@ -28,10 +23,15 @@ async function makeSkill(request: APIRequestContext, name: string, description =
   return ((await made.json()) as { data: { id: string } }).data.id;
 }
 
-async function makePlaybook(request: APIRequestContext, name: string, skillIds: string[] = []) {
-  const made = await request.post(api('/playbooks'), { headers: auth, data: { name, skill_ids: skillIds } });
-  return ((await made.json()) as { data: { id: string } }).data.id;
-}
+const setTrigger = (request: APIRequestContext, trigger: string, patch: Record<string, unknown>) =>
+  request.patch(api(`/triggers/${trigger}`), { headers: auth, data: patch });
+
+type Saved = { trigger: string; skill: { id: string | null } | null; helpers: { id: string }[] };
+
+const saved = async (request: APIRequestContext, trigger: string) => {
+  const list = await request.get(api('/triggers'), { headers: auth });
+  return ((await list.json()) as { data: Saved[] }).data.find((row) => row.trigger === trigger);
+};
 
 const openSkills = (page: Page, id?: string) =>
   page.goto(`${daemon.url}/skills?${id ? `skill=${id}` : 'tab=yours'}#token=${daemon.token}`);
@@ -56,24 +56,28 @@ test('with no Skills Yours keeps its tabs; New Skill opens a Skill to fill in', 
   await page.getByRole('button', { name: '+ New Skill' }).click();
   const { list, editor } = regions(page);
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('new-skill');
-  await expect(list.getByRole('button', { name: /new-skill/ })).toContainText('0 Playbooks');
+  await expect(list.getByRole('button', { name: /new-skill/ })).toContainText('On no Trigger');
 
   await page.getByRole('button', { name: '+ New Skill' }).click();
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('new-skill-2');
 });
 
-test('the list is A to Z with the Playbook count; edits show a save bar, Discard restores, Save writes', async ({
+test('the list is A to Z with the Triggers using each; edits show a save bar, Discard restores, Save writes', async ({
   page,
   request,
 }) => {
   const zeta = await makeSkill(request, 'zeta-method');
   const alpha = await makeSkill(request, 'alpha-method');
-  await makePlaybook(request, 'One', [alpha]);
-  await makePlaybook(request, 'Two', [alpha]);
+  await setTrigger(request, 'verify', { skill_id: alpha });
+  await setTrigger(request, 'fix', { helper_ids: [alpha] });
+  await setTrigger(request, 'review_pr', { helper_ids: [alpha] });
   await openSkills(page, zeta);
   const { list, editor } = regions(page);
 
-  await expect(list.getByRole('button')).toHaveText([/^alpha-method\s*2 Playbooks/, /^zeta-method\s*0 Playbooks/]);
+  await expect(list.getByRole('button')).toHaveText([
+    /^alpha-method\s*Trigger skill of Verify · Helper skill of Fix and Review PR/,
+    /^zeta-method\s*On no Trigger/,
+  ]);
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('zeta-method');
   await expect(editor).toContainText(
     'Do not put secrets, connection strings or customer data in a Skill: the agent can read its text.',
@@ -123,142 +127,70 @@ test('a name another Skill has, or a field over its limit, refuses the save and 
   await expect(editor.getByRole('alert')).toContainText(/description/i);
 });
 
-test('Used by links each Playbook; Delete names them, takes the Skill off and keeps the Playbooks', async ({
+test('Used by links each Trigger; Delete names the Trigger that runs it, which goes back to its built-in', async ({
   page,
   request,
 }) => {
   const skill = await makeSkill(request, 'trace-method');
   const keep = await makeSkill(request, 'zz-other');
-  const one = await makePlaybook(request, 'Checkout deep check', [skill]);
-  const two = await makePlaybook(request, 'PROD readiness', [skill, keep]);
+  await setTrigger(request, 'verify', { skill_id: skill });
+  await setTrigger(request, 'fix', { helper_ids: [skill] });
+  await setTrigger(request, 'review_pr', { helper_ids: [skill, keep] });
   await openSkills(page, skill);
   const { list, editor } = regions(page);
 
   const used = editor.getByRole('region', { name: 'Used by' });
-  await expect(used.getByRole('link', { name: 'Checkout deep check' })).toHaveAttribute(
+  await expect(used.getByRole('link')).toHaveText([
+    'Verify · Trigger skill',
+    'Fix · Helper skill',
+    'Review PR · Helper skill',
+  ]);
+  await expect(used.getByRole('link', { name: 'Verify · Trigger skill' })).toHaveAttribute(
     'href',
-    `/playbooks?playbook=${one}`,
-  );
-  await expect(used.getByRole('link', { name: 'PROD readiness' })).toHaveAttribute(
-    'href',
-    `/playbooks?playbook=${two}`,
+    '/triggers?trigger=verify',
   );
 
   await editor.getByRole('button', { name: 'Delete' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete trace-method?' });
-  await expect(dialog).toContainText('Checkout deep check and PROD readiness hold it');
+  await expect(dialog).toContainText(
+    'Verify runs it and goes back to its built-in Trigger skill. Fix and Review PR hold it as a Helper skill and will lose it.',
+  );
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(list.getByRole('button', { name: /trace-method/ })).toBeVisible();
 
   await editor.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(list.getByRole('button', { name: /trace-method/ })).toHaveCount(0);
-  await expect(list.getByRole('button', { name: /zz-other/ })).toContainText('1 Playbook');
-
-  await page.goto(`${daemon.url}/playbooks?playbook=${two}#token=${daemon.token}`);
-  const playbook = page.getByRole('region', { name: 'Playbook', exact: true });
-  await playbook.getByRole('button', { name: 'Skills', exact: true }).click();
-  const held = playbook.getByRole('complementary', { name: 'Skills panel' });
-  await expect(held.getByRole('listitem')).toHaveCount(1);
-  await expect(held).toContainText('zz-other');
+  await expect(list.getByRole('button', { name: /zz-other/ })).toContainText('Helper skill of Review PR');
+  expect((await saved(request, 'verify'))?.skill?.id).toBeNull();
+  expect((await saved(request, 'fix'))?.helpers).toEqual([]);
+  expect((await saved(request, 'review_pr'))?.helpers.map((helper) => helper.id)).toEqual([keep]);
 });
 
-const skillsPanel = (page: Page) => {
-  const editor = page.getByRole('region', { name: 'Playbook', exact: true });
-  return {
-    editor,
-    card: editor.getByRole('button', { name: 'Skills', exact: true }),
-    skills: editor.getByRole('complementary', { name: 'Skills panel' }),
-  };
-};
-
-test('a Skill added in the Skills panel shows with a link and leaves the list of Skills to add', async ({
+test('a Skill over the length limit says it runs whole, and Save waits until it is shortened', async ({
   page,
   request,
 }) => {
-  const alpha = await makeSkill(request, 'alpha-method', 'Use it to read a log.');
-  await makeSkill(request, 'beta-method');
-  const id = await makePlaybook(request, 'Checkout deep check');
-  await page.goto(`${daemon.url}/playbooks?playbook=${id}#token=${daemon.token}`);
-  const { editor, card, skills } = skillsPanel(page);
-  const add = skills.getByRole('button', { name: '+ Add a Skill' });
+  const id = await makeSkill(request, 'checkout-deep-check');
+  // Only the upgrade from Playbooks can store a Skill this long, so the read is made to say so.
+  await page.route('**/api/skills', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const skill of json.data.items) if (skill.id === id) skill.instructions = 'x'.repeat(20_001);
+    await route.fulfill({ response, json });
+  });
+  await openSkills(page, id);
+  const { editor } = regions(page);
 
-  await card.click();
-  await expect(skills).toContainText('0 / 8');
-  await expect(skills).toContainText('None held. The agent follows the rules and steps only.');
-  await add.click();
-  await skills.getByRole('button', { name: /^alpha-method/ }).click();
-  await expect(skills).toContainText('1 / 8');
-  await expect(card).toContainText('alpha-method');
-  const held = skills.getByRole('listitem', { name: 'alpha-method' });
-  await expect(held).toContainText('Use it to read a log.');
-  await expect(held.getByRole('link', { name: 'alpha-method' })).toHaveAttribute('href', `/skills?skill=${alpha}`);
-  await add.click();
-  await expect(skills.getByRole('button', { name: /^alpha-method/ })).toHaveCount(0);
-  await expect(skills.getByRole('button', { name: /^beta-method/ })).toBeVisible();
-  await expect(editor.getByText('Unsaved edits')).toBeVisible();
-});
-
-test('a Skill added to a Playbook stays after Save and reload', async ({ page, request }) => {
-  await makeSkill(request, 'alpha-method', 'Use it to read a log.');
-  const id = await makePlaybook(request, 'Checkout deep check');
-  await page.goto(`${daemon.url}/playbooks?playbook=${id}#token=${daemon.token}`);
-  const { editor, card, skills } = skillsPanel(page);
-
-  await card.click();
-  await skills.getByRole('button', { name: '+ Add a Skill' }).click();
-  await skills.getByRole('button', { name: /^alpha-method/ }).click();
-  await editor.getByRole('button', { name: 'Save' }).click();
-  await expect(editor.getByRole('button', { name: 'Save' })).toHaveCount(0);
-  await page.reload();
-  await card.click();
-  await expect(skills.getByRole('listitem', { name: 'alpha-method' })).toBeVisible();
-});
-
-test('Remove takes a Skill off a Playbook once saved, and the Skill itself stays', async ({ page, request }) => {
-  const alpha = await makeSkill(request, 'alpha-method');
-  const id = await makePlaybook(request, 'Checkout deep check', [alpha]);
-  await page.goto(`${daemon.url}/playbooks?playbook=${id}#token=${daemon.token}`);
-  const { editor, card, skills } = skillsPanel(page);
-
-  await card.click();
-  await skills.getByRole('button', { name: 'Remove alpha-method' }).click();
-  await expect(skills).toContainText('None held.');
-  await editor.getByRole('button', { name: 'Save' }).click();
-  await page.reload();
-  await card.click();
-  await expect(skills).toContainText('0 / 8');
-  await openSkills(page, alpha);
-  await expect(regions(page).editor.getByRole('textbox', { name: 'Name' })).toHaveValue('alpha-method');
-});
-
-test('a Playbook holds eight Skills and refuses a ninth', async ({ page, request }) => {
-  const ids: string[] = [];
-  for (let n = 1; n <= 9; n += 1) ids.push(await makeSkill(request, `skill-${n}`));
-  const id = await makePlaybook(request, 'Full', ids.slice(0, 8));
-  await page.goto(`${daemon.url}/playbooks?playbook=${id}#token=${daemon.token}`);
-  const { editor, card, skills } = skillsPanel(page);
-  const add = skills.getByRole('button', { name: /Add a Skill|Hide list/ });
-
-  await card.click();
-  await expect(skills).toContainText('8 / 8');
-  await expect(add).toBeDisabled();
-  await skills.getByRole('button', { name: 'Remove skill-8' }).click();
-  await expect(add).toBeEnabled();
-  await add.click();
-  await skills.getByRole('button', { name: /^skill-9/ }).click();
-  await expect(skills).toContainText('8 / 8');
-  await expect(add).toBeDisabled();
-  await editor.getByRole('button', { name: 'Discard' }).click();
-});
-
-test('a built-in Playbook holds no Skills', async ({ page, request }) => {
-  await makeSkill(request, 'alpha-method');
-  await page.goto(`${daemon.url}/playbooks?trigger=verify&view=flow#token=${daemon.token}`);
-  const { card, skills } = skillsPanel(page);
-  await card.click();
-  await expect(skills).toContainText('A built-in Playbook holds no Skills.');
-  await expect(skills.getByRole('button', { name: /Add a Skill/ })).toHaveCount(0);
+  await expect(
+    editor.getByText('These instructions are 20,001 characters, over the 20,000 a Custom Skill holds.'),
+  ).toBeVisible();
+  await editor.getByRole('textbox', { name: 'Description' }).fill('Use it on checkout failures.');
+  await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await editor.getByRole('textbox', { name: 'Instructions' }).fill('Read the checkout log first.');
+  await expect(editor.getByText(/These instructions are/)).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: 'Save' })).toBeEnabled();
 });
 
 test('a paste over 5,000 characters is refused with an error, and a shorter one goes in', async ({ page, request }) => {

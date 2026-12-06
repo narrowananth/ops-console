@@ -171,8 +171,6 @@ export function useLiveEvents(): void {
         refetch(queryKeys.triggers);
         refetch(queryKeys.skillPacks);
       }
-      // The event carries no step times, so the Alert is read again rather than patched.
-      if (event.event === 'job_step.updated') refetch(queryKeys.alertDetails);
     };
     const connect = () => {
       const current = sessionToken();

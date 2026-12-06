@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
+import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const HOUR = 3_600_000;
@@ -72,6 +73,7 @@ const REPORT = {
   created_at: ago(2),
   started_at: ago(2),
   finished_at: ago(1),
+  skill: null,
   playbook: null,
 };
 
@@ -110,7 +112,7 @@ async function routeMonitor(page: Page, alert: ReturnType<typeof alertOf>, repor
   await page.route('**/api/alerts/a1/reports', (route) =>
     route.fulfill({ json: { data: report ? [report] : [], meta: { next_cursor: null } } }),
   );
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
+  await routeTriggers(page);
   await page.route(/\/api\/monitor\//, (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
+import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const HOUR = 3_600_000;
@@ -265,7 +266,6 @@ test('a pull request row says how long ago it opened, and a Session row how long
           last_error: null,
           created_at: started,
           last_active_at: started,
-          playbook: null,
           queued_message: null,
           spawned_by: null,
           spawned: [],
@@ -463,7 +463,7 @@ async function routeSources(
     await page.route(`**/api/alerts/${alert.id}/events`, (route) => route.fulfill(list([])));
     await page.route(`**/api/alerts/${alert.id}/reports`, (route) => route.fulfill(list([])));
   }
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
+  await routeTriggers(page);
   await page.route(/\/api\/monitor\/status-codes/, (route) => {
     if (new URL(route.request().url()).searchParams.get('connector') === 'datadog') read.datadog++;
     return route.fulfill(list([{ code: 500, count: 20 }]));

@@ -7,13 +7,8 @@ const NOW = '2026-11-08T09:00:00.000Z';
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-/** Every test starts with no pack installed, no Skill and no Playbook of the operator's. */
+/** Every test starts with no pack installed and no Skill of the operator's, so no Trigger holds a Helper skill. */
 async function reset(request: APIRequestContext) {
-  const playbooks = await request.get(api('/playbooks'), { headers: auth });
-  const held = (await playbooks.json()) as { data: { items: { id: string; builtin: boolean }[] } };
-  for (const playbook of held.data.items.filter((item) => !item.builtin)) {
-    await request.delete(api(`/playbooks/${playbook.id}`), { headers: auth });
-  }
   await request.delete(api('/skill-packs/caveman/install'), { headers: auth });
   await request.delete(api('/skill-packs/ops-console/install'), { headers: auth });
   const skills = await request.get(api('/skills'), { headers: auth });
@@ -78,55 +73,72 @@ test('Discover lists packs; Install makes the skills available, read in the pack
   await expect(page.getByRole('complementary', { name: 'Skills', exact: true }).getByText('caveman')).toHaveCount(0);
 });
 
-test('a link to a pack skill opens it in its pack; Uninstall asks, names the Playbooks, and removes them all', async ({
+type Saved = { trigger: string; helpers: { id: string }[] };
+
+const helpersOf = async (request: APIRequestContext, trigger: string) => {
+  const list = await request.get(api('/triggers'), { headers: auth });
+  return ((await list.json()) as { data: Saved[] }).data.find((row) => row.trigger === trigger)?.helpers;
+};
+
+test('a link to a pack skill opens it in its pack; Uninstall asks, names the Triggers holding it, and takes it off', async ({
   page,
   request,
 }) => {
   await request.post(api('/skill-packs/caveman/install'), { headers: auth });
-  await request.post(api('/playbooks'), {
+  await request.patch(api('/triggers/fix'), {
     headers: auth,
-    data: { name: 'Holder', skill_ids: ['builtin:caveman/caveman-commit'] },
+    data: { helper_ids: ['builtin:caveman/caveman-commit'] },
   });
   await openSkills(page, '?skill=builtin%3Acaveman%2Fcaveman-commit');
   const skills = page.getByRole('list', { name: 'Caveman skills' });
   await expect(skills.getByRole('button', { name: /caveman-commit/ })).toHaveAttribute('aria-expanded', 'true');
-  await expect(skills).toContainText('Held by Holder');
+  await expect(skills).toContainText('Helper skill of Fix');
+  await expect(skills.getByRole('link', { name: 'Fix' })).toHaveAttribute('href', '/triggers?trigger=fix');
 
   await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('Holder');
   await expect(dialog).toContainText('All 9 skills');
+  await expect(dialog).toContainText('Fix holds skills of it as Helper skills and will lose them.');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Uninstall' }).click();
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
-  const playbooks = (await (await request.get(api('/playbooks'), { headers: auth })).json()) as {
-    data: { items: { name: string; skills: unknown[] }[] };
-  };
-  expect(playbooks.data.items.find((item) => item.name === 'Holder')?.skills).toEqual([]);
+  expect(await helpersOf(request, 'fix')).toEqual([]);
 });
 
-test('a Playbook picker offers pack and Custom skills with their badges', async ({ page, request }) => {
+test('uninstalling Ops Console says its Trigger skills stay, and they do', async ({ page, request }) => {
+  await request.post(api('/skill-packs/ops-console/install'), { headers: auth });
+  await openSkills(page, '?pack=ops-console');
+  await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('Its Trigger skills stay: they belong to no pack.');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Uninstall' }).click();
+  await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('list', { name: 'Ops Console Trigger skills' }).getByRole('button', { name: /^monitor-log-verify/ }),
+  ).toBeVisible();
+});
+
+test('the Helper skill picker offers pack and Custom skills with their badges', async ({ page, request }) => {
   await request.post(api('/skill-packs/caveman/install'), { headers: auth });
   await request.post(api('/skills'), {
     headers: auth,
     data: { name: 'my-method', description: 'Mine.', instructions: 'Steps.' },
   });
-  const made = await request.post(api('/playbooks'), { headers: auth, data: { name: 'Picks' } });
-  const id = ((await made.json()) as { data: { id: string } }).data.id;
-  await page.goto(`${daemon.url}/playbooks?playbook=${id}#token=${daemon.token}`);
-  const editor = page.getByRole('region', { name: 'Playbook', exact: true });
-  await editor.getByRole('button', { name: 'Skills', exact: true }).click();
-  const skills = editor.getByRole('complementary', { name: 'Skills panel' });
-  await skills.getByRole('button', { name: '+ Add a Skill' }).click();
-  await expect(skills.getByRole('button', { name: /^caveman-commit/ })).toContainText('Caveman');
-  await expect(skills.getByRole('button', { name: /^my-method/ })).toContainText('Custom');
-  await skills.getByRole('button', { name: /^caveman-commit/ }).click();
-  await skills.getByRole('button', { name: '+ Add a Skill' }).click();
-  await skills.getByRole('button', { name: /^my-method/ }).click();
-  await expect(skills.getByRole('listitem')).toHaveCount(2);
+  await page.goto(`${daemon.url}/triggers?trigger=fix#token=${daemon.token}`);
+  const helpers = page
+    .getByRole('region', { name: 'Fix', exact: true })
+    .getByRole('region', { name: 'Helper skills', exact: true });
+  const offered = helpers.getByRole('list', { name: 'Skills to add' });
+  await helpers.getByRole('button', { name: '+ Add a Helper skill' }).click();
+  await expect(offered.getByRole('button', { name: /^caveman-commit/ })).toContainText('Caveman');
+  await expect(offered.getByRole('button', { name: /^my-method/ })).toContainText('Custom');
+  await offered.getByRole('button', { name: /^caveman-commit/ }).click();
+  await helpers.getByRole('button', { name: '+ Add a Helper skill' }).click();
+  await offered.getByRole('button', { name: /^my-method/ }).click();
+  await expect(helpers.getByRole('listitem')).toHaveCount(2);
+  await expect(helpers.getByRole('listitem', { name: 'caveman-commit' })).toContainText('Caveman');
 });
 
 const REPO = {
@@ -166,7 +178,6 @@ const SESSION = {
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -191,7 +202,6 @@ async function mockSession(page: Page, sent: unknown[], userText = '/caveman-com
     return route.fulfill({ json: { data: { items: FILES.filter((item) => item.path.includes(q)) } } });
   });
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route(/\/api\/skill-menu\?.*/, (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? '';
@@ -463,16 +473,17 @@ test('a sent message shows its $skill and @file as chips, with the path in the t
   await expect(message).not.toContainText('/work/checkout-api');
 });
 
-test('a skill message shows its skill chip and that the Playbook was not used, after a reload', async ({ page }) => {
+test('a skill message shows its skill chip, after a reload too', async ({ page }) => {
   await mockSession(page, []);
   const message = page.getByRole('listitem', { name: 'Your message' });
   await expect(message).toContainText('/caveman-commit');
   await expect(message).toContainText('Caveman');
-  await expect(message).toContainText('Playbook not used for this message');
+  // A Session message runs no Trigger skill, so the chip says nothing of one.
+  await expect(message).not.toContainText('Playbook');
   await page.reload();
-  await expect(page.getByRole('listitem', { name: 'Your message' })).toContainText(
-    'Playbook not used for this message',
-  );
+  const reloaded = page.getByRole('listitem', { name: 'Your message' });
+  await expect(reloaded).toContainText('/caveman-commit');
+  await expect(reloaded).toContainText('Caveman');
 });
 
 test('undo and redo step over a picked chip', async ({ page }) => {
