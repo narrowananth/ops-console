@@ -1,10 +1,11 @@
-import { BUILTIN_ID_PREFIX, type Skill, SkillKind } from '@ops-console/shared';
+import { BUILTIN_ID_PREFIX, type Skill, SkillKind, type TriggerView } from '@ops-console/shared';
 import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { item } from '../components/ui/item';
-import { useCreateSkill, useSkills } from '../lib/queries';
+import { useCreateSkill, useSkills, useTriggers } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { triggersUsing, triggerWords } from '../triggers/labels';
 import { DiscoverView } from './discover-view';
 import { type Draft, draftOf, useDrafts } from './drafts';
 import { SkillEditor } from './skill-editor';
@@ -44,7 +45,7 @@ type Tab = 'discover' | 'yours';
 
 /**
  * The tab the page shows: Discover first. Yours when the address asks for it, or names a Custom Skill, which a link from
- * a Playbook or a job does; a pack's skill opens in Discover.
+ * the Triggers page does; a pack's skill and a built-in Trigger skill open in Discover.
  */
 function useSkillsTab(): [Tab, (next: Tab) => void] {
   const [address, setAddress] = useAddress('tab', 'skill');
@@ -106,8 +107,19 @@ export function SkillsView() {
   return <YoursView onTab={pick} />;
 }
 
+/** "Trigger skill of Verify · Helper skill of Fix", or "On no Trigger". */
+function usedOn(views: TriggerView[], id: string): string {
+  const { runs, helps } = triggersUsing(views, id);
+  const words = [
+    runs.length > 0 ? `Trigger skill of ${triggerWords(runs)}` : '',
+    helps.length > 0 ? `Helper skill of ${triggerWords(helps)}` : '',
+  ].filter(Boolean);
+  return words.length > 0 ? words.join(' · ') : 'On no Trigger';
+}
+
 function YoursView({ onTab }: { onTab: (next: Tab) => void }) {
   const list = useSkills();
+  const triggers = useTriggers().data?.data ?? [];
   const [address, setAddress] = useAddress('skill', 'tab');
   const { drafts, edit, drop } = useDrafts();
 
@@ -154,9 +166,7 @@ function YoursView({ onTab }: { onTab: (next: Tab) => void }) {
               >
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-mono font-semibold">{skill.name}</span>
-                  <span className="truncate text-xs text-neutral-700">
-                    {skill.playbooks.length} {skill.playbooks.length === 1 ? 'Playbook' : 'Playbooks'}
-                  </span>
+                  <span className="truncate text-xs text-neutral-700">{usedOn(triggers, skill.id)}</span>
                 </span>
                 {drafts[skill.id] && (
                   <span

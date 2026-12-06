@@ -15,7 +15,7 @@ export function AgentReviewDialog({ onStart, onCancel }: { onStart: (note: strin
     >
       <p className="m-0 mb-2">
         Optional. Tell the agent where to look or what to read first, such as a related pull request this one continues.
-        This opens a Session where the agent follows the Review PR Playbook with your note.
+        This opens a Session where the agent follows the Review PR Trigger skill with your note.
       </p>
       <textarea
         ref={field}

@@ -6,13 +6,13 @@ export const LINKED_TITLE = 'A Session is already linked to this pull request';
 
 /** Hover tips on the pull request's agent buttons: what opens when the operator presses one. */
 export const AGENT_REVIEW_TIP =
-  'Starts a Round in this pull request’s Session at the newest commit. The agent follows the Review PR Playbook, compares the change with the target branch and may run the tests. The console posts each finding on its line on the Git host, then one comment with the verdict.';
+  'Starts a Round in this pull request’s Session at the newest commit. The agent follows the Review PR Trigger skill, compares the change with the target branch and may run the tests. The console posts each finding on its line on the Git host, then one comment with the verdict.';
 export const ADDRESS_TIP =
   "Pick open threads, yours or a teammate's. Starts a Round in this pull request's Session where the agent makes the changes they ask for. The console pushes one commit to this branch, replies in each thread and resolves the ones the agent did.";
 export const CHECK_REPLIES_TIP =
   'Starts a Round in this pull request’s Session where the agent checks every open thread that has a reply against the code at the newest commit. The console posts fixed, partly fixed or not fixed in each, and resolves the fixed ones. Nothing is committed.';
 
-/** How each PR action reads on a button and in the Sessions rail. */
+/** How each PR action's Round reads in the Sessions rail. A review keeps the name of its record, Agent Review. */
 export const ACTION_LABEL: Record<PrAction, string> = {
   [PrAction.AddressComments]: 'Address comments',
   [PrAction.CheckReplies]: 'Check replies',

@@ -6,6 +6,7 @@ import {
   TRIGGERS,
   Trigger,
   type TriggerSkill,
+  type TriggerView,
 } from '@ops-console/shared';
 
 /** What the agent does when each Trigger starts it, shown on hover wherever the Trigger is named. */
@@ -37,6 +38,17 @@ export const NO_SKILL_LINES: Partial<Record<Trigger, string>> = {
 export function inWords(words: string[]): string {
   if (words.length < 2) return words.join('');
   return `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+}
+
+/** "Verify and Fix". */
+export const triggerWords = (triggers: Trigger[]) => inWords(triggers.map((trigger) => TRIGGER_LABELS[trigger].label));
+
+/** The Triggers that run a skill as their Trigger skill, and those that hold it as a Helper skill, in page order. */
+export function triggersUsing(views: TriggerView[], skillId: string): { runs: Trigger[]; helps: Trigger[] } {
+  return {
+    runs: views.filter((view) => view.skill?.id === skillId).map((view) => view.trigger),
+    helps: views.filter((view) => view.helpers.some((helper) => helper.id === skillId)).map((view) => view.trigger),
+  };
 }
 
 /** A button that starts a Trigger names the Trigger skill it runs when that is one of the operator's Custom Skills. */
