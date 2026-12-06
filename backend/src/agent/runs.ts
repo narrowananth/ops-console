@@ -4,6 +4,7 @@ import {
   type AgentRun,
   type Part,
   type PrAction,
+  type RecordStepInput,
   RunPurpose,
   type SkillCopy,
   type Subagent,
@@ -13,6 +14,9 @@ import type { RunError } from './run-failure';
 
 /** A Verification (its Report) or a Fix: the jobs whose runs record their steps. */
 export type JobRef = { kind: 'report' | 'fix'; id: string };
+
+/** Keeps a job's Skill step from the agent's `record_step` and says so; throws an `ApiError` that says why it refused. */
+export type StepRecorder = { record(job: JobRef, input: RecordStepInput): string };
 
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
 export type Run = {
@@ -27,8 +31,6 @@ export type Run = {
   lines: string | null;
   /** The skills the run may load: its Trigger skill and Helper skills, or a skill message's own. */
   skills: SkillCopy[];
-  /** True: the agent may use only the held skills. False: the others it can find stay available, as with none held. */
-  onlyHeldSkills: boolean;
   /** The job whose steps this run records through `record_step`; null for any other run. */
   steps: JobRef | null;
   /** Tools denied on top of merging. */
@@ -109,6 +111,8 @@ export type Run = {
   carriesOn: boolean;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
+  /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */
+  reminders: number;
   /** When the last SDK message arrived (epoch ms), for the silence watchdog. */
   lastMessageAt: number;
   /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
