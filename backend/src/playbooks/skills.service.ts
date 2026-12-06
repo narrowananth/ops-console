@@ -11,28 +11,20 @@ import {
   type SkillPack,
   type SkillPackList,
   type SkillPatch,
-  skillCopySchema,
+  type Trigger,
 } from '@ops-console/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
-import { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { installedSkillPacks, playbookBuiltinSkills, playbookSkills, playbooks, skills } from '../db/schema';
+import { installedSkillPacks, skills, triggerHelperSkills } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
+import { TRIGGER_OF_SKILL, TRIGGER_SKILLS } from '../triggers/trigger-skills';
+import { playbookSkills } from '../triggers/upgrade-records';
 import { BUILTIN_SKILL_NAMES, type CatalogPack, SKILL_CATALOG } from './skill-catalog';
 
 type SkillRow = typeof skills.$inferSelect;
 
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-
-/** A job's stored Skills. */
-export function parseSkillCopies(json: string | null): SkillCopy[] {
-  return json === null ? [] : z.array(skillCopySchema).parse(JSON.parse(json));
-}
-
-/** The column a job stores the Skills it was offered in; null for none. */
-export const skillCopiesJson = (copies: SkillCopy[]): string | null =>
-  copies.length === 0 ? null : JSON.stringify(copies);
 
 /** A Built-in skill's id. */
 export const builtinSkillId = (packId: string, name: string): string => `${BUILTIN_ID_PREFIX}${packId}/${name}`;
@@ -47,19 +39,22 @@ export function parseBuiltinId(id: string): { packId: string; name: string } | n
 
 const catalogPack = (id: string): CatalogPack | undefined => SKILL_CATALOG.find((pack) => pack.id === id);
 
-/** The Skills the operator keeps: Custom ones, the Built-in skills of installed packs, and the ones each Playbook holds. */
+/** The pack Discover shows the Trigger skills under, though they belong to none. */
+const TRIGGER_SKILLS_SHOWN_UNDER = 'ops-console';
+
+/** The Skills the operator keeps: Custom ones and the Built-in skills of installed packs. */
 @Injectable()
 export class SkillsService {
   constructor(@Inject(STORE) private readonly store: Store) {}
 
   list(): SkillList {
-    const held = this.playbooksBySkill();
+    const madeFrom = this.playbookOfSkill();
     const custom = this.store.db
       .select()
       .from(skills)
       .all()
-      .map((row) => this.view(row, held));
-    const builtin = this.installedBuiltins().map(({ pack, skill }) => this.builtinView(pack, skill, held));
+      .map((row) => this.view(row, madeFrom));
+    const builtin = this.installedBuiltins().map(({ pack, skill }) => this.builtinView(pack, skill));
     return { items: [...custom, ...builtin].sort(byName) };
   }
 
@@ -80,11 +75,11 @@ export class SkillsService {
     return this.packView(pack, true);
   }
 
-  /** Uninstalls a pack and takes its skills off every Playbook; a job that was offered one keeps its copy. */
+  /** Uninstalls a pack and takes its skills off every Trigger's Helper skills; a job that copied one keeps its copy. */
   uninstallPack(id: string): void {
     if (!catalogPack(id)) throw new ApiError(404, ErrorCode.NotFound, 'no such Skill pack');
     this.store.write((tx, emit) => {
-      tx.delete(playbookBuiltinSkills).where(eq(playbookBuiltinSkills.packId, id)).run();
+      tx.delete(triggerHelperSkills).where(eq(triggerHelperSkills.packId, id)).run();
       const removed = tx.delete(installedSkillPacks).where(eq(installedSkillPacks.packId, id)).returning().get();
       if (removed) emit('skills.changed', {});
     });
@@ -150,7 +145,7 @@ export class SkillsService {
       emit('skills.changed', {});
       return created;
     });
-    return this.view(row, this.playbooksBySkill());
+    return this.view(row, this.playbookOfSkill());
   }
 
   patch(id: string, patch: SkillPatch): Skill {
@@ -172,10 +167,13 @@ export class SkillsService {
       emit('skills.changed', {});
       return updated;
     });
-    return this.view(row, this.playbooksBySkill());
+    return this.view(row, this.playbookOfSkill());
   }
 
-  /** Takes the Skill off every Playbook holding it; jobs that were offered it keep their copy. */
+  /**
+   * A Trigger that ran the Skill goes back to its built-in Trigger skill, and the Skill leaves every Trigger's Helper
+   * skills (the foreign keys do both); jobs that copied it keep their copy.
+   */
   remove(id: string): void {
     this.requireCustom(id);
     this.store.write((tx, emit) => {
@@ -185,26 +183,20 @@ export class SkillsService {
     });
   }
 
-  /** The Skills a Playbook holds now, Custom and Built-in, as a job or a chat copies them. */
-  copiesFor(playbookId: string): SkillCopy[] {
-    const custom = this.store.db
-      .select({ id: skills.id, name: skills.name, description: skills.description, instructions: skills.instructions })
-      .from(playbookSkills)
-      .innerJoin(skills, eq(skills.id, playbookSkills.skillId))
-      .where(eq(playbookSkills.playbookId, playbookId))
-      .all()
-      .map((row): SkillCopy => ({ ...row, kind: SkillKind.Custom }));
-    const held = this.store.db
-      .select()
-      .from(playbookBuiltinSkills)
-      .where(eq(playbookBuiltinSkills.playbookId, playbookId))
-      .all();
-    const builtin = this.installedBuiltins().flatMap(({ pack, skill }): SkillCopy[] =>
-      held.some((row) => row.packId === pack.id && row.skillName === skill.name)
-        ? [{ id: builtinSkillId(pack.id, skill.name), kind: SkillKind.Builtin, ...skill }]
-        : [],
-    );
-    return [...custom, ...builtin].sort(byName);
+  /** A Custom Skill, as a run copies it; null when there is none with this id. */
+  customCopy(id: string): SkillCopy | null {
+    const row = this.store.db.select().from(skills).where(eq(skills.id, id)).get();
+    return row ? this.copyOf(row) : null;
+  }
+
+  /** An installed pack's skill by its Built-in skill id, as a run copies it; null for any other id. */
+  builtinCopy(id: string): SkillCopy | null {
+    const parsed = parseBuiltinId(id);
+    const found =
+      parsed === null
+        ? undefined
+        : this.installedBuiltins().find(({ pack, skill }) => pack.id === parsed.packId && skill.name === parsed.name);
+    return found ? { id, kind: SkillKind.Builtin, ...found.skill } : null;
   }
 
   private copyOf(row: SkillRow): SkillCopy {
@@ -235,25 +227,32 @@ export class SkillsService {
   }
 
   private packView(pack: CatalogPack, installed: boolean): SkillPack {
+    const triggerSkills =
+      pack.id === TRIGGER_SKILLS_SHOWN_UNDER
+        ? Object.values(TRIGGER_SKILLS).map((skill) => ({
+            ...skill,
+            trigger: TRIGGER_OF_SKILL.get(skill.name) as Trigger,
+          }))
+        : [];
     return {
       id: pack.id,
       name: pack.name,
       description: pack.description,
       installed,
       skills: pack.skills,
+      trigger_skills: triggerSkills,
     };
   }
 
-  private builtinView(pack: CatalogPack, skill: PackSkill, held: Map<string, { id: string; name: string }[]>): Skill {
-    const id = builtinSkillId(pack.id, skill.name);
+  private builtinView(pack: CatalogPack, skill: PackSkill): Skill {
     return {
-      id,
+      id: builtinSkillId(pack.id, skill.name),
       kind: SkillKind.Builtin,
       name: skill.name,
       description: skill.description,
       instructions: skill.instructions,
       pack: pack.id,
-      playbooks: (held.get(id) ?? []).sort(byName),
+      playbook_id: null,
     };
   }
 
@@ -264,7 +263,7 @@ export class SkillsService {
     }
   }
 
-  private view(row: SkillRow, held: Map<string, { id: string; name: string }[]>): Skill {
+  private view(row: SkillRow, madeFrom: Map<string, string>): Skill {
     return {
       id: row.id,
       kind: SkillKind.Custom,
@@ -272,33 +271,13 @@ export class SkillsService {
       description: row.description,
       instructions: row.instructions,
       pack: null,
-      playbooks: (held.get(row.id) ?? []).sort(byName),
+      playbook_id: madeFrom.get(row.id) ?? null,
     };
   }
 
-  private playbooksBySkill(): Map<string, { id: string; name: string }[]> {
-    const map = new Map<string, { id: string; name: string }[]>();
-    const rows = this.store.db
-      .select({ skillId: playbookSkills.skillId, id: playbooks.id, name: playbooks.name })
-      .from(playbookSkills)
-      .innerJoin(playbooks, eq(playbooks.id, playbookSkills.playbookId))
-      .all();
-    for (const { skillId, id, name } of rows) map.set(skillId, [...(map.get(skillId) ?? []), { id, name }]);
-    const builtin = this.store.db
-      .select({
-        packId: playbookBuiltinSkills.packId,
-        skill: playbookBuiltinSkills.skillName,
-        id: playbooks.id,
-        name: playbooks.name,
-      })
-      .from(playbookBuiltinSkills)
-      .innerJoin(playbooks, eq(playbooks.id, playbookBuiltinSkills.playbookId))
-      .all();
-    for (const { packId, skill, id, name } of builtin) {
-      const key = builtinSkillId(packId, skill);
-      map.set(key, [...(map.get(key) ?? []), { id, name }]);
-    }
-    return map;
+  /** A Custom Skill's id to the Playbook it was made from at the upgrade. */
+  private playbookOfSkill(): Map<string, string> {
+    return new Map(Object.entries(playbookSkills(this.store.db)).map(([playbook, skill]) => [skill, playbook]));
   }
 
   private row(tx: Tx, id: string): SkillRow {
@@ -313,7 +292,8 @@ export class SkillsService {
       .from(skills)
       .where(and(sql`${skills.name} = ${name} COLLATE NOCASE`, except === null ? undefined : ne(skills.id, except)))
       .get();
-    if (taken || BUILTIN_SKILL_NAMES.has(name.toLowerCase())) {
+    const lower = name.toLowerCase();
+    if (taken || BUILTIN_SKILL_NAMES.has(lower) || TRIGGER_OF_SKILL.has(lower)) {
       throw new ApiError(409, ErrorCode.Duplicate, `Another Skill is named ${name}`);
     }
   }

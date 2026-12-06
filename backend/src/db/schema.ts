@@ -24,8 +24,7 @@ import {
   type McpScope,
   type McpTransport,
   type Model,
-  type PlaybookStepStatus,
-  type PlaybookTrigger,
+  type StepStatus,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -41,6 +40,7 @@ import {
   SessionState,
   type Severity,
   type SubagentStatus,
+  type Trigger,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -56,13 +56,16 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
-/** The Playbook a job ran, as copied at start. `playbook_id` is null for a built-in and once the Playbook is deleted. */
-function jobPlaybookColumns() {
+/**
+ * What a job copied when it started. `skill` is the Trigger skill it follows, as JSON `{ name, source, description,
+ * instructions, helpers }`; null on a job from before Trigger skills, which keeps the Playbook it ran to read: its
+ * name, its rules and the Skills it was offered (a JSON array of `{ id, name, description, instructions }`, or null).
+ */
+function jobCopyColumns() {
   return {
-    playbookId: text('playbook_id').references((): AnySQLiteColumn => playbooks.id, { onDelete: 'set null' }),
+    skill: text(),
     playbookName: text('playbook_name'),
     playbookRules: text('playbook_rules'),
-    /** JSON array of the Skills offered, each `{ id, name, description, instructions }`; null for none. */
     playbookSkills: text('playbook_skills'),
   };
 }
@@ -770,9 +773,9 @@ export const reports = sqliteTable(
     /** When the latest attempt began: a retry starts the clock again. Null until the first retry: then `created_at`. */
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
-    ...jobPlaybookColumns(),
-    /** The Playbook's Branch field as copied at start: where the code is read from. Null before Branch. */
-    playbookBranches: text('playbook_branches'),
+    ...jobCopyColumns(),
+    /** The Verify Trigger's Branch as copied at start: where the code is read from. Null before Branch. */
+    branches: text(),
     /** The scratch copy's folder; null once removed. */
     scratchPath: text('scratch_path'),
   },
@@ -782,6 +785,7 @@ export const reports = sqliteTable(
     check('reports_steps_json', sql`json_valid(${table.steps})`),
     check('reports_replay_json', sql`${table.replay} IS NULL OR json_valid(${table.replay})`),
     check('reports_diff_json', sql`${table.diff} IS NULL OR json_valid(${table.diff})`),
+    check('reports_skill_json', sql`${table.skill} IS NULL OR json_valid(${table.skill})`),
   ],
 );
 
@@ -833,13 +837,16 @@ export const fixes = sqliteTable(
     errorMessage: text('error_message'),
     startedAt: text('started_at').notNull().default(nowIso),
     finishedAt: text('finished_at'),
-    ...jobPlaybookColumns(),
-    /** The Playbook's Branch field as copied at start: where the code is read from. Null before Branch. */
-    playbookBranches: text('playbook_branches'),
-    /** The Playbook's Jira ticket switch as copied at start. */
-    playbookJiraTicket: bool('playbook_jira_ticket').notNull().default(false),
+    ...jobCopyColumns(),
+    /** The Fix Trigger's Branch as copied at start: where the code is read from. Null before Branch. */
+    branches: text(),
+    /** The Fix Trigger's Jira ticket setting as copied at start. */
+    jiraTicket: bool('jira_ticket').notNull().default(false),
   },
-  (table) => [index('fixes_session_idx').on(table.sessionId)],
+  (table) => [
+    index('fixes_session_idx').on(table.sessionId),
+    check('fixes_skill_json', sql`${table.skill} IS NULL OR json_valid(${table.skill})`),
+  ],
 );
 
 /** The pull requests the console opened for a `repo` Session, one row per number; the list shown is newest first. */
@@ -873,28 +880,7 @@ export const sessionConnections = sqliteTable(
   (table) => [primaryKey({ columns: [table.sessionId, table.connectionId] })],
 );
 
-export const playbooks = sqliteTable(
-  'playbooks',
-  {
-    id: text().primaryKey().notNull(),
-    name: text().notNull(),
-    rules: text().notNull().default(''),
-    /** Comma-separated branches Verify and Fix read the code from, first one origin has; blank: the default. */
-    branches: text().notNull().default(''),
-    /** Fix makes a Jira ticket first, when Jira is connected. */
-    jiraTicket: bool('jira_ticket').notNull().default(false),
-    /** `[{ block, title, instructions, writes }]`. */
-    steps: text().notNull().default('[]'),
-    createdAt: text('created_at').notNull().default(nowIso),
-    updatedAt: text('updated_at').notNull().default(nowIso),
-  },
-  (table) => [
-    uniqueIndex('playbooks_name_idx').on(sql`${table.name} COLLATE NOCASE`),
-    check('playbooks_steps_json', sql`json_valid(${table.steps})`),
-  ],
-);
-
-/** A named instruction document the operator attaches to Playbooks; the agent loads it when a step needs it. */
+/** A Custom Skill: a named instruction document the operator writes; a run loads it when it is the run's to load. */
 export const skills = sqliteTable(
   'skills',
   {
@@ -908,44 +894,11 @@ export const skills = sqliteTable(
   (table) => [uniqueIndex('skills_name_idx').on(sql`${table.name} COLLATE NOCASE`)],
 );
 
-/** The Skills each Playbook holds. */
-export const playbookSkills = sqliteTable(
-  'playbook_skills',
-  {
-    playbookId: text('playbook_id')
-      .notNull()
-      .references(() => playbooks.id, { onDelete: 'cascade' }),
-    skillId: text('skill_id')
-      .notNull()
-      .references(() => skills.id, { onDelete: 'cascade' }),
-  },
-  (table) => [
-    primaryKey({ columns: [table.playbookId, table.skillId] }),
-    index('playbook_skills_skill_idx').on(table.skillId),
-  ],
-);
-
 /** The Skill packs the operator installed. The catalog of packs lives in code. */
 export const installedSkillPacks = sqliteTable('installed_skill_packs', {
   packId: text('pack_id').primaryKey().notNull(),
   installedAt: text('installed_at').notNull().default(nowIso),
 });
-
-/** The Built-in skills each Playbook holds; the skill's text is in the catalog. */
-export const playbookBuiltinSkills = sqliteTable(
-  'playbook_builtin_skills',
-  {
-    playbookId: text('playbook_id')
-      .notNull()
-      .references(() => playbooks.id, { onDelete: 'cascade' }),
-    packId: text('pack_id').notNull(),
-    skillName: text('skill_name').notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.playbookId, table.packId, table.skillName] }),
-    index('playbook_builtin_skills_pack_idx').on(table.packId),
-  ],
-);
 
 /**
  * The skill a Session message was sent with. The transcript keeps only the prompt the agent got, so a row holds that
@@ -970,51 +923,84 @@ export const messageSkills = sqliteTable(
   ],
 );
 
-/** Which Playbook each Trigger holds. No row: the built-in. */
-export const playbookTriggers = sqliteTable(
-  'playbook_triggers',
+/** A Trigger's own choices. No row: the built-in Trigger skill, blank Branch, no Ticket, no Helper skills. */
+export const triggerSettings = sqliteTable(
+  'trigger_settings',
   {
-    trigger: text().$type<PlaybookTrigger>().primaryKey().notNull(),
-    playbookId: text('playbook_id')
-      .notNull()
-      .references(() => playbooks.id, { onDelete: 'cascade' }),
+    trigger: text().$type<Trigger>().primaryKey().notNull(),
+    /** The Custom Skill the Trigger runs; null: its built-in Trigger skill. Never set on a chat Trigger. */
+    skillId: text('skill_id').references(() => skills.id, { onDelete: 'set null' }),
+    /** Comma-separated branches Verify and Fix read the code from, the first one origin has; blank: the default branch. */
+    branches: text().notNull().default(''),
+    /** Fix makes a Jira ticket first, when Jira is connected. */
+    jiraTicket: bool('jira_ticket').notNull().default(false),
+    updatedAt: text('updated_at').notNull().default(nowIso),
   },
   (table) => [
-    index('playbook_triggers_playbook_idx').on(table.playbookId),
     check(
-      'playbook_triggers_trigger',
+      'trigger_settings_trigger',
       sql`${table.trigger} IN ('verify', 'fix', 'review_pr', 'check_reply', 'address_comments', 'thread_reply', 'session_message')`,
+    ),
+    check('trigger_settings_jira_ticket_bool', sql`${table.jiraTicket} IN (0, 1)`),
+    check(
+      'trigger_settings_chat_skill',
+      sql`${table.skillId} IS NULL OR ${table.trigger} NOT IN ('thread_reply', 'session_message')`,
     ),
   ],
 );
 
-/** A Verification's or Fix's copy of its Playbook's steps and how each went. Exactly one job column is set. */
-export const playbookSteps = sqliteTable(
-  'playbook_steps',
+/** The skills a Trigger's run may load besides its Trigger skill: a Custom Skill, or a Built-in skill of an installed pack. */
+export const triggerHelperSkills = sqliteTable(
+  'trigger_helper_skills',
+  {
+    id: text().primaryKey().notNull(),
+    trigger: text().$type<Trigger>().notNull(),
+    skillId: text('skill_id').references(() => skills.id, { onDelete: 'cascade' }),
+    packId: text('pack_id'),
+    skillName: text('skill_name'),
+  },
+  (table) => [
+    uniqueIndex('trigger_helper_skills_one_idx').on(
+      table.trigger,
+      sql`coalesce(${table.skillId}, ${table.packId} || '/' || ${table.skillName})`,
+    ),
+    check(
+      'trigger_helper_skills_one_kind',
+      sql`(${table.skillId} IS NOT NULL) + (${table.packId} IS NOT NULL AND ${table.skillName} IS NOT NULL) = 1`,
+    ),
+  ],
+);
+
+/**
+ * A Verification's or Fix's steps, in the order of their first record. A Skill step has no instructions; a row with
+ * them is a Playbook step of a job from before Trigger skills. Exactly one job column is set.
+ */
+export const jobSteps = sqliteTable(
+  'job_steps',
   {
     id: text().primaryKey().notNull(),
     reportId: text('report_id').references(() => reports.id, { onDelete: 'cascade' }),
     fixId: text('fix_id').references(() => fixes.id, { onDelete: 'cascade' }),
     position: integer().notNull(),
     title: text().notNull(),
-    instructions: text().notNull(),
+    instructions: text(),
     writes: bool('writes').notNull().default(false),
     status: text()
-      .$type<PlaybookStepStatus>()
+      .$type<StepStatus>()
       .notNull()
-      .default('pending' as PlaybookStepStatus),
+      .default('running' as StepStatus),
     summary: text(),
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
   },
   (table) => [
-    uniqueIndex('playbook_steps_report_idx')
+    uniqueIndex('job_steps_report_idx')
       .on(table.reportId, table.position)
       .where(sql`${table.reportId} IS NOT NULL`),
-    uniqueIndex('playbook_steps_fix_idx').on(table.fixId, table.position).where(sql`${table.fixId} IS NOT NULL`),
-    check('playbook_steps_status', sql`${table.status} IN ('pending', 'running', 'done', 'skipped', 'failed')`),
-    check('playbook_steps_one_job', sql`(${table.reportId} IS NOT NULL) + (${table.fixId} IS NOT NULL) = 1`),
-    check('playbook_steps_writes_bool', sql`${table.writes} IN (0, 1)`),
+    uniqueIndex('job_steps_fix_idx').on(table.fixId, table.position).where(sql`${table.fixId} IS NOT NULL`),
+    check('job_steps_status', sql`${table.status} IN ('pending', 'running', 'done', 'skipped', 'failed')`),
+    check('job_steps_one_job', sql`(${table.reportId} IS NOT NULL) + (${table.fixId} IS NOT NULL) = 1`),
+    check('job_steps_writes_bool', sql`${table.writes} IN (0, 1)`),
   ],
 );
 

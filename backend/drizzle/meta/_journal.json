@@ -421,6 +421,13 @@
       "when": 1796412586495,
       "tag": "0059_usage_history",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1796579908291,
+      "tag": "0060_trigger_skills",
+      "breakpoints": true
     }
   ]
 }

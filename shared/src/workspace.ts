@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { AccessMode, Effort, Model, PrAction, SessionKind, sessionSchema } from './agents';
 import { GitHost } from './repos';
+import { Trigger } from './triggers';
+
+/** The Trigger each kind of Round runs. */
+export const PR_ACTION_TRIGGER: Record<PrAction, Trigger> = {
+  [PrAction.AddressComments]: Trigger.AddressComments,
+  [PrAction.CheckReplies]: Trigger.CheckReply,
+  [PrAction.Review]: Trigger.ReviewPr,
+};
 
 /** How much a review finding matters, worst first. */
 export enum FindingSeverity {
