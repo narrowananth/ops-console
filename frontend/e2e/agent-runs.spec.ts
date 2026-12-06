@@ -43,7 +43,6 @@ const session = (id: string, extra: Record<string, unknown> = {}) => ({
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -871,7 +870,6 @@ test('a failed run says why up front, its failed subagent too, and the opened ru
     {
       state: 'failed',
       account_id: 'acc1',
-      playbook: { id: 'p1', name: 'Release notes' },
       spawned: [
         {
           id: 'kid',
@@ -921,7 +919,8 @@ test('a failed run says why up front, its failed subagent too, and the opened ru
   await expect(value('Purpose')).toHaveText('Your message');
   await expect(value('Models used')).toHaveText('Sonnet 80% · Haiku 20%');
   await expect(value('Skill')).toHaveText('debugging-routes');
-  await expect(value('Playbook')).toHaveText('Release notes');
+  // A Session follows no Playbook: its run names only the skill its message ran.
+  await expect(value('Playbook')).toHaveCount(0);
   await expect(value('Approvals')).toHaveText('3');
   await expect(value('Effort')).toHaveText('High');
   await expect(page.getByTestId('spawned').getByRole('link', { name: 'Follow-up Session' })).toHaveAttribute(

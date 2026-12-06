@@ -49,7 +49,6 @@ const session = (ids: string[]) => ({
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -67,7 +66,6 @@ async function route(page: Page, connections: unknown[], saveMs: number[] = [], 
     route.fulfill({ json: { data: connections, meta: { next_cursor: null } } }),
   );
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
     return route.fulfill({ json: { data: kind === 'anonymous' ? [session(ids)] : [] } });

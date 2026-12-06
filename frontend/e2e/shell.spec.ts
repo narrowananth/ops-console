@@ -39,7 +39,7 @@ test('the sidebar holds every page, and Setup is no page of it', async ({ page }
     'Repos',
     'Accounts & Privacy',
     'Agent runs',
-    'Playbooks',
+    'Triggers',
     'Skills',
   ]);
 
@@ -491,7 +491,6 @@ test('the Sessions page has no page bar: the Session header is the top bar and t
     last_error: null,
     created_at: now,
     last_active_at: now,
-    playbook: null,
     queued_message: null,
     spawned_by: null,
     spawned: [],
@@ -511,10 +510,10 @@ test('the Sessions page has no page bar: the Session header is the top bar and t
 
 test('a page with an action gets one slim bar and keeps the action in it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${daemon.url}/playbooks#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/skills?tab=yours#token=${daemon.token}`);
 
-  const bar = page.locator('header').filter({ has: page.getByRole('heading', { name: 'Playbooks', level: 1 }) });
-  const action = bar.getByRole('button', { name: 'New Playbook' });
+  const bar = page.locator('header').filter({ has: page.getByRole('heading', { name: 'Skills', level: 1 }) });
+  const action = bar.getByRole('button', { name: 'New Skill' });
   await expect(action).toBeVisible();
   const box = await bar.boundingBox();
   expect(box?.height).toBeLessThan(48);

@@ -42,7 +42,6 @@ const SESSION = {
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -54,7 +53,6 @@ type Status = { can_open: boolean; uncommitted_files?: number };
 /** One Session on a branch with no pull request. The daemon's answers for opening one are scripted per test. */
 async function route(page: Page, status: Status) {
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.route(/\/api\/pull-requests\?/, (route) =>
