@@ -5,6 +5,7 @@ import { SessionKind, SKILL_LIMITS } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
+import { DEFAULT_SKILLS } from '../src/playbooks/default-skills';
 import { SKILL_CATALOG } from '../src/playbooks/skill-catalog';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
@@ -499,21 +500,119 @@ describe('Skills after a pack goes (Behavior 6)', () => {
   });
 });
 
-describe('The Ops Console pack', () => {
+describe('The skills the console ships', () => {
   const NAME = /^[a-z0-9-]+$/;
+  const SHIPPED = [
+    ...SKILL_CATALOG.flatMap((pack) => pack.skills.map((skill) => ({ pack: pack.id, ...skill }))),
+    ...DEFAULT_SKILLS.map((skill) => ({ pack: 'defaults', ...skill })),
+  ];
+
+  /** Each line of the skills' descriptions and instructions that matches, as `<pack>/<skill>: <line>`. */
+  const linesMatching = (pattern: RegExp, skills = SHIPPED) =>
+    skills.flatMap((skill) =>
+      [skill.description, ...skill.instructions.split('\n')]
+        .filter((line) => pattern.test(line))
+        .map((line) => `${skill.pack}/${skill.name}: ${line.trim()}`),
+    );
+
+  const skillNamed = (name: string) => {
+    const found = SHIPPED.find((skill) => skill.name === name);
+    if (!found) throw new Error(`no shipped skill named ${name}`);
+    return found;
+  };
+
+  /** The line of a skill's instructions that holds the text. */
+  const lineOf = (name: string, text: string) =>
+    skillNamed(name)
+      .instructions.split('\n')
+      .find((line) => line.includes(text))
+      ?.trim() ?? '';
 
   it('holds only skills a run can write: a valid name, and a description and instructions within the limits', () => {
-    for (const pack of SKILL_CATALOG) {
-      for (const skill of pack.skills) {
-        expect(skill.name).toMatch(NAME);
-        expect(skill.name.length).toBeLessThanOrEqual(SKILL_LIMITS.name);
-        expect(skill.description.length).toBeLessThanOrEqual(SKILL_LIMITS.description);
-        expect(skill.instructions.length).toBeLessThanOrEqual(SKILL_LIMITS.instructions);
-      }
+    for (const skill of SHIPPED) {
+      expect(skill.name).toMatch(NAME);
+      expect(skill.name.length).toBeLessThanOrEqual(SKILL_LIMITS.name);
+      expect(skill.description.length).toBeLessThanOrEqual(SKILL_LIMITS.description);
+      expect(skill.instructions.length).toBeLessThanOrEqual(SKILL_LIMITS.instructions);
     }
   });
 
-  it('gives a skill message the whole pack, so /ship can run the skills it names, and leaves the other pack out', async () => {
+  it('names no fetch, pull, push, pull request create, merge or stash command (Behavior 1, 2, 12)', () => {
+    expect(linesMatching(/\bgit\s+(fetch|pull|push|merge|stash)\b|\bgh\s+pr\s+(create|merge)\b/i)).toEqual([]);
+  });
+
+  it('says the console fetched origin in each skill that compares with the production branch (Behavior 1)', () => {
+    const comparing = SHIPPED.filter((skill) => /origin\/</.test(skill.instructions));
+    expect(comparing.map((skill) => skill.name)).toEqual(['code-review', 'refactor', 'ship']);
+    for (const skill of comparing) {
+      expect(skill.instructions).toContain(
+        'The console fetched origin before this run: compare with `origin/<production branch>`, never the local branch of that name.',
+      );
+    }
+  });
+
+  it("speaks the console's words in the Ops Console pack: operator and production branch (Behavior 9)", () => {
+    const pack = SHIPPED.filter((skill) => skill.pack === 'ops-console');
+    expect(linesMatching(/\buser|\bdefault branch/i, pack)).toEqual([]);
+  });
+
+  it('undoes a refactor step with git restore (Behavior 2)', () => {
+    expect(lineOf('refactor', 'Red: undo the step')).toContain('`git restore`');
+  });
+
+  it("names the console's process and browser tools in ship's run-it step, else unit only (Behavior 4)", () => {
+    const verify = lineOf('ship', '**Verify.**');
+    expect(verify).toContain('`start_process`');
+    expect(verify).toMatch(/`browser_\w+`/);
+    for (const without of ['a job', 'a pull request action', 'a read-only run']) expect(verify).toContain(without);
+    expect(verify).toContain('`unit only`');
+  });
+
+  it('asks for the spec in code-review only in a chat (Behavior 5)', () => {
+    const nothing = lineOf('code-review', 'Nothing found');
+    expect(nothing).toMatch(/In a chat, ask/);
+    expect(nothing).toMatch(/In a job or a pull request action, skip the Spec axis/);
+  });
+
+  it('says in the descriptions of grilling and spec that they need the operator, grilling in the third person (Behavior 6)', () => {
+    for (const name of ['grilling', 'spec']) {
+      expect(skillNamed(name).description).toMatch(/Interactive: [^.]*operator to answer[^.]*chat/);
+    }
+    expect(skillNamed('grilling').description).not.toMatch(/\byour?\b/i);
+  });
+
+  it('falls back to the diagrams skill in spec, and writes the spec to the output folder with no Repo (Behavior 7)', () => {
+    expect(lineOf('spec', '`diagram-design`, or else')).toContain('`diagrams`');
+    expect(lineOf('spec', 'With no Repo')).toMatch(/output folder[^.]*say so/);
+  });
+
+  it('asks in retro for the calls with the most output, and for the cost only when the operator shares it (Behavior 8)', () => {
+    const evidence = lineOf('retro', '**Read the evidence.**');
+    expect(evidence).toContain('most output');
+    expect(evidence).toMatch(/Agent runs page[^.]*when the operator shares it/);
+    expect(evidence).not.toMatch(/what each tool call cost/);
+  });
+
+  it("hands pr's title and description to the console's pull request tool (Behavior 13)", () => {
+    expect(skillNamed('pr').instructions).toMatch(/title and description to the `open_pull_request` tool/);
+  });
+
+  it('loads the Caveman commit and review skills only when named (Behavior 10)', () => {
+    for (const name of ['caveman-commit', 'caveman-review']) {
+      expect(skillNamed(name).description).not.toMatch(
+        /commit message|write a commit|\/commit\b|review this PR|review the diff/i,
+      );
+      expect(skillNamed(name).description).toMatch(/Use only when asked for by name/);
+    }
+    expect(skillNamed('commit-message').description).not.toMatch(/\/commit\b/);
+  });
+
+  it('names no Caveman piece the console does not ship (Behavior 11)', () => {
+    const caveman = SHIPPED.filter((skill) => skill.pack === 'caveman');
+    expect(linesMatching(/ultracave|megacave|caveman-compress|\bhook|Caveman mode:|\bCore\b/, caveman)).toEqual([]);
+  });
+
+  it('gives a skill message the whole pack, so /ship can run the skills it names, and leaves the other pack out (Behavior 3, 13)', async () => {
     const { daemon, http } = await start();
     await http.post('/skill-packs/ops-console/install');
     await installCaveman(http);
@@ -538,6 +637,13 @@ describe('The Ops Console pack', () => {
     );
     const text = await readFile(path.join(folder, 'skills', 'ship', 'SKILL.md'), 'utf8');
     expect(text).toMatch(/^---\nname: "ship"\ndescription: "/);
+    // A sibling goes by its name in the run, so a Repo's own `code-review` never answers; a skill the pack lacks keeps its name.
+    expect(text).toContain('`ops-console-skills:code-review`');
+    expect(text).toContain('`ops-console-skills:humanizer`');
+    expect(text).not.toContain('`code-review`');
+    expect(text).toContain('`tdd`');
+    const spec = await readFile(path.join(folder, 'skills', 'spec', 'SKILL.md'), 'utf8');
+    expect(spec).toContain('`ops-console-skills:grilling`');
     running.open();
     await until(
       async () => (await http.get(`/sessions/${session}`)).body.data.state,
