@@ -7,7 +7,10 @@ Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/
 
 The text of the Built-in skills in the Caveman pack (caveman, caveman-commit, caveman-review, investigate-first,
 lean-build, migration, safe-refactor, surgical-patch, verify-and-stop) is copied from the Caveman plugin, version 3.1.0.
-It is unchanged apart from its YAML header, which the console keeps as a name and a description.
+It is unchanged apart from these edits. The console keeps its YAML header as a name and a description. The descriptions
+of caveman-commit and caveman-review name only their own commands, so neither loads for a plain commit or review
+request. The lines that point to pieces the console does not ship are cut: the ultracave and megacave skills,
+/caveman-compress, the mode hook and Native Core.
 
 Chrome DevTools frontend
 Copyright 2014 The Chromium Authors

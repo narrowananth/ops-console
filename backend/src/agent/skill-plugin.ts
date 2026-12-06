@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SkillCopy } from '@ops-console/shared';
 import { DEFAULT_SKILLS } from '../playbooks/default-skills';
+import { SKILL_CATALOG } from '../playbooks/skill-catalog';
 
 /** The plugin a run loads its Skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
 export const SKILL_PLUGIN = 'ops-console-skills';
@@ -24,6 +25,26 @@ export const skillNames = (skills: SkillCopy[]): string[] => skills.map((skill) 
 
 const RUN_PLUGIN = { name: SKILL_PLUGIN, description: "The Skills of this run's Playbook" };
 
+/** The skill names of each Built-in skill's pack, by its name. A Custom Skill may not take a Built-in name. */
+const PACK_NAMES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  SKILL_CATALOG.flatMap((pack) => {
+    const names = new Set(pack.skills.map((skill) => skill.name));
+    return pack.skills.map((skill) => [skill.name, names] as const);
+  }),
+);
+
+/**
+ * A Built-in skill's instructions with each skill of its pack named in backticks as the run knows it, `<plugin>:<name>`,
+ * so the call reaches the pack's copy and never a Project, User or Bundled skill of that name.
+ */
+function withRunNames(skill: SkillText, plugin: string): string {
+  const names = PACK_NAMES.get(skill.name);
+  if (!names) return skill.instructions;
+  return skill.instructions.replace(/`([a-z0-9-]+)`/g, (whole, name: string) =>
+    names.has(name) ? `\`${plugin}:${name}\`` : whole,
+  );
+}
+
 /**
  * Writes the Skills as a local Claude Code plugin: a manifest and one `SKILL.md` per Skill. JSON strings are valid YAML
  * scalars, so the description needs no escaping of its own.
@@ -42,7 +63,7 @@ export async function writeSkillPlugin(
   for (const skill of skills) {
     const dir = path.join(folder, 'skills', skill.name);
     await mkdir(dir, { recursive: true });
-    const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.instructions}\n`;
+    const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${withRunNames(skill, plugin.name)}\n`;
     await writeFile(path.join(dir, 'SKILL.md'), text, { mode: 0o600 });
   }
 }
