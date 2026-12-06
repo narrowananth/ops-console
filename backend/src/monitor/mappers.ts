@@ -5,6 +5,7 @@ import {
   AlertStatus,
   type Fix,
   type JobPlaybook,
+  type JobSkill,
   LIST_LOG_LINE_MAX,
   type Report,
   type Review,
@@ -25,7 +26,10 @@ export type ServiceRow = typeof services.$inferSelect;
 export const parseJson = <T>(text: string | null, fallback: T): T =>
   text === null ? fallback : (JSON.parse(text) as T);
 
-export function toReport(row: ReportRow, playbook: JobPlaybook | null): Report {
+/** What a job followed, as `jobView` reads it. */
+type Followed = { skill: JobSkill | null; playbook: JobPlaybook | null };
+
+export function toReport(row: ReportRow, { skill, playbook }: Followed): Report {
   return {
     id: row.id,
     alert_id: row.alertId,
@@ -44,6 +48,7 @@ export function toReport(row: ReportRow, playbook: JobPlaybook | null): Report {
     created_at: row.createdAt,
     started_at: row.startedAt ?? row.createdAt,
     finished_at: row.finishedAt,
+    skill,
     playbook,
   };
 }
@@ -59,7 +64,7 @@ export function toReview(row: ReviewRow): Review {
   };
 }
 
-export function toFix(row: FixRow, playbook: JobPlaybook | null): Fix {
+export function toFix(row: FixRow, { skill, playbook }: Followed): Fix {
   return {
     id: row.id,
     review_id: row.reviewId,
@@ -75,6 +80,7 @@ export function toFix(row: FixRow, playbook: JobPlaybook | null): Fix {
     error_message: row.errorMessage,
     started_at: row.startedAt,
     finished_at: row.finishedAt,
+    skill,
     playbook,
   };
 }

@@ -1,13 +1,5 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
-import {
-  FindingSeverity,
-  PrAction,
-  type RecordStepInput,
-  ReplyVerdict,
-  ReviewVerdict,
-  recordStepInputSchema,
-  ThreadOutcome,
-} from '@ops-console/shared';
+import { FindingSeverity, PrAction, ReplyVerdict, ReviewVerdict, ThreadOutcome } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { type AnonymousTools, anonymousSessionTools } from './anonymous-tools';
@@ -22,7 +14,6 @@ export const JOIN_REPO_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__join_repo`;
 export const SPAWN_SESSIONS_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__spawn_sessions`;
 export const SAVE_FILE_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__save_file`;
 export const RUN_INTEGRATION_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__run_integration`;
-export const RECORD_STEP_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__record_step`;
 const SUBMIT_THREAD_RESULTS_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__submit_thread_results`;
 const SUBMIT_REPLY_VERDICTS_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__submit_reply_verdicts`;
 const SUBMIT_REVIEW_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__submit_review`;
@@ -226,24 +217,6 @@ export async function runSpawnSessions(
   }
 }
 
-/**
- * What the agent's `record_step` tool calls: records a step of the run's job, or of a Round, and answers what the tool
- * says back. Throws an `ApiError` that says why a record was refused.
- */
-export type StepRecording = (input: RecordStepInput) => string;
-
-async function runRecordStep(
-  record: StepRecording,
-  input: RecordStepInput,
-): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> {
-  try {
-    return { content: [{ type: 'text', text: record(input) }] };
-  } catch (error) {
-    const why = error instanceof ApiError ? error.message : 'the step was not recorded';
-    return { content: [{ type: 'text', text: why }], isError: true };
-  }
-}
-
 /** The console's tools for one run. The runtime's PreToolUse hook gates each call: joining a Repo and saving a file ask the operator, an integration write asks, a read and a pull request do not. */
 export function consoleToolsServer(
   tools: {
@@ -262,8 +235,6 @@ export function consoleToolsServer(
     processes?: ProcessTools | null;
     /** The setup tools of an Anonymous Session the operator started. */
     anonymous?: AnonymousTools | null;
-    /** A Trigger run's steps: a job's skill run or a Round. */
-    recordStep?: StepRecording | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -272,7 +243,6 @@ export function consoleToolsServer(
   const {
     opener,
     prAction = null,
-    recordStep = null,
     joiner,
     spawner = null,
     spawnCallId = () => '',
@@ -298,16 +268,6 @@ export function consoleToolsServer(
           ]
         : []),
       ...(prAction ? Object.values(PrAction).map((action) => submitTool(action, prAction.tools, sessionId)) : []),
-      ...(recordStep
-        ? [
-            tool(
-              'record_step',
-              'Records a step of the skill you follow, as you work: the step\'s title as the skill writes it, its status (running when it starts; done, skipped or failed when it ends) and a summary of what you found or did, at most 500 characters, which done, skipped and failed need. A step\'s number is the order of its first record, so record steps in order; an ended step does not change. A failed record stops the run at once. The console shows each record to the operator.',
-              recordStepInputSchema.shape,
-              (args) => runRecordStep(recordStep, args),
-            ),
-          ]
-        : []),
       ...(joiner
         ? [
             tool(

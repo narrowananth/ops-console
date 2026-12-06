@@ -2,23 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  AccessMode,
-  CONNECTOR_SERVERS,
-  ConnectorId,
-  GitHost,
-  PrAction,
-  RunPurpose,
-  StepBlock,
-} from '@ops-console/shared';
-import { eq, sql } from 'drizzle-orm';
+import { AccessMode, CONNECTOR_SERVERS, ConnectorId, GitHost, PrAction, RunPurpose } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSandbox, worktreeGitDirs } from '../src/agent/run-sandbox';
 import { AgentRuntime, HOST_WRITE_DENIALS } from '../src/agent/runtime';
 import { repos, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
-import { JobSteps } from '../src/playbooks/job-steps';
 import { type AgentDaemon, api, converse, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import { tempDir } from './helpers';
 
@@ -118,18 +109,13 @@ describe('Run sandbox on agent runs', () => {
     expect(daemon.sdk.calls.at(-1)?.options.env).not.toHaveProperty('GH_TOKEN');
   });
 
-  it('sandboxes a Playbook step turn and the run after a failed one (Behavior 1, 7)', async () => {
+  it("sandboxes a job's run and the run after a failed one (Behavior 1, 7)", async () => {
     const daemon = await start();
     const id = daemon.createSession();
-    const steps = daemon.app.get(JobSteps);
-    const job = { kind: 'report', id: 'job-1' } as const;
-    const store = daemon.app.get<Store>(STORE);
-    store.db.run(sql`pragma foreign_keys = off`);
-    store.write((tx) =>
-      steps.seed(tx, job, [{ block: StepBlock.TraceLog, title: 'One', instructions: 'first', writes: false }]),
-    );
     daemon.sdk.script({ crash: 'Claude Code died' });
-    expect(await steps.run({ job, sessionId: id, brief: 'brief', rules: null })).toContain('failed');
+    const failed = await daemon.app.get(AgentRuntime).runFor(id, 'brief', null, { purpose: RunPurpose.Verify })
+      .finished;
+    expect(failed.ok).toBe(false);
     await converse(daemon, id, 'again');
     expect(daemon.sdk.calls).toHaveLength(2);
     for (const call of daemon.sdk.calls) expect(call.options.sandbox).toMatchObject({ enabled: true });

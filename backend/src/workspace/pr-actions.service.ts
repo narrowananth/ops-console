@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ErrorCode,
-  PlaybookTrigger,
+  PR_ACTION_TRIGGER,
   PrAction,
   PrActionState,
   PrState,
@@ -31,20 +31,15 @@ import { mapLimit } from '../common/map-limit';
 import { StartupRecovery } from '../common/recovery';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { PlaybooksService } from '../playbooks/playbooks.service';
 import { BranchMoved, GIT, Git, GitFailed, RebaseConflict } from '../repos/git';
-import { AgentReviewsService, REVIEW_GUIDE, type ReviewStart, reviewBrief } from './agent-reviews.service';
+import type { SkillTrigger } from '../triggers/trigger-skills';
+import { TriggersService } from '../triggers/triggers.service';
+import { AgentReviewsService, type ReviewStart, reviewBrief } from './agent-reviews.service';
 import type { HostComment } from './git-host';
 import { addressBrief, checkBrief, openingPrompt, prSessionTitle, ROUND_NAME } from './pr-action-prompt';
 import { fileLine, POST_PARALLEL, PrHostWrites, threadOf } from './pr-host-writes';
 import { PullRequestsService } from './pull-requests.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
-
-const TRIGGER: Record<PrAction, PlaybookTrigger> = {
-  [PrAction.AddressComments]: PlaybookTrigger.AddressComments,
-  [PrAction.CheckReplies]: PlaybookTrigger.CheckReply,
-  [PrAction.Review]: PlaybookTrigger.ReviewPr,
-};
 
 /** A thread as the Session keeps it: what the tool call said and what is posted for it. */
 const storedThreadSchema = z.object({
@@ -106,7 +101,7 @@ export class PrActionsService implements PrActionTools {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(PullRequestsService) private readonly pulls: PullRequestsService,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
+    @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(PrHostWrites) private readonly writes: PrHostWrites,
     @Inject(AgentReviewsService) private readonly reviews: AgentReviewsService,
     @Inject(StartupRecovery) recovery: StartupRecovery,
@@ -212,7 +207,8 @@ export class PrActionsService implements PrActionTools {
       const why = error instanceof GitFailed && error.message ? error.message : 'git failed';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not fetch the branch from origin: ${why}`);
     }
-    const copy = this.playbooks.copyFor(TRIGGER[action]);
+    // The Round's turns load this skill too: `TriggersService.forSession` reads the same Trigger.
+    const skill = this.triggers.copyFor(PR_ACTION_TRIGGER[action] as SkillTrigger).skill.name;
     let brief: string;
     let kept: string | null;
     if (action === PrAction.Review) {
@@ -246,10 +242,7 @@ export class PrActionsService implements PrActionTools {
     const current = existing ? this.nextRound(existing.id, action, pr.head_sha, kept) : row;
     this.sessions.update(row.id, { title: prSessionTitle(number) });
     this.announce(current, PrActionState.Working);
-    this.runtime.send(
-      row.id,
-      openingPrompt(action, brief, copy, action === PrAction.Review ? REVIEW_GUIDE : '', existing !== undefined),
-    );
+    this.runtime.send(row.id, openingPrompt(action, brief, skill, existing !== undefined), undefined, { round: true });
     return toSession(this.sessions.get(row.id), []);
   }
 

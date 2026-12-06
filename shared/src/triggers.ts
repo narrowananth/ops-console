@@ -37,9 +37,6 @@ export const TRIGGER_LIMITS = {
   /** Helper skills per Trigger. */
   helpers: 8,
   branches: 200,
-  /** A step's name, as `record_step` takes it. */
-  step: 80,
-  summary: 500,
 } as const;
 
 /** A branch name the console passes to git: no option, no `..`, no space. */
@@ -132,7 +129,7 @@ export const triggerPatchSchema = z
 
 export type TriggerPatch = z.infer<typeof triggerPatchSchema>;
 
-/** How a Skill step of a job ended, or that it runs; `pending` is a step a Retry starts again. */
+/** How a Playbook step of a job from before Trigger skills ended, or that it ran; `pending`: never reached. */
 export enum StepStatus {
   Pending = 'pending',
   Running = 'running',
@@ -145,17 +142,18 @@ export const jobStepSchema = z.object({
   title: z.string(),
   status: z.enum(StepStatus),
   summary: z.string().nullable(),
-  /** Null until the step starts; a Retry from it starts it again. */
+  /** Null when the step never started. */
   started_at: z.string().nullable(),
   finished_at: z.string().nullable(),
 });
 
 export type JobStep = z.infer<typeof jobStepSchema>;
 
-/** The Trigger skill a Verification or a Fix followed, as copied at its start, with the steps the agent recorded. */
+/** The Trigger skill a Verification or a Fix followed, as copied at its start. */
 export const jobSkillSchema = z.object({
   name: z.string(),
   source: z.enum(SkillSource),
+  /** Empty: a Trigger skill's run keeps no step rows. */
   steps: z.array(jobStepSchema),
 });
 
@@ -165,18 +163,6 @@ export type JobSkill = z.infer<typeof jobSkillSchema>;
 export const jobPlaybookSchema = z.object({ name: z.string(), steps: z.array(jobStepSchema) });
 
 export type JobPlaybook = z.infer<typeof jobPlaybookSchema>;
-
-/** A failed job's retry. `skip` first marks the failed step skipped by the operator, so the job goes on after it. */
-export const retryJobSchema = z.object({ skip: z.boolean().default(false) }).strict();
-
-/** What the agent's `record_step` tool takes. */
-export const recordStepInputSchema = z.object({
-  step: z.string().trim().min(1).max(TRIGGER_LIMITS.step),
-  status: z.enum([StepStatus.Running, StepStatus.Done, StepStatus.Skipped, StepStatus.Failed]),
-  summary: z.string().trim().max(TRIGGER_LIMITS.summary).optional(),
-});
-
-export type RecordStepInput = z.infer<typeof recordStepInputSchema>;
 
 /**
  * The console's rule for pull request descriptions. Every agent run gets it, a Session's chat, a Fix, a pull request

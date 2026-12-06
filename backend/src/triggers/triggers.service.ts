@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { type sessions, skills, triggerHelperSkills, triggerSettings } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
-import { builtinSkillId, parseBuiltinId, SkillsService } from '../playbooks/skills.service';
+import { builtinSkillId, parseBuiltinId, SkillsService } from '../skills/skills.service';
 import { triggerLines } from './trigger-lines';
 import { type SkillTrigger, TRIGGER_SKILLS } from './trigger-skills';
 import { dismissNotice, migrationNotice } from './upgrade-records';
@@ -189,11 +189,7 @@ export class TriggersService {
 
   /** The Trigger's Helper skills as a run copies them, A to Z; a Built-in one whose pack is uninstalled drops out. */
   private helperCopies(trigger: Trigger): SkillCopy[] {
-    const rows = this.store.db
-      .select()
-      .from(triggerHelperSkills)
-      .where(eq(triggerHelperSkills.trigger, trigger))
-      .all();
+    const rows = this.store.db.select().from(triggerHelperSkills).where(eq(triggerHelperSkills.trigger, trigger)).all();
     return rows
       .flatMap((row) => {
         // The table's CHECK sets the pack and the skill name on every row without a skill id.

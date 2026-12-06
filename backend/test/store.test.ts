@@ -173,6 +173,12 @@ describe('migration that drops the connector CHECK', () => {
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => rest,
     );
+    // The Trigger skills migration drops a Report's Playbook id, keeps its branches as `branches` and adds `skill`.
+    rows.reports = (rows.reports as Row[]).map(({ playbook_id, playbook_branches, ...rest }) => ({
+      ...rest,
+      branches: playbook_branches,
+      skill: null,
+    }));
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
@@ -453,7 +459,8 @@ describe('migration that ends the pull request jobs', () => {
       .map((row) => (row as { name: string }).name);
     expect(names).not.toContain('pr_comment_passes');
     expect(names).not.toContain('pr_reply_checks');
-    expect(db.prepare('SELECT id FROM playbook_steps').all()).toEqual([{ id: 'kept' }]);
+    // Later migrations keep the Verifications' and Fixes' steps on as job steps.
+    expect(db.prepare('SELECT id FROM job_steps').all()).toEqual([{ id: 'kept' }]);
     expect(db.prepare('SELECT id FROM pr_agent_reviews').all()).toEqual([]);
     expect(db.prepare('SELECT comment_id, agent_review_id FROM agent_comments').all()).toEqual([
       { comment_id: 'c1', agent_review_id: null },

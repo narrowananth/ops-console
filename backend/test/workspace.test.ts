@@ -1294,7 +1294,7 @@ describe('Agent Review', () => {
     );
     expect(answered?.settingSources).toEqual(['user']);
     expect(answered?.sandbox?.filesystem?.allowWrite).not.toContain(answered?.cwd);
-    // Like a job's turn, it sees only its Playbook's Skills and the Default skills, and the bundled skills are blocked.
+    // Like a job's turn, it sees only its Helper skills and the Default skills, and the bundled skills are blocked.
     expect(answered?.skills).toEqual(['ops-console-defaults:docs', 'ops-console-defaults:diagrams']);
     expect(answered?.disallowedTools).toEqual(
       expect.arrayContaining(['Skill(ship)', 'Skill(steward)', 'Skill(verify)', 'Skill(run)', 'Skill(code-review)']),

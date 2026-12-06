@@ -5,6 +5,7 @@ import path from 'node:path';
 import { ConnectorId, HealthStatus, type PrAction, PrState, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ADDRESS_COMMIT_RULE } from '../src/agent/pull-request-tool';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { actionLog, connectors, prAgentReviews, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -182,10 +183,16 @@ const submit = (ctx: Ctx, sessionId: string, input: unknown, action?: PrAction) 
 
 const worktree = (ctx: Ctx, sessionId: string) => path.join(ctx.daemon.dataDir, 'session-worktrees', sessionId);
 
+/** What a Round that ends with no submit call that passed is told, up to twice. */
+const REMINDER = 'Nothing was posted: this Round ends only with a';
+
+/** The runs that opened each Round, without the reminders of a Round that ended with no submit call. */
+const openings = (ctx: Ctx) => ctx.daemon.sdk.calls.filter((call) => !call.prompt.startsWith(REMINDER));
+
 const address = (ctx: Ctx, ids = ['c1', 'c3', 'c4']) => press(ctx, { action: 'address_comments', comment_ids: ids });
 
 describe('starting a PR action', () => {
-  it('opens a Session in a detached worktree at the head commit, with the Playbook as its opening prompt', async () => {
+  it('opens a Session in a detached worktree at the head commit, with an opening prompt that names its Trigger skill', async () => {
     const ctx = await start();
     const started = await address(ctx);
     expect(started.status).toBe(201);
@@ -205,8 +212,15 @@ describe('starting a PR action', () => {
     const call = ctx.daemon.sdk.calls[0];
     expect(call?.prompt).toContain(`at head commit ${ctx.head}`);
     expect(call?.prompt).toContain('[comment_id c1] on src/app.ts:1');
-    expect(call?.prompt).toContain('## Read the selected threads');
+    // The skill carries the steps; the prompt names it, and ends in the submit tool with the one commit rule.
+    expect(call?.prompt).toContain(
+      'Follow the ops-console-skills:pr-comments-address skill: load it with the Skill tool, copy its checklist and work through its steps in order.',
+    );
+    expect(call?.prompt).not.toContain('Read the selected threads');
+    expect(call?.prompt).toContain('each done, already addressed or declined');
+    expect(call?.prompt).toContain(`${ADDRESS_COMMIT_RULE} Do not post comments yourself`);
     expect(call?.prompt).toContain('submit_thread_results');
+    expect(call?.options.skills).toEqual(['ops-console-skills:pr-comments-address']);
     expect(call?.options.cwd).toBe(dir);
     // Pull request code adds no settings of its own, and the agent has no push or comment command of its own.
     expect(call?.options.settingSources).toEqual(['user']);
@@ -260,6 +274,36 @@ describe('starting a PR action', () => {
     );
   });
 
+  it('reminds a Round whose turn ends with no submit call that passed, up to twice, then reads Not submitted', async () => {
+    const ctx = await start('colleague');
+    const first = await address(ctx, ['c1']);
+    expect(ctx.daemon.sdk.calls.map((call) => call.prompt.startsWith(REMINDER))).toEqual([false, true, true]);
+    expect(ctx.daemon.sdk.calls[1]?.prompt).toBe(
+      `${REMINDER} mcp__ops-console__submit_thread_results call that passes the console's check. Call it now with your results. When a call was refused, fix what it said and call again.`,
+    );
+    expect(ctx.daemon.sdk.calls[1]?.options.resume).toBe(ctx.daemon.sdk.calls[0]?.sessionId);
+    expect((await detail(ctx)).action_sessions[0].state).toBe('not_submitted');
+
+    // A Round whose call passed during its turn is not reminded.
+    const hold = gate();
+    ctx.daemon.sdk.script({ wait: hold.promise }, { text: 'Submitted.' });
+    const before = ctx.daemon.sdk.calls.length;
+    expect((await ctx.http.post(`${at(ctx)}/action-sessions`, { action: 'check_replies' })).status).toBe(201);
+    await until(
+      () => ctx.daemon.sdk.calls.length,
+      (count) => count > before,
+      'the Round to start',
+    );
+    await submit(ctx, first.body.data.id, { threads: [{ comment_id: 'c1', verdict: 'fixed', reply: 'Fixed.' }] });
+    hold.open();
+    await until(
+      async () => (await detail(ctx)).action_sessions[0].state,
+      (state) => state === 'submitted',
+      'the turn to end',
+    );
+    expect(ctx.daemon.sdk.calls.length - before).toBe(1);
+  });
+
   it('reuses the one Session for every press, and a press on an idle Session drops the unsubmitted Round', async () => {
     const ctx = await start('colleague');
     const first = await address(ctx, ['c1']);
@@ -274,7 +318,7 @@ describe('starting a PR action', () => {
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ session_id: id, action: 'review', state: 'not_submitted', commit_sha: null });
     // One conversation: each Round's opening prompt went to the same Claude session, and says it is a later Round.
-    const [one, two, three] = ctx.daemon.sdk.calls;
+    const [one, two, three] = openings(ctx);
     expect(two?.options.resume).toBe(one?.sessionId);
     expect(three?.options.resume).toBe(one?.sessionId);
     expect(one?.prompt).not.toContain('new Round');
@@ -325,7 +369,7 @@ describe('starting a PR action', () => {
     expect(again.body.data.id).toBe(id);
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(next);
     expect(git(dir, 'status', '--porcelain')).toBe('?? notes.txt');
-    expect(ctx.daemon.sdk.calls.at(-1)?.prompt).toContain(`at head commit ${next}`);
+    expect(openings(ctx).at(-1)?.prompt).toContain(`at head commit ${next}`);
     expect((await detail(ctx)).action_sessions[0].stale).toBe(false);
   });
 
@@ -609,6 +653,7 @@ describe('Check replies', () => {
     const { body } = await press(ctx, { action: 'check_replies' });
     expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('octo-operator: Fixed in 33f8c2b2.');
     expect(ctx.daemon.sdk.calls[0]?.prompt).not.toContain('[comment_id c3]');
+    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('Follow the ops-console-skills:pr-reply-check skill');
     await writeFile(path.join(worktree(ctx, body.data.id), 'src', 'app.ts'), 'export const scratch = 1;\n');
     await submit(ctx, body.data.id, {
       threads: [{ comment_id: 'c1', verdict: 'fixed', reply: 'The rate is read from config at the head commit.' }],
@@ -677,8 +722,17 @@ describe('Review with agent', () => {
   it('posts each finding on its line and the summary, and records the review against the head commit', async () => {
     const ctx = await start('colleague');
     const { body } = await press(ctx, { action: 'review', note: 'Look at the rate first.' });
-    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('Look at the rate first.');
-    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('submit_review');
+    const opening = ctx.daemon.sdk.calls[0]?.prompt ?? '';
+    expect(opening).toContain('Look at the rate first.');
+    // The note sends the agent to read what it names, never to fetch, and never past a check its skill lists.
+    expect(opening).toContain(
+      'read what it names, such as a related pull request this one continues (through the mcp__ops-console__run_integration tool), before you decide',
+    );
+    expect(opening).toContain('it never lets you skip the checks your Trigger skill lists');
+    expect(opening).toContain('Follow the ops-console-skills:pr-review skill');
+    // The decision rules and the report's sections are in the skill only.
+    expect(opening).not.toContain('severity of each finding');
+    expect(opening).toContain('submit_review');
     await submit(ctx, body.data.id, {
       decision: 'request_changes',
       verdict: 'The rate is hard-coded.',
@@ -761,7 +815,7 @@ describe('Review with agent, posting', () => {
     (ctx.host.prs[0] as { head_sha: string }).head_sha = next;
 
     const second = await press(ctx, { action: 'review' });
-    const brief = ctx.daemon.sdk.calls.at(-1)?.prompt ?? '';
+    const brief = openings(ctx).at(-1)?.prompt ?? '';
     const mine = brief.indexOf('Your findings from earlier reviews, still open:');
     const theirs = brief.indexOf('Open comment threads by others on this pull request:');
     expect(mine).toBeGreaterThan(-1);
@@ -793,7 +847,17 @@ describe('what a PR action Session may do', () => {
         .filter((name) => name.startsWith('submit_'))
         .sort(),
     ).toEqual(['submit_reply_verdicts', 'submit_review', 'submit_thread_results']);
-    for (const name of ['open_pull_request', 'spawn_sessions', 'join_repo', 'start_process', 'browser_evaluate']) {
+    // The tool says the same about commits as the skill and the opening prompt.
+    const threadResults = (tools as Record<string, { description?: string }>).submit_thread_results;
+    expect(threadResults?.description).toContain(ADDRESS_COMMIT_RULE);
+    for (const name of [
+      'open_pull_request',
+      'spawn_sessions',
+      'join_repo',
+      'start_process',
+      'browser_evaluate',
+      'record_step',
+    ]) {
       expect(Object.keys(tools)).not.toContain(name);
     }
   });

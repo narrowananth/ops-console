@@ -13,13 +13,13 @@ import {
 } from '@ops-console/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
-import type { ReviewOutput } from '../agent/pull-request-tool';
+import { type ReviewOutput, RUN_INTEGRATION_TOOL } from '../agent/pull-request-tool';
 import { AgentRuntime, HOST_WRITE_DENIALS } from '../agent/runtime';
 import { type SessionRow, SessionsService } from '../agent/sessions.service';
 import { mapLimit } from '../common/map-limit';
 import { agentComments, prAgentReviews, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { PlaybooksService } from '../playbooks/playbooks.service';
+import { TriggersService } from '../triggers/triggers.service';
 import type { HostComment, HostPullRequest } from './git-host';
 import { POST_PARALLEL, PrHostWrites } from './pr-host-writes';
 import { PullRequestsService, toAgentReview } from './pull-requests.service';
@@ -83,7 +83,7 @@ Do not repeat a point these threads already make, in other words or on another l
   return parts.length > 0 ? `\n\n${parts.join('\n\n')}` : '';
 }
 
-/** What the agent is told about the pull request before its first step. */
+/** What the agent is told about the pull request when the Round starts. */
 export function reviewBrief(
   slug: string,
   pr: HostPullRequest,
@@ -115,7 +115,7 @@ export function reviewBrief(
     ? `\n\nThe operator added this note for the review:
 ${note.trim()}
 
-Follow it: look where it points, and fetch what it names, such as a related pull request this one continues, before you decide. Say in the report what you did with it. It narrows the review; it never lets you skip the checks the Playbook lists.`
+Follow it: look where it points, and read what it names, such as a related pull request this one continues (through the ${RUN_INTEGRATION_TOOL} tool), before you decide. Say in the report what you did with it. It narrows the review; it never lets you skip the checks your Trigger skill lists.`
     : '';
   return `Review pull request #${pr.number} of ${slug}: "${pr.title}" by ${pr.author}, ${pr.branch} into ${pr.base_branch}, at commit ${pr.head_sha}.
 
@@ -128,14 +128,6 @@ ${patches.join('\n\n')}${openThreads(comments, ours)}
 
 Do not commit, push or post comments. When the review is done, call the submit_review tool once: the console posts your findings on their lines and the summary on the pull request.`;
 }
-
-/** What the agent is told about the review it submits: the decision, the severities, and what the report holds. */
-export const REVIEW_GUIDE = `Write your review of this pull request from what you found, then call submit_review once with:
-- decision: approve only with no blocking finding and PROD readiness met; request_changes for any actionable defect or production risk; comment for non-blocking observations only. Passing tests alone never mean approve.
-- verdict: one sentence, the decision and why.
-- severity of each finding: critical for security holes, data corruption or a major production failure; high for a significant functional failure, a breaking change or a serious regression; medium for wrong behaviour in specific scenarios; low for minor issues; info for non-blocking suggestions.
-- findings: only actionable ones backed by code or execution evidence, one root cause each. Each says what is wrong, why it happens, the scenario it occurs in, the production impact and the recommended correction. Put a finding on a changed line when it belongs to one; leave file and line out for a cross-service or architectural one.
-- report: the full review as Markdown, with the sections Review summary (repository, branches, PR commit, production baseline commit, verdict), PR description verification, Code review findings, Production impact, Regression and compatibility, Testing results (tests run and their results, failed, not run, mocked, unverified), PROD readiness checklist, Connections used, Final verdict. Never present a mocked scenario as run end to end.`;
 
 const findingText = (finding: { severity: FindingSeverity; text: string }) =>
   `**${SEVERITY_LABEL[finding.severity]}**: ${finding.text}`;
@@ -165,7 +157,7 @@ export class AgentReviewsService {
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
+    @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(PrHostWrites) private readonly writes: PrHostWrites,
   ) {}
 
@@ -229,7 +221,7 @@ export class AgentReviewsService {
     const session = this.threadSession(repoId, repo.name, number);
     // One answer at a time in this Session.
     while (this.runtime.busy(session)) await new Promise((resolve) => setTimeout(resolve, 1000));
-    const { rules, skills } = this.playbooks.forSession(this.sessions.get(session));
+    const { lines, skills } = this.triggers.forSession(this.sessions.get(session));
     const text = `The operator replied in a review thread you started on pull request #${number} of ${slug}${
       rootComment?.file_path ? `, on ${rootComment.file_path}${rootComment.line ? `:${rootComment.line}` : ''}` : ''
     }.
@@ -238,7 +230,7 @@ ${thread.map((comment) => `${comment.author}: ${comment.body}`).join('\n\n')}
 
 Answer the last message in plain text, in a few sentences. Do not change anything.`;
     const summary = await this.runtime.runFor(session, text, null, {
-      rules,
+      lines,
       skills,
       deny: HOST_WRITE_DENIALS,
       projectSettings: false,

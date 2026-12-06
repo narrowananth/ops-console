@@ -53,37 +53,30 @@ describe('a spare Claude Code process for the next message', () => {
     expect(daemon.sdk.calls[0]?.options.model).toBe('claude-opus-5-5');
   });
 
-  it('starts with the skill list and blocks of the run it serves, and is not used when the list differs', async () => {
+  it('starts no spare for a Round, whose skills are written when its run starts, and is not used when the run differs', async () => {
     const daemon = await start();
-    // A pull request action Round: an empty skill list and the bundled skills blocked.
+    // A pull request action Round loads its Trigger skill, with the bundled skills blocked.
     const round = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, round)).run();
     });
     await api(daemon).post(`/sessions/${round}/warm`);
-    await warmed(daemon, 1);
-    expect(daemon.sdk.warmed[0]?.options.skills).toEqual([]);
-    expect(daemon.sdk.warmed[0]?.options.disallowedTools).toEqual(
+    await converse(daemon, round, 'review it');
+    expect(daemon.sdk.warmed).toEqual([]);
+    expect(daemon.sdk.calls.at(-1)?.options.skills).toEqual(['ops-console-skills:pr-review']);
+    expect(daemon.sdk.calls.at(-1)?.options.disallowedTools).toEqual(
       expect.arrayContaining(['Skill(ship)', 'Skill(steward)', 'Skill(verify)', 'Skill(run)', 'Skill(code-review)']),
     );
-    await converse(daemon, round, 'review it');
-    expect(daemon.sdk.warmed[0]).toMatchObject({ used: true });
 
-    // A spare made with no list does not serve a message that gets one.
+    // A spare made for a plain message does not serve a message that names a skill.
     const chat = daemon.createSession();
     await api(daemon).post(`/sessions/${chat}/warm`);
-    await warmed(daemon, 2);
-    expect(daemon.sdk.warmed[1]?.options).not.toHaveProperty('skills');
-    const held = await api(daemon).post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
-    const playbook = await api(daemon).post('/playbooks', { name: 'Holds', skill_ids: [held.body.data.id] });
-    await api(daemon).put('/playbook-triggers/session_message', { playbook_id: playbook.body.data.id });
-    await converse(daemon, chat, 'hi');
-    expect(daemon.sdk.warmed[1]).toMatchObject({ used: false, closed: true });
-    expect(daemon.sdk.calls.at(-1)?.options.skills).toEqual([
-      'ops-console-skills:held',
-      'ops-console-defaults:docs',
-      'ops-console-defaults:diagrams',
-    ]);
+    await warmed(daemon, 1);
+    expect(daemon.sdk.warmed[0]?.options).not.toHaveProperty('skills');
+    await api(daemon).post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
+    await converse(daemon, chat, '/held hi');
+    expect(daemon.sdk.warmed[0]).toMatchObject({ used: false, closed: true });
+    expect(daemon.sdk.calls.at(-1)?.prompt).toBe('Use the "ops-console-skills:held" skill for this task.\n\nhi');
   });
 
   it('is closed when no message comes', async () => {

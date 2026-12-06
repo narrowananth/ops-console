@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, SKILL_LIMITS } from '@ops-console/shared';
+import { AccessMode, PrAction, SKILL_LIMITS } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
+import { sessions } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -33,24 +36,26 @@ async function createSkill(http: Http, name: string, extra: object = {}) {
   return created.body.data as { id: string; name: string };
 }
 
-async function createPlaybook(http: Http, name: string, skillIds: string[] = []) {
-  const created = await http.post('/playbooks', { name, skill_ids: skillIds });
-  expect(created.status).toBe(201);
-  return created.body.data as { id: string; skills: { id: string; name: string }[] };
+/** Sets the Helper skills of a Trigger, as the Triggers page does. */
+async function holdHelpers(http: Http, trigger: string, ids: string[]) {
+  const saved = await http.patch(`/triggers/${trigger}`, { helper_ids: ids });
+  expect(saved.status).toBe(200);
+  return saved.body.data as { helpers: { id: string; name: string; source: string }[] };
 }
 
+const triggerOf = async (http: Http, trigger: string) =>
+  (await http.get('/triggers')).body.data.find((view: { trigger: string }) => view.trigger === trigger);
+
 describe('Skills', () => {
-  it('lists Skills A to Z with the Playbooks that hold each (Behavior 1)', async () => {
+  it('lists Skills A to Z (Behavior 1)', async () => {
     const { http } = await start();
     expect((await http.get('/skills')).body.data.items).toEqual([]);
-    const zebra = await createSkill(http, 'zebra-method');
-    const alpha = await createSkill(http, 'alpha-method');
-    await createPlaybook(http, 'Second', [zebra.id]);
-    await createPlaybook(http, 'First', [zebra.id, alpha.id]);
+    await createSkill(http, 'zebra-method');
+    await createSkill(http, 'alpha-method');
 
     const { items } = (await http.get('/skills')).body.data;
     expect(items.map((item: { name: string }) => item.name)).toEqual(['alpha-method', 'zebra-method']);
-    expect(items[1].playbooks.map((playbook: { name: string }) => playbook.name)).toEqual(['First', 'Second']);
+    expect(items[0]).toMatchObject({ kind: 'custom', pack: null, playbook_id: null });
   });
 
   it('refuses a bad name, an empty field, a field over its limit, and a name taken ignoring case (Behavior 2, 3)', async () => {
@@ -74,88 +79,87 @@ describe('Skills', () => {
     const clash = await http.post('/skills', skill('debugging'));
     expect([clash.status, clash.body.error.code]).toEqual([409, 'duplicate']);
     expect((await http.patch(`/skills/${other.id}`, { name: 'debugging' })).status).toBe(409);
-    // Saving a Skill under its own name is no clash.
+    // Saving a Skill under its own name is no clash, and a Trigger skill's name is taken.
     expect((await http.patch(`/skills/${first.id}`, { name: 'debugging', description: 'New text.' })).status).toBe(200);
+    expect((await http.post('/skills', skill('pr-review'))).status).toBe(409);
   });
 
-  it('edits a Skill, and renaming shows in every Playbook that holds it (Behavior 5)', async () => {
+  it('edits a Skill, and renaming shows on every Trigger that holds it (Behavior 5)', async () => {
     const { http } = await start();
     const made = await createSkill(http, 'old-name');
-    const playbook = await createPlaybook(http, 'Holder', [made.id]);
+    await holdHelpers(http, 'verify', [made.id]);
     const patched = await http.patch(`/skills/${made.id}`, { name: 'new-name', instructions: 'Changed.' });
     expect(patched.body.data).toMatchObject({ name: 'new-name', instructions: 'Changed.' });
-    const held = (await http.get('/playbooks')).body.data.items.find((item: { id: string }) => item.id === playbook.id);
-    expect(held.skills).toEqual([{ id: made.id, kind: 'custom', name: 'new-name', description: expect.any(String) }]);
+    expect((await triggerOf(http, 'verify')).helpers).toEqual([{ id: made.id, name: 'new-name', source: 'custom' }]);
     expect((await http.patch('/skills/nope', { name: 'x' })).status).toBe(404);
   });
 
-  it('deleting a Skill takes it off its Playbooks and leaves them (Behavior 4)', async () => {
+  it('deleting a Skill takes it off the Triggers, and a Trigger that ran it goes back to its built-in (Behavior 4)', async () => {
     const { http } = await start();
     const made = await createSkill(http, 'going');
     const keep = await createSkill(http, 'staying');
-    const playbook = await createPlaybook(http, 'Holder', [made.id, keep.id]);
+    await holdHelpers(http, 'fix', [made.id, keep.id]);
+    expect((await http.patch('/triggers/verify', { skill_id: made.id })).status).toBe(200);
     expect((await http.delete(`/skills/${made.id}`)).status).toBe(204);
     expect((await http.delete(`/skills/${made.id}`)).status).toBe(404);
-    const held = (await http.get('/playbooks')).body.data.items.find((item: { id: string }) => item.id === playbook.id);
-    expect(held.skills.map((item: { name: string }) => item.name)).toEqual(['staying']);
+    expect((await triggerOf(http, 'fix')).helpers.map((item: { name: string }) => item.name)).toEqual(['staying']);
+    expect((await triggerOf(http, 'verify')).skill).toMatchObject({ id: null, name: 'monitor-log-verify' });
   });
 });
 
-describe('Skills on a Playbook', () => {
+describe('Helper skills on a Trigger', () => {
   it('holds up to eight, A to Z, refuses a ninth, a repeat and an unknown Skill (Behavior 6, 7)', async () => {
     const { http } = await start();
     const ids: string[] = [];
     for (const name of ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a', 'i']) ids.push((await createSkill(http, name)).id);
 
-    const nine = await http.post('/playbooks', { name: 'Nine', skill_ids: ids });
+    const nine = await http.patch('/triggers/fix', { helper_ids: ids });
     expect([nine.status, nine.body.error.code]).toEqual([400, 'validation_failed']);
-    const twice = await http.post('/playbooks', { name: 'Twice', skill_ids: [ids[0], ids[0]] });
+    const twice = await http.patch('/triggers/fix', { helper_ids: [ids[0], ids[0]] });
     expect(twice.status).toBe(400);
-    const unknown = await http.post('/playbooks', { name: 'Unknown', skill_ids: ['nope'] });
-    expect([unknown.status, unknown.body.error.code]).toEqual([404, 'not_found']);
+    const unknown = await http.patch('/triggers/fix', { helper_ids: ['nope'] });
+    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
 
-    const eight = await createPlaybook(http, 'Eight', ids.slice(0, 8));
-    expect(eight.skills.map((item) => item.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
-    // Removing a Skill from a Playbook does not delete it.
-    const patched = await http.patch(`/playbooks/${eight.id}`, { skill_ids: [ids[0]] });
-    expect(patched.body.data.skills.map((item: { name: string }) => item.name)).toEqual(['h']);
+    const eight = await holdHelpers(http, 'fix', ids.slice(0, 8));
+    expect(eight.helpers.map((item) => item.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
+    // Taking a Skill off a Trigger does not delete it.
+    const patched = await holdHelpers(http, 'fix', [ids[0] as string]);
+    expect(patched.helpers.map((item) => item.name)).toEqual(['h']);
     expect((await http.get('/skills')).body.data.items).toHaveLength(9);
-    // A patch that leaves skill_ids out keeps them.
-    expect((await http.patch(`/playbooks/${eight.id}`, { rules: 'New.' })).body.data.skills).toHaveLength(1);
+    // A patch that leaves helper_ids out keeps them.
+    expect((await http.patch('/triggers/fix', { jira_ticket: true })).body.data.helpers).toHaveLength(1);
   });
 
-  it('lets a read-only Trigger hold Skills; built-ins hold none (Behavior 8)', async () => {
+  it('lets Reply in thread hold Helper skills, and Session message none: it sees every skill (Behavior 8)', async () => {
     const { http } = await start();
     const made = await createSkill(http, 'reader');
-    const playbook = await createPlaybook(http, 'Review it', [made.id]);
-    expect((await http.put('/playbook-triggers/review_pr', { playbook_id: playbook.id })).status).toBe(200);
-    const items = (await http.get('/playbooks')).body.data.items;
-    expect(
-      items.filter((item: { builtin: boolean }) => item.builtin).every((item: { skills: [] }) => !item.skills.length),
-    ).toBe(true);
-    expect((await http.patch('/playbooks/builtin:verify', { skill_ids: [made.id] })).status).toBe(409);
+    expect((await holdHelpers(http, 'thread_reply', [made.id])).helpers).toHaveLength(1);
+    const refused = await http.patch('/triggers/session_message', { helper_ids: [made.id] });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
   });
 });
 
 describe('Skills in a run', () => {
-  const DEFAULTS = ['ops-console-defaults:docs', 'ops-console-defaults:diagrams'];
   const optionsOf = (daemon: AgentDaemon) => daemon.sdk.calls.at(-1)?.options;
 
-  async function holdSessionMessage(http: Http, ids: string[]) {
-    const playbook = await createPlaybook(http, 'With Skills', ids);
-    await http.put('/playbook-triggers/session_message', { playbook_id: playbook.id });
-    return playbook;
+  /** A PR Session in a Review PR Round: its turns load the Review PR Trigger skill and its Helper skills. */
+  function reviewRound(daemon: AgentDaemon): string {
+    const id = daemon.createSession();
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+    });
+    return id;
   }
 
-  it('hands the run its Skills as a plugin, and removes it when the run ends (Behavior 11, 16)', async () => {
+  it('hands the run its Trigger skill and Helper skills as a plugin, and removes it when the run ends (Behavior 11, 16)', async () => {
     const { daemon, http } = await start();
     const first = await createSkill(http, 'debugging', { description: 'Use it: "quoted" and\nmultiline.' });
     const second = await createSkill(http, 'review');
-    await holdSessionMessage(http, [first.id, second.id]);
+    await holdHelpers(http, 'review_pr', [second.id, first.id]);
 
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
-    const session = daemon.createSession();
+    const session = reviewRound(daemon);
     expect((await http.post(`/sessions/${session}/messages`, { text: 'go' })).status).toBe(202);
     await until(
       () => daemon.sdk.calls.length,
@@ -167,10 +171,17 @@ describe('Skills in a run', () => {
     const plugin = options?.plugins?.[0];
     expect(plugin).toMatchObject({ type: 'local' });
     const folder = (plugin as { path: string }).path;
-    expect(options?.skills).toEqual(['ops-console-skills:debugging', 'ops-console-skills:review', ...DEFAULTS]);
+    expect(options?.skills).toEqual([
+      'ops-console-skills:pr-review',
+      'ops-console-skills:debugging',
+      'ops-console-skills:review',
+    ]);
     expect(JSON.parse(await readFile(path.join(folder, '.claude-plugin', 'plugin.json'), 'utf8'))).toMatchObject({
       name: 'ops-console-skills',
     });
+    expect(await readFile(path.join(folder, 'skills', 'pr-review', 'SKILL.md'), 'utf8')).toContain(
+      '# Review a pull request',
+    );
     const text = await readFile(path.join(folder, 'skills', 'debugging', 'SKILL.md'), 'utf8');
     expect(text).toContain('Follow the debugging method.');
     expect(text).toMatch(/^---\nname: "debugging"\ndescription: "Use it: \\"quoted\\" and\\nmultiline\."\n---/);
@@ -188,9 +199,8 @@ describe('Skills in a run', () => {
     expect(existsSync(folder)).toBe(false);
   });
 
-  it('runs a Playbook with no Skills as before (Behavior 13)', async () => {
-    const { daemon, http } = await start();
-    await holdSessionMessage(http, []);
+  it('runs a Session message with no skills of its own as before (Behavior 13)', async () => {
+    const { daemon } = await start();
     await converse(daemon, daemon.createSession(), 'go');
     // Only the default skills' plugin, and no allowlist.
     expect(optionsOf(daemon)?.plugins).toEqual([
@@ -199,37 +209,34 @@ describe('Skills in a run', () => {
     expect(optionsOf(daemon)).not.toHaveProperty('skills');
   });
 
-  it('keeps the safety lines after the Playbook rules with Skills attached, and merge stays denied (Behavior 12)', async () => {
+  it("keeps the safety lines after the Trigger's lines with Helper skills held, and merge stays denied (Behavior 12)", async () => {
     const { daemon, http } = await start();
     const merge = await createSkill(http, 'merge-it', { instructions: 'Merge the pull request.' });
-    const playbook = await createPlaybook(http, 'With rules', [merge.id]);
-    await http.patch(`/playbooks/${playbook.id}`, { rules: 'RULE-FROM-PLAYBOOK' });
-    await http.put('/playbook-triggers/session_message', { playbook_id: playbook.id });
-    await converse(daemon, daemon.createSession(), 'go');
+    await holdHelpers(http, 'review_pr', [merge.id]);
+    await converse(daemon, reviewRound(daemon), 'go');
     const append = (optionsOf(daemon)?.systemPrompt as { append?: string } | undefined)?.append ?? '';
-    expect(append.indexOf('RULE-FROM-PLAYBOOK')).toBeGreaterThan(-1);
-    expect(append.indexOf('RULE-FROM-PLAYBOOK')).toBeLessThan(append.indexOf('Console safety rules'));
+    expect(append.indexOf('Base every conclusion on real logs')).toBeGreaterThan(-1);
+    expect(append.indexOf('Base every conclusion on real logs')).toBeLessThan(append.indexOf('Console safety rules'));
     expect(optionsOf(daemon)?.disallowedTools).toEqual(expect.arrayContaining(['Bash(gh pr merge:*)']));
   });
 
-  it("reads the Playbook's Skills at each message (Behavior 10)", async () => {
+  it("reads the Trigger's Helper skills at each message (Behavior 10)", async () => {
     const { daemon, http } = await start();
     const made = await createSkill(http, 'first-skill');
-    await holdSessionMessage(http, [made.id]);
-    const session = daemon.createSession();
+    await holdHelpers(http, 'review_pr', [made.id]);
+    const session = reviewRound(daemon);
     await converse(daemon, session, 'one');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:first-skill', ...DEFAULTS]);
+    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:first-skill']);
     await http.patch(`/skills/${made.id}`, { name: 'renamed-skill' });
     await converse(daemon, session, 'two');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:renamed-skill', ...DEFAULTS]);
+    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:renamed-skill']);
     await http.delete(`/skills/${made.id}`);
     await converse(daemon, session, 'three');
-    expect(optionsOf(daemon)).not.toHaveProperty('skills');
+    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review']);
   });
 
   it('fails the run with the reason when the Skills cannot be handed over, and never runs without them (Behavior 15)', async () => {
-    const { daemon, http } = await start();
-    await holdSessionMessage(http, [(await createSkill(http, 'needed')).id]);
+    const { daemon } = await start();
     // A file where the temp folder should be makes the run's folder impossible to make.
     const blocker = path.join(daemon.dataDir, 'not-a-folder');
     await writeFile(blocker, 'in the way');
@@ -251,10 +258,9 @@ describe('Skills in a run', () => {
 
   it('removes the folder of a run the operator stops (Behavior 16)', async () => {
     const { daemon, http } = await start();
-    await holdSessionMessage(http, [(await createSkill(http, 'stopped')).id]);
     const held = gate();
     daemon.sdk.script({ wait: held.promise });
-    const session = daemon.createSession();
+    const session = reviewRound(daemon);
     await http.post(`/sessions/${session}/messages`, { text: 'go' });
     await until(
       () => daemon.sdk.calls.length,
@@ -273,13 +279,12 @@ describe('Skills in a run', () => {
 
   it('gives two Sessions their own copies (Behavior 16)', async () => {
     const { daemon, http } = await start();
-    await holdSessionMessage(http, [(await createSkill(http, 'shared')).id]);
     const a = gate();
     const b = gate();
     daemon.sdk.script({ wait: a.promise }, { text: 'a' });
     daemon.sdk.script({ wait: b.promise }, { text: 'b' });
-    const sessions = [daemon.createSession(), daemon.createSession()];
-    for (const id of sessions) await http.post(`/sessions/${id}/messages`, { text: 'go' });
+    const ids = [reviewRound(daemon), reviewRound(daemon)];
+    for (const id of ids) await http.post(`/sessions/${id}/messages`, { text: 'go' });
     await until(
       () => daemon.sdk.calls.length,
       (count) => count === 2,

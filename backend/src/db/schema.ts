@@ -24,7 +24,6 @@ import {
   type McpScope,
   type McpTransport,
   type Model,
-  type StepStatus,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -39,6 +38,7 @@ import {
   type SessionKind,
   SessionState,
   type Severity,
+  type StepStatus,
   type SubagentStatus,
   type Trigger,
 } from '@ops-console/shared';
@@ -972,8 +972,8 @@ export const triggerHelperSkills = sqliteTable(
 );
 
 /**
- * A Verification's or Fix's steps, in the order of their first record. A Skill step has no instructions; a row with
- * them is a Playbook step of a job from before Trigger skills. Exactly one job column is set.
+ * The Playbook steps of a Verification or a Fix from before Trigger skills, in order, kept to read. A Trigger skill's
+ * run writes none. Exactly one job column is set.
  */
 export const jobSteps = sqliteTable(
   'job_steps',
@@ -994,9 +994,7 @@ export const jobSteps = sqliteTable(
     finishedAt: text('finished_at'),
   },
   (table) => [
-    uniqueIndex('job_steps_report_idx')
-      .on(table.reportId, table.position)
-      .where(sql`${table.reportId} IS NOT NULL`),
+    uniqueIndex('job_steps_report_idx').on(table.reportId, table.position).where(sql`${table.reportId} IS NOT NULL`),
     uniqueIndex('job_steps_fix_idx').on(table.fixId, table.position).where(sql`${table.fixId} IS NOT NULL`),
     check('job_steps_status', sql`${table.status} IN ('pending', 'running', 'done', 'skipped', 'failed')`),
     check('job_steps_one_job', sql`(${table.reportId} IS NOT NULL) + (${table.fixId} IS NOT NULL) = 1`),

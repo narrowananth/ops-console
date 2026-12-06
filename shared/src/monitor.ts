@@ -145,7 +145,7 @@ export enum ReviewDecision {
 export enum FixStage {
   Ticket = 'ticket',
   Branch = 'branch',
-  /** The Trigger skill's run, its steps recorded as the agent goes. */
+  /** One run of the Fix Trigger skill. */
   Steps = 'steps',
   Pr = 'pr',
 }

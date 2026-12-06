@@ -31,7 +31,7 @@ const append = (daemon: AgentDaemon) =>
 const pluginPaths = (daemon: AgentDaemon) =>
   (lastCall(daemon)?.options.plugins ?? []).map((plugin) => (plugin as { path: string }).path);
 const RULE =
-  /Documents and diagrams\. Use a skill for them\. A skill this run's Playbook holds, or one this Repo or folder provides/;
+  /Documents and diagrams\. Use a skill for them\. A skill this run was given for that kind of output, or one this Repo or folder provides/;
 const DEFAULTS = ['ops-console-defaults:docs', 'ops-console-defaults:diagrams'];
 
 /** Starts a run that waits, so the test can read what the run sees. */
@@ -97,8 +97,8 @@ describe('Default skills for documents and diagrams', () => {
     await finish();
   });
 
-  it('loads in a chat in a Repo, an Anonymous Session and a Playbook run, with no allowlist unless the run holds Skills', async () => {
-    const { daemon, http } = await start();
+  it('loads in a chat in a Repo and an Anonymous Session, with no allowlist', async () => {
+    const { daemon } = await start();
     daemon.app
       .get(SessionKinds)
       .register(SessionKind.Anonymous, { workingDir: () => WORKING_DIR, acceptsMessages: true });
@@ -111,38 +111,35 @@ describe('Default skills for documents and diagrams', () => {
     const anonymous = daemon.createSession({ kind: SessionKind.Anonymous });
     await converse(daemon, anonymous, 'an Anonymous chat');
     expect(pluginPaths(daemon)).toEqual([copyOf(anonymous)]);
-
-    // A Playbook that holds Skills limits the run to them, and the default skills stay in the list.
-    const held = await http.post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
-    const playbook = await http.post('/playbooks', { name: 'Holds', skill_ids: [held.body.data.id] });
-    await http.put('/playbook-triggers/session_message', { playbook_id: playbook.body.data.id });
-    const playbookSession = daemon.createSession();
-    await converse(daemon, playbookSession, 'a Playbook run');
-    expect(pluginPaths(daemon)).toHaveLength(2);
-    expect(pluginPaths(daemon)[1]).toBe(copyOf(playbookSession));
-    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:held', ...DEFAULTS]);
   });
 
-  it('loads in a job run too, as its whole skill list when the Playbook holds none', async () => {
+  it("loads in a job run too: its whole skill list with no skills of the job's own, and after them with some", async () => {
     const { daemon } = await start();
     const session = daemon.createSession();
     await daemon.app.get(AgentRuntime).runFor(session, 'verify', null, { purpose: RunPurpose.Verify }).finished;
     expect(pluginPaths(daemon)).toEqual([copyOf(session)]);
     expect(lastCall(daemon)?.options.skills).toEqual(DEFAULTS);
+
+    const skill = { id: 'held', name: 'held', description: 'Use it.', instructions: 'Do it.' };
+    await daemon.app.get(AgentRuntime).runFor(session, 'verify', null, { purpose: RunPurpose.Verify, skills: [skill] })
+      .finished;
+    expect(pluginPaths(daemon)).toHaveLength(2);
+    expect(pluginPaths(daemon)[1]).toBe(copyOf(session));
+    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:held', ...DEFAULTS]);
   });
 
-  it('stays out of a pull request action run, whatever Skills it holds: its skill list is empty', async () => {
+  it('stays out of a pull request action run: its skill list is its Trigger skill and Helper skills', async () => {
     const { daemon, http } = await start();
     const held = await http.post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
-    const playbook = await http.post('/playbooks', { name: 'Holds', skill_ids: [held.body.data.id] });
-    await http.put('/playbook-triggers/session_message', { playbook_id: playbook.body.data.id });
+    await http.patch('/triggers/review_pr', { helper_ids: [held.body.data.id] });
     const id = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
     });
     await converse(daemon, id, 'review it');
-    expect(lastCall(daemon)?.options).not.toHaveProperty('plugins');
-    expect(lastCall(daemon)?.options.skills).toEqual([]);
+    expect(pluginPaths(daemon)).toHaveLength(1);
+    expect(pluginPaths(daemon)).not.toContain(copyOf(id));
+    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:held']);
   });
 
   it('tells every run to prefer the Repo or folder skill and fall back to docs and diagrams', async () => {

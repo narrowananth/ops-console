@@ -5,8 +5,9 @@ import { AccessMode, SessionKind, SKILL_LIMITS } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
-import { DEFAULT_SKILLS } from '../src/playbooks/default-skills';
-import { SKILL_CATALOG } from '../src/playbooks/skill-catalog';
+import { DEFAULT_SKILLS } from '../src/skills/default-skills';
+import { SKILL_CATALOG } from '../src/skills/skill-catalog';
+import { TRIGGER_SKILLS } from '../src/triggers/trigger-skills';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
@@ -126,46 +127,37 @@ describe('Skill packs (Behavior 4, 5, 6)', () => {
   });
 });
 
-describe('Built-in skills on a Playbook (Behavior 7)', () => {
+describe('Built-in skills as Helper skills (Behavior 7)', () => {
   it('holds Built-in and Custom together, counts both against eight, and drops them when the pack goes', async () => {
     const { http } = await start();
     await installCaveman(http);
     const mine = await custom(http, 'my-method');
 
-    const unknown = await http.post('/playbooks', { name: 'Bad', skill_ids: ['builtin:ops-console/nothing'] });
-    expect([unknown.status, unknown.body.error.code]).toEqual([404, 'not_found']);
+    const unknown = await http.patch('/triggers/review_pr', { helper_ids: ['builtin:ops-console/nothing'] });
+    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
 
-    const made = await http.post('/playbooks', {
-      name: 'Mixed',
-      skill_ids: [mine.id, 'builtin:caveman/caveman-commit'],
-    });
-    expect(made.status).toBe(201);
-    expect(made.body.data.skills).toEqual([
-      expect.objectContaining({ kind: 'builtin', name: 'caveman-commit', id: 'builtin:caveman/caveman-commit' }),
-      expect.objectContaining({ kind: 'custom', name: 'my-method' }),
+    const made = await http.patch('/triggers/review_pr', { helper_ids: [mine.id, 'builtin:caveman/caveman-commit'] });
+    expect(made.status).toBe(200);
+    expect(made.body.data.helpers).toEqual([
+      { id: 'builtin:caveman/caveman-commit', name: 'caveman-commit', source: 'builtin' },
+      { id: mine.id, name: 'my-method', source: 'custom' },
     ]);
-    const held = (await http.get('/skills')).body.data.items.find(
-      (item: { name: string }) => item.name === 'caveman-commit',
-    );
-    expect(held.playbooks).toEqual([{ id: made.body.data.id, name: 'Mixed' }]);
 
     // Nine across both kinds is one too many.
     const ids = SKILL_CATALOG[0]?.skills.slice(0, 8).map((skill) => `builtin:caveman/${skill.name}`) ?? [];
-    const nine = await http.post('/playbooks', { name: 'Nine', skill_ids: [...ids, mine.id] });
+    const nine = await http.patch('/triggers/review_pr', { helper_ids: [...ids, mine.id] });
     expect(nine.body.error.code).toBe('validation_failed');
 
     expect((await http.delete('/skill-packs/caveman/install')).status).toBe(204);
-    const after = (await http.get('/playbooks')).body.data.items.find(
-      (item: { name: string }) => item.name === 'Mixed',
+    const after = (await http.get('/triggers')).body.data.find(
+      (view: { trigger: string }) => view.trigger === 'review_pr',
     );
-    expect(after.skills.map((item: { name: string }) => item.name)).toEqual(['my-method']);
+    expect(after.helpers.map((item: { name: string }) => item.name)).toEqual(['my-method']);
     expect((await http.get('/skills')).body.data.items.map((item: { name: string }) => item.name)).toEqual([
       'my-method',
     ]);
-    // A pack that is not installed cannot be attached.
-    expect(
-      (await http.patch(`/playbooks/${made.body.data.id}`, { skill_ids: ['builtin:caveman/caveman'] })).status,
-    ).toBe(404);
+    // A pack that is not installed cannot be held.
+    expect((await http.patch('/triggers/review_pr', { helper_ids: ['builtin:caveman/caveman'] })).status).toBe(400);
   });
 });
 
@@ -244,34 +236,28 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
   const append = (daemon: AgentDaemon) =>
     (lastCall(daemon)?.options.systemPrompt as { append?: string } | undefined)?.append ?? '';
 
-  async function withPlaybook(http: Http, skillIds: string[] = []) {
-    const made = await http.post('/playbooks', { name: 'Held', rules: 'RULE-FROM-PLAYBOOK', skill_ids: skillIds });
-    await http.put('/playbook-triggers/session_message', { playbook_id: made.body.data.id });
-  }
+  /** A line of the console's own lines for a Session message, which a message that names a skill runs without. */
+  const SESSION_MESSAGE_LINE = "Understand the operator's request and answer it accurately";
 
-  it('runs a Built-in skill alone with no Playbook rules or Skills, for that message only', async () => {
+  it('runs a Built-in skill alone with no Session message lines, for that message only', async () => {
     const { daemon, http } = await start();
     await installCaveman(http);
-    const other = await custom(http, 'playbook-skill');
-    await withPlaybook(http, [other.id]);
+    await custom(http, 'other-skill');
     const session = daemon.createSession();
 
     await converse(daemon, session, '/caveman-commit only the tax fix');
     const call = lastCall(daemon);
     expect(call?.prompt).toBe('Use the "ops-console-skills:caveman-commit" skill for this task.\n\nonly the tax fix');
-    expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
+    expect(append(daemon)).not.toContain(SESSION_MESSAGE_LINE);
     // The skill is added; the other skills the agent can find stay available.
     expect(call?.options.plugins).toHaveLength(2);
     expect(call?.options).not.toHaveProperty('skills');
 
+    // A plain message runs with the console's lines and sees every skill.
     await converse(daemon, session, 'a plain message');
     expect(lastCall(daemon)?.prompt).toBe('a plain message');
-    expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
-    expect(lastCall(daemon)?.options.skills).toEqual([
-      'ops-console-skills:playbook-skill',
-      'ops-console-defaults:docs',
-      'ops-console-defaults:diagrams',
-    ]);
+    expect(append(daemon)).toContain(SESSION_MESSAGE_LINE);
+    expect(lastCall(daemon)?.options).not.toHaveProperty('skills');
   });
 
   it('takes a typed $name as it takes a typed /name', async () => {
@@ -291,7 +277,6 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
   it('hands a Custom skill to the run as a plugin holding that one skill, and removes it after (Behavior 20)', async () => {
     const { daemon, http } = await start();
     await custom(http, 'house-style');
-    await withPlaybook(http);
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
     const session = daemon.createSession();
@@ -307,7 +292,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(await readFile(path.join(folder, 'skills', 'house-style', 'SKILL.md'), 'utf8')).toContain(
       'Follow house-style.',
     );
-    expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
+    expect(append(daemon)).not.toContain(SESSION_MESSAGE_LINE);
     held.open();
     await until(
       () => existsSync(folder),
@@ -316,10 +301,9 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     );
   });
 
-  it('runs a Project skill from the Repo with no plugin of its own and no Playbook', async () => {
-    const { daemon, http } = await start();
+  it('runs a Project skill from the Repo with no plugin of its own and no Session message lines', async () => {
+    const { daemon } = await start();
     await projectSkill('pr', 'Use when writing a PR body.');
-    await withPlaybook(http);
     const session = daemon.createSession();
     await converse(daemon, session, '/pr for the tax fix');
     const call = lastCall(daemon);
@@ -329,20 +313,19 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
       expect.objectContaining({ path: expect.stringMatching(/defaults-[^/]+$/) }),
     ]);
     expect(call?.options).not.toHaveProperty('skills');
-    expect(append(daemon)).not.toContain('RULE-FROM-PLAYBOOK');
+    expect(append(daemon)).not.toContain(SESSION_MESSAGE_LINE);
   });
 
-  it('resolves a typed name Project first, then Custom, and runs the Playbook when it matches none', async () => {
+  it('resolves a typed name Project first, then Custom, and runs a plain message when it matches none', async () => {
     const { daemon, http } = await start();
     await installCaveman(http);
     await projectSkill('caveman-commit', 'Project copy.');
-    await withPlaybook(http);
     const session = daemon.createSession();
     await converse(daemon, session, '/caveman-commit');
     expect(lastCall(daemon)?.prompt).toBe('Use the "caveman-commit" skill for this task.');
     await converse(daemon, session, '/no-such-skill hello');
     expect(lastCall(daemon)?.prompt).toBe('/no-such-skill hello');
-    expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
+    expect(append(daemon)).toContain(SESSION_MESSAGE_LINE);
   });
 
   it('runs the exact skill picked from the menu, and refuses one that is gone without starting a run', async () => {
@@ -404,7 +387,6 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
   it('keeps the skill when the message is edited with a leading /name, and drops it when the name goes (Behavior 21)', async () => {
     const { daemon, http } = await start();
     await installCaveman(http);
-    await withPlaybook(http);
     const session = daemon.createSession();
     await converse(daemon, session, '/caveman-commit first');
     const edit = async (text: string) => {
@@ -423,7 +405,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(lastCall(daemon)?.prompt).toBe('Use the "ops-console-skills:caveman-review" skill for this task.\n\nsecond');
     await edit('no skill any more');
     expect(lastCall(daemon)?.prompt).toBe('no skill any more');
-    expect(append(daemon)).toContain('RULE-FROM-PLAYBOOK');
+    expect(append(daemon)).toContain(SESSION_MESSAGE_LINE);
   });
 
   it('runs the exact skill picked in the edit box, and refuses one that is gone before any file goes back', async () => {
@@ -541,6 +523,7 @@ describe('The skills the console ships', () => {
   const SHIPPED = [
     ...SKILL_CATALOG.flatMap((pack) => pack.skills.map((skill) => ({ pack: pack.id, ...skill }))),
     ...DEFAULT_SKILLS.map((skill) => ({ pack: 'defaults', ...skill })),
+    ...Object.values(TRIGGER_SKILLS).map((skill) => ({ pack: 'trigger', ...skill })),
   ];
 
   /** Each line of the skills' descriptions and instructions that matches, as `<pack>/<skill>: <line>`. */

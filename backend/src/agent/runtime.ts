@@ -113,14 +113,11 @@ import {
   type PrActionTools,
   type PullRequestOpener,
   prActionOfTool,
-  RECORD_STEP_TOOL,
   type RepoJoiner,
   RUN_INTEGRATION_TOOL,
-  roundStep,
   SAVE_FILE_TOOL,
   type SessionSpawner,
   SPAWN_SESSIONS_TOOL,
-  type StepRecording,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
 import { ResumeAtReset } from './resume-at-reset';
@@ -129,15 +126,7 @@ import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
-import {
-  isOperatorChat,
-  isTriggerRun,
-  type JobRef,
-  type Run,
-  RunRegistry,
-  type RunSummary,
-  type StepRecorder,
-} from './runs';
+import { isOperatorChat, isTriggerRun, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
 import {
@@ -344,8 +333,6 @@ export type RunOptions = {
   lines?: string | null;
   /** The skills the run may load: a job's copy of its Trigger skill and Helper skills, or a skill message's own. */
   skills?: SkillCopy[];
-  /** The job whose Skill steps this run records through `record_step`. */
-  steps?: JobRef;
   /** The opening turn of a pull request Round: it is reminded of its submit call when it ends without one that passed. */
   round?: boolean;
   /** Starts a new agent conversation instead of resuming the Session's. */
@@ -556,13 +543,6 @@ export class AgentRuntime implements OnModuleDestroy {
 
   setPrActionTools(tools: PrActionTools): void {
     this.prActionTools = tools;
-  }
-
-  /** Who keeps a job's Skill steps when its run calls `record_step`. Set once by the job steps. */
-  private stepRecorder: StepRecorder | null = null;
-
-  setStepRecorder(recorder: StepRecorder): void {
-    this.stepRecorder = recorder;
   }
 
   /** Who moves an Anonymous Session into a Repo when the agent asks. Set once by the Workspace. */
@@ -1037,7 +1017,6 @@ export class AgentRuntime implements OnModuleDestroy {
       workingDir: options.cwd ?? kind.workingDir(session),
       lines: options.lines ?? null,
       skills: options.skills ?? [],
-      steps: options.steps ?? null,
       parts: options.notice ? [{ kind: 'step', text: options.notice }] : [],
       growing: null,
       outputDirty: new Set(),
@@ -1782,7 +1761,7 @@ export class AgentRuntime implements OnModuleDestroy {
         const opener = run.prAction === null && this.opener?.offers(run.sessionId, run.workingDir) ? this.opener : null;
         // A PR Session's tools: the calls that end each kind of Round.
         const prAction = run.prAction !== null && this.prActionTools ? { tools: this.prActionTools } : null;
-        // Only a run the operator started: a Playbook step or a Verification in an Anonymous Session stays where it is.
+        // Only a run the operator started: a job's run or a Verification in an Anonymous Session stays where it is.
         const joiner = run.onFinish === null && this.joiner?.offers(run.sessionId) ? this.joiner : null;
         // A chat the operator started, in a Session no other Session spawned.
         const spawner =
@@ -1875,7 +1854,7 @@ export class AgentRuntime implements OnModuleDestroy {
         preset: 'claude_code',
         append: systemAppend(
           [instructions, ...readNotes, signInNote].filter(Boolean).join('\n\n'),
-          run.rules,
+          run.lines,
           outputFolder,
           repoFolders,
           this.localTools.text(isOperatorChat(run)),

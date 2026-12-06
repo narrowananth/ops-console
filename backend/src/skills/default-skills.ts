@@ -2,7 +2,7 @@ import type { PackSkill } from '@ops-console/shared';
 
 /**
  * The skills every run but a pull request action's loads, for the work every Session does: documents and diagrams. A
- * skill the Playbook holds or the Repo or folder provides for the same output comes first (`DOCUMENT_SKILLS_RULE`).
+ * Helper skill or a skill the Repo or folder provides for the same output comes first (`DOCUMENT_SKILLS_RULE`).
  * Text only, and not in the catalog: they need no install, and neither Discover nor the `$` menu lists them.
  */
 export const DEFAULT_SKILLS: PackSkill[] = [
@@ -12,12 +12,12 @@ export const DEFAULT_SKILLS: PackSkill[] = [
       'Write a document for a reader: a report, spec, README, runbook, how-to, incident write-up, release notes or summary. Use it before writing any such file for the operator, or when asked to rewrite or tighten one. Sets the outline, the plain-prose rules, the checks and where the file goes.',
     instructions: `# Documents
 
-Use this for any document a reader will keep or act on: a report, spec, README, runbook, how-to, incident write-up, release notes or summary. It covers structure, voice and where the file goes. When the operator, the Playbook or the task already fixes a format (a Report with named sections, a pull request description, a commit message), that format wins and this skill covers only what it leaves open.
+Use this for any document a reader will keep or act on: a report, spec, README, runbook, how-to, incident write-up, release notes or summary. It covers structure, voice and where the file goes. When the operator, the skill you follow or the task already fixes a format (a Report with named sections, a pull request description, a commit message), that format wins and this skill covers only what it leaves open.
 
 ## Before you write
 
 1. Name the reader and what they will do with the page: decide, follow steps, review, or look something up later. If you cannot say it in one sentence, you are not ready to write.
-2. Look in the Repo or folder for a house style: a document of the same kind, a docs folder, a template, CONTRIBUTING or a style guide. Match its headings, tone and location. A skill the Playbook holds or the Repo provides for documents comes before this one.
+2. Look in the Repo or folder for a house style: a document of the same kind, a docs folder, a template, CONTRIBUTING or a style guide. Match its headings, tone and location. A skill this run was given or the Repo provides for documents comes before this one.
 3. Collect the facts from the code, the logs and the task. Never invent a number, name, date, command or link. Write "unknown" for a gap and say what would settle it.
 
 ## Shape
@@ -67,7 +67,7 @@ Use this for any document a reader will keep or act on: a report, spec, README, 
 
 Use this when the operator asks for a diagram (a flow, architecture, sequence, state machine, data model, dependency map, schedule) or when a document needs one. Draw one when the reader learns more from it than from a paragraph or a table. A list of things is a table, and a diagram of one box is a sentence.
 
-A diagram skill the Playbook holds or the Repo provides comes before this one: follow its style and tools.
+A diagram skill this run was given or the Repo provides comes before this one: follow its style and tools.
 
 ## Pick the question, then the type
 

@@ -53,6 +53,8 @@ export type Step =
   | { executionError: string }
   /** Holds the run until the promise settles. */
   | { wait: Promise<unknown> }
+  /** The agent changes its folder as its own commands would, a `git commit` included: called with the run's `cwd`. */
+  | { act: (cwd: string) => unknown }
   /** The SDK throws, as when the Claude Code process dies. */
   | { crash: string }
   /** The agent starts a subagent, as Claude Code's `task_started` says; `parent` is the task that launched it. */
@@ -218,6 +220,8 @@ export class FakeAgentSdk implements AgentSdk {
         cost = step.cost;
       } else if ('wait' in step) {
         await abortable(step.wait);
+      } else if ('act' in step) {
+        await abortable(Promise.resolve(step.act(options.cwd ?? '')));
       } else if ('task' in step) {
         yield sdk({
           type: 'system',
