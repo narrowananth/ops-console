@@ -265,6 +265,14 @@ daemon writes the Skills to a folder in the temp folder as a local Claude Code p
 their names and descriptions and loads the text through the `Skill` tool when a step needs it, which the Action Log records
 as kind `skill`. The folder is removed when the run ends. A run whose folder cannot be written fails with the reason.
 
+A Trigger run (each turn of a job, a Reply in thread, a pull request action Round) always gets a `skills` list, so it sees
+only the skills it is given: its Playbook's Skills and the Default skills, or none at all in a pull request action Round.
+A Session message keeps the list only under a Playbook that holds Skills. A Trigger run also gets `Skill(<name>)` deny
+rules in `disallowedTools` for the Bundled skills `ship`, `steward`, `verify`, `run` and `code-review`; deny rules reach
+its subagents, and the list does not. Claude Code also matches such a rule against a plugin skill of that name, so a run
+that holds a skill of that name gets no rule for it. For the same reason a Session message gets none, and the console
+refuses a `/ship` or `/steward` it has no skill for.
+
 Every run except a pull request action's also loads the Default skills, `docs` and `diagrams`: text in `playbooks/default-skills.ts`, written for each run as a plugin of its own in the temp folder (`defaults-<session id>`, rewritten when the run starts, removed when it ends) and added to the run's `plugins`, so a run that rewrites them leaves nothing for the next. A Playbook run's `skills` list names them beside the Playbook's own. They are in no pack, so Discover and the `$` menu do not list them. The system prompt tells every run to use a skill for documents and diagrams, the Playbook's or the Repo's first.
 
 Skills come in three kinds: Built-in (a Skill pack's text in the console, installed by the operator), Custom (the operator's) and Project (a
@@ -273,7 +281,8 @@ Session Built-in and Custom, a dev-tools or pull request reply Session none. A m
 a typed `$name` or `/name` that matches; Project first, then Custom or Built-in) runs that skill and not the Playbook, for that
 message only: no Playbook rules, no Playbook Skills. A Custom skill goes to the run as the same local plugin, holding that one skill; a Built-in skill goes with the rest of its installed pack, so the skills of a pack can call one another. The other skills the agent can find stay available. A
 Project skill loads from the Repo through Claude Code with the Session's settings. A skill gone at send is refused with
-`skill_not_found` and starts no run. A message with no skill, and every job, runs its Playbook. The message's skill is
+`skill_not_found` and starts no run. So is a typed `/ship` or `/steward` with no Custom or Built-in skill of that name,
+since Claude Code would run its own Bundled skill for it. A message with no skill, and every job, runs its Playbook. The message's skill is
 stored beside it, so a reload shows the chip. See `docs/diagrams/skill-message-routing.html` and
 `docs/diagrams/skill-menu-sources.html`.
 

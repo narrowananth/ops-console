@@ -141,4 +141,29 @@ describe('the Alert Session', () => {
     expect(await alertSession(ctx)).toBe(second);
     expect(sessionCount()).toBe(1);
   });
+
+  it('gives every turn of a Verify and a Fix the Default skills as its whole skill list, with the bundled skills blocked', async () => {
+    const ctx = await start();
+    await verify(ctx);
+    for (const turn of stepTurns(PlaybookTrigger.Fix)) ctx.daemon.sdk.script(...turn);
+    ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
+    const confirmed = await ctx.http.post(`/alerts/${ctx.alertId}/review`, { decision: 'confirmed', kind: 'bug' });
+    await until(
+      () => ctx.http.get(`/fixes/${confirmed.body.data.fix.id}`).then((res) => res.body.data.status),
+      (status) => status !== 'running',
+      'the Fix to end',
+    );
+
+    const calls = ctx.daemon.sdk.calls;
+    // At least each Playbook step of both jobs, the Verification's closing turn and the Fix's pull request description turn.
+    expect(calls.length).toBeGreaterThanOrEqual(
+      stepTurns(PlaybookTrigger.Verify).length + stepTurns(PlaybookTrigger.Fix).length + 2,
+    );
+    for (const { prompt, options } of calls) {
+      expect(options.skills, prompt).toEqual(['ops-console-defaults:docs', 'ops-console-defaults:diagrams']);
+      expect(options.disallowedTools, prompt).toEqual(
+        expect.arrayContaining(['Skill(ship)', 'Skill(steward)', 'Skill(verify)', 'Skill(run)', 'Skill(code-review)']),
+      );
+    }
+  });
 });

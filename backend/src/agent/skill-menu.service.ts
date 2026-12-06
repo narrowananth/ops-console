@@ -33,6 +33,13 @@ export type ResolvedSkill = {
 /** A leading `$name`, or `/name` as before, and the free note after it. */
 const TYPED = /^[$/]([a-z0-9-]+)(?:\s+([\s\S]*))?$/;
 
+/**
+ * Claude Code runs a message that opens with `/<name>` as that skill, ignoring the run's skill list, and its bundled
+ * `ship` and `steward` act on the Git host, which ADR 0002 keeps for the console. Only the console's own skill of that
+ * name may take such a message.
+ */
+const BUNDLED_BY_SLASH = new Set(['ship', 'steward']);
+
 /** Project first, then Custom, then Built-in, when a typed name matches several (Behavior 16). */
 const PRECEDENCE = [SkillKind.Project, SkillKind.Custom, SkillKind.Builtin] as const;
 
@@ -76,12 +83,17 @@ export class SkillMenuService {
 
   /**
    * The skill a message names, or null when it names none (a plain message runs the Playbook). A skill picked from the
-   * menu that is gone throws `skill_not_found`; a typed `/name` that matches none is a plain message (Behavior 16, 18).
+   * menu that is gone throws `skill_not_found`; a typed `/name` that matches none is a plain message (Behavior 16, 18),
+   * except `/ship` and `/steward`, which throw it too (`button-run-skill-allowlist` 6).
    */
   resolve(session: SessionRow, text: string, picked?: SkillRef): ResolvedSkill | null {
+    const typed = TYPED.exec(text);
+    const name = typed?.[1];
+    if (!picked && text.startsWith('/') && name !== undefined && BUNDLED_BY_SLASH.has(name)) {
+      return this.consoleSkill(session, name, (typed?.[2] ?? '').trim());
+    }
     if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) return null;
     const folder = session.kind === SessionKind.Repo ? this.projectFolder(session) : null;
-    const typed = TYPED.exec(text);
     if (picked) {
       const found = this.find(picked, folder);
       if (!found) throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
@@ -95,6 +107,21 @@ export class SkillMenuService {
       if (found) return this.build(ref, (typed[2] ?? '').trim(), found.copies);
     }
     return null;
+  }
+
+  /** The console's own skill a `/ship` or `/steward` names; with none the send is refused before any run starts. */
+  private consoleSkill(session: SessionRow, name: string, note: string): ResolvedSkill {
+    if (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) {
+      for (const kind of [SkillKind.Custom, SkillKind.Builtin]) {
+        const found = this.find({ kind, name }, null);
+        if (found) return this.build({ kind, name }, note, found.copies);
+      }
+    }
+    throw new ApiError(
+      404,
+      ErrorCode.SkillNotFound,
+      `no skill named ${name} in the console. Claude Code's own ${name} does not run here: the console pushes and opens pull requests, and the agent never does`,
+    );
   }
 
   private build(ref: SkillRef, note: string, copies: SkillCopy[]): ResolvedSkill {
