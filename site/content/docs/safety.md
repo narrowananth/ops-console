@@ -4,7 +4,7 @@ The agent runs on your machine with access to your code and services, so the con
 
 ## You approve, the agent never merges
 
-- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch your Playbook names. Its working folder is never your checkout. It writes to no Git host, and none of your writable Connections starts for it.
+- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch the Verify Trigger names. Its working folder is never your checkout. It writes to no Git host, and none of your writable Connections starts for it.
 - The agent changes your code, files a Ticket or opens a pull request only after you confirm the Report.
 - It never merges. Every run denies `gh pr merge`, `glab mr merge`, `bkt pr merge`, the GitHub and GitLab merge tools, and any command that names a host's merge endpoint. Merge is a button only you can press.
 - The console, not the agent, pushes branches, posts review comments and replies, and resolves threads. A PR Session, the one a pull request gets for Agent Review, Check replies and Address comments, denies the agent `git push` and the hosts' comment and API commands.

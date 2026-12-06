@@ -24,7 +24,7 @@ Open Integrations and connect the services you use: Datadog, OpenTelemetry logs,
 
 ## 6. Watch a Service
 
-Once a log source is connected, press Scan in Monitor to read its failing logs, and each kind of failure becomes an Alert. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Playbooks](/docs/monitor/).
+Once a log source is connected, press Scan in Monitor to read its failing logs, and each kind of failure becomes an Alert. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Triggers](/docs/monitor/).
 
 ## When something goes wrong
 
