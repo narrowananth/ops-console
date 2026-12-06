@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ConnectorId } from './connectors';
-import { jobPlaybookSchema } from './playbooks';
+import { jobPlaybookSchema, jobSkillSchema } from './triggers';
 
 /** The Connectors Monitor reads logs from, in the order Integrations lists them. */
 export const LOG_SOURCES = [
@@ -145,7 +145,7 @@ export enum ReviewDecision {
 export enum FixStage {
   Ticket = 'ticket',
   Branch = 'branch',
-  /** The Playbook's steps, in order. */
+  /** The Trigger skill's run, its steps recorded as the agent goes. */
   Steps = 'steps',
   Pr = 'pr',
 }
@@ -204,7 +204,9 @@ export const reportSchema = z.object({
   /** When the latest attempt began: a retry starts the clock again. */
   started_at: z.string(),
   finished_at: z.string().nullable(),
-  /** Null on Reports from before Playbooks. */
+  /** The Trigger skill it followed; null on a Report from before Trigger skills. */
+  skill: jobSkillSchema.nullable(),
+  /** The Playbook a Report from before Trigger skills followed; null on any other. */
   playbook: jobPlaybookSchema.nullable(),
 });
 
@@ -237,6 +239,9 @@ export const fixSchema = z.object({
   error_message: z.string().nullable(),
   started_at: z.string(),
   finished_at: z.string().nullable(),
+  /** The Trigger skill it followed; null on a Fix from before Trigger skills. */
+  skill: jobSkillSchema.nullable(),
+  /** The Playbook a Fix from before Trigger skills followed; null on any other. */
   playbook: jobPlaybookSchema.nullable(),
 });
 

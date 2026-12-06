@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { Trigger } from './triggers';
 
-export const SKILL_LIMITS = { name: 64, description: 1024, instructions: 20000, perPlaybook: 8 } as const;
+export const SKILL_LIMITS = { name: 64, description: 1024, instructions: 20000 } as const;
 
 /** Lowercase letters, digits and hyphens; Claude Code names a skill's folder and its listing by this. */
 const SKILL_NAME = /^[a-z0-9-]+$/;
@@ -33,8 +34,8 @@ export const skillSchema = z.object({
   instructions: z.string(),
   /** The pack a Built-in skill came from; null for a Custom Skill. */
   pack: z.string().nullable(),
-  /** The Playbooks holding it, A to Z. */
-  playbooks: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** The Playbook a Custom Skill was made from at the upgrade to Trigger skills; null for any other. */
+  playbook_id: z.string().nullable(),
 });
 
 export type Skill = z.infer<typeof skillSchema>;
@@ -59,17 +60,7 @@ export const skillPatchSchema = z
 
 export type SkillPatch = z.infer<typeof skillPatchSchema>;
 
-/** A Skill a Playbook holds, as listed on the Playbook. */
-export const heldSkillSchema = z.object({
-  id: z.string(),
-  kind: z.enum([SkillKind.Builtin, SkillKind.Custom]),
-  name: z.string(),
-  description: z.string(),
-});
-
-export type HeldSkill = z.infer<typeof heldSkillSchema>;
-
-/** A Skill as a job copied it when it started, the text a run hands the agent. */
+/** A skill as a run hands it to the agent: a job's copy taken when it started, or one a message names. */
 export const skillCopySchema = z.object({
   id: z.string(),
   /** Absent means a Custom Skill. */
@@ -80,9 +71,6 @@ export const skillCopySchema = z.object({
 });
 
 export type SkillCopy = z.infer<typeof skillCopySchema>;
-
-/** A Skill a job was offered, as its card shows it. Null id once the Skill is deleted. */
-export const offeredSkillSchema = z.object({ id: z.string().nullable(), name: z.string() });
 
 /** The skill a message names: picked from the `/` menu or typed as `/name`. */
 export const skillRefSchema = z.object({
@@ -104,6 +92,11 @@ export const skillPackSchema = z.object({
   description: z.string(),
   installed: z.boolean(),
   skills: z.array(packSkillSchema),
+  /**
+   * The Trigger skills Discover shows under this pack, each with the Trigger it serves. They belong to no pack:
+   * installing or uninstalling it neither adds nor removes them. Empty on every pack but Ops Console.
+   */
+  trigger_skills: z.array(packSkillSchema.extend({ trigger: z.enum(Trigger) })),
 });
 
 export type SkillPack = z.infer<typeof skillPackSchema>;

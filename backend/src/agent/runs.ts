@@ -11,6 +11,9 @@ import {
 } from '@ops-console/shared';
 import type { RunError } from './run-failure';
 
+/** A Verification (its Report) or a Fix: the jobs whose runs record their steps. */
+export type JobRef = { kind: 'report' | 'fix'; id: string };
+
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
 export type Run = {
   sessionId: string;
@@ -20,12 +23,14 @@ export type Run = {
   workingDir: string;
   /** The Session's Access mode when the run began; a change applies from the next run. */
   accessMode: AccessMode;
-  /** The Playbook rules this run follows; null for none. */
-  rules: string | null;
-  /** The Skills the run's Playbook holds. */
+  /** The console's lines for the run's Trigger; null for none. */
+  lines: string | null;
+  /** The skills the run may load: its Trigger skill and Helper skills, or a skill message's own. */
   skills: SkillCopy[];
-  /** True: the agent may use only the held skills. False: the others it can find stay available, as with no Playbook. */
+  /** True: the agent may use only the held skills. False: the others it can find stay available, as with none held. */
   onlyHeldSkills: boolean;
+  /** The job whose steps this run records through `record_step`; null for any other run. */
+  steps: JobRef | null;
   /** Tools denied on top of merging. */
   deny: string[];
   /** The run loads the folder's own `.claude` settings, `.mcp.json` and CLAUDE.md; false for a folder that holds pull request code. */

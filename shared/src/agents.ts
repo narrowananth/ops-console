@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
-import { sessionPlaybookSchema } from './playbooks';
 import { skillRefSchema } from './skills';
 
 export enum SessionKind {
@@ -245,7 +244,7 @@ export const messageSchema = z.object({
   status: z.enum(['streaming', 'done', 'failed']),
   parts: z.array(partSchema),
   created_at: z.string(),
-  /** The skill a user message was sent with, or null: it ran the Playbook. */
+  /** The skill a user message was sent with, or null when it named none. */
   skill: skillRefSchema.nullable().optional(),
 });
 
@@ -315,8 +314,6 @@ export const sessionSchema = z.object({
   last_error: z.string().nullable(),
   created_at: z.string(),
   last_active_at: z.string(),
-  /** The Playbook its rules come from, when it is not built-in. */
-  playbook: sessionPlaybookSchema.nullable(),
   /** The message queued behind the run: sent when the run ends, or held when the operator stopped it. */
   queued_message: z.string().nullable(),
   /** The Session whose agent started this one; null for any other Session, and for one whose parent was deleted. */
@@ -1246,5 +1243,5 @@ export const runInsightsSchema = z.object({
 
 export type RunInsightsReport = z.infer<typeof runInsightsSchema>;
 
-/** The most characters one paste into a Skill or Playbook field may hold; a longer paste is refused with an error. */
+/** The most characters one paste into a Skill field may hold; a longer paste is refused with an error. */
 export const EDITOR_PASTE_LIMIT = 5000;

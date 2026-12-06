@@ -9,7 +9,7 @@ export * from './local-databases';
 export * from './local-tools';
 export * from './mcp';
 export * from './monitor';
-export * from './playbooks';
+export * from './triggers';
 export * from './privacy';
 export * from './repos';
 export * from './run-time';
