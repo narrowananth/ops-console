@@ -1,5 +1,5 @@
 import { PR_DESCRIPTION_RULE } from '@ops-console/shared';
-import { OPEN_PULL_REQUEST_TOOL, RUN_INTEGRATION_TOOL, SAVE_FILE_TOOL } from '../agent/pull-request-tool';
+import { OPEN_PULL_REQUEST_TOOL, RUN_INTEGRATION_TOOL, SAVE_FILE_TOOL } from './pull-request-tool';
 
 /**
  * The console's safety lines. They close the system prompt of every run, after the kind's instructions and the

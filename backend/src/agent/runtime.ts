@@ -73,8 +73,7 @@ import { KEYCHAIN, type Keychain, KeychainTimeout } from '../keychain/keychain';
 import { storedEnvVar } from '../mcp/launcher';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../monitor/log-source-config';
-import { PlaybooksService } from '../playbooks/playbooks.service';
-import { systemAppend } from '../playbooks/prompts';
+import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
   ANONYMOUS_SETUP_INSTRUCTIONS,
@@ -102,6 +101,7 @@ import { OutputFiles, saveFileInputSchema } from './output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText, toMessages } from './parts';
 import { mergeLines, type UsageLine } from './pricing';
 import { ProdWriteRule } from './prod-write-rule';
+import { systemAppend } from './prompts';
 import {
   CONSOLE_TOOLS_SERVER,
   consoleToolsServer,
@@ -109,14 +109,18 @@ import {
   joinRepoInputSchema,
   OPEN_PULL_REQUEST_TOOL,
   openPullRequestInputSchema,
+  PR_ACTION_TOOLS,
   type PrActionTools,
   type PullRequestOpener,
   prActionOfTool,
+  RECORD_STEP_TOOL,
   type RepoJoiner,
   RUN_INTEGRATION_TOOL,
+  roundStep,
   SAVE_FILE_TOOL,
   type SessionSpawner,
   SPAWN_SESSIONS_TOOL,
+  type StepRecording,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
 import { ResumeAtReset } from './resume-at-reset';
@@ -125,7 +129,15 @@ import { activityOf } from './run-insight';
 import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
-import { isOperatorChat, isTriggerRun, type Run, RunRegistry, type RunSummary } from './runs';
+import {
+  isOperatorChat,
+  isTriggerRun,
+  type JobRef,
+  type Run,
+  RunRegistry,
+  type RunSummary,
+  type StepRecorder,
+} from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
 import {
@@ -328,12 +340,14 @@ function gitFileOf(workingDir: string): boolean {
 export type RunOptions = {
   /** Runs in this folder instead of the Session's own. */
   cwd?: string;
-  /** The Playbook rules the job copied. */
-  rules?: string | null;
-  /** The Skills the job copied. */
+  /** The console's lines for the run's Trigger. */
+  lines?: string | null;
+  /** The skills the run may load: a job's copy of its Trigger skill and Helper skills, or a skill message's own. */
   skills?: SkillCopy[];
-  /** False for a skill message: its skill is added and the other skills stay available. Default true. */
-  onlyHeldSkills?: boolean;
+  /** The job whose Skill steps this run records through `record_step`. */
+  steps?: JobRef;
+  /** The opening turn of a pull request Round: it is reminded of its submit call when it ends without one that passed. */
+  round?: boolean;
   /** Starts a new agent conversation instead of resuming the Session's. */
   fresh?: boolean;
   /** Resumes the conversation from this transcript entry, dropping what came after it. */
@@ -394,6 +408,13 @@ function nudgeText(left: CutSubagent[]): string {
     'Resume each with SendMessage by its id; do not start them again.',
   ].join('\n');
 }
+
+/** How many times a Round's opening turn that ends with no submit call that passed is reminded of the call. */
+const ROUND_REMINDERS = 2;
+
+/** What a Round's agent is told when its turn ended with no submit call that passed. */
+const reminderText = (tool: string) =>
+  `Nothing was posted: this Round ends only with a ${tool} call that passes the console's check. Call it now with your results. When a call was refused, fix what it said and call again.`;
 
 /** Automatic resumes after a limit or a failed sign-in, per Session: at most this many within the window. */
 const AUTO_RESUMES = 3;
@@ -469,7 +490,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(MessageInterceptors) private readonly interceptors: MessageInterceptors,
     @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
+    @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
@@ -537,6 +558,13 @@ export class AgentRuntime implements OnModuleDestroy {
     this.prActionTools = tools;
   }
 
+  /** Who keeps a job's Skill steps when its run calls `record_step`. Set once by the job steps. */
+  private stepRecorder: StepRecorder | null = null;
+
+  setStepRecorder(recorder: StepRecorder): void {
+    this.stepRecorder = recorder;
+  }
+
   /** Who moves an Anonymous Session into a Repo when the agent asks. Set once by the Workspace. */
   private joiner: RepoJoiner | null = null;
 
@@ -587,7 +615,7 @@ export class AgentRuntime implements OnModuleDestroy {
   /**
    * Starts a Claude Code process for the Session's next chat message, so the message does not wait for the process to
    * start. The process is made for the options the message would get now; a message that would start it differently
-   * (another account, model or Playbook, an edit) closes it and starts its own. An unused one is closed after
+   * (another account, model or skill, an edit) closes it and starts its own. An unused one is closed after
    * `WARM_TTL_MS`. Needs no run going; a job's run never has one. Best effort: a failure is only logged.
    */
   warm(sessionId: string): void {
@@ -614,13 +642,13 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   private async startWarm(session: SessionRow, kind: SessionKindHandler): Promise<void> {
-    const { rules, skills } = this.playbooks.forSession(session);
-    // The Skills' plugin folder is written when the run starts.
+    const { lines, skills } = this.triggers.forSession(session);
+    // The skills' plugin folder is written when the run starts.
     if (skills.length > 0) return;
     const draft = this.newRun(session, kind, this.accounts.forRun().id, {
       onFinish: null,
       onPart: null,
-      options: { rules, skills },
+      options: { lines, skills },
       spare: null,
     });
     const account = this.accounts.get(draft.accountId);
@@ -792,19 +820,18 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Starts the run for an operator message. A message that names a skill runs that skill and not the Playbook; any
-   * other message runs its Playbook, read at each turn so an edit applies from the next message.
+   * Starts the run for an operator message. A message that names a skill runs that skill alone, with no Trigger lines;
+   * any other message runs with its Trigger's lines and skills, read at each turn so a change applies from the next.
    */
   private beginMessage(session: SessionRow, text: string, picked?: SkillRef, extra: RunOptions = {}): Run {
     const named = this.skillMenu.resolve(session, text, picked);
     if (!named) {
-      const { rules, skills } = this.playbooks.forSession(session);
-      return this.begin(session.id, text, null, null, { rules, skills, ...extra });
+      const { lines, skills } = this.triggers.forSession(session);
+      return this.begin(session.id, text, null, null, { lines, skills, ...extra });
     }
     const run = this.begin(session.id, text, null, null, {
-      rules: null,
+      lines: null,
       skills: named.copies,
-      onlyHeldSkills: false,
       prompt: named.prompt,
       ...extra,
     });
@@ -1008,9 +1035,9 @@ export class AgentRuntime implements OnModuleDestroy {
       accountId,
       accessMode: session.accessMode,
       workingDir: options.cwd ?? kind.workingDir(session),
-      rules: options.rules ?? null,
+      lines: options.lines ?? null,
       skills: options.skills ?? [],
-      onlyHeldSkills: options.onlyHeldSkills ?? true,
+      steps: options.steps ?? null,
       parts: options.notice ? [{ kind: 'step', text: options.notice }] : [],
       growing: null,
       outputDirty: new Set(),
@@ -1043,6 +1070,7 @@ export class AgentRuntime implements OnModuleDestroy {
       resumeTurn: options.resumeTurn ?? false,
       carriesOn: (options.carry?.length ?? 0) > 0,
       nudged: false,
+      reminders: options.round ? ROUND_REMINDERS : 0,
       lastMessageAt: Date.now(),
       silent: false,
       deny: [...(options.deny ?? []), ...(session.prAction === null ? [] : HOST_WRITE_DENIALS)],
@@ -1352,6 +1380,19 @@ export class AgentRuntime implements OnModuleDestroy {
             continue;
           }
         }
+        // A Round's opening turn that ended with no submit call that passed is reminded of the call.
+        if (
+          result === 'done' &&
+          run.reminders > 0 &&
+          run.prAction !== null &&
+          this.sessions.get(run.sessionId).prActionSubmittedAt === null
+        ) {
+          run.reminders--;
+          run.resumeAt = null;
+          run.resumeTurn = false;
+          prompt = reminderText(PR_ACTION_TOOLS[run.prAction]);
+          continue;
+        }
         // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
         // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
         // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
@@ -1646,20 +1687,16 @@ export class AgentRuntime implements OnModuleDestroy {
     const attached = this.attachments.existingFolder(run.sessionId);
     // A run the operator started writes its files for them in the Session's output folder (a read-only run has none).
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
-    // A pull request action Round loads no skill but a skill message's own: its Playbook's Skills are text in its opening
-    // prompt.
-    const held = run.prAction === null || !run.onlyHeldSkills ? run.skills : [];
-    // The run's Skills sit in a folder of their own that the Run sandbox lets it read.
+    // The run's Trigger skill and Helper skills, or a skill message's own.
+    const held = run.skills;
+    // The run's skills sit in a folder of their own that the Run sandbox lets it read.
     const skillFolder = held.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
     // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
     const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
-    // A Trigger run sees only the skills it is given. A Session message under a Playbook that holds Skills is limited to
-    // them; any other Session message, a skill message too, sees every skill in reach.
+    // A Trigger run sees only the skills it is given. A Session message sees every skill in reach, and a skill message
+    // adds its own.
     const trigger = isTriggerRun(run);
-    const skillList =
-      trigger || (skillFolder !== null && run.onlyHeldSkills)
-        ? [...skillNames(held), ...(defaultsFolder === null ? [] : defaultSkillNames())]
-        : null;
+    const skillList = trigger ? [...skillNames(held), ...(defaultsFolder === null ? [] : defaultSkillNames())] : null;
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);

@@ -24,7 +24,6 @@ import {
   type ConnectionType,
   ConnectorId,
   type CreateConnection,
-  type CreatePlaybook,
   type CreateProcessBody,
   type CreateScan,
   type CreateSkill,
@@ -78,16 +77,12 @@ import {
   PAGE_LIMIT_MAX,
   type Part,
   type PatchTabBody,
-  type PlaybookPatch,
-  type PlaybookTrigger,
   type PrivacySetting,
   ProcessState,
   type PrReviewEvent,
   PrState,
   pickableListSchema,
   pickFolderSchema,
-  playbookListSchema,
-  playbookSchema,
   prCommentSchema,
   prFileContentSchema,
   pullRequestDetailSchema,
@@ -135,7 +130,12 @@ import {
   statusCodeCountSchema,
   storageReportSchema,
   type Tab,
+  type Trigger,
+  type TriggerList,
+  type TriggerPatch,
   tabSchema,
+  triggerListSchema,
+  triggerViewSchema,
   type UpdateConnection,
   type UpdateMcpServer,
   type UpdateWhen,
@@ -175,6 +175,8 @@ export const queryKeys = {
   pullRequestLists: ['pull-requests', 'list'] as const,
   pullRequestRepoLists: ['pull-requests', 'repo'] as const,
   monitor: ['monitor'] as const,
+  /** Every Alert's detail and Report versions: where a job's step rows show. */
+  alertDetails: ['monitor', 'alert'] as const,
   /** Log source reads for the Services pane: a monitor event does not refresh them, since each one reads the source. */
   logSource: ['log-source'] as const,
   /** The log groups the CloudWatch picker lists for a profile and region. */
@@ -199,7 +201,7 @@ export const queryKeys = {
   keychainWait: ['keychain-wait'] as const,
   keychainHandover: ['keychain-handover'] as const,
   secretRequests: (id: string) => ['secret-requests', id] as const,
-  playbooks: ['playbooks'] as const,
+  triggers: ['triggers'] as const,
   skills: ['skills'] as const,
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
@@ -1986,10 +1988,10 @@ export function useUndoDismissal(id: string) {
   });
 }
 
-/** The kinds of job whose Playbook steps run one turn each. */
+/** The kinds of job whose Skill steps the agent records. */
 export type StepJob = 'report' | 'fix';
 
-/** Skips the job's running step: its turn stops and the job goes on; `playbook_step.updated` brings the change. */
+/** Skips the job's running step: its run stops and the job goes on; `job_step.updated` brings the change. */
 export function useSkipRunningStep(kind: StepJob, id: string) {
   return useMutation({
     mutationFn: () => apiSend('POST', `/jobs/${kind}/${id}/skip-step`, undefined, z.undefined()),
@@ -2025,52 +2027,35 @@ export function useCancelFix(id: string) {
   });
 }
 
-/** The operator's Playbooks A to Z, then the five built-ins, and the Step blocks. */
-export function usePlaybooks() {
-  return useQuery({
-    queryKey: queryKeys.playbooks,
-    queryFn: () => apiGet('/playbooks', z.object({ data: playbookListSchema })).then((b) => b.data),
-  });
+/** The seven Triggers in page order, each with its Trigger skill, Helper skills and settings, and the upgrade's notice. */
+export function useTriggers() {
+  return useQuery({ queryKey: queryKeys.triggers, queryFn: () => apiGet('/triggers', triggerListSchema) });
 }
 
-/** Sessions name the Playbook their rules come from, so they are read again with the list. */
-function usePlaybookMutation<V, R>(send: (variables: V) => Promise<R>) {
+/** Saves a Trigger's change at once; the Trigger it answers with replaces the one in the list. */
+export function usePatchTrigger() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: send,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: queryKeys.playbooks });
-      void client.invalidateQueries({ queryKey: queryKeys.sessions });
-    },
+    mutationFn: ({ trigger, patch }: { trigger: Trigger; patch: TriggerPatch }) =>
+      apiSend('PATCH', `/triggers/${trigger}`, patch, z.object({ data: triggerViewSchema })).then((b) => b.data),
+    onSuccess: (view) =>
+      client.setQueryData<TriggerList>(
+        queryKeys.triggers,
+        (list) => list && { ...list, data: list.data.map((row) => (row.trigger === view.trigger ? view : row)) },
+      ),
   });
 }
 
-const playbookResponse = z.object({ data: playbookSchema });
-
-export function useCreatePlaybook() {
-  return usePlaybookMutation((body: CreatePlaybook) =>
-    apiSend('POST', '/playbooks', body, playbookResponse).then((b) => b.data),
-  );
+/** Dismisses the notice of the Playbooks the upgrade made into Custom Skills. */
+export function useDismissTriggerNotice() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('DELETE', '/triggers/notice', undefined, z.undefined()),
+    onSuccess: () => client.setQueryData<TriggerList>(queryKeys.triggers, (list) => list && { ...list, notice: null }),
+  });
 }
 
-export function useSavePlaybook() {
-  return usePlaybookMutation(({ id, patch }: { id: string; patch: PlaybookPatch }) =>
-    apiSend('PATCH', `/playbooks/${id}`, patch, playbookResponse).then((b) => b.data),
-  );
-}
-
-export function useDeletePlaybook() {
-  return usePlaybookMutation((id: string) => apiSend('DELETE', `/playbooks/${id}`, undefined, z.undefined()));
-}
-
-/** `null` detaches: the Trigger runs its built-in again. */
-export function useSetTrigger() {
-  return usePlaybookMutation(({ trigger, playbookId }: { trigger: PlaybookTrigger; playbookId: string | null }) =>
-    apiSend('PUT', `/playbook-triggers/${trigger}`, { playbook_id: playbookId }, z.unknown()),
-  );
-}
-
-/** The operator's Skills A to Z, each with the Playbooks that hold it. */
+/** The installed packs' Built-in skills and the operator's Custom Skills, A to Z. */
 export function useSkills() {
   return useQuery({
     queryKey: queryKeys.skills,
@@ -2078,14 +2063,14 @@ export function useSkills() {
   });
 }
 
-/** A Skill's name and description show on the Playbooks holding it, so they are read again with the list. */
+/** A Skill's name shows on the Triggers that run or hold it, and a deleted one leaves them, so they are read again. */
 function useSkillMutation<V, R>(send: (variables: V) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: send,
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.skills });
-      void client.invalidateQueries({ queryKey: queryKeys.playbooks });
+      void client.invalidateQueries({ queryKey: queryKeys.triggers });
     },
   });
 }
@@ -2114,7 +2099,7 @@ export function useSkillPacks() {
   });
 }
 
-/** Installing or uninstalling a pack changes Yours and the Playbooks holding its skills; a menu reads when it opens. */
+/** Installing or uninstalling a pack changes the Skills and the Triggers holding its skills; a menu reads when it opens. */
 function usePackMutation<V>(send: (variables: V) => Promise<unknown>) {
   const client = useQueryClient();
   return useMutation({
@@ -2122,7 +2107,7 @@ function usePackMutation<V>(send: (variables: V) => Promise<unknown>) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.skillPacks });
       void client.invalidateQueries({ queryKey: queryKeys.skills });
-      void client.invalidateQueries({ queryKey: queryKeys.playbooks });
+      void client.invalidateQueries({ queryKey: queryKeys.triggers });
     },
   });
 }

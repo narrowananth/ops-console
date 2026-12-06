@@ -6,13 +6,13 @@ import {
   FixStage,
   FixStatus,
   type LogSource,
-  PlaybookStepStatus,
-  PlaybookTrigger,
   type Report,
   ReportKind,
   ReviewDecision,
   RunStatus,
   type Sample,
+  StepStatus,
+  Trigger,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -45,18 +45,17 @@ import {
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import {
+  Followed,
   failedStep,
   JobPath,
   JobSteps,
-  PlaybookLink,
+  jobRows,
   runState,
-  ScratchTag,
-  SkillsOffered,
   SkipStep,
   stepTally,
-  useTriggerPlaybook,
-} from '../playbooks/job-steps';
-import { withPlaybook } from '../playbooks/labels';
+  useTrigger,
+} from '../triggers/job-steps';
+import { withSkill } from '../triggers/labels';
 import { sessionPath } from '../workspace/links';
 import { PrTabs } from '../workspace/pr-tabs';
 import { STATUS_TIP } from './alert-status';
@@ -69,7 +68,7 @@ import { StatusBadge } from './status-picker';
 import { SuspiciousBadge } from './suspicious-badge';
 
 const REPORT_STATUS_TIP: Record<RunStatus, string> = {
-  [RunStatus.Running]: 'The agent is verifying the Alert. Each Playbook step runs as its own turn.',
+  [RunStatus.Running]: 'The agent is verifying the Alert. Each step of its Trigger skill shows as the agent records it.',
   [RunStatus.Ready]: 'The Report is written. Review it below: Fix it, or dismiss it.',
   [RunStatus.Failed]: 'The Verification stopped before the Report was written. Retry it or verify again.',
 };
@@ -278,17 +277,21 @@ function ReportPanel({
         )}
         {shown.status === RunStatus.Ready && (
           <>
-            {shown.playbook && (
-              <details>
-                <summary className="cursor-pointer text-xs text-neutral-700">
-                  Playbook: {shown.playbook.name}
-                  {shown.playbook.steps.length > 0 && ` · ${stepTally(shown.playbook)}`}
-                </summary>
-                <div className="mt-2">
-                  <JobSteps playbook={shown.playbook} />
-                </div>
-              </details>
-            )}
+            {(shown.skill || shown.playbook) &&
+              (jobRows(shown).length > 0 ? (
+                <details>
+                  <summary className="cursor-pointer text-xs text-neutral-700">
+                    <Followed job={shown} /> · {stepTally(jobRows(shown))}
+                  </summary>
+                  <div className="mt-2">
+                    <JobSteps steps={jobRows(shown)} />
+                  </div>
+                </details>
+              ) : (
+                <p className="m-0 text-xs text-neutral-700">
+                  <Followed job={shown} /> · No steps recorded
+                </p>
+              ))}
             <ReportNotes steps={shown.steps} />
             {shown.markdown ? (
               <Markdown source={shown.markdown} />
@@ -354,26 +357,16 @@ function ReportPanel({
   );
 }
 
-/** The Verification as a path: the Playbook it copied, its steps live, then the console's closing turn. */
+/** The Verification as a path: the skill it followed, its steps as the agent records them, then the Report. */
 function VerificationPath({ report }: { report: Report }) {
   const skipStep = useSkipRunningStep('report', report.id);
   return (
     <>
-      {report.playbook && (
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-neutral-700">Playbook</span>
-          <PlaybookLink
-            playbook={report.playbook}
-            title="The Playbook this Verification follows. Its rules and steps were copied when it started."
-          />
-          <SkillsOffered playbook={report.playbook} />
-        </div>
-      )}
+      <Followed job={report} />
       <JobPath
-        playbook={report.playbook}
+        job={report}
         status={report.status}
-        reading={{ todo: 'Read the code', doing: 'Reading the code' }}
-        closing={{ todo: 'Write the Report', doing: 'Writing the Report' }}
+        closing="Write the Report"
         skip={{ isPending: skipStep.isPending, error: skipStep.error, mutate: () => skipStep.mutate() }}
       />
     </>
@@ -402,12 +395,12 @@ const STAGE_LABEL: Record<FixStage, string> = {
   [FixStage.Pr]: 'PR',
 };
 
-const STEP_STATE: Record<PlaybookStepStatus, PathwayState> = {
-  [PlaybookStepStatus.Done]: 'done',
-  [PlaybookStepStatus.Skipped]: 'skipped',
-  [PlaybookStepStatus.Failed]: 'failed',
-  [PlaybookStepStatus.Running]: 'running',
-  [PlaybookStepStatus.Pending]: 'pending',
+const STEP_STATE: Record<StepStatus, PathwayState> = {
+  [StepStatus.Done]: 'done',
+  [StepStatus.Skipped]: 'skipped',
+  [StepStatus.Failed]: 'failed',
+  [StepStatus.Running]: 'running',
+  [StepStatus.Pending]: 'pending',
 };
 
 const FIX_STATE: Record<FixStatus, PathwayState> = {
@@ -420,7 +413,7 @@ const FIX_STATE: Record<FixStatus, PathwayState> = {
 const outLink = 'font-semibold text-text';
 
 /**
- * The Fix as a path: Ticket, Branch, each step of its Playbook by title, and PR, each with what it made. The ticket
+ * The Fix as a path: Ticket, Branch, each step the agent recorded by title, and PR, each with what it made. The ticket
  * shows as skipped, with why, when Jira was not connected or the ticket was not made. A failed stage carries the error
  * and Retry.
  */
@@ -441,7 +434,8 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: (skip: boo
             ? 'pending'
             : 'running'
         : 'pending';
-  const failed = failedStep(fix.playbook);
+  const failed = failedStep(fix);
+  const rows = jobRows(fix);
   const retry = fix.status === FixStatus.Failed && (
     <div className="flex flex-col items-start gap-2 rounded-lg border border-accent-200 bg-accent-100/60 px-3 py-2">
       {fix.error_message && (
@@ -471,14 +465,13 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: (skip: boo
   const steps: PathwayStep[] = FIX_STAGES.flatMap((stage, index): PathwayStep[] => {
     const state = stageState(index);
     const failedHere = state === 'failed' && retry;
-    if (stage === FixStage.Steps && fix.playbook && fix.playbook.steps.length > 0) {
-      return fix.playbook.steps.map((step, position) => {
+    if (stage === FixStage.Steps && rows.length > 0) {
+      return rows.map((step, position) => {
         const stepState = STEP_STATE[step.status];
         return {
           key: `step-${position}`,
           title: step.title,
           state: stepState,
-          aside: step.writes ? <ScratchTag /> : undefined,
           // A failed step's error already says what its summary says.
           children:
             stepState === 'failed' && retry ? (
@@ -512,7 +505,7 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: (skip: boo
           key: stage,
           title: 'Ticket',
           aside: (
-            <Hint text="The Jira issue for this Fix. Made only when Jira is connected and the Fix Playbook's Jira ticket switch is on. Its key starts the branch name." />
+            <Hint text="The Jira issue for this Fix. Made only when Jira is connected and the Fix Trigger's Jira ticket switch is on. Its key starts the branch name." />
           ),
           state: noJira ? 'skipped' : state,
           children: (fix.jira_key || noJira || failedHere) && (
@@ -529,6 +522,25 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: (skip: boo
                     : 'No Jira connected.'}
                 </span>
               )}
+              {failedHere}
+            </>
+          ),
+        },
+      ];
+    }
+    if (stage === FixStage.Steps) {
+      return [
+        {
+          key: stage,
+          title: STAGE_LABEL[stage],
+          state,
+          children: state !== 'pending' && (
+            <>
+              <span>
+                {state === 'running'
+                  ? 'No steps recorded yet. Each one shows here as the agent records it.'
+                  : 'No steps recorded'}
+              </span>
               {failedHere}
             </>
           ),
@@ -590,14 +602,7 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: (skip: boo
           <StatusPill state={FIX_STATE[fix.status]}>{fix.status}</StatusPill>
         </span>
         <Elapsed from={fix.started_at} to={fix.finished_at} running={fix.status === FixStatus.Running} took />
-        {fix.playbook && (
-          <PlaybookLink
-            playbook={fix.playbook}
-            label={`Playbook: ${fix.playbook.name}`}
-            title="The Playbook this Fix follows. Its rules and steps were copied when it started."
-          />
-        )}
-        {fix.playbook && <SkillsOffered playbook={fix.playbook} />}
+        <Followed job={fix} />
         <span className="ml-auto flex items-center gap-3">
           {fix.session_id && (
             <Link
@@ -726,8 +731,8 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
   const undo = useUndoDismissal(id);
   const retry = useRetryFix(alert.data?.fix?.id ?? '');
   const retryReport = useRetryReport();
-  const verifyPlaybook = useTriggerPlaybook(PlaybookTrigger.Verify);
-  const fixPlaybook = useTriggerPlaybook(PlaybookTrigger.Fix);
+  const verifyTrigger = useTrigger(Trigger.Verify);
+  const fixTrigger = useTrigger(Trigger.Fix);
   const [tab, setTab] = useState<DrawerTab>('overview');
   // The Report version the Report panel shows; Retry and Skip belong to the newest only.
   const versions = useAlertReports(id);
@@ -737,7 +742,7 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
   const data = alert.data;
   const jira = connectors.data?.data.find((connector) => connector.id === 'jira');
   const jiraUp = jira?.status === 'ok';
-  const ticket = jiraUp && fixPlaybook?.jira_ticket === true;
+  const ticket = jiraUp && fixTrigger?.jira_ticket === true;
   const report = data.latest_report;
   const verifying = data.status === AlertStatus.Verifying;
   // Shown greyed while the agent verifies, so a second click cannot start another run.
@@ -750,9 +755,9 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
     viewed !== null &&
     viewed !== report.id &&
     (versions.data ?? []).some((row) => row.id === viewed);
-  const retryFrom = report?.status === RunStatus.Failed && !readingOlder ? failedStep(report.playbook) : null;
+  const retryFrom = report?.status === RunStatus.Failed && !readingOlder ? failedStep(report) : null;
   const kind = report?.kind ?? ReportKind.Bug;
-  const fixSteps = `${ticket ? 'a Jira ticket, ' : ''}a branch, the Fix Playbook's steps, a push and a pull request. Nothing merges by itself.`;
+  const fixSteps = `${ticket ? 'a Jira ticket, ' : ''}a branch, the steps of its Trigger skill, a push and a pull request. Nothing merges by itself.`;
   const other = kind === ReportKind.Bug ? ReportKind.Improvement : ReportKind.Bug;
   const reviewing = data.status === AlertStatus.Verified && report?.kind;
 
@@ -938,14 +943,14 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                   onClick={() => review.mutate({ decision: ReviewDecision.Confirmed, kind })}
                 >
                   {review.isPending && <Spinner />}
-                  {withPlaybook('Fix with agent', fixPlaybook)}
+                  {withSkill('Fix with agent', fixTrigger?.skill)}
                 </Button>
                 <Button
                   disabled={review.isPending}
                   title={`Confirm it as ${other === ReportKind.Bug ? 'a bug' : 'an improvement'} instead, then start the same Fix`}
                   onClick={() => review.mutate({ decision: ReviewDecision.Confirmed, kind: other })}
                 >
-                  {withPlaybook(`Fix as ${other}`, fixPlaybook)}
+                  {withSkill(`Fix as ${other}`, fixTrigger?.skill)}
                 </Button>
                 <Button
                   variant="ghost"
@@ -958,11 +963,12 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
               </div>
               <span className="text-xs text-neutral-700">
                 {data.service.repo_id ? 'In a Session on the local Repo' : 'In an anonymous Session with a clone'}:{' '}
-                {ticket ? 'a Jira ticket, then ' : ''}a branch, the Fix Playbook's steps, a push and a pull request.
+                {ticket ? 'a Jira ticket, then ' : ''}a branch, the steps of the Fix Trigger skill, a push and a pull
+                request.
                 {ticket
                   ? ''
                   : jiraUp
-                    ? ' The Fix Playbook makes no Jira ticket, so the branch is fix/<name>.'
+                    ? " The Fix Trigger's Jira ticket switch is off, so the branch is fix/<name>."
                     : ' Jira is not connected, so the branch is fix/<name>.'}
               </span>
             </section>

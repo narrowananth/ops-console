@@ -26,13 +26,13 @@ const AddConnectionButton = load(() => import('../devtools/devtools-tab'), 'AddC
 const DevToolsTab = load(() => import('../devtools/devtools-tab'), 'DevToolsTab');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
-const NewPlaybookButton = load(() => import('../playbooks/playbooks-view'), 'NewPlaybookButton');
-const PlaybooksView = load(() => import('../playbooks/playbooks-view'), 'PlaybooksView');
+const PlaybookAddress = load(() => import('../triggers/triggers-view'), 'PlaybookAddress');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
 const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButton');
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
+const TriggersView = load(() => import('../triggers/triggers-view'), 'TriggersView');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -173,21 +173,21 @@ export function Shell() {
               }
             />
             <Route
-              path="/playbooks"
+              path="/triggers"
               element={
-                <Page
-                  title="Playbooks"
-                  sub="What the agent follows when each Trigger starts it. One Playbook per Trigger."
-                  actions={
-                    <Suspense fallback={null}>
-                      <NewPlaybookButton />
-                    </Suspense>
-                  }
-                >
+                <Page title="Triggers" sub="The skill the agent follows when each Trigger starts it, and the skills it may load">
                   <Loading>
-                    <PlaybooksView />
+                    <TriggersView />
                   </Loading>
                 </Page>
+              }
+            />
+            <Route
+              path="/playbooks"
+              element={
+                <Loading>
+                  <PlaybookAddress />
+                </Loading>
               }
             />
             <Route
@@ -195,7 +195,7 @@ export function Shell() {
               element={
                 <Page
                   title="Skills"
-                  sub="Methods the agent can load while a Playbook runs. Attach them to Playbooks."
+                  sub="Methods the agent follows or loads. Give them to a Trigger on the Triggers page."
                   actions={
                     <>
                       <ReturnButton />

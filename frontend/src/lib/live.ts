@@ -168,10 +168,11 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'skills.changed') {
         refetch(queryKeys.skills);
-        refetch(queryKeys.playbooks);
+        refetch(queryKeys.triggers);
         refetch(queryKeys.skillPacks);
       }
-      if (event.event === 'playbook_step.updated') refetch(queryKeys.monitor);
+      // The event carries no step times, so the Alert is read again rather than patched.
+      if (event.event === 'job_step.updated') refetch(queryKeys.alertDetails);
     };
     const connect = () => {
       const current = sessionToken();
