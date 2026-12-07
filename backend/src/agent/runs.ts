@@ -11,9 +11,6 @@ import {
 } from '@ops-console/shared';
 import type { RunError } from './run-failure';
 
-/** A Verification (its Report) or a Fix: the jobs whose runs record their steps. */
-export type JobRef = { kind: 'report' | 'fix'; id: string };
-
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
 export type Run = {
   sessionId: string;
@@ -27,10 +24,6 @@ export type Run = {
   lines: string | null;
   /** The skills the run may load: its Trigger skill and Helper skills, or a skill message's own. */
   skills: SkillCopy[];
-  /** True: the agent may use only the held skills. False: the others it can find stay available, as with none held. */
-  onlyHeldSkills: boolean;
-  /** The job whose steps this run records through `record_step`; null for any other run. */
-  steps: JobRef | null;
   /** Tools denied on top of merging. */
   deny: string[];
   /** The run loads the folder's own `.claude` settings, `.mcp.json` and CLAUDE.md; false for a folder that holds pull request code. */
@@ -109,6 +102,8 @@ export type Run = {
   carriesOn: boolean;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
+  /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */
+  reminders: number;
   /** When the last SDK message arrived (epoch ms), for the silence watchdog. */
   lastMessageAt: number;
   /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
@@ -138,7 +133,7 @@ export const failedBecause = (summary: RunSummary): string =>
   summary.stopped ? STOPPED : (summary.failure ?? 'the agent run failed');
 
 /**
- * The operator's own chat run: a message they sent in a Session, not a job's step, a review, a reply or a PR action
+ * The operator's own chat run: a message they sent in a Session, not a job's run, a review, a reply or a PR action
  * Session's work on pull request code. Only this run has the browser and process tools.
  */
 export const isOperatorChat = (run: {

@@ -12,7 +12,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { ApiError } from '../common/errors';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { SkillsService } from '../playbooks/skills.service';
+import { SkillsService } from '../skills/skills.service';
 import { type ProjectSkill, readProjectSkills, readProjectSkillsAsync } from './project-skills';
 import { SessionKinds } from './session-kinds';
 import { type SessionRow, SessionsService } from './sessions.service';
@@ -82,9 +82,9 @@ export class SkillMenuService {
   }
 
   /**
-   * The skill a message names, or null when it names none (a plain message runs the Playbook). A skill picked from the
-   * menu that is gone throws `skill_not_found`; a typed `/name` that matches none is a plain message (Behavior 16, 18),
-   * except `/ship` and `/steward`, which throw it too (`button-run-skill-allowlist` 6).
+   * The skill a message names, or null when it names none (a plain message runs with its Trigger's lines). A skill
+   * picked from the menu that is gone throws `skill_not_found`; a typed `/name` that matches none is a plain message
+   * (Behavior 16, 18), except `/ship` and `/steward`, which throw it too (`button-run-skill-allowlist` 6).
    */
   resolve(session: SessionRow, text: string, picked?: SkillRef): ResolvedSkill | null {
     const typed = TYPED.exec(text);

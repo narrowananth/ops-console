@@ -27,7 +27,6 @@ const SESSION = {
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -41,7 +40,6 @@ test('the agent asks for a secret in a masked field that sends the value once an
   let waiting = [{ request_id: 'q1', label: 'Postgres password for orders' }];
   const posted: { url: string; body: unknown }[] = [];
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route(/\/api\/sessions\/s1\/messages$/, (route) => route.fulfill({ json: { data: [] } }));
   await page.route(/\/api\/sessions\/s1\/secret-requests$/, (route) => route.fulfill({ json: { data: waiting } }));
@@ -73,7 +71,6 @@ test('the agent asks for a secret in a masked field that sends the value once an
 
 test('a secret request shows again after a reload, and a refused send empties the field', async ({ page }) => {
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route(/\/api\/sessions\/s1\/messages$/, (route) => route.fulfill({ json: { data: [] } }));
   await page.route(/\/api\/sessions\/s1\/secret-requests$/, (route) =>

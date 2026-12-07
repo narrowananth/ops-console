@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
+import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-01T09:00:00.000Z';
@@ -62,7 +63,6 @@ const session = (id: string, title: string, prAction: string) => ({
   last_error: null,
   created_at: LATER,
   last_active_at: LATER,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -133,8 +133,8 @@ async function routePullRequest(
   const opened: unknown[] = [];
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: opened } }));
   await page.route('**/api/sessions/*/messages', (route) => route.fulfill({ json: { data: [] } }));
-  // No Playbook of the operator's on any Trigger, so every button names the built-in.
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
+  // Every Trigger runs its built-in Trigger skill, so no button names a Custom Skill.
+  await routeTriggers(page);
   await page.route('**/api/repos/r1/pull-requests/7', (route) => route.fulfill({ json: { data: detail.current } }));
   await page.route('**/api/repos/r1/pull-requests/7/action-sessions', (route) => {
     const body = route.request().postDataJSON();
@@ -205,9 +205,9 @@ test('Address comments shows on any open pull request, the operator’s or someo
   ] as const) {
     await routePullRequest(page, { current: pullRequest(extra) });
     await openPullRequest(page);
-    // Agent Review shows on an open pull request only, so on a closed one wait on the tabs instead.
+    // Review PR shows on an open pull request only, so on a closed one wait on the tabs instead.
     const closed = 'state' in extra && extra.state === 'closed';
-    await expect(page.getByRole('button', { name: 'Agent Review' })).toHaveCount(closed ? 0 : 1);
+    await expect(page.getByRole('button', { name: 'Review PR' })).toHaveCount(closed ? 0 : 1);
     await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Address comments' })).toHaveCount(shown ? 1 : 0);
     await page.unrouteAll();
@@ -311,8 +311,8 @@ test('while the Session works all three buttons wait; idle, or after a submit, t
   const address = page.getByRole('button', { name: 'Address comments' });
   await expect(address).toBeDisabled();
   await expect(address).toHaveAttribute('title', BUSY);
-  await expect(page.getByRole('button', { name: 'Agent Review' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Agent Review' })).toHaveAttribute('title', BUSY);
+  await expect(page.getByRole('button', { name: 'Review PR' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Review PR' })).toHaveAttribute('title', BUSY);
   await expect(page.getByRole('button', { name: /^Check replies/ })).toBeDisabled();
   await expect(page.getByRole('button', { name: /^Check replies/ })).toHaveAttribute('title', BUSY);
 
@@ -327,7 +327,7 @@ test('while the Session works all three buttons wait; idle, or after a submit, t
   detail.current = pullRequest({ action_sessions: [actionSession('sa1', 'address_comments', 'not_submitted')] });
   await page.reload();
   await expect(address).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Agent Review' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Review PR' })).toBeEnabled();
   await expect(page.getByRole('button', { name: /^Check replies/ })).toBeEnabled();
 
   // Another tab started a Round the page has not heard of yet: the API says so.
@@ -339,14 +339,14 @@ test('while the Session works all three buttons wait; idle, or after a submit, t
   await expect(page.getByRole('alert').filter({ hasText: 'GitHub did not answer.' })).toBeVisible();
 });
 
-test('Agent Review opens a note dialog; Cancel starts nothing and Start opens the Session with the note', async ({
+test('Review PR opens the Agent Review note dialog; Cancel starts nothing and Start opens the Session with the note', async ({
   page,
 }) => {
   const detail = { current: pullRequest() };
   const posted = await routePullRequest(page, detail);
   await openPullRequest(page);
 
-  await page.getByRole('button', { name: 'Agent Review' }).click();
+  await page.getByRole('button', { name: 'Review PR' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Agent Review' });
   const field = dialog.getByRole('textbox', { name: 'Note for the agent' });
   await expect(field).toBeFocused();
@@ -354,7 +354,7 @@ test('Agent Review opens a note dialog; Cancel starts nothing and Start opens th
   await expect(dialog).toHaveCount(0);
   expect(posted).toEqual([]);
 
-  await page.getByRole('button', { name: 'Agent Review' }).click();
+  await page.getByRole('button', { name: 'Review PR' }).click();
   await field.fill('Continues #12; check the retry path');
   await dialog.getByRole('button', { name: 'Start' }).click();
   await expect
@@ -363,12 +363,12 @@ test('Agent Review opens a note dialog; Cancel starts nothing and Start opens th
   await expect(page).toHaveURL(/session=s-review/);
 });
 
-test('Agent Review with an empty note sends none', async ({ page }) => {
+test('Review PR with an empty note sends none', async ({ page }) => {
   const detail = { current: pullRequest() };
   const posted = await routePullRequest(page, detail);
   await openPullRequest(page);
 
-  await page.getByRole('button', { name: 'Agent Review' }).click();
+  await page.getByRole('button', { name: 'Review PR' }).click();
   await page.getByRole('alertdialog', { name: 'Agent Review' }).getByRole('button', { name: 'Start' }).click();
   await expect.poll(() => posted).toEqual([{ path: ACTIONS, body: { action: 'review' } }]);
 });

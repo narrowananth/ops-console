@@ -1,16 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ErrorCode, StepBlock, type WsEvent } from '@ops-console/shared';
-import { sql } from 'drizzle-orm';
+import { ErrorCode, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { STORE, type Store } from '../src/db/store';
 import { type KeychainEntry, LoginKeychain } from '../src/keychain/keychain';
 import { KeychainWaitTracker } from '../src/keychain/keychain-wait';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
-import { JobSteps } from '../src/playbooks/job-steps';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -151,33 +148,5 @@ describe('Keychain wait', () => {
       'session.finished',
     );
     expect(finished[0]).toMatchObject({ status: 'failed', error_code: ErrorCode.KeychainTimeout });
-  });
-
-  it('ends a Playbook step failed with the message, and does not run the next (Behavior 13)', async () => {
-    const { daemon, prompt } = await start();
-    await cliProxyOn(daemon, prompt);
-    const steps = daemon.app.get(JobSteps);
-    const job = { kind: 'report', id: 'job-1' } as const;
-    const store = daemon.app.get<Store>(STORE);
-    // The job rows a real job seeds its steps under are beside the point here.
-    store.db.run(sql`pragma foreign_keys = off`);
-    store.write((tx) =>
-      steps.seed(tx, job, [
-        { block: StepBlock.TraceLog, title: 'One', instructions: 'first', writes: false },
-        { block: StepBlock.TraceLog, title: 'Two', instructions: 'second', writes: false },
-      ]),
-    );
-    const failure = await steps.run({
-      job,
-      sessionId: daemon.createSession(),
-      brief: 'brief',
-      rules: null,
-    });
-    expect(failure).toBe(`Step 1 · One failed: ${MESSAGE}`);
-    expect(steps.rows(job).map((row) => [row.title, row.status, row.summary])).toEqual([
-      ['One', 'failed', MESSAGE],
-      ['Two', 'pending', null],
-    ]);
-    expect(daemon.sdk.calls).toHaveLength(0);
   });
 });

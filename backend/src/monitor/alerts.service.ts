@@ -39,7 +39,7 @@ import { ApiError } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
 import { alertEvents, alerts, fixes, reports, reviews, routes, scans, services, sessions } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
-import { jobPlaybook } from '../playbooks/job-steps';
+import { jobView } from '../triggers/job-steps';
 import { awaitingProdCheck, freshnessOf } from './freshness';
 import { logSourceConfig } from './log-source-config';
 import {
@@ -164,9 +164,9 @@ export class AlertsService {
     return {
       ...alert,
       samples: samplesOf(this.row(id)),
-      latest_report: latest ? toReport(latest, jobPlaybook(this.store.db, 'report', latest)) : null,
+      latest_report: latest ? toReport(latest, jobView(this.store.db, 'report', latest)) : null,
       review: review ? toReview(review) : null,
-      fix: fix ? toFix(fix, jobPlaybook(this.store.db, 'fix', fix)) : null,
+      fix: fix ? toFix(fix, jobView(this.store.db, 'fix', fix)) : null,
     };
   }
 
@@ -189,13 +189,13 @@ export class AlertsService {
       .where(eq(reports.alertId, id))
       .orderBy(asc(reports.version))
       .all()
-      .map((row) => toReport(row, jobPlaybook(this.store.db, 'report', row)));
+      .map((row) => toReport(row, jobView(this.store.db, 'report', row)));
   }
 
   report(id: string): Report {
     const row = this.store.db.select().from(reports).where(eq(reports.id, id)).get();
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Report');
-    return toReport(row, jobPlaybook(this.store.db, 'report', row));
+    return toReport(row, jobView(this.store.db, 'report', row));
   }
 
   /** The newest Fix of the Alert's active Review, if any. */

@@ -42,7 +42,6 @@ const SESSION = {
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -77,7 +76,6 @@ test('the agent’s questions show one at a time with their options, and one mes
 }) => {
   const sent: unknown[] = [];
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route(/\/api\/sessions\/s1\/messages$/, (route) => {
     if (route.request().method() === 'POST') {

@@ -9,11 +9,10 @@ import { USAGE_SOURCE } from '../accounts/usage-source';
 import { ActionLogController, ApprovalsController } from '../action-log/action-log.controller';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ApprovalsService } from '../action-log/approvals.service';
-import { JobSteps } from '../playbooks/job-steps';
-import { PlaybooksController } from '../playbooks/playbooks.controller';
-import { PlaybooksService } from '../playbooks/playbooks.service';
-import { SkillPacksController, SkillsController } from '../playbooks/skills.controller';
-import { SkillsService } from '../playbooks/skills.service';
+import { SkillPacksController, SkillsController } from '../skills/skills.controller';
+import { SkillsService } from '../skills/skills.service';
+import { TriggersController } from '../triggers/triggers.controller';
+import { TriggersService } from '../triggers/triggers.service';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
@@ -41,7 +40,7 @@ import { SkillMenuService } from './skill-menu.service';
 import { Transcripts } from './transcripts';
 
 /**
- * The agent runtime, Sessions, Playbooks, Claude accounts, the Action Log and Approvals. Kind specs register a working
+ * The agent runtime, Sessions, Triggers and Skills, Claude accounts, the Action Log and Approvals. Kind specs register a working
  * directory with `SessionKinds` and create Sessions through `SessionsService.create`.
  */
 @Module({})
@@ -59,7 +58,7 @@ export class AgentModule {
         AccountUsageController,
         CliProxyController,
         RelayController,
-        PlaybooksController,
+        TriggersController,
         SkillsController,
         SkillPacksController,
         SkillMenuController,
@@ -94,10 +93,9 @@ export class AgentModule {
         RunAnalytics,
         ResumeAtReset,
         AgentRuntime,
-        PlaybooksService,
+        TriggersService,
         SkillsService,
         SkillMenuService,
-        JobSteps,
       ],
       exports: [
         RunRegistry,
@@ -115,9 +113,8 @@ export class AgentModule {
         ActionLogService,
         AgentRuntime,
         AccountsService,
-        PlaybooksService,
+        TriggersService,
         SkillsService,
-        JobSteps,
       ],
     };
   }

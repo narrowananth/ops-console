@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
+import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-01T09:00:00.000Z';
@@ -50,7 +51,7 @@ test('a pull request keeps its header in view; the files and the decision rail s
 }) => {
   await page.setViewportSize({ width: 1400, height: 700 });
   await page.route('**/api/sessions', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
+  await routeTriggers(page);
   await page.route('**/api/repos/r1/pull-requests/7', (route) => route.fulfill({ json: { data: pull } }));
   await page.goto(`${daemon.url}/pull-requests?pr=r1/7#token=${daemon.token}`);
   await page.getByRole('tab', { name: 'Files changed' }).click();

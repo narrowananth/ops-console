@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How a Trigger runs its skill</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; min-width: 0; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1000px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · Triggers</p>
+    <h1>How a Trigger runs its skill</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 850" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="trigger-job-run-title trigger-job-run-desc">
+        <title id="trigger-job-run-title">How a Trigger runs its skill</title>
+        <desc id="trigger-job-run-desc">A Trigger such as Verify or Review PR: the console prepares the run and copies the Trigger skill, the agent follows its steps in one run with only its own skills, the console checks the result against the closing turn or submit tool, acts for the operator, and leaves the review and the merge to the operator.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- Arrows (drawn first, behind nodes) -->
+        <line x1="400" y1="96" x2="400" y2="128" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="400" y1="184" x2="400" y2="216" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="400" y1="272" x2="400" y2="304" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="400" y1="360" x2="400" y2="392" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="400" y1="448" x2="400" y2="472" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Contract check: NO to the right -->
+        <line x1="520" y1="524" x2="640" y2="524" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Contract check: YES down -->
+        <line x1="400" y1="576" x2="400" y2="608" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="400" y1="664" x2="400" y2="696" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="568" y="506" width="24" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="580" y="515" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO</text>
+
+        <rect x="408" y="586" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="424" y="595" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <!-- Start: operator clicks a button -->
+        <rect x="300" y="40" width="200" height="56" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="400" y="64" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Operator clicks a button</text>
+        <text x="400" y="80" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Verify · Fix · Review PR …</text>
+
+        <!-- Console prepares -->
+        <rect x="270" y="128" width="260" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="152" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Console prepares</text>
+        <text x="400" y="168" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">fetch origin · scratch copy · brief</text>
+
+        <!-- Console copies the skill -->
+        <rect x="270" y="216" width="260" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="240" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Console copies the skill</text>
+        <text x="400" y="256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">built-in, or a Custom Skill</text>
+
+        <!-- Agent runs, locked down -->
+        <rect x="270" y="304" width="260" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="328" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Agent runs, locked down</text>
+        <text x="400" y="344" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">its skills only · no push</text>
+
+        <!-- Skill runs its own steps (focal) -->
+        <rect x="270" y="392" width="260" height="56" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="400" y="416" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Skill runs its own steps</text>
+        <text x="400" y="432" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">one run, the steps in order</text>
+
+        <!-- Contract check -->
+        <polygon points="400,472 520,524 400,576 280,524" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="520" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Result meets the</text>
+        <text x="400" y="534" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">button's contract?</text>
+
+        <!-- End: run fails -->
+        <rect x="640" y="496" width="240" height="56" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="760" y="520" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Run fails, says why</text>
+        <text x="760" y="536" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">after 2 asks to fix the result</text>
+
+        <!-- Console acts for the operator -->
+        <rect x="270" y="608" width="260" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="632" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Console acts for you</text>
+        <text x="400" y="648" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">push · open PR · post · save Report</text>
+
+        <!-- End: operator reviews and merges -->
+        <rect x="280" y="696" width="240" height="56" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="400" y="720" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">You review, then merge</text>
+        <text x="400" y="736" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">the agent never merges</text>
+
+        <!-- Callout: Session messages -->
+        <text x="960" y="56" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">A Session message skips all this:</text>
+        <text x="960" y="74" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">every skill visible, $skill picks one.</text>
+        <path d="M 784 82 Q 660 100 504 70" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="1" stroke-dasharray="4,3"/>
+        <circle cx="504" cy="70" r="2" fill="#2d3142"/>
+
+        <!-- Callout: the skill's part -->
+        <text x="960" y="404" fill="#bf4520" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">Only this step is the skill's.</text>
+        <text x="960" y="422" fill="#bf4520" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">The rest stays the console's.</text>
+        <path d="M 824 430 Q 690 448 534 420" fill="none" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,3"/>
+        <circle cx="534" cy="420" r="2" fill="#bf4520"/>
+
+        <!-- Legend -->
+        <line x1="40" y1="784" x2="960" y2="784" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="800" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND · SHAPE CARRIES TYPE</text>
+
+        <rect x="40" y="816" width="24" height="12" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="72" y="826" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Start / end</text>
+
+        <rect x="196" y="816" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="228" y="826" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Console step</text>
+
+        <rect x="360" y="816" width="24" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="392" y="826" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">The skill's part</text>
+
+        <polygon points="540,822 552,816 564,822 552,828" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="576" y="826" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Console check</text>
+
+        <line x1="712" y1="824" x2="740" y2="824" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="748" y="826" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Flow</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

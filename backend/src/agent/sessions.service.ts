@@ -23,7 +23,6 @@ import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
 import { repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
-import { PlaybooksService } from '../playbooks/playbooks.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { mentionedRepoNames } from './repo-mentions';
@@ -90,7 +89,6 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     last_error: null,
     created_at: row.createdAt,
     last_active_at: row.lastActiveAt,
-    playbook: null,
     queued_message: row.queuedText,
     spawned_by: null,
     spawned: [],
@@ -158,7 +156,6 @@ export class SessionsService {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
@@ -280,7 +277,6 @@ export class SessionsService {
     return {
       ...toSession(row, pullRequests),
       last_error: this.failures.get(row.id) ?? null,
-      playbook: this.playbooks.forSession(row).playbook,
       ...this.spawnLinks(row),
       ...this.kinds.get(row.kind)?.view?.(row),
     };

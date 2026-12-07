@@ -25,8 +25,8 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 - **Connections in a Session.** Ask a question in plain words and have the agent query your databases. You tick the
   Connections in the composer, and the read-only ones your Repo's `.env` names are ticked for you. Answers come back as
   Results and a Comparison.
-- **Playbooks and Skills.** Write the rules and steps the agent follows for each Trigger, copy and edit the built-in
-  ones, and attach Skills: built-in packs, your own, or a Repo's.
+- **Triggers and Skills.** Each agent button runs one skill that holds its steps: the console's own, or one of yours
+  picked on the Triggers page, with up to 8 Helper skills from the built-in packs or your own.
 - **Integrations, Connections and MCP Servers.** Twenty-one Connectors sign in once, for every Claude account through the Console relay (Datadog,
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
   sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Environment and an Access Level. Scheduled

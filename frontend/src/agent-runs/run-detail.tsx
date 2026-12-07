@@ -156,7 +156,6 @@ export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id
       ? ([['Purpose', PURPOSE_NAME[facts.purpose as RunPurpose] ?? facts.purpose]] as [string, string][])
       : []),
     ...(facts?.skill ? ([['Skill', facts.skill.name]] as [string, string][]) : []),
-    ...(session.playbook ? ([['Playbook', session.playbook.name]] as [string, string][]) : []),
     ...(facts ? ([['Approvals', String(facts.approvals)]] as [string, string][]) : []),
     ...(session.repo_id ? ([['Repo', repoName(session.repo_id)]] as [string, string][]) : []),
     ...(!run.running && run.finished_at ? ([['Ended', clock(run.finished_at)]] as [string, string][]) : []),

@@ -8,32 +8,30 @@ import {
   branchList,
   CONNECTOR_NAMES,
   ConnectorId,
-  ErrorCode,
   type NewRelicRoute,
   type Part,
-  PlaybookTrigger,
   type Report,
   ReportKind,
   type ReportStep,
   RunPurpose,
   RunStatus,
   stepSchema,
+  Trigger,
 } from '@ops-console/shared';
-import { and, desc, eq, isNotNull, max, ne } from 'drizzle-orm';
+import { and, eq, isNotNull, max, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { redact } from '../action-log/redact';
-import { failedBecause, type RunSummary } from '../agent/runs';
-import { AgentRuntime } from '../agent/runtime';
+import { failedBecause } from '../agent/runs';
+import { AgentRuntime, type RunOptions } from '../agent/runtime';
 import { parseAgentJson } from '../common/agent-json';
 import { DATA_DIR } from '../common/data-dir';
-import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { reports, routes, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { JobSteps, jobPlaybook } from '../playbooks/job-steps';
-import { PlaybooksService } from '../playbooks/playbooks.service';
-import { parseSkillCopies, skillCopiesJson } from '../playbooks/skills.service';
 import { type CodeBase, codeBaseStep, GIT, Git, GitFailed } from '../repos/git';
+import { interruptSteps, jobView } from '../triggers/job-steps';
+import { followSkill, triggerLines } from '../triggers/trigger-lines';
+import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
 import { AlertSessions, type CodeSource } from './alert-sessions';
 import { AlertsService } from './alerts.service';
@@ -64,7 +62,7 @@ function cleanSlug(slug: string): string {
     .replace(/-+$/g, '');
 }
 
-/** What the agent is told about the Alert before its first step: its logs and where the code is. */
+/** What the agent is told about the Alert when its run starts: its logs and where the code is. */
 function verificationBrief(
   alert: AlertRow,
   service: ServiceRow,
@@ -83,10 +81,9 @@ function verificationBrief(
   const where = `this folder, a scratch copy of ${copied}${at}`;
   const behind =
     base && !base.fetched
-      ? `\nThe console could not fetch ${base.branch} from origin (${base.error ?? 'no reason given'}), so this is the local branch and may be behind production. Say so in the Report.\n`
+      ? `\n\nThe console could not fetch ${base.branch} from origin (${base.error ?? 'no reason given'}), so this is the local branch and may be behind production. Say so in the Report.`
       : '';
   const what = route.method ? `route ${route.method} ${route.path}` : 'logs with no HTTP route';
-  const rule = logSourceRule(alert.connector, logRoute);
   const logged =
     alert.connector === ConnectorId.Datadog ? 'Datadog logged' : `the ${CONNECTOR_NAMES[alert.connector]} hold`;
   return `Find the cause of a failure ${logged}, in the code in ${where}. The console throws this folder away afterwards: write files and run local commands here only when a step allows it.
@@ -97,9 +94,13 @@ Events: ${alert.eventCount} since ${alert.firstSeenAt}; ${queryLabel(alert.conne
 
 Newest log lines:
 ${samples}
-${rule ? `\n${rule}\n` : ''}${behind}
-The console sends the work as steps, one per turn.`;
+
+${logSourceRule(alert.connector, logRoute)}${behind}`;
 }
+
+/** What starts the Verification's one run of its Trigger skill, after the brief. */
+const followVerify = (skill: string) =>
+  `${followSkill(skill)} End your turn after its last step: the console then asks for the Report.`;
 
 /** The console's closing turn: the Report, in the shape the Monitor stores. */
 const REPORT_PROMPT = `Write the Report on this Alert from what you found. Change no file in this turn. Answer with one JSON block and nothing after it:
@@ -117,6 +118,15 @@ const REPORT_PROMPT = `Write the Report on this Alert from what you found. Chang
 \`\`\`
 
 "replay" and "diff" may be null. The Markdown has these sections, in order: Issue summary (what happens, the observed behaviour); Log evidence (log lines, timestamps, trace IDs, error details); Affected services (which service writes the error, which consume the logic); Root cause; Code-level findings (repository, file:line, classes, methods, execution flow); Timeline (when it started and changes around then, where evidence exists); Blast radius (services, APIs, platforms, integrations, user impact); Consumer analysis (mobile, web, internal APIs, background work); Database findings (read only); External dependency findings (Shopify and other third parties); Reproduction and validation (mocks, scenarios, results); Existing PR verification (related pull requests and earlier fixes); Recommended stable fix (exact changes and why this approach); Regression risks and test plan; Prod parity (${PROD_PARITY_ASK}); Final conclusion (confirmed root cause, scope, next action). Mark each finding as verified, mocked or unverified.`;
+
+/** Why a Verification fails when the closing turn's answer holds no Report the console can read. */
+const NO_REPORT = 'the agent did not answer with a Report';
+
+/** How many more times the closing turn is asked when the console cannot read its answer. */
+const REPORT_ASKED_AGAIN = 2;
+
+/** The closing turn asked again, with why. */
+const REPORT_AGAIN = `The console could not read your answer: ${NO_REPORT}. It needs one JSON block in the shape asked for above, with kind, slug, root_cause and proposed_fix filled in. Answer again with that one block and nothing after it. Change no file in this turn.`;
 
 function stepOf(part: Part): ReportStep | null {
   if (part.kind === 'step') return { kind: part.text.startsWith('$ ') ? 'command' : 'step', text: part.text };
@@ -143,8 +153,7 @@ export class VerificationsService {
     @Inject(AlertSessions) private readonly sessions: AlertSessions,
     @Inject(AnonymousSessionsService) private readonly anonymous: AnonymousSessionsService,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
-    @Inject(JobSteps) private readonly steps: JobSteps,
+    @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(ScansService) private readonly scans: ScansService,
     @Inject(LOG_READERS) private readonly readers: LogReaders,
     @Inject(StartupRecovery) recovery: StartupRecovery,
@@ -153,8 +162,8 @@ export class VerificationsService {
   }
 
   /**
-   * Answers with the Report in `running`, holding the copy of the Playbook Verify holds now. The clone, the scratch
-   * copy and the steps go on in the background; `alert.verified` reports the end.
+   * Answers with the Report in `running`, holding the copy of the Verify Trigger's skill and Branch as they are now.
+   * The clone, the scratch copy and the run go on in the background; `alert.verified` reports the end.
    */
   async start(alertId: string): Promise<Report> {
     const alert = this.alerts.row(alertId);
@@ -162,7 +171,7 @@ export class VerificationsService {
     const { service } = this.serviceOf(alert);
     // A Service with neither a Repo nor a Git URL is refused before a Report exists.
     this.sessions.sourceOf(service);
-    const copy = this.playbooks.copyFor(PlaybookTrigger.Verify);
+    const copy = this.triggers.copyFor(Trigger.Verify);
     const reportId = crypto.randomUUID();
     const row = this.store.write((tx) => {
       const version =
@@ -173,19 +182,9 @@ export class VerificationsService {
           .get()?.v ?? 0) + 1;
       const created = tx
         .insert(reports)
-        .values({
-          id: reportId,
-          alertId,
-          version,
-          playbookId: copy.id,
-          playbookName: copy.name,
-          playbookRules: copy.rules,
-          playbookSkills: skillCopiesJson(copy.skills),
-          playbookBranches: copy.branches,
-        })
+        .values({ id: reportId, alertId, version, skill: JSON.stringify(copy.skill), branches: copy.branches })
         .returning()
         .get();
-      this.steps.seed(tx, { kind: 'report', id: reportId }, copy.steps);
       this.alerts.transition(
         tx,
         alertId,
@@ -196,115 +195,81 @@ export class VerificationsService {
       );
       return created;
     });
-    this.detach(reportId, alert, false);
-    return toReport(row, jobPlaybook(this.store.db, 'report', row));
+    this.detach(reportId, alert);
+    return toReport(row, jobView(this.store.db, 'report', row));
   }
 
-  /** Runs a failed Report again from its failed step, in its scratch copy, into the same version (Behavior 17). */
-  retry(reportId: string, skip = false): Report {
-    const report = this.store.db.select().from(reports).where(eq(reports.id, reportId)).get();
-    if (!report) throw new ApiError(404, ErrorCode.NotFound, 'no such Report');
-    const newest = this.store.db
-      .select({ id: reports.id })
-      .from(reports)
-      .where(eq(reports.alertId, report.alertId))
-      .orderBy(desc(reports.version))
-      .get();
-    if (report.status !== RunStatus.Failed || newest?.id !== report.id || !report.scratchPath) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'Only the newest failed Report with its scratch copy can retry');
-    }
-    const alert = this.alerts.row(report.alertId);
-    const row = this.store.write((tx, emit) => {
-      const updated = tx
-        .update(reports)
-        .set({ status: RunStatus.Running, errorMessage: null, startedAt: new Date().toISOString(), finishedAt: null })
-        .where(eq(reports.id, reportId))
-        .returning()
-        .get() as ReportRow;
-      if (skip) this.steps.skip(tx, emit, { kind: 'report', id: reportId });
-      this.steps.reset(tx, emit, { kind: 'report', id: reportId });
-      this.alerts.transition(
-        tx,
-        alert.id,
-        AlertStatus.Verifying,
-        AlertEventKind.VerificationStarted,
-        AlertActor.Operator,
-        { report_id: reportId, version: report.version, retry: true },
+  /** A failed Verification keeps no scratch copy: Verify again makes a new one. */
+  private detach(reportId: string, alert: AlertRow): void {
+    void this.execute(reportId, alert)
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!(error instanceof VerificationFailed)) this.logger.warn(`verification ${reportId} failed: ${message}`);
+        this.fail(reportId, alert.id, message.slice(0, 600));
+        return this.dropScratch(this.store.db.select().from(reports).where(eq(reports.id, reportId)).all());
+      })
+      .catch((error) =>
+        this.logger.warn(`verification ${reportId} not closed: ${error instanceof Error ? error.message : error}`),
       );
-      return updated;
-    });
-    this.detach(reportId, alert, true);
-    return toReport(row, jobPlaybook(this.store.db, 'report', row));
   }
 
-  private detach(reportId: string, alert: AlertRow, retry: boolean): void {
-    void this.execute(reportId, alert, retry).catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!(error instanceof VerificationFailed)) this.logger.warn(`verification ${reportId} failed: ${message}`);
-      this.fail(reportId, alert.id, message.slice(0, 600));
-    });
-  }
-
-  private async execute(reportId: string, alert: AlertRow, retry: boolean): Promise<void> {
+  /**
+   * The Verification: the Recheck, the scratch copy and the brief, then one run of the Verify Trigger skill, then the
+   * closing turn that asks for the Report, asked again when the console cannot read the answer.
+   */
+  private async execute(reportId: string, alert: AlertRow): Promise<void> {
     const { service, route } = this.serviceOf(alert);
     const source = this.sessions.sourceOf(service);
     const report = this.store.db.select().from(reports).where(eq(reports.id, reportId)).get() as ReportRow;
+    // Set when the Verification started.
+    const skill = parseCopiedSkill(report.skill) as CopiedSkill;
     const reportSteps: ReportStep[] = z.array(stepSchema).parse(JSON.parse(report.steps));
     const onPart = (part: Part) => this.step(reportId, reportSteps, part);
     // Before the Session and the scratch copy, so it is the first step the operator reads (Behavior 7).
     const checked = await recheck(this.readers[alert.connector], alert.connector, alert.sourceQuery);
     this.addStep(reportId, reportSteps, checked.step);
     const sessionId = await this.sessions.ensure(alert, service, (text) => onPart({ kind: 'step', text }));
-    const made = retry ? null : await this.makeScratch(report, source, sessionId, onPart);
-    const scratch = made?.dir ?? (report.scratchPath as string);
-    const job = { kind: 'report', id: reportId } as const;
-    const hasSteps = this.steps.rows(job).length > 0;
-    const rules = report.playbookRules;
-    const skills = parseSkillCopies(report.playbookSkills);
-    if (made)
-      this.addStep(
-        reportId,
-        reportSteps,
-        versionStep(deployedVersion(samplesOf(alert)), made.base.sha, made.base.branch),
-      );
+    const made = await this.makeScratch(report, source, sessionId, onPart);
+    this.addStep(
+      reportId,
+      reportSteps,
+      versionStep(deployedVersion(samplesOf(alert)), made.base.sha, made.base.branch),
+    );
     const brief = verificationBrief(
       alert,
       service,
       route,
       source,
-      made?.base ?? null,
+      made.base,
       checked.line,
       logSourceRoute(this.store.db, alert.connector),
     );
-    // A clone of a URL the operator never imported may hold hostile settings, hooks and servers: leave them out.
-    const projectSettings = source.kind === 'repo';
-    const failure = await this.steps.run({
-      job,
-      sessionId,
-      brief,
-      rules,
-      skills,
-      cwd: scratch,
-      fresh: !retry,
-      projectSettings,
-      onPart,
-    });
-    if (failure) throw new VerificationFailed(failure);
-    const closing = hasSteps || retry ? REPORT_PROMPT : `${brief}\n\n${REPORT_PROMPT}`;
-    const summary = await this.runtime.runFor(sessionId, closing, onPart, {
-      cwd: scratch,
-      rules,
-      skills,
-      fresh: !retry && !hasSteps,
-      projectSettings,
+    const options: RunOptions = {
+      cwd: made.dir,
+      lines: triggerLines(Trigger.Verify),
+      skills: skillCopies(skill),
+      // A clone of a URL the operator never imported may hold hostile settings, hooks and servers: leave them out.
+      projectSettings: source.kind === 'repo',
       purpose: RunPurpose.Verify,
-    }).finished;
-    await this.complete(reportId, alert, summary);
+    };
+    const run = (prompt: string, fresh = false) =>
+      this.runtime.runFor(sessionId, prompt, onPart, { ...options, fresh }).finished;
+    const followed = await run(`${brief}\n\n${followVerify(skill.name)}`, true);
+    if (!followed.ok) throw new VerificationFailed(failedBecause(followed));
+    let prompt = REPORT_PROMPT;
+    for (let asked = 0; ; asked++) {
+      const summary = await run(prompt);
+      if (!summary.ok) throw new VerificationFailed(failedBecause(summary));
+      const output = parseAgentJson(summary.text, outputSchema);
+      if (output) return this.complete(reportId, alert, output);
+      if (asked === REPORT_ASKED_AGAIN) throw new VerificationFailed(NO_REPORT);
+      prompt = REPORT_AGAIN;
+    }
   }
 
   /**
-   * A git worktree of the code, in the data directory, at the newest commit of the first branch in the Playbook's
-   * Branch field that origin has: the Repo's default branch when the field is blank. When origin cannot be reached the
+   * A git worktree of the code, in the data directory, at the newest commit of the first branch in the Verify
+   * Trigger's Branch that origin has: the Repo's default branch when it is blank. When origin cannot be reached the
    * local branch stands in, and the Report says so. Earlier Reports' copies go first (Behavior 25). The operator's
    * checkout keeps its branch and uncommitted work.
    */
@@ -322,7 +287,7 @@ export class VerificationsService {
         .all(),
     );
     const repo = source.kind === 'repo' ? source.repo.path : this.anonymous.folder(sessionId);
-    const listed = branchList(report.playbookBranches ?? '');
+    const listed = branchList(report.branches ?? '');
     const names =
       listed.length > 0
         ? listed
@@ -381,12 +346,7 @@ export class VerificationsService {
     });
   }
 
-  private async complete(reportId: string, alert: AlertRow, summary: RunSummary): Promise<void> {
-    const output = summary.ok ? parseAgentJson(summary.text, outputSchema) : null;
-    if (!output) {
-      this.fail(reportId, alert.id, summary.ok ? 'the agent did not answer with a Report' : failedBecause(summary));
-      return;
-    }
+  private async complete(reportId: string, alert: AlertRow, output: z.infer<typeof outputSchema>): Promise<void> {
     const slug = cleanSlug(output.slug) || 'fix';
     const markdown = redact(output.markdown ?? toMarkdown(alert, output));
     const file = await this.writeFile(alert, reportId, markdown);
@@ -448,29 +408,17 @@ export class VerificationsService {
   }
 
   /**
-   * Start-up recovery: a Report left `running` failed with its steps kept (Behavior 26). Scratch copies stay only for
-   * failed Reports, which Retry needs (Behavior 25).
+   * Start-up recovery: a Report left `running` failed with its steps kept (Behavior 26), and no scratch copy stays:
+   * only a running Verification uses one (Behavior 25).
    */
   private async recover(): Promise<void> {
     const running = this.store.db.select().from(reports).where(eq(reports.status, RunStatus.Running)).all();
-    for (const report of running) this.fail(report.id, report.alertId, 'interrupted');
-    const kept = this.store.db
-      .select()
-      .from(reports)
-      .where(and(isNotNull(reports.scratchPath), eq(reports.status, RunStatus.Failed)))
-      .all();
-    await this.dropScratch(
-      this.store.db
-        .select()
-        .from(reports)
-        .where(and(isNotNull(reports.scratchPath), ne(reports.status, RunStatus.Failed)))
-        .all(),
-    );
-    const folder = path.join(this.dataDir, 'scratch');
-    const keep = new Set(kept.map((row) => row.scratchPath));
-    for (const name of await readdir(folder).catch(() => [])) {
-      const dir = path.join(folder, name);
-      if (!keep.has(dir)) await this.git.removeWorktree(dir);
+    for (const report of running) {
+      this.fail(report.id, report.alertId, 'interrupted');
+      this.store.write((tx) => interruptSteps(tx, { kind: 'report', id: report.id }));
     }
+    await this.dropScratch(this.store.db.select().from(reports).where(isNotNull(reports.scratchPath)).all());
+    const folder = path.join(this.dataDir, 'scratch');
+    for (const name of await readdir(folder).catch(() => [])) await this.git.removeWorktree(path.join(folder, name));
   }
 }

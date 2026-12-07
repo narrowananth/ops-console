@@ -94,7 +94,7 @@ describe('spawn parallel Sessions', () => {
     expect(ctx.spawner.offers(anonymous)).toBe(true);
     expect(ctx.spawner.offers(inRepo)).toBe(true);
 
-    // A run the console starts (a Playbook step, a Verification) has no such tool.
+    // A run the console starts (a job's run, a Verification) has no such tool.
     const before = ctx.daemon.sdk.calls.length;
     ctx.daemon.sdk.script({ text: 'ok' });
     await ctx.daemon.app.get(AgentRuntime).runFor(anonymous, 'hi').finished;

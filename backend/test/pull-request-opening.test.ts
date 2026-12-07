@@ -375,7 +375,7 @@ describe('Pull request opening', () => {
     const append = JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt ?? '');
     expect(append).toContain('Never push a branch');
     expect(append).toContain(OPEN_PULL_REQUEST_TOOL);
-    // Every run is told to work from the newest production branch, whichever Playbook it follows.
+    // Every run is told to work from the newest production branch, whichever skill it follows.
     expect(append).toContain('Latest code first');
     expect(append).toContain('Never run git fetch');
   });

@@ -168,10 +168,9 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'skills.changed') {
         refetch(queryKeys.skills);
-        refetch(queryKeys.playbooks);
+        refetch(queryKeys.triggers);
         refetch(queryKeys.skillPacks);
       }
-      if (event.event === 'playbook_step.updated') refetch(queryKeys.monitor);
     };
     const connect = () => {
       const current = sessionToken();

@@ -2,7 +2,7 @@
 
 Once the operator starts a Verification, the agent verifies the Alert and writes the Report with no
 further Approval. While it verifies, it may write files and run local commands only in a scratch
-copy: a git worktree of the code in the data directory, at the newest commit of the Verify Playbook's
+copy: a git worktree of the code in the data directory, at the newest commit of the Verify Trigger's
 branch (the default branch when blank), fetched from origin first, removed once the Report is ready. That is where it builds mock data and tests that prove the cause.
 It never writes in the operator's checkout or to a Connection during a Verification. It changes the
 operator's code, files a ticket or opens a PR only after the operator confirms the Report, and it
@@ -27,7 +27,8 @@ may install, build and run the tests in that worktree. It never pushes, comments
 asks for no Approval in any Access mode. All three are offered in the PR Session, and the console takes a call only for
 the current Round: a call of another Round's tool posts nothing, and a second call in a Round answers "Already
 submitted". The console turns the call into the review comments, the replies and resolves, and, for Address comments
-only, one commit and a push of `HEAD` to the pull request's branch, as the operator and never forced, with an Action Log
+only, a commit of what the agent left in the worktree, on top of any commits the agent made to run the repository's
+checks, and a push of `HEAD` to the pull request's branch, as the operator and never forced, with an Action Log
 row before each. A branch that moved is rebased onto the new tip and pushed again; a rebase that conflicts is undone,
 nothing is posted, and the tool answers with that, so the agent or the operator settles it in the chat. A run on a pull
 request's code loads no `.claude` settings, hooks, `.mcp.json` servers or CLAUDE.md from that code, and has no browser or
@@ -61,7 +62,7 @@ for a secret. Each tool that tests with a secret, saves, registers, starts a sig
 Approval in every Access mode but full, naming what it will do; the reads of files, folders and pages and the lists run at
 once and are logged. A secret reaches the agent only as a `{{secret:<n>}}` placeholder that the daemon swaps back in
 inside a call it runs ([ADR 0004](0004-secrets-in-keychain.md), [ADR 0005](0005-claude-code-is-the-integration-layer.md)),
-and the operator types one in a masked field of the Session, never in the chat. Playbook steps, Alert Sessions and Repo
+and the operator types one in a masked field of the Session, never in the chat. Jobs, Alert Sessions and Repo
 Sessions do not get these tools. A no is final, as for `save_file`.
 
 A Session reaches a Connection only through its Connection scope. The operator ticks Connections in the composer, and the
@@ -179,7 +180,7 @@ closes only the Keychain and the session token's file, so nothing stops a comman
 the session token, so it cannot call the console's API to approve its own Approval; trying is a Crucial operation, which
 asks the operator. The merge denials, the console's own pushing and the PROD write rule still hold. A reviewer can steer a
 PR Session's code change through a comment the operator ticked; the operator's tick, the
-worktree and the one pushed commit, never forced, bound that. On a teammate's pull request the
+worktree and the pushed commits, never forced, bound that. On a teammate's pull request the
 commit lands on their branch under the operator's git identity, for the teammate to see. The PR Session may run the
 pull request's own build and tests, so pressing a button runs that branch's code on the operator's Mac, in the
 worktree, under the Run sandbox and the Session's Access mode. A pull request from a fork has no branch on origin to fetch, so its

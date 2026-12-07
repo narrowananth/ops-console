@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ConnectorId, HealthStatus, PlaybookTrigger } from '@ops-console/shared';
+import { ConnectorId, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
@@ -11,7 +11,7 @@ import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { MonitorModule } from '../src/monitor/monitor.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, startAgentDaemon, stepTurns, until } from './agent-fixtures';
+import { type AgentDaemon, api, skillRun, startAgentDaemon, until } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
 import { AWS_BIN } from './fakes/aws-logs';
 import { FakeCodeHosts } from './fakes/code-hosts';
@@ -95,7 +95,7 @@ const alertSession = (ctx: Ctx) =>
   ctx.http.get(`/alerts/${ctx.alertId}`).then((res) => res.body.data.session_id as string | null);
 
 const verify = async (ctx: Ctx) => {
-  for (const turn of stepTurns(PlaybookTrigger.Verify)) ctx.daemon.sdk.script(...turn);
+  ctx.daemon.sdk.script(...skillRun());
   ctx.daemon.sdk.script(json(REPORT));
   expect((await ctx.http.post(`/alerts/${ctx.alertId}/verifications`)).status).toBe(202);
   await until(
@@ -128,7 +128,7 @@ describe('the Alert Session', () => {
     expect(second).not.toBe(first);
     expect(sessionCount()).toBe(1);
 
-    for (const turn of stepTurns(PlaybookTrigger.Fix)) ctx.daemon.sdk.script(...turn);
+    ctx.daemon.sdk.script(...skillRun());
     ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
     const confirmed = await ctx.http.post(`/alerts/${ctx.alertId}/review`, { decision: 'confirmed', kind: 'bug' });
     expect(confirmed.status).toBe(200);
@@ -142,10 +142,10 @@ describe('the Alert Session', () => {
     expect(sessionCount()).toBe(1);
   });
 
-  it('gives every turn of a Verify and a Fix the Default skills as its whole skill list, with the bundled skills blocked', async () => {
+  it('gives every turn of a Verify and a Fix its Trigger skill and the Default skills as its whole skill list, with the bundled skills blocked', async () => {
     const ctx = await start();
     await verify(ctx);
-    for (const turn of stepTurns(PlaybookTrigger.Fix)) ctx.daemon.sdk.script(...turn);
+    ctx.daemon.sdk.script(...skillRun());
     ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
     const confirmed = await ctx.http.post(`/alerts/${ctx.alertId}/review`, { decision: 'confirmed', kind: 'bug' });
     await until(
@@ -155,12 +155,20 @@ describe('the Alert Session', () => {
     );
 
     const calls = ctx.daemon.sdk.calls;
-    // At least each Playbook step of both jobs, the Verification's closing turn and the Fix's pull request description turn.
-    expect(calls.length).toBeGreaterThanOrEqual(
-      stepTurns(PlaybookTrigger.Verify).length + stepTurns(PlaybookTrigger.Fix).length + 2,
-    );
+    // Each job's run of its Trigger skill, the Verification's closing turn and the Fix's commit turn.
+    expect(calls).toHaveLength(4);
+    const job = (skill: string) => [
+      `ops-console-skills:${skill}`,
+      'ops-console-defaults:docs',
+      'ops-console-defaults:diagrams',
+    ];
+    expect(calls.map((call) => call.options.skills)).toEqual([
+      job('monitor-log-verify'),
+      job('monitor-log-verify'),
+      job('monitor-log-fix'),
+      job('monitor-log-fix'),
+    ]);
     for (const { prompt, options } of calls) {
-      expect(options.skills, prompt).toEqual(['ops-console-defaults:docs', 'ops-console-defaults:diagrams']);
       expect(options.disallowedTools, prompt).toEqual(
         expect.arrayContaining(['Skill(ship)', 'Skill(steward)', 'Skill(verify)', 'Skill(run)', 'Skill(code-review)']),
       );

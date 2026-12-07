@@ -17,7 +17,6 @@ import {
   patchServiceSchema,
   type Report,
   type Review,
-  retryJobSchema,
   reviewAlertSchema,
   type Scan,
   type Service,
@@ -156,13 +155,6 @@ export class MonitorController {
     return { data: await this.verifications.start(parseInput(idParams, params, 'params').id) };
   }
 
-  @Post('reports/:id/retry')
-  @HttpCode(202)
-  retryReport(@Param() params: unknown, @Body() body: unknown): { data: Report } {
-    const { skip } = parseInput(retryJobSchema, body ?? {}, 'body');
-    return { data: this.verifications.retry(parseInput(idParams, params, 'params').id, skip) };
-  }
-
   @Post('alerts/:id/review')
   @HttpCode(200)
   review(@Param() params: unknown, @Body() body: unknown): { data: Review & { fix: Fix | null } } {
@@ -182,11 +174,11 @@ export class MonitorController {
     return { data: this.fixes.get(parseInput(idParams, params, 'params').id) };
   }
 
+  /** Runs a failed Fix again from the stage it failed at. */
   @Post('fixes/:id/retry')
   @HttpCode(202)
-  retry(@Param() params: unknown, @Body() body: unknown): { data: Fix } {
-    const { skip } = parseInput(retryJobSchema, body ?? {}, 'body');
-    return { data: this.fixes.retry(parseInput(idParams, params, 'params').id, skip) };
+  retry(@Param() params: unknown): { data: Fix } {
+    return { data: this.fixes.retry(parseInput(idParams, params, 'params').id) };
   }
 
   @Post('fixes/:id/cancel')

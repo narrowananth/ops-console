@@ -45,7 +45,10 @@ const WORK: Record<string, { label: string; text: string }> = {
     label: 'Open pull request',
     text: 'Agent writes the title and description and opens a pull request',
   },
-  playbook: { label: 'Playbook step', text: 'Agent follows one step of a Playbook' },
+  playbook: {
+    label: 'Playbook step (earlier runs)',
+    text: 'Playbook steps, each its own turn, run before Trigger skills replaced Playbooks',
+  },
   'kind:pr_review': {
     label: 'Agent review (earlier runs)',
     text: 'Pull request reviews kept before purposes were recorded',

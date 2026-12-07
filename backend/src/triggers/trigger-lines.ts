@@ -1,4 +1,5 @@
 import { Trigger } from '@ops-console/shared';
+import { SKILL_PLUGIN } from '../agent/skill-plugin';
 
 /**
  * The console's own lines for each Trigger's runs, in the system prompt before the Session folders and the safety
@@ -66,3 +67,7 @@ export function triggerLines(trigger: Trigger): string {
   if (trigger === Trigger.SessionMessage) return `${SESSION_MESSAGE}\n\n${CHAT_LINES}\n\n${SHARED_LINES}`;
   return SHARED_LINES;
 }
+
+/** The line that sends a job's run or a Round to its Trigger skill, by the name the run's skill list holds. */
+export const followSkill = (name: string): string =>
+  `Follow the ${SKILL_PLUGIN}:${name} skill: load it with the Skill tool, copy its checklist and work through its steps in order.`;

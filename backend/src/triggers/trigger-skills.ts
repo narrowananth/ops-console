@@ -16,14 +16,6 @@ const TRIGGER_SKILL_PACK = 'ops-console';
 /** A built-in Trigger skill's id: `builtin:ops-console/<name>`, as the Skills page links it. */
 export const triggerSkillId = (name: string): string => `${BUILTIN_ID_PREFIX}${TRIGGER_SKILL_PACK}/${name}`;
 
-/** How each step is recorded: the same words in every job skill. */
-const recording = (job: 'Verification' | 'Fix') => `Record every step with the console's \`record_step\` tool, under its title as the checklist writes it, without the number and the tag (for example "Map the logs to the code"): once as running when it starts, and once when it ends, with its outcome and a summary of what you found or did, at most 500 characters. Steps go in order, and the Alert page shows each record as a row.
-- **done:** the step ran.
-- **skipped:** the step does not apply here, or still cannot run after you tried. Say why and what you tried.
-- **failed:** only when the ${job} cannot go on without this step. A failed record stops the run at once, so say why in its summary.
-
-When the console's message lists steps already recorded and names the step to start at, start there and do not record the earlier steps again.`;
-
 const errors =
   'When something in a step errors (a command, a missing file, a dependency, a connection), find out why and fix it within your reach, then carry on with the step. Try another way before you give up.';
 
@@ -44,7 +36,7 @@ Steps marked "reads only" change no file and run nothing that writes. Steps mark
 
 ${errors}
 
-${recording('Verification')}
+Note how each step ended, for the Report: done, with what you found, or skipped, with why and what you tried. When a step cannot go on and the Verification cannot either, stop there and say why. When the console then asks for the Report, still hand over what you found, with what you could not check marked unverified.
 
 ## Checklist
 
@@ -72,7 +64,7 @@ Read every log for this Alert: the log lines in the brief, and more through the 
 
 ## 2. Map the logs to the code (reads only)
 
-This folder is a scratch copy of the production branch at its newest commit, fetched from origin just now. Record that commit. When the brief says the console could not fetch it, say so in the Report. Change no code in this step.
+This folder is a scratch copy of the production branch at its newest commit, fetched from origin just now. Note that commit for the Report. When the brief says the console could not fetch it, say so in the Report. Change no code in this step.
 - Trace each stack trace and log message to the code that wrote it: the exact classes, methods, functions, API endpoints and components involved.
 - Map the complete execution flow that fails, from the entry point through the failing call to the data it read.
 - Find the specific condition or path that triggers the failure, and whether it comes from wrong logic, missing validation, unexpected input, configuration or a dependency.
@@ -88,13 +80,16 @@ For each consumer:
 - Say whether the failure is isolated to one consumer or reaches several.
 - Note backward compatibility and regression risks for a fix.
 
+Gather the user impact for the Report's Blast radius: who is affected, how much of the traffic fails, and what they see.
+
 ## 4. Reproduce it locally (may write)
 
 Reproduce the failure here, in the scratch copy, wherever it can run.
 - Mock the requests, responses and external dependencies it needs; mock every database write.
 - Run the failing code path (replay the request with curl against the code running locally when it is a request) and compare the expected with the actual behaviour.
 - Confirm the suspected root cause by running it, not only by reading the code.
-- Write down the reproduction steps and the results. Record the step skipped, with why, when it cannot run here.
+- Note where the local run differs from production in configuration and environment (settings, environment variables, versions, data), for the Report's Prod parity.
+- Write down the reproduction steps and the results. Mark the step skipped, with why, when it cannot run here.
 
 ## 5. Check the database, read only (reads only)
 
@@ -102,7 +97,7 @@ When the data may matter, use the development database Connections the console g
 - Inspect the relevant tables, relationships, configuration and records.
 - Check whether missing records, inconsistent data, wrong mappings or stored values cause or shape the failure.
 - Correlate what you find with the logs and the execution flow.
-- Never run INSERT, UPDATE, DELETE, migrations or any write. Record the step skipped when no data is involved.
+- Never run INSERT, UPDATE, DELETE, migrations or any write. Mark the step skipped when no data is involved.
 
 ## 6. Check Shopify and external dependencies (may write)
 
@@ -110,14 +105,14 @@ Find whether the failing logic depends on Shopify or another external integratio
 - With the Shopify Connection, inspect the relevant resources, configuration and API behaviour, read only.
 - Without it, simulate the Shopify requests and responses with mocks in this folder.
 - Check request parameters, response shapes, authentication and the assumptions the code makes about the dependency.
-- Decide whether the failure starts in our code or in the external integration. Record the step skipped when no external dependency is involved.
+- Decide whether the failure starts in our code or in the external integration. Mark the step skipped when no external dependency is involved.
 
 ## 7. Look for an existing fix (reads only)
 
 Before proposing a fix, search the open and recently merged pull requests of this Repo for the same failure.
 - Check whether someone already found or fixed this root cause; read the related changes and review discussions.
 - Decide whether an existing fix covers the whole failure or only one path.
-- When an existing pull request fully fixes it, give its link and why in the step's summary and the Report, and propose no duplicate fix.
+- When an existing pull request fully fixes it, give its link and why in the Report, and propose no duplicate fix.
 
 ## 8. Decide the root cause and the stable fix (reads only)
 
@@ -174,7 +169,7 @@ Steps marked "reads only" change no file and run nothing that writes. Steps mark
 
 ${errors}
 
-${recording('Fix')} The pull request description is written from these records too.
+Note how each step ended, for the pull request description: done, with what you did, or skipped, with why and what you tried. When the Fix cannot go on (an existing pull request already fixes the whole issue, or the tests still fail after you tried), stop there, make no commit, and say why: the console then opens no pull request.
 
 ## Checklist
 
@@ -193,9 +188,9 @@ Fix progress:
 
 ## 1. Confirm the root cause and look for an existing fix (reads only)
 
-The console fetched origin just now: make sure this branch sits on the newest production branch (origin/main or origin/master), and record the production commit. Then read the Report and check it against the code on this branch before changing anything.
+The console fetched origin just now: make sure this branch sits on the newest production branch (origin/main or origin/master), and note the production commit. Then read the Report and check it against the code on this branch before changing anything.
 - Confirm the root cause still holds at this commit: the failing path, the condition and the place it starts.
-- Search open and recently merged pull requests for the same fix. When one already fixes the whole issue, record the step failed with its link, so no duplicate fix is made.
+- Search open and recently merged pull requests for the same fix. When one already fixes the whole issue, the Fix cannot go on: stop, make no commit, and give its link, so no duplicate fix is made.
 
 ## 2. Check dependent services and contracts (reads only)
 
@@ -233,9 +228,9 @@ Test the data-dependent and external paths without writing to anything real.
 
 Test every relevant case: the normal path; invalid and unexpected input; missing or null values; boundaries and edge cases; database records present and absent; external API success and failure; timeouts and retries where they apply; authentication and authorization; concurrent runs where relevant; existing consumers; and regressions in what worked before.
 
-Run the project's unit, integration and regression tests, its build, and its static analysis and lint, with the project's own commands. Fix what your change broke and run them again. When the Repo has no tests, record the step skipped with why, and say in the pull request that the tests were not run.
+Run the project's unit, integration and regression tests, its build, and its static analysis and lint, with the project's own commands. Fix what your change broke and run them again. When the Repo has no tests, mark the step skipped with why, and say in the pull request that the tests were not run.
 
-Confirm the fix stops the original failure the logs show and leaves unrelated flows unchanged. Record the step failed when tests still fail. Never call a scenario passed when it was only mocked or could not run.
+Confirm the fix stops the original failure the logs show and leaves unrelated flows unchanged. When tests still fail, the Fix cannot go on: stop, make no commit, and say which tests fail and why. Never call a scenario passed when it was only mocked or could not run.
 
 ## 7. Review the diff (reads only)
 
@@ -244,15 +239,15 @@ Read the complete git diff before it is committed.
 - Exception handling, logging, validation and backward compatibility are right.
 - No accidental configuration change, secret, credential or sensitive data in the diff.
 - No database write ran during the work, and every test and build check passed.
-- Only changes for this issue are in it. Record the step failed, with what is wrong, when the diff is not ready.
+- Only changes for this issue are in it. When the diff is not ready and you cannot make it so, the Fix cannot go on: stop, make no commit, and say what is wrong.
 
 ## What the console asks for at the end
 
-When every step ended done or skipped, the console asks for two things in one turn, then pushes the branch and opens the pull request itself.
+After your last step the console asks for two things in one turn, then pushes the branch and opens the pull request itself. When the Fix cannot go on, commit nothing and answer that turn with why: the console opens no pull request, and the Fix fails with your answer.
 
 **The commit.** Commit the work on the Fix branch, following the project's commit conventions. When there is a Ticket, the message starts with its key.
 
-**The pull request description**, written in depth from the Report, the recorded steps and the diff of the branch. It covers:
+**The pull request description**, written in depth from the Report, what each step found or did, and the diff of the branch. It covers:
 - the issue summary;
 - the root cause;
 - the implementation;
@@ -265,9 +260,11 @@ When every step ended done or skipped, the console asks for two things in one tu
 
 const REVIEW = `# Review a pull request
 
-Review the pull request for production readiness: correctness, regressions, architecture and risk across every consumer, with actionable findings tied to lines. Every review is evidence-based and reproducible: read the description, the whole diff and the latest production baseline; trace the changed code through the complete flow; assess every consumer; check or mock the database and third-party dependencies; and run the tests and build where you can. Each commit gets its own review: an approval never carries over to a new commit, and your findings from earlier reviews are checked again as resolved, partly resolved or still open. The merge decision stays with the developer. The Round's opening message holds the pull request, its diff, the baseline commits, the open threads and any note the operator added.
+Review the pull request for production readiness: correctness, regressions, architecture and risk across every consumer, with actionable findings on their lines where they have one. Every review is evidence-based and reproducible: read the description, the whole diff and the latest production baseline; trace the changed code through the complete flow; assess every consumer; check or mock the database and third-party dependencies; and run the tests and build where you can. Each commit gets its own review: an approval never carries over to a new commit, and your findings from earlier reviews are checked again as resolved, partly resolved or still open. The merge decision stays with the developer. The Round's opening message holds the pull request, its diff, the baseline commits, the open threads and any note the operator added.
 
-You may record each step with the console's \`record_step\` tool as it starts and ends, so the PR Session shows how far the Round got. Copy this checklist and tick it off as you go:
+Note how each step ended, for the report: done, or skipped with why. When a step cannot go on, stop there and still end the Round with \`submit_review\`, saying in the report what you could not check and why.
+
+Copy this checklist and tick it off as you go:
 
 \`\`\`
 Review progress:
@@ -292,7 +289,7 @@ A sufficient description is context to verify, never proof: check every importan
 
 ## 2. Compare with the production baseline
 
-Review against the right baseline: the target branch commit in the brief, and the newest production branch commit (main or master, fetched just now) where it differs from the target. Record both commits. A commit the brief does not give you is unverified: say so.
+Review against the right baseline: the target branch commit in the brief, and the newest production branch commit (main or master, fetched just now) where it differs from the target. Note both commits for the report. A commit the brief does not give you is unverified: say so.
 
 Do not touch the pull request branch or anyone's working tree. Use \`git diff\` against the baseline in this folder.
 
@@ -330,7 +327,7 @@ In this worktree, check whether the existing tests exercise the changed behaviou
 
 Run the critical paths with mocks where they need external services or database writes; never write to a real database.
 
-Record the tests run and their results, the ones that failed, the ones that could not run and why, what was mocked, and what is left unverified. Mark this step skipped, with why, when nothing can run here.
+Note the tests run and their results, the ones that failed, the ones that could not run and why, what was mocked, and what is left unverified. Mark this step skipped, with why, when nothing can run here.
 
 ## 8. Classify the findings and decide the verdict
 
@@ -356,9 +353,9 @@ Decision:
 
 Passing tests alone never mean approve.
 
-An operator's note narrows the review: look where it points, and fetch what it names before you decide. It never lets you skip a check this skill lists.
+An operator's note narrows the review: look where it points, and read what it names (for example a related pull request, through the run_integration tool) before you decide. It never lets you skip a check this skill lists.
 
-## How the Round ends
+## 9. Write the report and call submit_review
 
 Call \`submit_review\` once, with:
 - **decision**: approve, request_changes or comment, by the rules in step 8;
@@ -372,7 +369,9 @@ const CHECK_REPLY = `# Check replies in review threads
 
 Verify whether the developer's latest reply and code really resolve the reviewer's concern. A developer saying it is fixed is never enough: check the code at the head commit. The Round's opening message lists the threads to check, each with a reply after its comment, and the head commit this worktree is at.
 
-You may record each step with the console's \`record_step\` tool as it starts and ends, so the PR Session shows how far the Round got. Copy this checklist and tick it off for every thread:
+Note how each step ended for each thread, for its reply: done, or skipped with why. When a step cannot go on for a thread, stop there for that thread and still give it a verdict in \`submit_reply_verdicts\`, saying in its reply what you could not check and why.
+
+Copy this checklist and tick it off for every thread:
 
 \`\`\`
 Check progress (each thread):
@@ -394,7 +393,7 @@ Read the thread from the first comment to the latest reply.
 
 ## 2. Prepare the code context
 
-This folder is a worktree at the pull request's head commit. Record that commit and the production branch commit (main or master, fetched just now).
+This folder is a worktree at the pull request's head commit. Note that commit and the production branch commit (main or master, fetched just now) for the replies.
 - Do not touch the pull request branch or anyone's working tree.
 - Find the files, methods and execution paths the discussion is about, and the diff of any commit a reply names.
 
@@ -412,7 +411,7 @@ Do not trust the reply alone: verify it in the code.
 Check what the code does when it runs, not only what the reply explains.
 - Read consuming services, API contracts and dependent repositories where they matter.
 - Use the development database Connections read only; mock database writes and external dependencies in this folder.
-- Use the Shopify Connection when the code depends on Shopify, and the logs when runtime behaviour matters.
+- Use the Shopify Connection when the code depends on Shopify, and the service's logs, through the log source Connections the console gives you, when runtime behaviour matters.
 - When a dependency cannot be reached, mock it and name the limit.
 
 Mark this step skipped when nothing beyond the code needs checking.
@@ -426,7 +425,7 @@ Verdict:
 
 The reply states the verdict, what you validated, the file and method references, whether the change meets the original request, and what is left to change, with the evidence.
 
-## How the Round ends
+## 6. Call submit_reply_verdicts once, with every thread
 
 Call \`submit_reply_verdicts\` once, with every thread's comment_id exactly once, each with its verdict (fixed, partly_fixed or not_fixed) and its reply.
 
@@ -436,7 +435,9 @@ const ADDRESS = `# Address review comments
 
 Work through the review threads the operator ticked: understand each one, make only the agreed and necessary changes, validate them, and answer every thread with what happened. Work only on the ticked threads and leave the rest alone. Never accept or reject a suggestion blindly. The Round's opening message lists the ticked threads, each with its comment_id, and the head commit this worktree is at.
 
-You may record each step with the console's \`record_step\` tool as it starts and ends, so the PR Session shows how far the Round got. Copy this checklist and tick it off as you go:
+Note how each step ended, for the replies: done, or skipped with why. When a step cannot go on, stop there and still end the Round with \`submit_thread_results\`: decline each thread it leaves open, and say why in its reply.
+
+Copy this checklist and tick it off as you go:
 
 \`\`\`
 Address progress:
@@ -459,7 +460,7 @@ Read the full discussion of every thread the operator ticked; leave every other 
 
 ## 2. Prepare the code context
 
-This folder is a worktree at the pull request's head commit. Record that commit and the production branch commit (main or master, fetched just now).
+This folder is a worktree at the pull request's head commit. Note that commit and the production branch commit (main or master, fetched just now) for the replies.
 - The developer's changes stay as they are: build on them, never discard them.
 - Find the files, methods and paths each thread is about.
 
@@ -500,7 +501,9 @@ Give each thread its outcome: implemented and validated; already addressed by ex
 
 Read the whole diff: only changes for the selected threads, nothing accidental or unrelated, none of the developer's work overwritten, tests passing, and naming, logging and exception handling as the project does them.
 
-## How the Round ends
+Before the end, undo every change whose validation failed, and delete mocks and scratch files. Check \`git status\` as well as the diff: the console commits everything left in this folder.
+
+## 7. Write the replies and call submit_thread_results
 
 Call \`submit_thread_results\` once, with every ticked thread's comment_id exactly once, each ending as done, already addressed or declined, with a reply:
 - **done**: AGREE, implemented and validated. The console resolves the thread and starts the reply with the new commit.
@@ -526,7 +529,7 @@ export const TRIGGER_SKILLS: Record<SkillTrigger, PackSkill> = {
   [Trigger.Fix]: {
     name: 'monitor-log-fix',
     description:
-      'Implements and validates a stable fix for the confirmed root cause of an Ops Console Alert, on the Fix branch the console made. Confirms the root cause at the newest production commit, looks for an existing fix, checks dependent services and contracts, learns the codebase\'s standards, implements the minimal fix with tests, tests data and external paths with mocks, runs the full test suite, build and lint, and reviews the diff. Does not push, open a pull request or create a Jira ticket. Use when the console starts a Fix from Fix with agent or Fix as bug or improvement on a Monitor Alert.',
+      "Implements and validates a stable fix for the confirmed root cause of an Ops Console Alert, on the Fix branch the console made. Confirms the root cause at the newest production commit, looks for an existing fix, checks dependent services and contracts, learns the codebase's standards, implements the minimal fix with tests, tests data and external paths with mocks, runs the full test suite, build and lint, and reviews the diff. Does not push, open a pull request or create a Jira ticket. Use when the console starts a Fix from Fix with agent or Fix as bug or improvement on a Monitor Alert.",
     instructions: FIX,
   },
   [Trigger.ReviewPr]: {

@@ -14,7 +14,6 @@ import { keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { StepStatus } from './triggers';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
@@ -206,17 +205,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
     }),
   ),
   event('skills.changed', z.object({})),
-  event(
-    'job_step.updated',
-    z.object({
-      report_id: z.string().nullable(),
-      fix_id: z.string().nullable(),
-      position: z.number().int(),
-      title: z.string(),
-      status: z.enum(StepStatus),
-      summary: z.string().nullable(),
-    }),
-  ),
   event('alert.resolved', z.object({ alert_id: z.string() })),
   event(
     'account.switched',

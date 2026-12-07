@@ -32,9 +32,10 @@ export const DOCS = [
   },
   {
     slug: 'monitor',
-    title: 'Monitor and Playbooks',
+    title: 'Monitor and Triggers',
     group: 'Use the console',
-    blurb: 'From a failing log line to a pull request, the Playbooks that steer the agent, and the Agent runs page.',
+    blurb:
+      'From a failing log line to a pull request, the Triggers and skills that steer the agent, and the Agent runs page.',
   },
   {
     slug: 'connectors',

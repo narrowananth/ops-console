@@ -1,6 +1,6 @@
 # Trigger skills replace Playbooks
 
-**Status:** ready
+**Status:** shipped
 **Design:** Playbooks, page `#playbooks` in `design/ops-console-sidebar.html`. The page becomes the Triggers page;
 every departure is under UI.
 
@@ -43,18 +43,17 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 ### A run
 
 5. Verify with agent starts a Verification as today: the console fetches origin, makes the scratch copy and writes the
-   brief. The agent then follows `monitor-log-verify` in one run, not one turn per step, and records each step through
-   `record_step`. The Alert page shows each step's row as it is recorded. The console then asks for the Report in its
-   closing turn and stores it with the same fields and sections as today, Prod parity included.
-6. Fix with agent and Fix as <kind> run the Fix stages as today: Ticket, Branch, Steps, PR. In Steps the agent follows
-   `monitor-log-fix` in one run and records each step. In PR the console asks the agent to commit and write the pull
-   request's description from the Report and the recorded steps, as it writes it from the step rows today, then pushes
-   the branch and opens the pull request itself. The branch is `<jira key>-<name>` with a Ticket and `fix/<name>`
-   without, as today.
+   brief. The agent then follows `monitor-log-verify` in one run, not one turn per step. The console then asks for the
+   Report in its closing turn and stores it with the same fields and sections as today, Prod parity included.
+6. Fix with agent and Fix as <kind> run the Fix stages Ticket, Branch, Skill and PR. In Skill the agent follows
+   `monitor-log-fix` in one run on the Fix branch. In PR the console asks the agent to commit and write the pull
+   request's description from the Report and the diff, listing the parts the description must cover, then pushes the
+   branch and opens the pull request itself. The branch is `<jira key>-<name>` with a Ticket and `fix/<name>` without,
+   as today.
 7. Review PR, Check reply and Address comments start a Round as today. The Round's opening prompt holds the brief and
-   names the Trigger skill to follow, in place of the Playbook's steps. The agent may record its steps; the Round ends
-   in `submit_review`, `submit_reply_verdicts` or `submit_thread_results`, and the console posts as soon as the call
-   passes its check, as today. The operator may still steer the agent in the PR Session's chat between Rounds.
+   names the Trigger skill to follow, in place of the Playbook's steps. The Round ends in `submit_review`,
+   `submit_reply_verdicts` or `submit_thread_results`, and the console posts as soon as the call passes its check, as
+   today. The operator may still steer the agent in the PR Session's chat between Rounds.
 8. Reply in thread and Session message run no Trigger skill. The console's own lines for them apply as today. A
    Session message sees every skill: Built-in, Custom and Project skills, and `$name` runs one.
 9. A Trigger's run may load its Trigger skill, the Trigger's Helper skills and, outside a pull request's Round, the
@@ -62,24 +61,22 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 10. Until `trigger-skill-picker` ships, a Trigger runs the skill its Trigger page names: the built-in Trigger skill, or
     the one Custom Skill the operator picked for it there (Behavior 25).
 
-### Skill steps, Retry and Skip
+### Steps, failures and re-runs
 
-11. `record_step` takes a step name, a status (running, done, skipped or failed) and a summary, which done, skipped
-    and failed need. The first record of a name adds a row after the others. A row that is done, skipped or failed
-    does not change; a record for a step before the newest one is refused with "Steps go in order". The rows are kept
-    with the Verification or the Fix, not with a PR Round.
+11. The console records no step. A run has no tool to record one, a job keeps no step rows of its own, and the agent
+    keeps the skill's checklist in its own notes.
 12. When something in a step errors, the skill has the agent find out why and try another way. A step that still
-    cannot run is recorded skipped with why, and the run goes on.
-13. A failed record stops the run at once. The job fails at that step with the step's summary as its reason, and the
-    Alert page offers "Retry from step N" and "Skip step N".
-14. Retry from step N starts a new run of the same skill text the job copied at its start, with the earlier steps' rows
-    in the brief, starting at step N. The earlier rows stay; row N starts again.
-15. Skip step N marks step N skipped by the operator and starts a new run at the step after it, the earlier rows in
-    the brief.
-16. Skip on a running step stops the run there, marks the step skipped by the operator and starts a new run at the step
-    after it.
-17. A run that ends with no step recorded still goes to its closing turn. The Alert page reads "No steps recorded", and a
-    Verification still writes its Report.
+    cannot run is skipped, with why, in the Report or the replies, and the run goes on.
+13. A step without which the job cannot go on stops the work. A Verification still hands over what it found when the
+    console asks for the Report, which says where it stopped. A Fix makes no commit: at the PR stage the console finds
+    no commit on the Fix branch beyond its base, opens no pull request, and fails the Fix with the agent's last message
+    as its reason.
+14. A failed Verification is run again with Verify again, which starts the Trigger skill from its first step in a new
+    version of the Report.
+15. A failed Fix stage is retried with "Retry from <stage>". Retrying the Skill stage starts the run over. The retry
+    takes no body.
+16. There is no "Retry from step N" and no "Skip step N" (Not required).
+17. The Alert page shows "Followed <skill name>" with its source tag for a job, and no step list.
 18. A closing turn whose answer the console cannot read is asked again in the same Session with the reason, up to
     twice; a third answer it cannot read fails the job with that reason, as today. A Round whose turn ends with no
     submit call that passed is reminded of the call, up to twice; then the Round reads Not submitted, as today.
@@ -88,8 +85,8 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 
 19. An Alert has one running Verification at a time, a Fix starts only from a confirmed Report, and a press on a PR
     Session while its turn runs is refused, as today.
-20. A reload mid-run shows the step rows recorded so far, and new rows arrive as they are recorded.
-21. In a Repo with no tests, the steps that need them are recorded skipped with why. A Verification still writes its
+20. A reload mid-run shows the run's transcript as today; there is no step list to refresh.
+21. In a Repo with no tests, the steps that need them are skipped with why. A Verification still writes its
     Report, and a Fix still opens its pull request with the tests marked not run.
 22. A Verification of a Service whose code is a Git URL runs in an Anonymous Session with a clone, as today. The clone's
     own skills, settings and CLAUDE.md never load; its Trigger skill comes from the console.
@@ -130,8 +127,8 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 32. After the upgrade the Triggers page shows a notice that names each Playbook and the Custom Skill it became, until the
     operator dismisses it.
 33. A job from before the upgrade keeps its Playbook name and step rows to read. A job running at the upgrade fails as
-    interrupted, as at any restart; its Retry runs the Trigger skill from its first step, with the done steps' summaries
-    in the brief.
+    interrupted, as at any restart. A Fix from before the upgrade retried at its Skill stage runs the Fix Trigger skill
+    from its first step, with what its old Playbook finished in the brief.
 34. Built-in Playbooks, Step blocks and Playbook steps are gone from the store and the API, and the Skills page no longer
     names Playbooks that hold a Skill.
 
@@ -143,8 +140,9 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 
 ## Settled
 
-- **Retry and Skip**: they stay, driven by `record_step` rows (Behavior 11 to 16), not by
-  one turn per step.
+- **One run, no step mechanism**: a Trigger runs its skill in one run. The console records no step and offers no Retry
+  or Skip from a step; Verify again and a Fix stage's retry start over (Behavior 11 to 16). The operator decides on step
+  tracking later. The one-turn-per-step design cost too many tokens.
 - **Commits in Address comments**: the agent may commit to run the repository's checks;
   the console keeps those commits, commits the rest and pushes (Behavior 4).
 - **Timeline**: Verify step 2 reads the commits around when the failures started
@@ -159,8 +157,14 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
   branch, the commit turn of a Fix, the push, the pull request, the posts and the resolves. A Trigger skill never
   repeats them as rules.
 - **Copy at start**: a job copies its Trigger skill's text and Helper skills when it starts, as it copied the Playbook.
-  Retry uses that copy.
-- **Step order**: a step's number is the order of its first record.
+  A Fix stage's retry uses that copy; Verify again copies again.
+- **A Fix with no commit**: the console checks the Fix branch for a commit beyond its base before it pushes. None:
+  no pull request, and the Fix fails with the agent's last message, or "the agent made no commit on <branch>".
+- **Description parts**: the console's PR turn lists the parts a Fix's pull request description covers, so a Custom
+  Skill on the Fix Trigger cannot drop them.
+- **Datadog brief**: a Datadog Alert's brief names pup through the console's integration tool and the datadog-pup MCP
+  Server, read only, which the Playbook's rules used to say.
+- **Validation errors**: 400 `validation_failed`, as the console's other routes answer.
 - **Migration order**: Custom Skills first, then Trigger settings and Helper skills, then the step table and job
   columns, then the Playbook tables go. It runs before start-up recovery, so no job is running during it.
 - **Skill length**: a migrated Custom Skill longer than the Custom Skill limit keeps its whole text, and its page asks
@@ -168,18 +172,17 @@ spec does not list is as in `agent-playbooks`, `playbook-skills`, `playbooks-red
 
 ## Not required
 
-- **Step rows for PR Rounds**: a Round's records show in its transcript only.
-- **Steps known before the run**: the Alert page shows a step once it is recorded, not as pending beforehand.
+- **Step rows and Retry or Skip from a step**: decided later. A job shows what it followed and its transcript; a
+  failed job starts over.
 - **Rules on every chat turn**: an operator's Playbook on Reply in thread or Session message becomes a Custom Skill to
   call; nothing replaces Rules that joined every turn.
-- **Retrying a pre-upgrade job from its failed step**: its Retry starts the Trigger skill from the first step.
+- **Retrying a pre-upgrade job from its failed step**: a Fix starts the Trigger skill from the first step.
 - **A live update of the Triggers page in another tab**: it reads the change on its next load.
 
 ## Safety
 
 The agent's reach does not change: the same sandbox, folders, Connections, tools and denials as before, PROD
-Connections read only, and no push, merge or host write by the agent. One tool is added: `record_step`, which writes a
-step row of the run's own job and nothing else, and asks for no Approval in any Access mode. A run may load only its
+Connections read only, and no push, merge or host write by the agent. No tool is added. A run may load only its
 Trigger skill, its Helper skills and the Default skills, which narrows what it could load before. A pull request's code
 supplies no skill, setting or CLAUDE.md, as before.
 
@@ -212,14 +215,14 @@ CREATE TABLE trigger_helper_skills (
 CREATE UNIQUE INDEX trigger_helper_skills_one_idx
   ON trigger_helper_skills (trigger, coalesce(skill_id, pack_id || '/' || skill_name));
 
--- Was playbook_steps. A Verification's or Fix's steps: recorded by the agent, or copied from its Playbook before.
+-- Was playbook_steps. The Playbook steps of a Verification or Fix from before this change, kept to read. A job that
+-- follows a Trigger skill writes none.
 CREATE TABLE job_steps (
   id TEXT PRIMARY KEY NOT NULL,
   report_id TEXT REFERENCES reports(id) ON DELETE CASCADE,
   fix_id TEXT REFERENCES fixes(id) ON DELETE CASCADE,
   position INTEGER NOT NULL,
   title TEXT NOT NULL,
-  -- The Playbook step's text, on jobs from before; null on a Skill step.
   instructions TEXT,
   writes INTEGER NOT NULL DEFAULT 0 CHECK (writes IN (0, 1)),
   status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('pending', 'running', 'done', 'skipped', 'failed')),
@@ -284,22 +287,22 @@ Migration of existing rows, in this order:
 {
   "name": "monitor-log-verify",
   "source": "builtin",
-  "steps": [{ "title": "Map the logs to the code", "status": "done", "summary": "…", "started_at": "…", "finished_at": "…" }]
+  "steps": []
 }
 ```
 
-A Report and a Fix keep `playbook` for jobs from before this change; it is null on new ones. A Session drops its
-`playbook` field.
+`steps` is always empty: the console records no step. A Report and a Fix keep `playbook`, with its step rows, for jobs
+from before this change; it is null on new ones. A Session drops its `playbook` field.
 
 | Status | Error code | When |
 | ------ | ---------- | ---- |
 | 404 | `not_found` | an unknown Trigger |
-| 422 | `validation_failed` | a Trigger skill on Reply in thread or Session message, a Skill that does not exist, more than 8 Helper skills or one twice, a branch name that is not one, Branch on a Trigger other than Verify and Fix, the Jira ticket on a Trigger other than Fix |
+| 400 | `validation_failed` | a Trigger skill on Reply in thread or Session message, a Skill that does not exist, more than 8 Helper skills or one twice, a branch name that is not one, Branch on a Trigger other than Verify and Fix, the Jira ticket on a Trigger other than Fix |
 
 ### `GET /triggers`
 
-`{ "data": [TriggerView] }` in Trigger order, with `"notice": [{ "playbook": "…", "skill": "…" }]` while the migration
-notice stands, else `"notice": null`.
+`{ "data": [TriggerView] }` in Trigger order, with `"notice": [{ "playbook": "…", "skill": "…", "triggers": ["verify"] }]`
+while the migration notice stands, else `"notice": null`. `triggers` lists the Triggers the old Playbook ran on.
 
 ### `PATCH /triggers/:trigger`
 
@@ -310,26 +313,15 @@ Body, every field optional: `{ "skill_id": "…" | null, "helper_ids": ["…"], 
 
 Dismisses the migration notice. 204.
 
-### `POST /reports/:id/retry`, `POST /fixes/:id/retry`, `POST /jobs/:kind/:id/skip-step`
+### `POST /fixes/:id/retry`
 
-Same bodies and answers. Their meaning follows Behavior 14 to 16.
+No body. Retries the failed Fix stage (Behavior 15) and answers `{ "data": Fix }`.
 
 ### Removed
 
-`GET /playbooks`, `POST /playbooks`, `PATCH /playbooks/:id`, `DELETE /playbooks/:id` and
-`PUT /playbook-triggers/:trigger` answer 404.
-
-### Agent tool `record_step`
-
-Offered in the five Triggers' runs. Input: `{ "step": "Map the logs to the code", "status": "done", "summary": "…" }`,
-`step` up to 80 characters, `summary` up to 500 and required unless the status is running. Answers "Recorded." or why
-the record was refused: an earlier step, a step already ended, or a summary missing.
-
-### WebSocket `job_step.updated`
-
-Replaces `playbook_step.updated`. Server to client:
-`{ "report_id": "…" | null, "fix_id": "…" | null, "position": 2, "title": "…", "status": "done", "summary": "…" }`,
-when a step is recorded, retried or skipped.
+`GET /playbooks`, `POST /playbooks`, `PATCH /playbooks/:id`, `DELETE /playbooks/:id`,
+`PUT /playbook-triggers/:trigger`, `POST /reports/:id/retry` and `POST /jobs/:kind/:id/skip-step` answer 404. The
+WebSocket event `playbook_step.updated` is gone, with no replacement.
 
 ## UI
 
@@ -340,9 +332,12 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
   Settings card (Branch, Jira ticket). No New Playbook, no "Your Playbooks", no flow canvas, palette, Step blocks or
   token meter. States: loading ("Reading Triggers…"), error with Retry, the migration notice, and a Custom Skill that is
   over the length limit.
-- **Alert page**: the Report's and the Fix's step list shows recorded rows, "No steps recorded" when there are none, and
-  "Followed <skill>" with its source tag in place of the Playbook link. Retry and Skip buttons as today.
-- **Pull request page**: "Review PR" in place of "Agent Review" on the button.
+- **Alert page**: a Report and a Fix show "Followed <skill>" with its source tag in place of the Playbook link and the
+  step list. A job from before shows its Playbook name and its step rows, folded and read only. No "Retry from step N"
+  or "Skip step N"; "Verify again" after a finished or failed Verification; a failed Fix shows the console's reason and
+  "Retry from <stage>" (Ticket, Branch, Skill, PR).
+- **Pull request page**: "Review PR" in place of "Agent Review" on the button; the review record and its dialog keep the
+  name Agent Review.
 - **Session header**: an Alert's Session shows the skill its last job followed; other Sessions show no Playbook link.
 - **Skills page**: the five Trigger skills under Ops Console with a "Trigger skill · <Trigger>" tag; no "held by
   Playbooks" list on a Skill.
@@ -356,8 +351,8 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
   operator once per Repo.
 - **Keeping one agent turn per step**: the reason for the change; the steps cost the Rules and the console's lines again
   on every turn.
-- **Retry and Skip as one "Run again"**: operators use Retry from the failed step today, and the step rows already say
-  where a run stopped.
+- **Recording each step with a console tool, for Retry and Skip from a step**: it kept a per-step mechanism in a design
+  meant to save tokens, and it needs an agent tool that writes outside the run's folder. Decided later.
 - **Migrating a Playbook into steps of the built-in skill**: two texts would claim the same Trigger; a Custom Skill keeps
   the operator's text whole and in their hands.
 
@@ -370,8 +365,6 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
   `pr-reply-check`, `pr-comments-address`, or a Custom Skill the operator picked for the Trigger. Reply in thread and
   Session message have none. Until `trigger-skill-picker` ships, a Trigger runs its built-in Trigger skill unless the
   operator picked one of theirs.
-- **Skill step**: one step of a Trigger skill, recorded with its outcome (running, done, skipped or failed) through
-  `record_step`.
 - **Helper skill**: a skill the operator lets a Trigger's run load besides its Trigger skill, up to 8, set on the
   Triggers page.
 - **Job**: a Trigger's run that follows its Trigger skill and then the console's closing turn: a Verification or a Fix.
@@ -396,8 +389,8 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
   the work; the console keeps the brief, the locks, the closing turn or submit tool, and every write outside the run's
   folder. Considered: the Playbook (Rules, ordered steps run one turn each, and held Skills). It lost because one turn
   per step sent the Rules and the console's lines again on every step, three places that each said how confused
-  operators, and a team's own method could not be handed to a Trigger. The trade-off: step rows come from the agent's
-  records, not from a list the console ran, so a run that never records a step shows none. ADR 0002's "Verify
+  operators, and a team's own method could not be handed to a Trigger. The trade-off: the console no longer knows which
+  step a run is on, so a job shows no step rows and a failed job starts over instead of retrying from a step. ADR 0002's "Verify
   Playbook's branch" becomes "the Verify Trigger's Branch", its Address comments commit line gains the agent's own
   commits, and its "Playbook steps, one turn each" Considered option keeps its text.
 
@@ -406,9 +399,9 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
 - **Unit** (backend vitest): the five Trigger skill texts: present, steps in the Built-in Playbook's order, no Datadog-only
   step, the Timeline line, the finding rules, the three outcomes, and one commit rule shared by the skill, the opening
   prompt and the tool description: 1 to 4.
-- **Backend + SQLite** (vitest with the agent fixture, `backend/test/monitor.test.ts`): a Verification and a Fix
-  through `record_step`, failed records, Retry, Skip, a running Skip, no records, a closing turn asked again, two at
-  once, a reload's read of the rows, no tests, a Git URL clone, Connections reach: 5, 6, 9, 10, 11 to 23, 35.
+- **Backend + SQLite** (vitest with the agent fixture, `backend/test/monitor.test.ts`): a Verification and a Fix in
+  one skill run, a Fix with no commit, Verify again, a Fix stage retried, the removed step routes, a closing turn asked
+  again, two at once, no tests, a Git URL clone, the Datadog brief, Connections reach: 5, 6, 9, 10, 11 to 23, 35.
 - **Backend + SQLite** (`backend/test/pr-actions.test.ts`): a Round naming its Trigger skill, posting on a passing
   call, the reminder before Not submitted, chat Triggers with no Trigger skill: 7, 8, 18, 19, 23.
 - **Backend + SQLite** (a migration test from a store holding Playbooks, `backend/test/playbooks.test.ts` becoming
@@ -416,8 +409,9 @@ Follows the Playbooks page of `design/ops-console-sidebar.html`, with these depa
   jobs from before and one running at the upgrade, the removed routes, the Trigger API and its errors: 24 to 27,
   30 to 34.
 - **Browser** (Playwright, `frontend/e2e/playbooks.spec.ts` becoming `triggers.spec.ts`, and `pr-thread-actions.spec.ts`):
-  the Triggers page, the dropdown and Helper skills, the deleted-skill question, old links, the button labels, "Followed",
-  the step rows live and after a reload, Retry and Skip on the Alert page, the notice: 5, 13 to 17, 20, 24 to 29, 32.
+  the Triggers page, the dropdown and Helper skills, the deleted-skill question, old links, the button labels, "Followed"
+  with no step list, an old job's rows read only, Verify again and a Fix stage's retry, the notice: 5, 13 to 17, 24 to
+  29, 32.
 
 ## Out of scope
 

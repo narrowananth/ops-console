@@ -191,34 +191,42 @@ Approval's command, a raw error, a step's output, a request or a text file.
 One line in the transcript for a file the agent wrote or edited: its type, name, verb and added and removed line counts. The
 lines themselves show only when the operator opens the row.
 
-### Playbooks
-
-**Playbook**:
-The rules and ordered steps the agent follows when a Trigger starts it, written by the operator, the Skills it holds,
-the branches Verify and Fix read the code from, and whether a Fix makes a Ticket. Whatever the Playbook, the console fetches
-origin before every run, and the agent is told to work from the newest production branch. Each Trigger holds one; one Playbook
-may be held by several. Each Trigger without one runs its built-in.
-_Avoid_: rule, pipeline, workflow
-
-**Built-in Playbook**:
-The console's own Playbook for a Trigger. Read only, and the console updates its text. A Trigger runs its built-in until
-the operator attaches a Playbook of their own. The operator gets an editable copy through New Playbook.
-_Avoid_: default Playbook
+### Triggers and skills
 
 **Trigger**:
 A place in a tab that starts the agent: Verify and Fix in Monitor, Review PR, Check reply, Address comments, Reply in
-thread and Session message on the Sessions and Pull requests pages. Review PR, Check reply and Address comments start a Round in the pull request's PR Session.
+thread and Session message on the Sessions and Pull requests pages. Review PR, Check reply and Address comments start a
+Round in the pull request's PR Session. Each of the first five runs a Trigger skill; Reply in thread and Session message
+run none. The Triggers page holds each Trigger's settings: its Trigger skill, its Helper skills, the branches Verify and
+Fix read the code from, and whether a Fix makes a Ticket. Whatever the Trigger, the console fetches origin before every
+run, and the agent is told to work from the newest production branch.
 _Avoid_: action (the Action Log means each command the agent runs)
 
+**Trigger skill**:
+The one skill a Trigger's run follows, in one run: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check`
+and `pr-comments-address`, the console's own, or a Custom Skill the operator picked for the Trigger. It holds the steps
+of the work in order; the console keeps the brief, the closing turn or submit tool, and every push or post. The console
+records no step, and a failed job starts over.
+_Avoid_: Playbook (retired)
+
+**Helper skill**:
+A skill a Trigger's run may load besides its Trigger skill, up to 8, set on the Triggers page: a Custom Skill or a
+Built-in skill of an installed pack. Session message holds none.
+
+**Playbook**:
+Retired. A Verification or Fix from before Trigger skills shows the Playbook it followed and its step rows, read only.
+Each Playbook the operator made became a Custom Skill.
+
 **Job**:
-A Trigger's run that goes through its Playbook steps and then the console's closing turn: a Verification or a Fix. Review PR,
+A Trigger's run that follows its Trigger skill and then the console's closing turn: a Verification or a Fix. Review PR,
 Check reply and Address comments start a Round in a PR Session instead; Reply in thread and Session message are chats.
 
 **Skill**:
-A named instruction document the console keeps and the operator attaches to Playbooks: a name, a description of when to
-use it, and Markdown instructions. It is a Built-in skill or a Custom Skill. The agent sees the name and description of each Skill its Playbook holds and loads the
-instructions when a step needs them. Text only, no scripts or files. Not the skills in `.agents/skills/`, which are for
-this repo's developers, and not a Project skill or a Default skill.
+A named instruction document the console keeps: a name, a description of when to use it, and Markdown instructions. It
+is a Built-in skill or a Custom Skill. A Trigger's run loads its Trigger skill and Helper skills; a Session message may
+load any. The agent sees each skill's name and description and loads the instructions when the work needs them. Text
+only, no scripts or files. Not the skills in `.agents/skills/`, which are for this repo's developers, and not a Project
+skill or a Default skill.
 _Avoid_: plugin, add-on, prompt
 
 **Built-in skill**:
@@ -233,30 +241,25 @@ A Skill the operator wrote. It is available to every Session.
 
 **Project skill**:
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
-reads it and never keeps it, and it cannot be attached to a Playbook.
+reads it and never keeps it, and it is not a Trigger skill or a Helper skill.
 
 **Default skill**:
 A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
-only, with no install: the Skills page and the `$` menu do not list it, and a Playbook can neither attach nor drop it. A skill
-the Playbook holds or the Repo or folder provides for the same output comes first.
+only, with no install: the Skills page and the `$` menu do not list it, and a Trigger can neither add nor drop it. A
+Helper skill, or a skill the Repo or folder provides, for the same output comes first.
 
 **Bundled skill**:
 A skill Claude Code itself ships, such as `verify`, `run`, `code-review`, `ship` and `steward`. Not a Built-in skill, which
 the console ships in a Skill pack.
 
 **Skill message**:
-A Session message that starts with `$` (or `/`) and a skill's name, followed by a free note that is the task. It runs that skill and
-not the Playbook, for that message only. Any other message runs the Playbook.
-
-**Playbook step**:
-One titled instruction in a Playbook, run as its own agent turn, ending done, skipped or failed.
-
-**Step block**:
-A ready-made Playbook step the operator drags or adds into a Playbook and then edits.
+A Session message that starts with `$` (or `/`) and a skill's name, followed by a free note that is the task. It runs that
+skill for that message only, with the other skills still available.
 
 **Scratch copy**:
-A throwaway copy of a Repo's code, at the newest commit of the Playbook's branch for a Verification, fetched from
-origin, where the agent may write files and run local commands. A Playbook step that needs one carries the tag "scratch copy".
+A throwaway copy of a Repo's code, at the newest commit of the Verify Trigger's branch for a Verification, fetched from
+origin, where the agent may write files and run local commands. The steps of `monitor-log-verify` that write carry the
+tag "may write".
 
 ### Monitor
 
@@ -372,13 +375,15 @@ The operator's decision on a Report: confirm as a bug or improvement, or dismiss
 _Avoid_: approval
 
 **Ticket**:
-The Jira issue the agent creates when the operator confirms a Report, while Jira is connected and the Fix Playbook
-asks for one (the built-in does not). Its key starts the fix branch name. When the ticket cannot be made, the Fix goes
+The Jira issue the agent creates when the operator confirms a Report, while Jira is connected and the Fix Trigger's Jira
+ticket setting is on (it is off until the operator turns it on). Its key starts the fix branch name. When the ticket cannot be made, the Fix goes
 on without one.
 
 **Fix**:
-The work that follows a confirmed Review: ticket (when its Playbook asks and Jira is connected), branch, the steps of
-its Playbook (code change, mocked tests, the full suite and a diff review by default), the agent's PR description, then the console's push and PR opening, in the Alert's Session. A merged PR resolves the Alert; a PR closed unmerged, or the operator's Cancel, abandons the Fix.
+The work that follows a confirmed Review, in stages: ticket (when the Fix Trigger's setting asks and Jira is connected),
+branch, one run of the Fix Trigger's skill (code change, mocked tests, the full suite and a diff review for
+`monitor-log-fix`), the agent's commit and PR description, then the console's push and PR opening, in the Alert's
+Session. A Fix branch with no commit beyond its base opens no PR, and the Fix fails with the agent's reason. A merged PR resolves the Alert; a PR closed unmerged, or the operator's Cancel, abandons the Fix.
 
 ### Sessions and pull requests
 
@@ -584,8 +589,8 @@ and swaps it back in only inside a call it runs itself, such as a connection tes
 **PR Session**:
 The one Session of a pull request, in a detached worktree at its head commit, where Address comments, Check replies, Agent
 Review and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
-every later press posts into it, so the agent keeps what it learned. The Playbook of a Round's Trigger is that Round's
-opening prompt, and the operator may steer the agent in the chat. An older Session of the pull request stays in its list and is never reused.
+every later press posts into it, so the agent keeps what it learned. A Round's opening prompt holds the brief and names
+the Trigger skill to follow, and the operator may steer the agent in the chat. An older Session of the pull request stays in its list and is never reused.
 _Avoid_: PR action Session, job, pass
 
 **Round**:
@@ -598,7 +603,8 @@ The record of a review submitted from a PR Session: a verdict (approve, request 
 critical, high, medium, low or info and a full report, tied to the commit it read and the target branch commit it compared
 with. Each finding is posted to the Git host on its line, and the verdict and report as one comment. A newer commit makes
 it stale. The operator may add a **Review note** when starting it: free text the agent reads with the pull request, such
-as where to look or a related pull request to read first. The note narrows the review; the Playbook's checks stay.
+as where to look or a related pull request to read first. The note narrows the review; the checks its Trigger skill lists
+stay.
 
 ### Connections
 

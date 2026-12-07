@@ -2,10 +2,10 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SkillCopy } from '@ops-console/shared';
-import { DEFAULT_SKILLS } from '../playbooks/default-skills';
-import { SKILL_CATALOG } from '../playbooks/skill-catalog';
+import { DEFAULT_SKILLS } from '../skills/default-skills';
+import { SKILL_CATALOG } from '../skills/skill-catalog';
 
-/** The plugin a run loads its Skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
+/** The plugin a run loads its skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
 export const SKILL_PLUGIN = 'ops-console-skills';
 
 /** Where a run's Skill folders live: the temp folder, which the operating system clears, outside the data folder. */
@@ -23,7 +23,7 @@ export const skillNameOf = (qualified: string): string => qualified.replace(/^[^
 /** The names the SDK's `skills` option takes for these Skills. */
 export const skillNames = (skills: SkillCopy[]): string[] => skills.map((skill) => `${SKILL_PLUGIN}:${skill.name}`);
 
-const RUN_PLUGIN = { name: SKILL_PLUGIN, description: "The Skills of this run's Playbook" };
+const RUN_PLUGIN = { name: SKILL_PLUGIN, description: 'The skills this run may load' };
 
 /** The skill names of each Built-in skill's pack, by its name. A Custom Skill may not take a Built-in name. */
 const PACK_NAMES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
@@ -91,7 +91,7 @@ export async function writeDefaultSkills(folder: string): Promise<void> {
 
 /**
  * Bundled skills: the ones Claude Code itself ships. `ship` and `steward` act on the Git host, which ADR 0002 keeps for
- * the console; a Trigger run takes the method of `verify`, `run` and `code-review` from its Playbook.
+ * the console; a Trigger run takes the method of `verify`, `run` and `code-review` from its Trigger skill.
  */
 const BUNDLED_SKILLS = ['ship', 'steward', 'verify', 'run', 'code-review'];
 

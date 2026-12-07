@@ -92,13 +92,12 @@ function ExpandableResult({ part }: { part: Extract<Part, { kind: 'result' }> })
   );
 }
 
-/** A message sent with a skill: its name and kind, and that the Playbook did not run for it. */
+/** A message sent with a skill: its name and kind. */
 function SkillChip({ skill }: { skill: NonNullable<Message['skill']> }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-700">
       <span className="font-mono font-semibold text-text">/{skill.name}</span>
       <KindBadge kind={skill.kind} name={skill.name} />
-      <span>Playbook not used for this message</span>
     </div>
   );
 }

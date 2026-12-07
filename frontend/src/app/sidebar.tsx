@@ -69,7 +69,7 @@ const ICONS = {
       <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
     </>,
   ),
-  playbooks: icon(
+  triggers: icon(
     <>
       <path d="M5 4h11l3 3v13H5z" />
       <path d="M9 10h6M9 14h6M9 18h3" />
@@ -89,7 +89,7 @@ const PAGES = [
   { group: 'Connect', path: '/repos', label: 'Repos', icon: ICONS.repos },
   { group: 'Claude', path: '/agents', label: 'Accounts & Privacy', icon: ICONS.agents },
   { group: 'Claude', path: '/agent-runs', label: 'Agent runs', icon: ICONS.runs },
-  { group: 'Claude', path: '/playbooks', label: 'Playbooks', icon: ICONS.playbooks },
+  { group: 'Claude', path: '/triggers', label: 'Triggers', icon: ICONS.triggers },
   { group: 'Claude', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
 

@@ -50,7 +50,6 @@ const session = (overrides: Record<string, unknown> = {}) => ({
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  playbook: null,
   queued_message: null,
   spawned_by: null,
   spawned: [],
@@ -63,7 +62,6 @@ async function mockSession(page: Page, sent: unknown[], overrides: Record<string
     route.fulfill({ json: { data: CONNECTIONS, meta: { next_cursor: null } } }),
   );
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.route('**/api/playbooks', (route) => route.fulfill({ json: { data: { items: [], blocks: [] } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
     return route.fulfill({ json: { data: kind === 'anonymous' || kind === 'repo' ? [session(overrides)] : [] } });

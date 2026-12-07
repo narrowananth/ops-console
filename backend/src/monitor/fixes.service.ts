@@ -11,15 +11,15 @@ import {
   FixStage,
   FixStatus,
   GitHost,
-  PlaybookStepStatus,
-  PlaybookTrigger,
   PrState,
   RunPurpose,
   SessionKind,
   Severity,
+  Trigger,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import { redact } from '../action-log/redact';
 import { failedBecause, type RunSummary, STOPPED } from '../agent/runs';
 import { AgentRuntime } from '../agent/runtime';
 import { parseAgentJson } from '../common/agent-json';
@@ -28,11 +28,11 @@ import { StartupRecovery } from '../common/recovery';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { alerts, fixes, reports, repos, reviews, routes, services, sessions } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
-import { CANCELLED, JobSteps, jobPlaybook } from '../playbooks/job-steps';
-import { PlaybooksService } from '../playbooks/playbooks.service';
-import { parseSkillCopies, skillCopiesJson } from '../playbooks/skills.service';
 import { type CodeBase, cloneUrl, codeBaseStep, GIT, Git, GitFailed, parseRemote } from '../repos/git';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
+import { finishedSteps, interruptSteps, jobView } from '../triggers/job-steps';
+import { followSkill, triggerLines } from '../triggers/trigger-lines';
+import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
 import { PullRequestOpeningService } from '../workspace/pull-request-opening.service';
 import { PullRequestsService } from '../workspace/pull-requests.service';
@@ -51,8 +51,18 @@ const okSchema = z.object({ ok: z.literal(true) });
 
 const JSON_ONLY = 'Answer with one JSON block and nothing after it.';
 
+/** What the PR stage's turn says about a Fix the work showed cannot go on. */
+const CANNOT_GO_ON =
+  'When your work showed this Fix cannot go on (an existing pull request already fixes it, or the tests still fail), commit nothing and answer in plain words with why, in place of the JSON.';
+
+/** Why a Fix stopped when the operator cancelled it. */
+const CANCELLED = 'cancelled by the operator';
+
 /** A stage's failure: it names what went wrong; the Fix stays at that stage for a retry. */
 class StageFailed extends Error {}
+
+/** Where the PR stage reads, pushes and opens from. */
+type PrPlace = { dir: string; repoId: string | null; remote: { host: GitHost; slug: string | null }; fallback: string };
 
 type Context = {
   fix: FixRow;
@@ -68,13 +78,14 @@ type Context = {
   fresh: boolean;
 };
 
-/** Why a Fix has no ticket when its Playbook's Jira ticket switch is off. */
-export const NO_TICKET_IN_PLAYBOOK = 'the Fix Playbook makes no Jira ticket';
+/** Why a Fix has no ticket when the Fix Trigger's Jira ticket setting is off. */
+export const NO_TICKET_SETTING = "the Fix Trigger's Jira ticket setting is off";
+
 @Injectable()
 export class FixesService {
   private readonly logger = new Logger('monitor');
   private checking = false;
-  /** Fixes being cancelled: their run starts no further stage, step or agent turn. */
+  /** Fixes being cancelled: their run starts no further stage or agent turn. */
   private readonly cancelling = new Set<string>();
   /** The run of each Fix going now, so Cancel can wait for it to end. */
   private readonly running = new Map<string, Promise<void>>();
@@ -90,8 +101,7 @@ export class FixesService {
     @Inject(PullRequestsService) private readonly pulls: PullRequestsService,
     @Inject(PullRequestOpeningService) private readonly opening: PullRequestOpeningService,
     @Inject(GIT) private readonly git: Git,
-    @Inject(PlaybooksService) private readonly playbooks: PlaybooksService,
-    @Inject(JobSteps) private readonly steps: JobSteps,
+    @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(LOG_READERS) private readonly readers: LogReaders,
     @Inject(Scheduler) scheduler: Scheduler,
     @Inject(StartupRecovery) recovery: StartupRecovery,
@@ -111,28 +121,26 @@ export class FixesService {
   }
 
   view(row: FixRow): Fix {
-    return toFix(row, jobPlaybook(this.store.db, 'fix', row));
+    return toFix(row, jobView(this.store.db, 'fix', row));
   }
 
-  /** The Fix a confirmed Review starts, holding the copy of the Playbook Fix holds now (Behavior 13). */
+  /**
+   * The Fix a confirmed Review starts, holding the copy of the Fix Trigger's skill, Helper skills, Branch and Jira
+   * ticket setting as they are now (Behavior 13).
+   */
   insert(tx: Tx, reviewId: string): FixRow {
-    const copy = this.playbooks.copyFor(PlaybookTrigger.Fix);
-    const row = tx
+    const copy = this.triggers.copyFor(Trigger.Fix);
+    return tx
       .insert(fixes)
       .values({
         id: crypto.randomUUID(),
         reviewId,
-        playbookId: copy.id,
-        playbookName: copy.name,
-        playbookRules: copy.rules,
-        playbookSkills: skillCopiesJson(copy.skills),
-        playbookBranches: copy.branches,
-        playbookJiraTicket: copy.jiraTicket,
+        skill: JSON.stringify(copy.skill),
+        branches: copy.branches,
+        jiraTicket: copy.jiraTicket,
       })
       .returning()
       .get();
-    this.steps.seed(tx, { kind: 'fix', id: row.id }, copy.steps);
-    return row;
   }
 
   row(id: string): FixRow {
@@ -146,15 +154,12 @@ export class FixesService {
     this.detach(fixId, true);
   }
 
-  retry(id: string, skip = false): Fix {
+  /** Runs a failed Fix again from the stage it failed at; at the Skill stage the run starts over. */
+  retry(id: string): Fix {
     const fix = this.row(id);
     if (fix.status !== FixStatus.Failed) throw new ApiError(409, ErrorCode.InvalidState, `the Fix is ${fix.status}`);
-    if (skip && fix.stage !== FixStage.Steps) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'The Fix failed after its steps, so there is no step to skip');
-    }
     // A Fix that failed before its first agent turn still owes the new conversation (Behavior 26).
-    const unstarted =
-      fix.jiraKey === null && this.steps.rows({ kind: 'fix', id }).every((step) => step.startedAt === null);
+    const unstarted = fix.jiraKey === null && (fix.stage === FixStage.Ticket || fix.stage === FixStage.Branch);
     const row = this.store.write((tx, emit) => {
       const updated = tx
         .update(fixes)
@@ -162,8 +167,6 @@ export class FixesService {
         .where(eq(fixes.id, id))
         .returning()
         .get() as FixRow;
-      if (skip) this.steps.skip(tx, emit, { kind: 'fix', id });
-      if (updated.stage === FixStage.Steps) this.steps.reset(tx, emit, { kind: 'fix', id });
       this.announce(tx, emit, updated);
       return updated;
     });
@@ -280,7 +283,7 @@ export class FixesService {
     place: { dir: string; fallback: string; detached: boolean },
   ): Promise<string | null> {
     if (!fix.branch) return null;
-    const listed = branchList(fix.playbookBranches ?? '');
+    const listed = branchList(fix.branches ?? '');
     try {
       let current = await this.git.currentBranch(place.dir);
       if (current === fix.branch) {
@@ -354,20 +357,43 @@ export class FixesService {
   private async stage(stage: FixStage, context: Context): Promise<void> {
     if (stage === FixStage.Ticket) return this.ticket(context);
     if (stage === FixStage.Branch) return this.branch(context);
-    if (stage === FixStage.Steps) {
-      const failure = await this.steps.run({
-        job: { kind: 'fix', id: context.fix.id },
-        sessionId: context.sessionId,
-        brief: `${this.brief(context)}\nThe console sends the work as steps, one per turn, on branch ${context.fix.branch}.`,
-        rules: context.fix.playbookRules,
-        skills: parseSkillCopies(context.fix.playbookSkills),
-        fresh: this.takeFresh(context),
-        halted: () => this.cancelling.has(context.fix.id),
-      });
-      if (failure) throw new StageFailed(failure);
-      return;
-    }
+    if (stage === FixStage.Steps) return this.followSkill(context);
     return this.pullRequest(context);
+  }
+
+  /**
+   * One run of the Fix Trigger skill on the Fix branch. A Fix from before Trigger skills copies the skill now, and its
+   * brief carries what its Playbook finished.
+   */
+  private async followSkill(context: Context): Promise<void> {
+    if (context.fix.skill === null) {
+      const { skill } = this.triggers.copyFor(Trigger.Fix);
+      this.store.write((tx) =>
+        tx
+          .update(fixes)
+          .set({ skill: JSON.stringify(skill) })
+          .where(eq(fixes.id, context.fix.id))
+          .run(),
+      );
+      context.fix = this.row(context.fix.id);
+    }
+    const skill = this.skillOf(context) as CopiedSkill;
+    const earlier = finishedSteps(this.store.db, { kind: 'fix', id: context.fix.id });
+    await this.turn(
+      context,
+      [
+        `${this.brief(context)}\nWork on branch ${context.fix.branch}.`,
+        earlier,
+        `${followSkill(skill.name)} End your turn after its last step: the console then asks for the commit and the pull request's description.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
+  }
+
+  /** The Trigger skill the Fix copied; null for a Fix from before Trigger skills that has not reached it. */
+  private skillOf(context: Context): CopiedSkill | null {
+    return parseCopiedSkill(context.fix.skill);
   }
 
   private brief(context: Context): string {
@@ -375,7 +401,7 @@ export class FixesService {
     const rule = logSourceRule(context.alert.connector, logSourceRoute(this.store.db, context.alert.connector));
     return `Fix for Alert "${context.alert.title}" on ${context.service.name}.
 ${jira}Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.
-${context.recheckLine}${rule ? `\n${rule}` : ''}`;
+${context.recheckLine}\n${rule}`;
   }
 
   /** Jira is optional: with it the Fix makes a ticket and names the branch after its key. */
@@ -394,14 +420,15 @@ ${context.recheckLine}${rule ? `\n${rule}` : ''}`;
     return fresh;
   }
 
-  /** One agent run in the Alert's Session; the answer must carry the stage's JSON. */
-  private async ask<T extends z.ZodType>(context: Context, prompt: string, schema: T): Promise<z.infer<T>> {
+  /** One agent run in the Alert's Session, with the Fix Trigger's lines and the skills the Fix copied. */
+  private async turn(context: Context, prompt: string): Promise<RunSummary> {
     if (this.cancelling.has(context.fix.id)) throw new StageFailed(CANCELLED);
+    const skill = this.skillOf(context);
     let finished: Promise<RunSummary>;
     try {
       finished = this.runtime.runFor(context.sessionId, prompt, null, {
-        rules: context.fix.playbookRules,
-        skills: parseSkillCopies(context.fix.playbookSkills),
+        lines: triggerLines(Trigger.Fix),
+        skills: skill ? skillCopies(skill) : [],
         fresh: this.takeFresh(context),
         purpose: RunPurpose.Fix,
       }).finished;
@@ -410,19 +437,24 @@ ${context.recheckLine}${rule ? `\n${rule}` : ''}`;
     }
     const summary = await finished;
     if (!summary.ok) throw new StageFailed(failedBecause(summary));
-    const parsed = parseAgentJson(summary.text, schema);
+    return summary;
+  }
+
+  /** One agent run whose answer must carry the stage's JSON. */
+  private async ask<T extends z.ZodType>(context: Context, prompt: string, schema: T): Promise<z.infer<T>> {
+    const parsed = parseAgentJson((await this.turn(context, prompt)).text, schema);
     if (!parsed) throw new StageFailed('the agent did not answer as asked');
     return parsed;
   }
 
   /**
-   * The ticket exists after this stage, once: a retry finds the key and skips it (Behavior 22). With the Playbook's
-   * Jira ticket switch off (the default), Jira not connected, or the ticket not made, there is no ticket and the
-   * branch is `fix/<slug>`; the Fix goes on, and keeps why. Only the operator's Stop fails the stage.
+   * The ticket exists after this stage, once: a retry finds the key and skips it (Behavior 22). With the Fix
+   * Trigger's Jira ticket setting off (the default), Jira not connected, or the ticket not made, there is no ticket
+   * and the branch is `fix/<slug>`; the Fix goes on, and keeps why. Only the operator's Stop fails the stage.
    */
   private async ticket(context: Context): Promise<void> {
     if (context.fix.jiraKey || context.fix.branch) return;
-    if (!context.fix.playbookJiraTicket) return this.noTicket(context, NO_TICKET_IN_PLAYBOOK);
+    if (!context.fix.jiraTicket) return this.noTicket(context, NO_TICKET_SETTING);
     if (!this.jiraUp()) return this.noTicket(context, null);
     try {
       await this.createTicket(context);
@@ -505,11 +537,11 @@ Change nothing else. ${JSON_ONLY}
   }
 
   /**
-   * A new Fix branch starts from the newest commit of the first branch in the Playbook's Branch field that origin
-   * has, the Repo's default branch when blank; the local branch stands in when origin cannot be reached.
+   * A new Fix branch starts from the newest commit of the first branch in the Fix Trigger's Branch that origin has,
+   * the Repo's default branch when blank; the local branch stands in when origin cannot be reached.
    */
   private async base(context: Context, dir: string, fallback: string): Promise<CodeBase> {
-    const listed = branchList(context.fix.playbookBranches ?? '');
+    const listed = branchList(context.fix.branches ?? '');
     try {
       const base = await this.git.codeBase(dir, listed.length > 0 ? listed : [fallback]);
       this.logger.log(`fix ${context.fix.id} branches from ${codeBaseStep(base)}`);
@@ -519,17 +551,37 @@ Change nothing else. ${JSON_ONLY}
     }
   }
 
+  /**
+   * The console's commit turn, then the push and the pull request. A Fix branch with no commit beyond its base opens
+   * no pull request: the Fix fails with what the agent said last, which names why it could not go on.
+   */
   private async pullRequest(context: Context): Promise<void> {
     const key = context.fix.jiraKey;
     const prefix = key ? `${key}: ` : '';
     let fix = this.row(context.fix.id);
     if (fix.prNumber === null) {
-      const written = await this.ask(
+      const branch = fix.branch;
+      if (!branch) throw new StageFailed('the Fix has no branch name');
+      const place = await this.prPlace(context);
+      const summary = await this.turn(
         context,
-        `${this.brief(context)}\n\nCommit the work${key ? ` with a message that starts with "${key}:"` : ''} on branch ${fix.branch}. Do not push and do not open a pull request: the console does both. Write the pull request's description.\n\n${this.prMaterial(context, fix)}\n\n${JSON_ONLY}\n\n\`\`\`json\n{ "description": "markdown" }\n\`\`\``,
-        descriptionSchema,
+        `${this.brief(context)}\n\nCommit the work${key ? ` with a message that starts with "${key}:"` : ''} on branch ${branch}. Do not push and do not open a pull request: the console does both. Write the pull request's description.\n\n${this.prMaterial(context, fix)}\n\n${CANNOT_GO_ON}\n\n${JSON_ONLY}\n\n\`\`\`json\n{ "description": "markdown" }\n\`\`\``,
       );
-      const opened = await this.publish(context, fix, `${prefix}${context.alert.title}`, written.description);
+      const written = parseAgentJson(summary.text, descriptionSchema);
+      const base = await this.base(context, place.dir, place.fallback);
+      if ((await this.git.commitsAhead(place.dir, base.branch, branch)) === 0) {
+        const said = summary.text.trim();
+        throw new StageFailed(written === null && said ? redact(said) : `the agent made no commit on ${branch}`);
+      }
+      if (!written) throw new StageFailed('the agent did not answer as asked');
+      const opened = await this.publish(
+        context,
+        place,
+        base,
+        branch,
+        `${prefix}${context.alert.title}`,
+        written.description,
+      );
       fix = this.store.write(
         (tx) =>
           tx
@@ -557,64 +609,58 @@ Change nothing else. ${JSON_ONLY}
     });
   }
 
-  /** The console pushes the Fix branch and opens its pull request; the agent only committed and wrote the text. */
-  private async publish(context: Context, fix: FixRow, title: string, body: string) {
-    if (!fix.branch) throw new StageFailed('the Fix has no branch name');
+  /** Where the Fix branch is pushed from: the Session's clone, or the Session's worktree of the Service's Repo. */
+  private async prPlace(context: Context): Promise<PrPlace> {
     const session = this.store.db.select().from(sessions).where(eq(sessions.id, context.sessionId)).get();
-    let dir: string;
-    let repoId: string | null = null;
-    let remote: { host: GitHost; slug: string | null };
-    let fallback: string;
     if (session?.kind === SessionKind.Anonymous) {
-      dir = this.anonymous.folder(context.sessionId);
-      remote = parseRemote(await this.git.originUrl(dir));
-      fallback = (await this.git.defaultBranch(dir)) ?? 'main';
-    } else {
-      const source = this.sessions.sourceOf(context.service);
-      if (source.kind !== 'repo') throw new StageFailed('the Fix Session lost its Repo');
-      dir = session ? await this.workspace.ensure(session) : source.repo.path;
-      repoId = source.repo.id;
-      remote = { host: source.repo.host, slug: source.repo.remoteSlug };
-      fallback = source.repo.defaultBranch;
+      const dir = this.anonymous.folder(context.sessionId);
+      return {
+        dir,
+        repoId: null,
+        remote: parseRemote(await this.git.originUrl(dir)),
+        fallback: (await this.git.defaultBranch(dir)) ?? 'main',
+      };
     }
+    const source = this.sessions.sourceOf(context.service);
+    if (source.kind !== 'repo') throw new StageFailed('the Fix Session lost its Repo');
+    return {
+      dir: session ? await this.workspace.ensure(session) : source.repo.path,
+      repoId: source.repo.id,
+      remote: { host: source.repo.host, slug: source.repo.remoteSlug },
+      fallback: source.repo.defaultBranch,
+    };
+  }
+
+  /** The console pushes the Fix branch and opens its pull request; the agent only committed and wrote the text. */
+  private async publish(context: Context, place: PrPlace, base: CodeBase, branch: string, title: string, body: string) {
     try {
-      const base = await this.base(context, dir, fallback);
       return await this.opening.publish({
         sessionId: context.sessionId,
-        dir,
-        repoId,
-        remote,
-        branch: fix.branch,
+        dir: place.dir,
+        repoId: place.repoId,
+        remote: place.remote,
+        branch,
         base: base.branch,
         title,
         body,
       });
     } catch (error) {
-      if (error instanceof StageFailed) throw error;
       throw new StageFailed(error instanceof Error && error.message ? error.message : 'the pull request did not open');
     }
   }
 
-  /** What the pull request's description is written from: the Report, the steps' results and the links. */
+  /** What the pull request's description is written from: the Report, what an older Playbook finished, the links. */
   private prMaterial(context: Context, fix: FixRow): string {
-    const steps = this.steps
-      .rows({ kind: 'fix', id: fix.id })
-      .map(
-        (step) =>
-          `- ${step.title}: ${step.summary ?? 'no summary'}${step.status === PlaybookStepStatus.Done ? '' : ` (${step.status})`}`,
-      );
+    const earlier = finishedSteps(this.store.db, { kind: 'fix', id: fix.id });
     const links = [
       fix.jiraUrl && `- Jira: ${fix.jiraUrl}`,
       `- Alert: "${context.alert.title}" on ${context.service.name}`,
     ];
-    return `Write the description by the console's pull request description rule, in depth, from this material and from the diff of the branch. End it with a "Prod parity" section of ${PROD_PARITY_ASK}; for Data and Dependencies, say what this Fix's tests mocked.
+    return `Write the description by the console's pull request description rule, in depth, from this material, from what you did in this Fix and from the diff of the branch. It covers the issue summary, the root cause, the implementation, the affected services, the testing evidence (what ran, what was mocked, what was not verified), regression considerations, the log evidence and related pull requests. End it with a "Prod parity" section of ${PROD_PARITY_ASK}; for Data and Dependencies, say what this Fix's tests mocked.
 
 The Report:
 ${context.report.markdown ?? `Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.`}
-
-The Fix's steps and what each found or did:
-${steps.join('\n') || '- none'}
-
+${earlier ? `\n${earlier}\n` : ''}
 Links:
 ${links.filter(Boolean).join('\n')}`;
   }
@@ -755,6 +801,7 @@ ${links.filter(Boolean).join('\n')}`;
   private recover(): void {
     for (const fix of this.store.db.select().from(fixes).where(eq(fixes.status, FixStatus.Running)).all()) {
       this.fail(fix.id, 'interrupted');
+      this.store.write((tx) => interruptSteps(tx, { kind: 'fix', id: fix.id }));
     }
   }
 }

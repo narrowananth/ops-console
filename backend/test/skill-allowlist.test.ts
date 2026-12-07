@@ -101,18 +101,16 @@ describe('Skills a Trigger run sees', () => {
     ]);
   });
 
-  it('blocks no skill by name in a Session message, with or without a Playbook that holds Skills (Behavior 3, 4)', async () => {
+  it('blocks no skill by name in a Session message, with or without a skill it names (Behavior 3, 4)', async () => {
     const { daemon, http } = await start();
     const session = daemon.createSession();
     await converse(daemon, session, 'hello');
     expect(lastOptions(daemon)).not.toHaveProperty('skills');
     expect(skillRules(daemon)).toEqual([]);
 
-    const held = await http.post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
-    const playbook = await http.post('/playbooks', { name: 'Holds', skill_ids: [held.body.data.id] });
-    await http.put('/playbook-triggers/session_message', { playbook_id: playbook.body.data.id });
-    await converse(daemon, session, 'again');
-    expect(lastOptions(daemon)?.skills).toEqual(['ops-console-skills:held', ...DEFAULTS]);
+    await http.post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
+    await converse(daemon, session, '/held again');
+    expect(lastOptions(daemon)).not.toHaveProperty('skills');
     expect(skillRules(daemon)).toEqual([]);
   });
 });

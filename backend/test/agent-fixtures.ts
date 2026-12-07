@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
-import { GitHost, type PlaybookTrigger, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import { GitHost, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import WebSocket from 'ws';
 import type { RelayConfig } from '../src/accounts/console-relay';
@@ -14,7 +14,6 @@ import { STORE, type Store } from '../src/db/store';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
-import { BUILTIN_STEPS } from '../src/playbooks/builtins';
 import { FakeAgentSdk, type Step } from './fakes/agent-sdk';
 import { FakeUsageSource } from './fakes/usage-source';
 import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
@@ -216,15 +215,5 @@ export function gate(): { promise: Promise<void>; open: () => void } {
   return { promise, open };
 }
 
-/** A step turn's answer: the outcome and summary the console reads. */
-export const stepAnswer = (summary = 'ok', outcome: 'done' | 'skipped' | 'failed' = 'done'): Step => ({
-  text: `\`\`\`json\n${JSON.stringify({ outcome, summary })}\n\`\`\``,
-});
-
-/**
- * One scripted run per step of `trigger`'s built-in Playbook, each answering done; `turns` gives the run at a step's
- * index instead.
- */
-export function stepTurns(trigger: PlaybookTrigger, turns: Record<number, Step[]> = {}): Step[][] {
-  return BUILTIN_STEPS[trigger].map((_step, index) => turns[index] ?? [stepAnswer()]);
-}
+/** A job's one run of its Trigger skill: `steps` first, then the agent ends its turn. */
+export const skillRun = (...steps: Step[]): Step[] => [...steps, { text: 'Worked through every step of the skill.' }];
