@@ -32,7 +32,6 @@ const session = (id: string, repoId: string, title: string, state = 'idle', bran
   branch,
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [] as { number: number; url: string; branch: string }[],

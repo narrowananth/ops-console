@@ -22,14 +22,14 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   check and merge checks. Review with agent, Check replies and Address comments each open a Session on a pull request.
 - **Browser panel and Terminals.** A Session has a Chrome page you and the agent both drive, with Chrome's DevTools,
   element pick and Local servers, and a Terminals dock for shells and long-running processes.
-- **Connections in a Session.** Ask a question in plain words and have the agent query your databases. You tick the
-  Connections in the composer, and the read-only ones your Repo's `.env` names are ticked for you. Answers come back as
+- **Connections in a Session.** Ask a question in plain words and have the agent query your databases. Every Session
+  reaches every Connection you added with access, and `#name` names one in a message. Answers come back as
   Results and a Comparison.
 - **Triggers and Skills.** Each agent button runs one skill that holds its steps: the console's own, or one of yours
   picked on the Triggers page, with up to 8 Helper skills from the built-in packs or your own.
 - **Integrations, Connections and MCP Servers.** Twenty-one Connectors sign in once, for every Claude account through the Console relay (Datadog,
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
-  sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Environment and an Access Level. Scheduled
+  sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks.
 - **Anonymous Sessions.** A Session with no Repo can also add Connections, MCP Servers and Connectors from what you type,
   after you approve each one, and asks for a password in a masked field the agent never sees. Accounts & Privacy shows

@@ -74,7 +74,6 @@ const REPORT = {
   started_at: ago(2),
   finished_at: ago(1),
   skill: null,
-  playbook: null,
 };
 
 async function routeMonitor(page: Page, alert: ReturnType<typeof alertOf>, report: unknown = null) {

@@ -481,7 +481,6 @@ test('the Sessions page has no page bar: the Session header is the top bar and t
     branch: 'main',
     pr_number: null,
     pr_action: null,
-    connection_ids: null,
     extra_repo_ids: [],
     pull_request: null,
     pull_requests: [],

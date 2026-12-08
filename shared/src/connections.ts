@@ -10,13 +10,6 @@ export enum ConnectionType {
   Kafka = 'kafka',
 }
 
-export enum ConnectionEnv {
-  Local = 'local',
-  Dev = 'dev',
-  Staging = 'staging',
-  Prod = 'prod',
-}
-
 export enum AccessLevel {
   None = 'none',
   Read = 'read',
@@ -116,7 +109,6 @@ export const connectionSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.enum(ConnectionType),
-  env: z.enum(ConnectionEnv),
   access: z.enum(AccessLevel),
   config: z.record(z.string(), z.unknown()),
   status: z.enum(HealthStatus),
@@ -124,7 +116,6 @@ export const connectionSchema = z.object({
   latency_ms: z.number().nullable(),
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
-  is_prod: z.boolean(),
   secret_stored: z.boolean(),
 });
 
@@ -140,7 +131,6 @@ const nameSchema = z.string().regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, 
 export const createConnectionSchema = z.object({
   name: nameSchema,
   type: z.enum(ConnectionType),
-  env: z.enum(ConnectionEnv),
   access: z.enum(AccessLevel).optional(),
   config: z.record(z.string(), z.unknown()),
   secret: z.string().min(1).optional(),
@@ -150,7 +140,6 @@ export type CreateConnection = z.infer<typeof createConnectionSchema>;
 
 export const updateConnectionSchema = z.object({
   name: nameSchema.optional(),
-  env: z.enum(ConnectionEnv).optional(),
   access: z.enum(AccessLevel).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.string().min(1).optional(),

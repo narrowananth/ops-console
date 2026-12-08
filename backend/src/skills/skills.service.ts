@@ -18,7 +18,6 @@ import { ApiError } from '../common/errors';
 import { installedSkillPacks, skills, triggerHelperSkills } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
 import { TRIGGER_OF_SKILL, TRIGGER_SKILLS } from '../triggers/trigger-skills';
-import { playbookSkills } from '../triggers/upgrade-records';
 import { BUILTIN_SKILL_NAMES, type CatalogPack, SKILL_CATALOG } from './skill-catalog';
 
 type SkillRow = typeof skills.$inferSelect;
@@ -48,12 +47,11 @@ export class SkillsService {
   constructor(@Inject(STORE) private readonly store: Store) {}
 
   list(): SkillList {
-    const madeFrom = this.playbookOfSkill();
     const custom = this.store.db
       .select()
       .from(skills)
       .all()
-      .map((row) => this.view(row, madeFrom));
+      .map((row) => this.view(row));
     const builtin = this.installedBuiltins().map(({ pack, skill }) => this.builtinView(pack, skill));
     return { items: [...custom, ...builtin].sort(byName) };
   }
@@ -145,7 +143,7 @@ export class SkillsService {
       emit('skills.changed', {});
       return created;
     });
-    return this.view(row, this.playbookOfSkill());
+    return this.view(row);
   }
 
   patch(id: string, patch: SkillPatch): Skill {
@@ -167,7 +165,7 @@ export class SkillsService {
       emit('skills.changed', {});
       return updated;
     });
-    return this.view(row, this.playbookOfSkill());
+    return this.view(row);
   }
 
   /**
@@ -252,7 +250,6 @@ export class SkillsService {
       description: skill.description,
       instructions: skill.instructions,
       pack: pack.id,
-      playbook_id: null,
     };
   }
 
@@ -263,7 +260,7 @@ export class SkillsService {
     }
   }
 
-  private view(row: SkillRow, madeFrom: Map<string, string>): Skill {
+  private view(row: SkillRow): Skill {
     return {
       id: row.id,
       kind: SkillKind.Custom,
@@ -271,13 +268,7 @@ export class SkillsService {
       description: row.description,
       instructions: row.instructions,
       pack: null,
-      playbook_id: madeFrom.get(row.id) ?? null,
     };
-  }
-
-  /** A Custom Skill's id to the Playbook it was made from at the upgrade. */
-  private playbookOfSkill(): Map<string, string> {
-    return new Map(Object.entries(playbookSkills(this.store.db)).map(([playbook, skill]) => [skill, playbook]));
   }
 
   private row(tx: Tx, id: string): SkillRow {

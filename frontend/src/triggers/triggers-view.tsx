@@ -1,9 +1,7 @@
 import {
   BUILTIN_ID_PREFIX,
   type HelperSkill,
-  type MigrationNotice,
   SKILL_LIMITS,
-  SKILL_TRIGGERS,
   SkillKind,
   type SkillPack,
   SkillSource,
@@ -15,19 +13,19 @@ import {
   type TriggerSkill,
   type TriggerView,
 } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
-import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { item } from '../components/ui/item';
 import { Toggle } from '../components/ui/toggle';
-import { useDismissTriggerNotice, usePatchTrigger, useSkillPacks, useSkills, useTriggers } from '../lib/queries';
+import { usePatchTrigger, useSkillPacks, useSkills, useTriggers } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { returnState } from '../lib/return-to';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
-import { NO_SKILL_LINES, TRIGGER_GROUPS, TRIGGER_TIPS, type TriggerKind, triggerKind, triggerWords } from './labels';
+import { NO_SKILL_LINES, TRIGGER_GROUPS, TRIGGER_TIPS, type TriggerKind, triggerKind } from './labels';
 import { SourceTag } from './source-tag';
 
 /** The Dropdown value for a Trigger running its built-in Trigger skill. */
@@ -66,49 +64,46 @@ export function TriggersView() {
   const label = TRIGGER_LABELS[selected].label;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {list.data.notice && <UpgradeNotice notice={list.data.notice} />}
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <aside
-          aria-label="Triggers"
-          className="flex w-80 flex-none flex-col gap-1 overflow-y-auto border-r border-line px-3 py-4"
-        >
-          {TRIGGER_GROUPS.map((group) => (
-            <section key={group.tab} aria-label={group.tab} className="flex flex-col gap-0.5">
-              <div className={`mt-2 mb-1 px-2 first:mt-0 ${caption}`}>{group.tab}</div>
-              {group.triggers.map((trigger) => {
-                const skill = views.find((row) => row.trigger === trigger)?.skill ?? null;
-                const yours = skill?.source === SkillSource.Custom;
-                return (
-                  <button
-                    key={trigger}
-                    type="button"
-                    aria-current={trigger === selected ? 'true' : undefined}
-                    title={TRIGGER_TIPS[trigger]}
-                    onClick={() => setAddress({ trigger }, { replace: true })}
-                    className={`flex items-center gap-2.5 px-3 py-2.5 text-[13px] ${item(trigger === selected)}`}
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <aside
+        aria-label="Triggers"
+        className="flex w-80 flex-none flex-col gap-1 overflow-y-auto border-r border-line px-3 py-4"
+      >
+        {TRIGGER_GROUPS.map((group) => (
+          <section key={group.tab} aria-label={group.tab} className="flex flex-col gap-0.5">
+            <div className={`mt-2 mb-1 px-2 first:mt-0 ${caption}`}>{group.tab}</div>
+            {group.triggers.map((trigger) => {
+              const skill = views.find((row) => row.trigger === trigger)?.skill ?? null;
+              const yours = skill?.source === SkillSource.Custom;
+              return (
+                <button
+                  key={trigger}
+                  type="button"
+                  aria-current={trigger === selected ? 'true' : undefined}
+                  title={TRIGGER_TIPS[trigger]}
+                  onClick={() => setAddress({ trigger }, { replace: true })}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 text-[13px] ${item(trigger === selected)}`}
+                >
+                  <span className={`size-2 flex-none rounded-full ${yours ? 'bg-accent' : 'bg-neutral-400'}`} />
+                  <b className="min-w-0 flex-1 truncate">{TRIGGER_LABELS[trigger].label}</b>
+                  <span
+                    className={`max-w-32 truncate text-xs ${yours ? 'font-semibold text-accent-700' : 'text-neutral-700'}`}
                   >
-                    <span className={`size-2 flex-none rounded-full ${yours ? 'bg-accent' : 'bg-neutral-400'}`} />
-                    <b className="min-w-0 flex-1 truncate">{TRIGGER_LABELS[trigger].label}</b>
-                    <span
-                      className={`max-w-32 truncate text-xs ${yours ? 'font-semibold text-accent-700' : 'text-neutral-700'}`}
-                    >
-                      {skill === null ? 'No Trigger skill' : yours ? skill.name : 'Built-in'}
-                    </span>
-                  </button>
-                );
-              })}
-            </section>
-          ))}
-        </aside>
-        <section aria-label={label} className="min-w-0 flex-1 overflow-y-auto">
-          {view ? (
-            <TriggerPanel key={selected} view={view} />
-          ) : (
-            <Empty>Could not read {label}: the daemon sent no settings for it.</Empty>
-          )}
-        </section>
-      </div>
+                    {skill === null ? 'No Trigger skill' : yours ? skill.name : 'Built-in'}
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+        ))}
+      </aside>
+      <section aria-label={label} className="min-w-0 flex-1 overflow-y-auto">
+        {view ? (
+          <TriggerPanel key={selected} view={view} />
+        ) : (
+          <Empty>Could not read {label}: the daemon sent no settings for it.</Empty>
+        )}
+      </section>
     </div>
   );
 }
@@ -442,76 +437,4 @@ function SettingsCard({
       )}
     </section>
   );
-}
-
-/** What became of each Playbook at the upgrade, until the operator dismisses it. */
-function UpgradeNotice({ notice }: { notice: MigrationNotice }) {
-  const dismiss = useDismissTriggerNotice();
-  const skills = useSkills();
-  const idOf = (name: string) =>
-    skills.data?.items.find((skill) => skill.kind === SkillKind.Custom && skill.name === name)?.id;
-  return (
-    <section
-      aria-label="Playbooks became Custom Skills"
-      className="mx-6 mt-4 flex flex-none flex-col gap-2 rounded-xl border border-accent-200 bg-accent-100/50 px-4 py-3 text-[13px]"
-    >
-      <div className="flex items-center gap-2">
-        <b className="min-w-0 flex-1">Your Playbooks are now Custom Skills</b>
-        <Button
-          className="px-2.5 py-1 text-xs"
-          disabled={dismiss.isPending}
-          title="Hide this notice for good"
-          onClick={() => dismiss.mutate()}
-        >
-          Dismiss
-        </Button>
-      </div>
-      <p className={note}>
-        Each Trigger now runs one skill. Each Playbook you made became a Custom Skill holding its rules and steps, and a
-        Trigger that ran it runs that Skill now.
-      </p>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {notice.map((row) => {
-          const id = idOf(row.skill);
-          const name: ReactNode = <span className="font-mono font-semibold">{row.skill}</span>;
-          return (
-            <li key={row.skill}>
-              {row.playbook} became {id ? <Link to={skillPage(id)}>{name}</Link> : name}. {becameWords(row)}
-            </li>
-          );
-        })}
-      </ul>
-      {dismiss.error && (
-        <p role="alert" className="m-0 text-xs text-accent-700">
-          {dismiss.error.message}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** Which Triggers run the Skill now, and how to call one that ran on a chat. */
-function becameWords(row: MigrationNotice[number]): string {
-  const runs = row.triggers.filter((trigger) => SKILL_TRIGGERS.includes(trigger));
-  const chats = row.triggers.filter((trigger) => !SKILL_TRIGGERS.includes(trigger));
-  const words = [
-    runs.length > 0 ? `${triggerWords(runs)} ${runs.length === 1 ? 'runs' : 'run'} it.` : '',
-    chats.length > 0 ? `It ran on ${triggerWords(chats)}: call it with $${row.skill} when you want it.` : '',
-  ].filter(Boolean);
-  return words.length > 0 ? words.join(' ') : 'It ran on no Trigger.';
-}
-
-/**
- * An old Playbooks address. `?playbook=<id>` of a Playbook the upgrade made into a Custom Skill opens that Skill; any
- * other opens the Triggers page.
- */
-export function PlaybookAddress() {
-  const [params] = useSearchParams();
-  const playbook = params.get('playbook');
-  const skills = useSkills();
-  if (playbook !== null && skills.isPending) return <Empty>Reading Skills…</Empty>;
-  const became = playbook === null ? undefined : skills.data?.items.find((skill) => skill.playbook_id === playbook);
-  if (became) return <Navigate to={skillPage(became.id)} replace />;
-  const trigger = params.get('trigger');
-  return <Navigate to={trigger ? `/triggers?${new URLSearchParams({ trigger })}` : '/triggers'} replace />;
 }

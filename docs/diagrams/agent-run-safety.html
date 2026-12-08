@@ -23,7 +23,7 @@
   <div class="diagram-container">
 <svg viewBox="0 64 1220 1020" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agent-run-safety-title agent-run-safety-desc">
 <title id="agent-run-safety-title">Agent run safety: what runs where, and what holds</title>
-<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands and file tools run as the operator with no sandbox, open to any host and any folder the operator can reach, the Keychain folder and runtime.json included, while the daemon, MCP servers and the console tools run in their own processes. Nothing blocks a call or asks on the console's account. In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals; Full, the default, asks nothing. The console pushes and opens pull requests with its own tool, a Session reaches only its ticked Connections, a Trigger run gets only its skills, and a secret the console keeps in the Keychain shows as [redacted] wherever it would reach the operator.</desc>
+<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands and file tools run as the operator with no sandbox, open to any host and any folder the operator can reach, the Keychain folder and runtime.json included, while the daemon, MCP servers and the console tools run in their own processes. Nothing blocks a call or asks on the console's account. In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals; Full, the default, asks nothing. The console pushes and opens pull requests with its own tool, every run reaches every Connection with access, a Trigger run gets only its skills, and a secret the console keeps in the Keychain shows as [redacted] wherever it would reach the operator.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -103,7 +103,7 @@
 <text x="327.5" y="227" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">KEPT</text>
 <text x="378" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">What holds</text>
 <text x="378" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">console pushes, opens PRs</text>
-<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ticked Connections only</text>
+<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Trigger run: its skills</text>
 <circle cx="448" cy="216" r="8" fill="#2d3142"/>
 <text x="448" y="219.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">7</text>
 <rect x="304" y="316" width="148" height="64" rx="6" fill="#f5f5f5"/>
@@ -165,7 +165,7 @@
 <text x="1013" y="227" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
 <text x="1074" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MCP servers</text>
 <text x="1074" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Datadog · Jira · DBs</text>
-<text x="1074" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access Level · PROD tag</text>
+<text x="1074" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access Level at launch</text>
 <circle cx="1152" cy="216" r="8" fill="#2d3142"/>
 <text x="1152" y="219.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">8</text>
 <rect x="992" y="408" width="164" height="64" rx="6" fill="#f5f5f5"/>
@@ -213,8 +213,8 @@
 <text x="78" y="848" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">join_repo, save_file, spawn_sessions, start_process, browser_evaluate and run_integration run at once in every Access mode, as the operator, each with an Action Log row.</text>
 <text x="78" y="868" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">open_pull_request needs no Approval. Never forces: a branch that moved is rebased first, and a conflict pushes nothing. Host not connected: refused before the push.</text>
 <text x="78" y="888" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Supervised, Accept edits and Auto pass Claude Code's own edit and command prompts on as Approvals; Full, the default, asks nothing. Stop or a restart expires a pending one.</text>
-<text x="78" y="908" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The console pushes and opens pull requests with its own tool, and the agent is told to use it. A Session reaches only its ticked Connections; a Trigger run gets only its skills.</text>
-<text x="78" y="928" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run as the operator. A Connection's Access Level is the operator's setting and holds when its server launches; PROD is a label.</text>
+<text x="78" y="908" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The console pushes and opens pull requests with its own tool, and the agent is told to use it. Every run reaches every Connection with access; a Trigger run gets only its skills.</text>
+<text x="78" y="928" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run as the operator. A Connection's Access Level is the operator's setting and holds when its server launches, on any Connection.</text>
 <text x="78" y="948" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The Console relay listens on 127.0.0.1 and takes a per-run key, refused once the run ends; CLIProxy must be loopback. A Keychain call over 60 s fails keychain_timeout.</text>
 <text x="78" y="968" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Keychain secrets show as [redacted] in pages, transcript, tool output, Action Log, Terminals, logs and Git host posts; not in Browser screenshots, binary files or data at rest.</text>
 <circle cx="60" cy="785" r="8" fill="#2d3142"/>

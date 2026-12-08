@@ -71,9 +71,8 @@ A page the agent wrote can send what it reads to any host. If text the agent rea
 Repo's files or `.env` values to any host. The operator reads the code in the Session's diff and runs the
 page; the console cannot stop this without blocking the page. A process runs with the Repo's own `.env`, so it may reach
 whatever that file names. A variable that a shell function or a prompt hook exports only after a command runs is not in the
-saved environment. The console flags a process whose `.env` holds the host of a PROD Connection in the dock, but cannot
-see what the process does with it. A process the agent starts runs at once, so a steered chat can start one that
-reaches PROD with no click.
+saved environment. A process the agent starts runs at once, so a steered chat can start one that reaches any database
+that file names with no click.
 
 The Inspector runs on the console's origin, in an iframe or a window, and reads the token from local storage to open its socket, so a flaw in
 DevTools that a hostile page could trigger would reach it. The relay narrows what the window can ask of Chrome; it cannot

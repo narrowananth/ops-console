@@ -47,7 +47,6 @@ const healthItemSchema = z.object({
   name: z.string(),
   /** A Connection's type, a Connector's tool, or `mcp` for an MCP server. */
   kind: z.string(),
-  is_prod: z.boolean(),
   status: z.enum(HealthStatus),
   detail: z.string().nullable(),
   latency_ms: z.number().nullable(),

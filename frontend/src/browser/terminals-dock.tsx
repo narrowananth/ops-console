@@ -1,6 +1,7 @@
 import type { SessionProcess } from '@ops-console/shared';
 import { Fragment, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 import { z } from 'zod';
+import { consolePx, consoleWindow } from '../app/ui-store';
 import { Button } from '../components/ui/button';
 import { useNow } from '../components/ui/elapsed';
 import {
@@ -35,7 +36,7 @@ const TONE = { ok: 'bg-ok', failed: 'bg-accent', idle: 'bg-neutral-400' } as con
 function HeightHandle({ height, onHeight }: { height: number; onHeight: (height: number) => void }) {
   const start = useRef<{ y: number; height: number } | null>(null);
   const move = (event: PointerEvent<HTMLDivElement>) => {
-    if (start.current) onHeight(start.current.height + start.current.y - event.clientY);
+    if (start.current) onHeight(start.current.height + consolePx(start.current.y - event.clientY));
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a horizontal bar that resizes is a separator; <hr> cannot take focus or drags
@@ -124,7 +125,7 @@ export function TerminalsDock({
   const start = useStartProcess(sessionId);
   const act = useProcessAction(sessionId);
   const [stored, setStored] = useStored(TERMINALS_DOCK.key, z.number(), TERMINALS_DOCK.initial);
-  const widest = Math.max(TERMINALS_DOCK.shortest, Math.floor(window.innerHeight * 0.7));
+  const widest = Math.max(TERMINALS_DOCK.shortest, Math.floor(consoleWindow().height * 0.7));
   const [maximized, setMaximized] = useState(false);
   const height = maximized ? widest : Math.round(Math.min(widest, Math.max(TERMINALS_DOCK.shortest, stored)));
   const [picked, setPicked] = useState<string | null>(null);
@@ -298,13 +299,6 @@ export function TerminalsDock({
       {error !== null && (
         <p role="alert" className="m-0 border-b border-line px-3 py-1.5 text-xs text-accent-700">
           {error}
-        </p>
-      )}
-      {current !== undefined && current.prod_connections.length > 0 && (
-        <p role="status" className="m-0 border-b border-line bg-accent-100 px-3 py-1.5 text-xs text-accent-900">
-          This folder's .env names the PROD Connection{current.prod_connections.length > 1 ? 's' : ''}{' '}
-          {current.prod_connections.join(', ')}. The process can reach{' '}
-          {current.prod_connections.length > 1 ? 'them' : 'it'}.
         </p>
       )}
       {processes.isPending ? (

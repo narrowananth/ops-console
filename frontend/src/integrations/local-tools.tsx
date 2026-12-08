@@ -1,16 +1,9 @@
-import { FoundSource, type KubeContextProd, type LocalTool, type LocalToolId } from '@ops-console/shared';
+import { FoundSource, type LocalTool, type LocalToolId } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
-import { ProdTag } from '../devtools/prod-tag';
-import {
-  useFoundDatabases,
-  useInstallLocalTools,
-  useLocalTools,
-  useMarkKubeContext,
-  useRefreshLocalTools,
-} from '../lib/queries';
+import { useFoundDatabases, useInstallLocalTools, useLocalTools, useRefreshLocalTools } from '../lib/queries';
 import { GroupHeader } from './group-header';
 
 /** Each program's own mark; a program with none gets the plain terminal tile. */
@@ -51,51 +44,7 @@ function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disable
   );
 }
 
-const PROD_CONTEXT_TIP = 'A PROD context: it reaches production. The tag is a label only.';
-
-/** A kube context's PROD switch: the red tag when on, a faint one to turn it on when off. */
-function ProdToggle({
-  context,
-  prod,
-  onMark,
-}: {
-  context: string;
-  prod: boolean;
-  onMark: (change: KubeContextProd) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={prod}
-      aria-label={`${prod ? 'Unmark' : 'Mark'} ${context} as PROD`}
-      className="cursor-pointer border-0 bg-transparent p-0"
-      onClick={() => onMark({ context, prod: !prod })}
-    >
-      {prod ? (
-        <ProdTag title={PROD_CONTEXT_TIP} />
-      ) : (
-        <span
-          title="Mark this context PROD"
-          className="text-xs font-semibold text-neutral-700/60 hover:text-accent-700"
-        >
-          PROD
-        </span>
-      )}
-    </button>
-  );
-}
-
-function Status({
-  tool,
-  busy,
-  onInstall,
-  onMark,
-}: {
-  tool: LocalTool;
-  busy: boolean;
-  onInstall: () => void;
-  onMark: (change: KubeContextProd) => void;
-}) {
+function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
   if (tool.installing) {
     return (
       <>
@@ -143,7 +92,6 @@ function Status({
                 {item.name}
                 {item.note && ` (${item.note})`}
               </span>
-              {tool.id === 'kubectl' && <ProdToggle context={item.name} prod={item.prod} onMark={onMark} />}
             </li>
           ))}
         </ul>
@@ -152,17 +100,7 @@ function Status({
   );
 }
 
-function ToolTile({
-  tool,
-  busy,
-  onInstall,
-  onMark,
-}: {
-  tool: LocalTool;
-  busy: boolean;
-  onInstall: () => void;
-  onMark: (change: KubeContextProd) => void;
-}) {
+function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
   return (
     <li
       // A Connector program has no name of its own for assistive tools: its card on this page is found by a name such as
@@ -175,7 +113,7 @@ function ToolTile({
         <span className="min-w-0 truncate font-heading text-sm font-semibold text-text">{tool.name}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <Status tool={tool} busy={busy} onInstall={onInstall} onMark={onMark} />
+        <Status tool={tool} busy={busy} onInstall={onInstall} />
       </div>
       {tool.used_by.length > 0 && <p className="m-0 text-xs text-neutral-700">Used by {tool.used_by.join(', ')}</p>}
     </li>
@@ -242,7 +180,6 @@ function SectionMessages({ state }: { state: ReturnType<typeof useProgramGroup> 
 /** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
 export function LocalTools() {
   const state = useProgramGroup('tool');
-  const mark = useMarkKubeContext();
   const { tools, install, group, busy } = state;
   return (
     <section aria-label="On this Mac">
@@ -250,7 +187,6 @@ export function LocalTools() {
         <SectionButtons state={state} />
       </GroupHeader>
       <SectionMessages state={state} />
-      {mark.isError && <p className="m-0 pb-2 text-xs text-warn">Could not mark the context: {mark.error.message}</p>}
       {tools.isPending ? (
         <p className="m-0 text-[13px] text-neutral-700">Reading…</p>
       ) : tools.isError ? (
@@ -262,13 +198,7 @@ export function LocalTools() {
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
             {group.map((tool) => (
-              <ToolTile
-                key={tool.id}
-                tool={tool}
-                busy={busy}
-                onInstall={() => install.mutate({ ids: [tool.id] })}
-                onMark={mark.mutate}
-              />
+              <ToolTile key={tool.id} tool={tool} busy={busy} onInstall={() => install.mutate({ ids: [tool.id] })} />
             ))}
           </ul>
           <DockerFound tools={tools.data} />
@@ -295,13 +225,7 @@ export function ConnectorPrograms() {
         className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
       >
         {group.map((tool) => (
-          <ToolTile
-            key={tool.id}
-            tool={tool}
-            busy={busy}
-            onInstall={() => install.mutate({ ids: [tool.id] })}
-            onMark={() => undefined}
-          />
+          <ToolTile key={tool.id} tool={tool} busy={busy} onInstall={() => install.mutate({ ids: [tool.id] })} />
         ))}
       </ul>
     </section>

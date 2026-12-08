@@ -15,11 +15,13 @@ import {
   useDesktopAlerts,
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
+import { type DisplaySize, useUi } from '../app/ui-store';
 import { BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
+import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import {
@@ -756,6 +758,7 @@ function AccountsPane() {
           </Section>
         </>
       )}
+      <DisplaySection />
       <NotificationsSection />
       <MachineSection />
     </div>
@@ -787,6 +790,30 @@ function testedText(result: TestAlertResult): string {
     case 'failed':
       return 'The browser refused to show the alert.';
   }
+}
+
+const DISPLAY_SIZES: { value: DisplaySize; label: string; title: string }[] = [
+  { value: 'small', label: 'Small', title: '80%, as the browser zoomed to 80%' },
+  { value: 'medium', label: 'Medium', title: '90%, as the browser zoomed to 90%' },
+  { value: 'large', label: 'Large', title: "100%, the browser's own size" },
+];
+
+/** How large this browser draws the console. The browser keeps the choice; Medium until one is made. */
+function DisplaySection() {
+  const size = useUi((state) => state.displaySize);
+  const setSize = useUi((state) => state.setDisplaySize);
+  return (
+    <div id="display" className="mb-8 scroll-mt-6">
+      <Section title="Display" sub="How large this browser draws the console.">
+        <NotifyRow
+          title="Display size"
+          text="Small is 80%, Medium 90% and Large 100%, as the browser's own zoom. Text, buttons and panels all scale."
+        >
+          <Segmented label="Display size" hideLabel value={size} onChange={setSize} options={DISPLAY_SIZES} />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
 }
 
 /** One row of Notifications: what it does, and the control that sets it. */

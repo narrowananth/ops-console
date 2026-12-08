@@ -243,7 +243,6 @@ Answer the last message in plain text, in a few sentences.`;
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
       command: `reply in thread ${root}`,
-      isProd: false,
     });
     try {
       const posted = await this.pulls
@@ -300,7 +299,6 @@ Answer the last message in plain text, in a few sentences.`;
         kind: ActionKind.Pr,
         target: `${slug}#${number}`,
         command: `comment on ${found.file && found.line ? `${found.file}:${found.line}` : 'the pull request'}`,
-        isProd: false,
       });
       try {
         const comment = await adapter.postComment(slug, number, {
@@ -368,7 +366,6 @@ Answer the last message in plain text, in a few sentences.`;
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
       command: 'comment the review summary on the pull request',
-      isProd: false,
     });
     try {
       const comment = await this.pulls

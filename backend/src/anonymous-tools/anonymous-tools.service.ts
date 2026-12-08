@@ -59,11 +59,11 @@ export class AnonymousToolsService implements AnonymousTools {
       }
       case 'save_connection': {
         this.resolve(sessionId, call.input.secret);
-        const { name, env, type, config } = call.input;
+        const { name, type, config } = call.input;
         const at = where(config);
         return {
           target: `connection ${name}`,
-          command: `save_connection ${name} ${type} ${at} ${env}`,
+          command: `save_connection ${name} ${type} ${at}`,
         };
       }
       case 'connect_connector':
@@ -130,10 +130,9 @@ export class AnonymousToolsService implements AnonymousTools {
         await this.mcp.authenticate(call.input.name);
         return { started: call.input.name };
       case 'list_connections':
-        return (await this.connections.list()).data.map(({ name, type, env, access, config }) => ({
+        return (await this.connections.list()).data.map(({ name, type, access, config }) => ({
           name,
           type,
-          env,
           access,
           config,
         }));

@@ -18,7 +18,6 @@ import {
   ScanStatus,
   ScanTrigger,
   SessionState,
-  StepStatus,
   type WsEvent,
 } from '@ops-console/shared';
 import Database from 'better-sqlite3';
@@ -34,7 +33,6 @@ import {
   alerts,
   connectors,
   fixes,
-  jobSteps,
   reports,
   repos,
   reviews,
@@ -71,9 +69,6 @@ import { FakeNewRelic } from './fakes/new-relic-logs';
 import { type OtelRecord, otlpLine, writeLogFile } from './fakes/otlp';
 import { FakeProbe } from './fakes/probe';
 import { MIGRATIONS_DIR, startTestDaemon, tempDir } from './helpers';
-
-/** A job's step without its times, which each test run sets anew. */
-const untimed = ({ started_at: _started, finished_at: _finished, ...step }: Record<string, unknown>) => step;
 
 const running: AgentDaemon[] = [];
 
@@ -1189,7 +1184,7 @@ describe('Fix', () => {
     expect(prompts[2]).toContain('Datadog recheck, last hour: still failing');
     expect(prompts[2]).toContain('commit nothing and answer in plain words with why');
     expect(prompts[2]).toContain('https://example.atlassian.net/browse/ORD-7');
-    expect(fix).toMatchObject({ skill: { name: 'monitor-log-fix', source: 'builtin', steps: [] }, playbook: null });
+    expect(fix).toMatchObject({ skill: { name: 'monitor-log-fix', source: 'builtin' } });
     // The commit the agent made is the one the console pushed.
     const pushed = git(ctx.dir, 'ls-remote', 'origin', 'ORD-7-null-order-total').toString().split('\t')[0];
     expect(pushed).toBe(git(worktreeOf(ctx, fix.session_id), 'rev-parse', 'HEAD').toString().trim());
@@ -1755,10 +1750,7 @@ describe('Trigger skills in Monitor jobs', () => {
     ctx.daemon.sdk.script(...skillRun({ wait: hold.promise }));
     ctx.daemon.sdk.script(json(REPORT));
     const started = await ctx.http.post(`/alerts/${alert.id}/verifications`);
-    expect(started.body.data).toMatchObject({
-      skill: { name: 'monitor-log-verify', source: 'builtin', steps: [] },
-      playbook: null,
-    });
+    expect(started.body.data).toMatchObject({ skill: { name: 'monitor-log-verify', source: 'builtin' } });
     // A change after the start changes neither the running job nor its record.
     const mine = await customSkill(ctx, 'checkout-deep-check');
     await setTrigger(ctx, 'verify', { skill_id: mine.id, helper_ids: [] });
@@ -1771,7 +1763,7 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(report).toMatchObject({
       status: 'ready',
       root_cause: REPORT.root_cause,
-      skill: { name: 'monitor-log-verify', source: 'builtin', steps: [] },
+      skill: { name: 'monitor-log-verify', source: 'builtin' },
     });
 
     const calls = ctx.daemon.sdk.calls;
@@ -1804,7 +1796,7 @@ describe('Trigger skills in Monitor jobs', () => {
 
     // The next Verification runs the Custom Skill the Verify Trigger picked since.
     const next = await verify(ctx, alert.id);
-    expect(next.skill).toEqual({ name: 'checkout-deep-check', source: 'custom', steps: [] });
+    expect(next.skill).toEqual({ name: 'checkout-deep-check', source: 'custom' });
     expect(calls.at(-2)?.prompt).toContain('Follow the ops-console-skills:checkout-deep-check skill');
     expect(calls.at(-2)?.options.skills).toEqual(['ops-console-skills:checkout-deep-check', ...defaultSkillNames()]);
   });
@@ -1866,7 +1858,7 @@ describe('Trigger skills in Monitor jobs', () => {
     ctx.daemon.sdk.script(...FIXED);
     ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
     const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
-    expect(confirm.body.data.fix).toMatchObject({ skill: { name: 'lasting-fix', source: 'custom' }, playbook: null });
+    expect(confirm.body.data.fix).toMatchObject({ skill: { name: 'lasting-fix', source: 'custom' } });
     const fix = await until(
       () => ctx.http.get(`/fixes/${confirm.body.data.fix.id}`).then((res) => res.body.data),
       (found) => found.status !== 'running',
@@ -1906,7 +1898,7 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(last?.options.resume).toBeTruthy();
   });
 
-  it('runs a Fix from before Trigger skills again with the Fix Trigger skill and what its Playbook finished', async () => {
+  it('runs a Fix from before Trigger skills again with the Fix Trigger skill', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
@@ -1919,22 +1911,9 @@ describe('Trigger skills in Monitor jobs', () => {
       (status) => status === 'failed',
       'the Fix to fail',
     );
-    // As the upgrade left a Fix that ran a Playbook: no skill copied, its step rows kept.
-    ctx.store.write((tx) => {
-      tx.update(fixes).set({ skill: null, playbookName: 'Fix (built-in)' }).where(eq(fixes.id, fixId)).run();
-      for (const [position, title, status, summary] of [
-        [0, 'Confirm the root cause and look for an existing fix', StepStatus.Done, 'the root cause holds'],
-        [1, 'Check dependent services and contracts', StepStatus.Failed, 'interrupted'],
-      ] as const) {
-        tx.insert(jobSteps)
-          .values({ id: crypto.randomUUID(), fixId, position, title, instructions: 'Do it.', status, summary })
-          .run();
-      }
-    });
-    expect((await ctx.http.get(`/fixes/${fixId}`)).body.data).toMatchObject({
-      skill: null,
-      playbook: { name: 'Fix (built-in)' },
-    });
+    // As the upgrade left a Fix from before: no skill copied.
+    ctx.store.write((tx) => tx.update(fixes).set({ skill: null }).where(eq(fixes.id, fixId)).run());
+    expect((await ctx.http.get(`/fixes/${fixId}`)).body.data.skill).toBeNull();
     const before = ctx.daemon.sdk.calls.length;
     ctx.daemon.sdk.script(...FIXED);
     ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
@@ -1944,19 +1923,8 @@ describe('Trigger skills in Monitor jobs', () => {
       (found) => found.status !== 'running',
       'the retried Fix to end',
     );
-    expect(fix).toMatchObject({
-      status: 'done',
-      skill: { name: 'monitor-log-fix', source: 'builtin' },
-      playbook: { name: 'Fix (built-in)' },
-    });
-    expect(fix.playbook.steps.map(untimed)).toEqual([
-      { title: 'Confirm the root cause and look for an existing fix', status: 'done', summary: 'the root cause holds' },
-      { title: 'Check dependent services and contracts', status: 'failed', summary: 'interrupted' },
-    ]);
+    expect(fix).toMatchObject({ status: 'done', skill: { name: 'monitor-log-fix', source: 'builtin' } });
     const prompts = ctx.daemon.sdk.calls.slice(before).map((call) => call.prompt);
-    expect(prompts[0]).toContain(
-      "Before Trigger skills, this job's Playbook finished these steps:\n- Confirm the root cause and look for an existing fix: the root cause holds\nUse what they found.",
-    );
     expect(prompts[0]).toContain('Follow the ops-console-skills:monitor-log-fix skill');
   });
 
@@ -1989,47 +1957,16 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(report.error_message).toBe('stopped by the operator');
     expect(ctx.daemon.sdk.calls).toHaveLength(1);
   });
-
-  it('fails a Playbook step a job from before left running, and its Report, as interrupted', async () => {
-    const dataDir = await tempDir();
-    const first = await start({ dataDir });
-    const alert = await failing(first);
-    await linkRepo(first, alert.service.id);
-    const started = await verify(first, alert.id);
-    first.store.write((tx) => {
-      tx.update(reports)
-        .set({ status: RunStatus.Running, skill: null, playbookName: 'Verify (built-in)' })
-        .where(eq(reports.id, started.id))
-        .run();
-      for (const [position, status] of [StepStatus.Done, StepStatus.Running, StepStatus.Pending].entries()) {
-        tx.insert(jobSteps)
-          .values({ id: crypto.randomUUID(), reportId: started.id, position, title: `Step ${position + 1}`, status })
-          .run();
-      }
-      tx.update(alerts).set({ status: AlertStatus.Verifying }).where(eq(alerts.id, alert.id)).run();
-    });
-    await first.daemon.stop();
-    running.pop();
-    const second = await start({ dataDir, datadog: first.datadog });
-    const report = (await second.http.get(`/reports/${started.id}`)).body.data;
-    expect(report).toMatchObject({ status: 'failed', skill: null, playbook: { name: 'Verify (built-in)' } });
-    expect(report.playbook.steps.map((step: { status: string; summary: string | null }) => step.status)).toEqual([
-      'done',
-      'failed',
-      'pending',
-    ]);
-    expect(report.playbook.steps[1].summary).toBe('interrupted');
-  });
 });
 
-describe('Migrations of Fixes from before Playbooks', () => {
-  it('turns the Code and Tests stages of an earlier Fix into step rows it keeps to read', async () => {
+describe('Migrations of Fixes from before the Skill stage', () => {
+  it('moves an earlier Fix at its Code or Tests stage to the Skill stage', async () => {
     const dataDir = await tempDir();
     const older = await tempDir('ops-console-migrations-');
     await cp(MIGRATIONS_DIR, older, { recursive: true });
     const journalFile = path.join(older, 'meta', '_journal.json');
     const journal = JSON.parse(await readFile(journalFile, 'utf8'));
-    // The database as it was before Playbooks: every migration from 0015 on is left out.
+    // The database as it was before the Code and Tests stages became one: every migration from 0015 on is left out.
     const cut = journal.entries.findIndex((entry: { tag: string }) => entry.tag === '0015_playbooks');
     journal.entries = journal.entries.slice(0, cut);
     await writeFile(journalFile, JSON.stringify(journal));
@@ -2047,20 +1984,12 @@ describe('Migrations of Fixes from before Playbooks', () => {
     const after = await startTestDaemon({ dataDir });
     await after.stop();
     const db = new Database(path.join(dataDir, 'state.db'));
-    const fix = (id: string) => db.prepare('SELECT stage, playbook_name FROM fixes WHERE id = ?').get(id);
-    const stepsOf = (id: string) =>
-      db
-        .prepare('SELECT title, status, writes FROM job_steps WHERE fix_id = ? ORDER BY position')
-        .all(id)
-        .map((row) => Object.values(row as object));
-    expect(fix('at-tests')).toEqual({ stage: 'steps', playbook_name: 'Fix (built-in)' });
-    expect(stepsOf('at-tests')).toEqual([
-      ['Code', 'done', 1],
-      ['Tests', 'running', 1],
+    const stages = db.prepare('SELECT id, stage FROM fixes ORDER BY id').all();
+    expect(stages).toEqual([
+      { id: 'at-pr', stage: 'pr' },
+      { id: 'at-tests', stage: 'steps' },
+      { id: 'at-ticket', stage: 'ticket' },
     ]);
-    expect(fix('at-ticket')).toEqual({ stage: 'ticket', playbook_name: 'Fix (built-in)' });
-    expect(stepsOf('at-ticket').map(([, status]) => status)).toEqual(['pending', 'pending']);
-    expect(stepsOf('at-pr').map(([, status]) => status)).toEqual(['done', 'done']);
     db.close();
   });
 });

@@ -2,7 +2,6 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleD
 import {
   CheckTarget,
   CONNECTOR_SERVERS,
-  ConnectionEnv,
   ConnectorId,
   ErrorCode,
   HEALTH_CHECKS_DEFAULT,
@@ -321,10 +320,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private item(
-    base: Pick<
-      HealthItem,
-      'target' | 'id' | 'name' | 'kind' | 'is_prod' | 'status' | 'detail' | 'latency_ms' | 'last_checked_at'
-    >,
+    base: Pick<HealthItem, 'target' | 'id' | 'name' | 'kind' | 'status' | 'detail' | 'latency_ms' | 'last_checked_at'>,
     now: number,
   ): HealthItem {
     const newestFirst = this.history(base.target, base.id);
@@ -359,7 +355,6 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
             id: row.id,
             name: row.name,
             kind: row.type,
-            is_prod: row.env === ConnectionEnv.Prod,
             status: row.status,
             detail: row.statusDetail,
             latency_ms: row.latencyMs,
@@ -377,7 +372,6 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
           id: server.name,
           name: server.name,
           kind: 'mcp',
-          is_prod: false,
           status: server.enabled ? server.status : HealthStatus.Off,
           detail: server.status_detail,
           latency_ms: null,
@@ -392,7 +386,6 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
           id: connector.id,
           name: connector.name,
           kind: connector.id,
-          is_prod: false,
           status: connector.status,
           detail: connector.status_detail,
           latency_ms: null,

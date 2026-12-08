@@ -29,16 +29,14 @@ The console's own tools run at once in every Access mode, each with an Action Lo
 
 ## What a run reaches
 
-- A Session reaches only the Connections in its scope: the ones you tick or tag, and the read ones its Repo's untracked `.env` file names when the Session is made. A PR Session reaches the read Connections its Repo's `.env` names, PROD ones included: no PROD or dev label holds a Connection back.
+- Every Session and every run reaches every Connection whose Access Level is not none. There is no scope to tick and no PROD or dev label.
 - A Trigger run gets only the skills it is given.
 - Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, never a Verification, a Fix or a pull request job. Their tools run as any other tool does, and the Access mode decides whether Claude Code asks first. See [Connectors](/docs/connectors/).
 - An Anonymous Session's setup tools save Connections, register Connectors and MCP Servers and read Keychain items at once. A secret you type in a masked field goes to the Keychain and never to the agent, which gets a placeholder in its place.
 
 ## Production data
 
-A Connection tagged PROD is always marked. The tag is a label: the Access Level you set (none, read, or read and write) decides what the agent may do, in any Environment, PROD included, and the console applies it when the Connection's server launches. Nothing asks before a write that level allows.
-
-You can mark a Kubernetes context PROD on the kubectl row of On this Mac in Integrations. That is a label too, which the agent's prompt names. A kubectl or Helm command on that context runs as any other command.
+A Connection has no Environment or PROD label. The Access Level you set (none, read, or read and write) decides what the agent may do with it, and the console applies it when the Connection's server launches. Nothing asks before a write that level allows. A kubectl or Helm command runs as any other command, whatever context it targets.
 
 ## The console is local
 

@@ -613,7 +613,6 @@ export class PullRequestsService implements OpenPrBranches {
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
       command: `merge ${slug}#${number}`,
-      isProd: false,
       actor: ActionActor.Operator,
     });
     try {

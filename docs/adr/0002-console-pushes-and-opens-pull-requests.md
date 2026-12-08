@@ -57,19 +57,10 @@ placeholder that the daemon swaps back in inside a call it runs ([ADR 0004](0004
 [ADR 0005](0005-claude-code-is-the-integration-layer.md)), and the operator types one in a masked field of the Session,
 never in the chat. Jobs, Alert Sessions and Repo Sessions do not get these tools.
 
-A Session reaches a Connection only through its Connection scope. The operator ticks Connections in the composer, and the
-console ticks too: when a `repo` Session is made, every Connection with Access Level `read` that a `.env` file in the Repo's
-own checkout names is added to its scope, as ordinary rows the operator may untick later. Only the operator's own local
-files count: not a name ending `.example`, `.sample`, `.template` or `.dist`, and not a file git tracks, since a pull
-request can change that. A Connection is named by its `host` field or the host of a URL in its config, as a whole token, or,
-on this machine, by its port and its database name together. A PR Session has no scope to edit: at each run it reaches the
-same Connections found again from the Repo's own checkout, and never from the pull request's branch, with two limits. It
-gets no PROD Connection this way, and only Access Level `read`, because it reads pull request text and comments the
-operator did not write. An Anonymous Session, and a Repo it clones into, is not matched. A Connection with Access Level
-`write` or `none` is never ticked this way, so nothing the console ticks can write. A PROD Connection with `read` ticked
-into a `repo` Session keeps its tag. PROD is a label: what the agent may do on a Connection is its Access Level, which
-the operator sets in any Environment, PROD included. The daemon reads the file for names only: its text and values
-reach no prompt, transcript, log or Action Log row. Jobs keep their own reach.
+Every Session and every run reaches every Connection whose Access Level is not none. There is no scope per Session to
+tick, and no Environment or PROD label holds a Connection back: the Access Level the operator sets is the only limit. A
+Connection with read launches a read-only server, one with read and write a writable one, and one with none stays out
+of every run.
 
 On any open pull request, the operator's or a teammate's, the push is the console's. In an Address comments Round,
 and only there, the review comments the operator ticked are change requests: the agent may change code to meet them,
@@ -132,10 +123,10 @@ only.
 - **The agent asks for a Connection and the operator approves in one click**: the safer option, and offered first. It lost
   because the operator had already said which database a Repo uses by putting it in the Repo's `.env`, and a click on every
   Session that touches data repeated that answer.
-- **Every read-only Connection in every Session**: no matching to build. It lost because each server costs seconds of
-  start-up and about 20k prompt tokens on every run, and a Session in one Repo would reach the databases of unrelated ones.
-- **Tick Connections when the task mentions data**: the agent's own words, or a pull request's text, would pick what it
-  reaches.
+- **A Connection scope per Session**: the operator ticked Connections in the composer, the console ticked the read ones
+  a Repo's `.env` named, and a PR Session reached the non-PROD read ones its `.env` named. It lost because the operator
+  wants every saved credential usable in every Session, PROD or not, with the Access Level as the only limit; each run
+  now starts every Connection's server, which costs start-up time and prompt tokens.
 - **Show the Address comments diff and wait before the push**: one more stop, but the operator already
   chose the threads, and the commit is on the host to look at after. The Session's changes are also there to read in the
   chat before the agent calls the tool.
@@ -158,11 +149,9 @@ else about it but that it exists, so a copy can land in `~/.ssh`, `~/Library/Lau
 folder. A Spawned Session cannot start others, and `spawn_sessions` is offered only in a chat the operator started, never
 in a job that read log or pull request text.
 
-A Connection named by a `.env` the operator did not mean to connect, such as a shared host, is reachable read-only from
-that Repo's Sessions until they untick it. A PR Session has no untick: only the Repo's file, the Connection's host or its
-Access Level changes what it reaches. What remains is this: a pull request's text can steer a read query on any read
-Connection its Repo's `.env` names, a PROD one included, and the result can go back in a reply. No PROD or dev label
-holds a Connection back; the console ticks a `repo` Session's Connections in view of the operator, who can untick them.
+A run steered by text it read, a pull request's included, can query any Connection, and write one whose Access Level
+allows it, production data included, and the result can go back in a reply. Only the Access Level holds a Connection
+back.
 
 A run steered by log text can execute local commands; the safety lines, the Alert Session's Access mode and the scratch
 copy as its working folder steer them there, and agent runs are not sandboxed

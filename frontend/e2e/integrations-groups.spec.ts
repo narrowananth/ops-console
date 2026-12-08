@@ -77,7 +77,6 @@ const failingItem = (id: string, name: string, status: string, detail: string, m
   id,
   name,
   kind: id,
-  is_prod: false,
   status,
   detail,
   latency_ms: null,

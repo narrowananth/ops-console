@@ -48,7 +48,6 @@ export class PrHostWrites {
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
       command: `reply in thread ${rootId}`,
-      isProd: false,
     });
     try {
       const posted = await this.hosts
@@ -75,7 +74,6 @@ export class PrHostWrites {
       kind: ActionKind.Git,
       target: `${repo.remoteSlug}#${number}`,
       command: `git commit -m ${JSON.stringify(message.split('\n')[0])}`,
-      isProd: false,
     });
     try {
       const commit = await this.git.commitAll(dir, maskSecrets(message));
@@ -97,7 +95,6 @@ export class PrHostWrites {
       kind: ActionKind.Git,
       target: `${repo.remoteSlug}#${number}`,
       command: `git push origin HEAD:refs/heads/${branch}`,
-      isProd: false,
     });
     try {
       await this.git.pushHeadRebasing(dir, branch);
@@ -116,7 +113,6 @@ export class PrHostWrites {
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
       command: `resolve thread ${rootId}`,
-      isProd: false,
     });
     try {
       await this.hosts.for(repo.host).setResolved(slug, number, rootId, true);

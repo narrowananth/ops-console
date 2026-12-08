@@ -2,7 +2,6 @@ import {
   AccessLevel,
   CheckTarget,
   type Connection,
-  ConnectionEnv,
   ConnectionType,
   type FoundDatabase,
   FoundSource,
@@ -34,7 +33,7 @@ import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { statusGlyph } from '../mcp/status';
 import { ConnectionForm } from './connection-form';
-import { ACCESS_TIPS, hostOf, matches, PROD_TIP, TYPE_BLURBS, TYPE_LABELS } from './fields';
+import { ACCESS_TIPS, hostOf, matches, TYPE_BLURBS, TYPE_LABELS } from './fields';
 import { FoundCard, IgnoredPart, PlaceBadge, ScanBar } from './found-databases';
 import { connectionPlace, type Place, portOf } from './place';
 
@@ -99,14 +98,6 @@ function ConnectionCard({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2 font-mono text-[13px] font-semibold">
               <span className="truncate">{connection.name}</span>
-              {connection.is_prod && (
-                <span
-                  title={PROD_TIP}
-                  className="rounded-full bg-accent-100 px-2 py-px font-sans text-xs font-semibold text-accent-700"
-                >
-                  PROD
-                </span>
-              )}
               {health && !failing && isRecovered(health) && <RecoveredPill />}
             </span>
             <span className={`block truncate font-mono text-xs ${failed ? 'text-accent-700' : 'text-neutral-700'}`}>
@@ -178,13 +169,6 @@ function originOf(connection: Connection, found: FoundDatabase[]): ReactNode {
     <PlaceBadge>Installed</PlaceBadge>
   );
 }
-
-const envOf = (connection: Connection): ReactNode =>
-  connection.env === ConnectionEnv.Prod ? null : (
-    <PlaceBadge tone={connection.env === ConnectionEnv.Staging ? 'warn' : 'plain'}>
-      {connection.env.toUpperCase()}
-    </PlaceBadge>
-  );
 
 /** The page header's `+ Add connection`: opens the type picker, and goes while a form or the picker is open. */
 export function AddConnectionButton() {
@@ -316,7 +300,7 @@ export function DevToolsTab() {
   }
 
   const query = search.trim().toLowerCase();
-  const shown = data.filter((item) => matches(query, item.name, TYPE_LABELS[item.type], hostOf(item.config), item.env));
+  const shown = data.filter((item) => matches(query, item.name, TYPE_LABELS[item.type], hostOf(item.config)));
   const onMac = ascending(
     shown.filter((item) => connectionPlace(item) === 'local'),
     (item) => item.name,
@@ -396,7 +380,7 @@ export function DevToolsTab() {
                     key={connection.id}
                     connection={connection}
                     health={healthOf(connection)}
-                    tag={envOf(connection)}
+                    tag={null}
                     onOpen={() => setView({ kind: 'edit', id: connection.id })}
                   />
                 ))}

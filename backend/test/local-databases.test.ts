@@ -1,4 +1,4 @@
-import { ConnectionEnv, ConnectionType, type FoundDatabase } from '@ops-console/shared';
+import { ConnectionType, type FoundDatabase } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connections, settings } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -33,7 +33,7 @@ const keys = (list: FoundDatabase[]) => list.map((one) => one.key).sort();
 const connection = (daemon: AgentDaemon, name: string, type: ConnectionType, config: object) =>
   daemon.app.get<Store>(STORE).write((tx) => {
     tx.insert(connections)
-      .values({ id: crypto.randomUUID(), name, type, env: ConnectionEnv.Local, config: JSON.stringify(config) })
+      .values({ id: crypto.randomUUID(), name, type, config: JSON.stringify(config) })
       .run();
   });
 

@@ -11,7 +11,6 @@ import {
   type ApprovalKind,
   ApprovalStatus,
   type CheckInterval,
-  type ConnectionEnv,
   type ConnectionType,
   type ConnectorId,
   type Effort,
@@ -38,7 +37,6 @@ import {
   type SessionKind,
   SessionState,
   type Severity,
-  type StepStatus,
   type SubagentStatus,
   type Trigger,
 } from '@ops-console/shared';
@@ -57,17 +55,11 @@ import {
 } from 'drizzle-orm/sqlite-core';
 
 /**
- * What a job copied when it started. `skill` is the Trigger skill it follows, as JSON `{ name, source, description,
- * instructions, helpers }`; null on a job from before Trigger skills, which keeps the Playbook it ran to read: its
- * name, its rules and the Skills it was offered (a JSON array of `{ id, name, description, instructions }`, or null).
+ * What a job copied when it started: `skill` is the Trigger skill it follows, as JSON `{ name, source, description,
+ * instructions, helpers }`; null on a job from before Trigger skills.
  */
 function jobCopyColumns() {
-  return {
-    skill: text(),
-    playbookName: text('playbook_name'),
-    playbookRules: text('playbook_rules'),
-    playbookSkills: text('playbook_skills'),
-  };
+  return { skill: text() };
 }
 
 export const nowIso = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
@@ -409,7 +401,6 @@ export const actionLog = sqliteTable(
     target: text().notNull(),
     /** Redacted. */
     command: text().notNull(),
-    isProd: bool('is_prod').notNull().default(false),
     outcome: text().$type<ActionOutcome>().notNull().default(ActionOutcome.Pending),
     errorMessage: text('error_message'),
     finishedAt: text('finished_at'),
@@ -422,7 +413,6 @@ export const actionLog = sqliteTable(
     index('action_log_session_idx').on(table.sessionId, table.at),
     index('action_log_connection_idx').on(table.connectionId),
     index('action_log_alert_idx').on(table.alertId),
-    check('action_log_is_prod_bool', sql`${table.isProd} IN (0, 1)`),
   ],
 );
 
@@ -494,7 +484,6 @@ export const connections = sqliteTable(
     id: text().primaryKey().notNull(),
     name: text().notNull().unique(),
     type: text().$type<ConnectionType>().notNull(),
-    env: text().$type<ConnectionEnv>().notNull(),
     access: text()
       .$type<AccessLevel>()
       .notNull()
@@ -866,20 +855,6 @@ export const sessionPullRequests = sqliteTable(
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
 );
 
-/** The Connections a `devtools` Session may reach. No rows: every Connection with access. */
-export const sessionConnections = sqliteTable(
-  'session_connections',
-  {
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
-    connectionId: text('connection_id')
-      .notNull()
-      .references(() => connections.id, { onDelete: 'cascade' }),
-  },
-  (table) => [primaryKey({ columns: [table.sessionId, table.connectionId] })],
-);
-
 /** A Custom Skill: a named instruction document the operator writes; a run loads it when it is the run's to load. */
 export const skills = sqliteTable(
   'skills',
@@ -968,37 +943,6 @@ export const triggerHelperSkills = sqliteTable(
       'trigger_helper_skills_one_kind',
       sql`(${table.skillId} IS NOT NULL) + (${table.packId} IS NOT NULL AND ${table.skillName} IS NOT NULL) = 1`,
     ),
-  ],
-);
-
-/**
- * The Playbook steps of a Verification or a Fix from before Trigger skills, in order, kept to read. A Trigger skill's
- * run writes none. Exactly one job column is set.
- */
-export const jobSteps = sqliteTable(
-  'job_steps',
-  {
-    id: text().primaryKey().notNull(),
-    reportId: text('report_id').references(() => reports.id, { onDelete: 'cascade' }),
-    fixId: text('fix_id').references(() => fixes.id, { onDelete: 'cascade' }),
-    position: integer().notNull(),
-    title: text().notNull(),
-    instructions: text(),
-    writes: bool('writes').notNull().default(false),
-    status: text()
-      .$type<StepStatus>()
-      .notNull()
-      .default('running' as StepStatus),
-    summary: text(),
-    startedAt: text('started_at'),
-    finishedAt: text('finished_at'),
-  },
-  (table) => [
-    uniqueIndex('job_steps_report_idx').on(table.reportId, table.position).where(sql`${table.reportId} IS NOT NULL`),
-    uniqueIndex('job_steps_fix_idx').on(table.fixId, table.position).where(sql`${table.fixId} IS NOT NULL`),
-    check('job_steps_status', sql`${table.status} IN ('pending', 'running', 'done', 'skipped', 'failed')`),
-    check('job_steps_one_job', sql`(${table.reportId} IS NOT NULL) + (${table.fixId} IS NOT NULL) = 1`),
-    check('job_steps_writes_bool', sql`${table.writes} IN (0, 1)`),
   ],
 );
 

@@ -353,28 +353,6 @@ test('a file the page asks for is chosen in the panel and handed to the page by 
   await expect(page.getByRole('dialog', { name: 'The page asks for a file' })).toHaveCount(0);
 });
 
-test("the dock warns when a process's folder names a PROD Connection (5)", async ({ page, request }) => {
-  const id = await newSession(request);
-  const process = {
-    id: 'p1',
-    session_id: id,
-    name: 'api',
-    command: 'pnpm dev',
-    folder: '/work/shop',
-    state: 'running',
-    exit_code: null,
-    started_at: '2026-11-16T09:00:00.000Z',
-    started_by: 'operator',
-    prod_connections: ['orders-prod', 'billing-prod'],
-  };
-  await page.route(`**/api/sessions/${id}/processes`, (route) => route.fulfill({ json: { data: [process] } }));
-  await openSession(page, id);
-  await page.getByRole('button', { name: 'Terminals' }).click();
-  await expect(
-    page.getByRole('region', { name: 'Terminals' }).getByText(/names the PROD Connections orders-prod, billing-prod/),
-  ).toBeVisible();
-});
-
 type ProcessView = { id: string; name: string; state: string; folder: string; started_at: string };
 
 const processesOf = async (request: APIRequestContext, id: string): Promise<ProcessView[]> =>

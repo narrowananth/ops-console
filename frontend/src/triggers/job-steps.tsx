@@ -1,19 +1,10 @@
-import {
-  type AlertDetail,
-  type JobPlaybook,
-  type JobSkill,
-  type JobStep,
-  StepStatus,
-  type Trigger,
-  type TriggerView,
-} from '@ops-console/shared';
-import { Elapsed } from '../components/ui/elapsed';
+import type { AlertDetail, JobSkill, Trigger, TriggerView } from '@ops-console/shared';
 import { Pathway, PathwayProgress, type PathwayState, type PathwayStep } from '../components/ui/pathway';
 import { useTriggers } from '../lib/queries';
 import { SourceTag } from './source-tag';
 
-/** A Verification or a Fix: the Trigger skill it followed, or the Playbook of a job from before Trigger skills. */
-export type Job = { skill: Pick<JobSkill, 'name' | 'source'> | null; playbook: JobPlaybook | null };
+/** A Verification or a Fix: the Trigger skill it followed; null on a job from before Trigger skills. */
+export type Job = { skill: JobSkill | null };
 
 /** The job an Alert started last: its Fix, or its newest Report when that started later; null before either. */
 export function lastJob({ latest_report: report, fix }: Pick<AlertDetail, 'latest_report' | 'fix'>): Job | null {
@@ -26,75 +17,18 @@ export function useTrigger(trigger: Trigger): TriggerView | undefined {
   return useTriggers().data?.data.find((row) => row.trigger === trigger);
 }
 
-/** "Followed <skill>" with its source tag; a job from before Trigger skills names its Playbook. */
+/** "Followed <skill>" with its source tag; nothing for a job from before Trigger skills. */
 export function Followed({ job }: { job: Job }) {
-  if (job.skill) {
-    return (
-      <span
-        title="The Trigger skill this job followed. Its text was copied when the job started."
-        className="inline-flex items-center gap-1.5 text-xs"
-      >
-        {/* The spaces keep the words apart for a screen reader; the gap lays them out. */}
-        <span className="text-neutral-700">Followed</span> <b className="font-mono">{job.skill.name}</b>{' '}
-        <SourceTag source={job.skill.source} />
-      </span>
-    );
-  }
-  if (job.playbook) {
-    return (
-      <span title="This job ran before Trigger skills, on this Playbook." className="text-xs text-neutral-700">
-        Playbook: {job.playbook.name}
-      </span>
-    );
-  }
-  return null;
-}
-
-const STATE: Record<StepStatus, PathwayState> = {
-  [StepStatus.Pending]: 'pending',
-  [StepStatus.Running]: 'running',
-  [StepStatus.Done]: 'done',
-  [StepStatus.Skipped]: 'skipped',
-  [StepStatus.Failed]: 'failed',
-};
-
-/** "5 done, 1 skipped". */
-function stepTally(steps: JobStep[]): string {
-  const counts = new Map<StepStatus, number>();
-  for (const step of steps) counts.set(step.status, (counts.get(step.status) ?? 0) + 1);
-  return [...counts].map(([status, count]) => `${count} ${status}`).join(', ');
-}
-
-/**
- * The step rows a job from before Trigger skills kept. A job that followed a Trigger skill has none: it runs as one, and
- * its Session holds every turn.
- */
-export const playbookRows = (job: Job): JobStep[] => (job.skill ? [] : (job.playbook?.steps ?? []));
-
-/** A job's Playbook step rows, folded and read only; nothing for a job that followed a Trigger skill. */
-export function PlaybookSteps({ job }: { job: Job }) {
-  const steps = playbookRows(job);
-  if (steps.length === 0) return null;
+  if (!job.skill) return null;
   return (
-    <details className="text-xs">
-      <summary className="cursor-pointer text-neutral-700">Playbook steps · {stepTally(steps)}</summary>
-      <div className="mt-2">
-        <Pathway
-          label="Playbook steps"
-          steps={steps.map((step, index) => ({
-            // The rows never change: the position is their identity.
-            key: String(index),
-            title: step.title,
-            state: STATE[step.status],
-            // A skipped step that never ran has no time.
-            aside: step.started_at ? (
-              <Elapsed from={step.started_at} to={step.finished_at} running={false} />
-            ) : undefined,
-            children: step.summary ? <span>{step.summary}</span> : undefined,
-          }))}
-        />
-      </div>
-    </details>
+    <span
+      title="The Trigger skill this job followed. Its text was copied when the job started."
+      className="inline-flex items-center gap-1.5 text-xs"
+    >
+      {/* The spaces keep the words apart for a screen reader; the gap lays them out. */}
+      <span className="text-neutral-700">Followed</span> <b className="font-mono">{job.skill.name}</b>{' '}
+      <SourceTag source={job.skill.source} />
+    </span>
   );
 }
 

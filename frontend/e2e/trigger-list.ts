@@ -30,7 +30,6 @@ export function triggerList(custom: Record<string, string> = {}) {
         updated_at: null,
       };
     }),
-    notice: null,
   };
 }
 

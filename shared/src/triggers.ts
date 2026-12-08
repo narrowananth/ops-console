@@ -88,21 +88,7 @@ export const triggerViewSchema = z.object({
 
 export type TriggerView = z.infer<typeof triggerViewSchema>;
 
-/**
- * Each Playbook of the upgrade, the Custom Skill it became and the Triggers the Playbook ran on, for the notice on the
- * Triggers page. A job or pull request Trigger among them now runs the Skill; on a chat Trigger it is a `$name` to call.
- */
-export const migrationNoticeSchema = z.array(
-  z.object({ playbook: z.string(), skill: z.string(), triggers: z.array(z.enum(Trigger)) }),
-);
-
-export type MigrationNotice = z.infer<typeof migrationNoticeSchema>;
-
-export const triggerListSchema = z.object({
-  data: z.array(triggerViewSchema),
-  /** Null once the operator dismissed it, or when no Playbook was migrated. */
-  notice: migrationNoticeSchema.nullable(),
-});
+export const triggerListSchema = z.object({ data: z.array(triggerViewSchema) });
 
 export type TriggerList = z.infer<typeof triggerListSchema>;
 
@@ -129,40 +115,10 @@ export const triggerPatchSchema = z
 
 export type TriggerPatch = z.infer<typeof triggerPatchSchema>;
 
-/** How a Playbook step of a job from before Trigger skills ended, or that it ran; `pending`: never reached. */
-export enum StepStatus {
-  Pending = 'pending',
-  Running = 'running',
-  Done = 'done',
-  Skipped = 'skipped',
-  Failed = 'failed',
-}
-
-export const jobStepSchema = z.object({
-  title: z.string(),
-  status: z.enum(StepStatus),
-  summary: z.string().nullable(),
-  /** Null when the step never started. */
-  started_at: z.string().nullable(),
-  finished_at: z.string().nullable(),
-});
-
-export type JobStep = z.infer<typeof jobStepSchema>;
-
 /** The Trigger skill a Verification or a Fix followed, as copied at its start. */
-export const jobSkillSchema = z.object({
-  name: z.string(),
-  source: z.enum(SkillSource),
-  /** Empty: a Trigger skill's run keeps no step rows. */
-  steps: z.array(jobStepSchema),
-});
+export const jobSkillSchema = z.object({ name: z.string(), source: z.enum(SkillSource) });
 
 export type JobSkill = z.infer<typeof jobSkillSchema>;
-
-/** The Playbook a job from before Trigger skills followed: its name and the step rows it kept. */
-export const jobPlaybookSchema = z.object({ name: z.string(), steps: z.array(jobStepSchema) });
-
-export type JobPlaybook = z.infer<typeof jobPlaybookSchema>;
 
 /**
  * The console's rule for pull request descriptions. Every agent run gets it, a Session's chat, a Fix, a pull request

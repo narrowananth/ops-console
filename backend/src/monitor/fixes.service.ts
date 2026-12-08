@@ -30,7 +30,6 @@ import { alerts, fixes, reports, repos, reviews, routes, services, sessions } fr
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { type CodeBase, cloneUrl, codeBaseStep, GIT, Git, GitFailed, parseRemote } from '../repos/git';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
-import { finishedSteps, interruptSteps, jobView } from '../triggers/job-steps';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -121,7 +120,7 @@ export class FixesService {
   }
 
   view(row: FixRow): Fix {
-    return toFix(row, jobView(this.store.db, 'fix', row));
+    return toFix(row);
   }
 
   /**
@@ -361,10 +360,7 @@ export class FixesService {
     return this.pullRequest(context);
   }
 
-  /**
-   * One run of the Fix Trigger skill on the Fix branch. A Fix from before Trigger skills copies the skill now, and its
-   * brief carries what its Playbook finished.
-   */
+  /** One run of the Fix Trigger skill on the Fix branch. A Fix from before Trigger skills copies the skill now. */
   private async followSkill(context: Context): Promise<void> {
     if (context.fix.skill === null) {
       const { skill } = this.triggers.copyFor(Trigger.Fix);
@@ -378,16 +374,12 @@ export class FixesService {
       context.fix = this.row(context.fix.id);
     }
     const skill = this.skillOf(context) as CopiedSkill;
-    const earlier = finishedSteps(this.store.db, { kind: 'fix', id: context.fix.id });
     await this.turn(
       context,
       [
         `${this.brief(context)}\nWork on branch ${context.fix.branch}.`,
-        earlier,
         `${followSkill(skill.name)} End your turn after its last step: the console then asks for the commit and the pull request's description.`,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      ].join('\n\n'),
     );
   }
 
@@ -649,9 +641,8 @@ Change nothing else. ${JSON_ONLY}
     }
   }
 
-  /** What the pull request's description is written from: the Report, what an older Playbook finished, the links. */
+  /** What the pull request's description is written from: the Report and the links. */
   private prMaterial(context: Context, fix: FixRow): string {
-    const earlier = finishedSteps(this.store.db, { kind: 'fix', id: fix.id });
     const links = [
       fix.jiraUrl && `- Jira: ${fix.jiraUrl}`,
       `- Alert: "${context.alert.title}" on ${context.service.name}`,
@@ -660,7 +651,7 @@ Change nothing else. ${JSON_ONLY}
 
 The Report:
 ${context.report.markdown ?? `Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.`}
-${earlier ? `\n${earlier}\n` : ''}
+
 Links:
 ${links.filter(Boolean).join('\n')}`;
   }
@@ -801,7 +792,6 @@ ${links.filter(Boolean).join('\n')}`;
   private recover(): void {
     for (const fix of this.store.db.select().from(fixes).where(eq(fixes.status, FixStatus.Running)).all()) {
       this.fail(fix.id, 'interrupted');
-      this.store.write((tx) => interruptSteps(tx, { kind: 'fix', id: fix.id }));
     }
   }
 }

@@ -3,7 +3,6 @@ import {
   AccessLevel,
   CheckTarget,
   type Connection,
-  ConnectionEnv,
   type ConnectionTestResult,
   ConnectionType,
   type CreateConnection,
@@ -17,7 +16,7 @@ import { eq } from 'drizzle-orm';
 import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
-import { connections, sessionConnections } from '../db/schema';
+import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
@@ -122,7 +121,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     if (body.secret) await this.saveSecret(id, body.secret);
     this.store.write((tx) => {
       tx.insert(connections)
-        .values({ id, name: body.name, type: body.type, env: body.env, access, config: JSON.stringify(config) })
+        .values({ id, name: body.name, type: body.type, access, config: JSON.stringify(config) })
         .run();
     });
     const secret = body.secret ?? null;
@@ -155,12 +154,9 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     }
     this.store.write((tx) => {
       tx.update(connections)
-        .set({ name, env: body.env ?? row.env, access, config: JSON.stringify(config) })
+        .set({ name, access, config: JSON.stringify(config) })
         .where(eq(connections.id, id))
         .run();
-      // A Connection with no access leaves every Dev tools scope.
-      if (access === AccessLevel.None)
-        tx.delete(sessionConnections).where(eq(sessionConnections.connectionId, id)).run();
     });
     return this.get(id);
   }
@@ -291,7 +287,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       );
   }
 
-  /** The Access Level the operator picked, in any Environment, PROD included, as far as the type's MCP Servers allow. */
+  /** The Access Level the operator picked, as far as the type's MCP Servers allow. */
   private accessFor(type: ConnectionType, requested: AccessLevel | undefined): AccessLevel {
     const access = requested ?? (supportsReadOnly(type) ? AccessLevel.Read : AccessLevel.None);
     if (access === AccessLevel.Read && !supportsReadOnly(type)) {
@@ -317,7 +313,6 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       id: row.id,
       name: row.name,
       type: row.type,
-      env: row.env,
       access: row.access,
       config: JSON.parse(row.config) as Record<string, unknown>,
       status: row.status,
@@ -325,7 +320,6 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       latency_ms: row.latencyMs,
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
-      is_prod: row.env === ConnectionEnv.Prod,
       secret_stored: this.stored.has(row.id),
     };
   }

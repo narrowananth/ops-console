@@ -343,7 +343,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
     command: string,
     action: () => Promise<T>,
   ): Promise<T> {
-    const row = this.actionLog.start({ sessionId, kind, target, command, isProd: false, actor: ActionActor.Operator });
+    const row = this.actionLog.start({ sessionId, kind, target, command, actor: ActionActor.Operator });
     try {
       const result = await action();
       this.actionLog.finish(row, ActionOutcome.Ok);

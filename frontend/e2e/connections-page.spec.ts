@@ -5,11 +5,10 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-28T10:00:00.000Z';
 
-const connection = (id: string, name: string, type: string, env: string, config: Record<string, unknown>) => ({
+const connection = (id: string, name: string, type: string, config: Record<string, unknown>) => ({
   id,
   name,
   type,
-  env,
   access: 'read',
   config,
   status: 'ok',
@@ -17,17 +16,16 @@ const connection = (id: string, name: string, type: string, env: string, config:
   latency_ms: 4,
   last_checked_at: NOW,
   created_at: NOW,
-  is_prod: env === 'prod',
   secret_stored: true,
 });
 
 const CONNECTIONS = [
-  connection('c1', 'artemis-local', 'postgres', 'local', { host: 'localhost', port: 5432 }),
-  connection('c2', 'shop-pg', 'postgres', 'local', { host: '127.0.0.1', port: 55432 }),
-  connection('c3', 'broker-local', 'kafka', 'dev', { bootstrap_servers: 'broker.local:9092' }),
-  connection('c4', 'orders-staging', 'postgres', 'staging', { host: 'db.staging.example.com', port: 5432 }),
-  connection('c5', 'cache-prod', 'redis', 'prod', { host: 'cache.example.com', port: 6379 }),
-  connection('c6', 'events-mongo', 'mongodb', 'dev', {}),
+  connection('c1', 'artemis-local', 'postgres', { host: 'localhost', port: 5432 }),
+  connection('c2', 'shop-pg', 'postgres', { host: '127.0.0.1', port: 55432 }),
+  connection('c3', 'broker-local', 'kafka', { bootstrap_servers: 'broker.local:9092' }),
+  connection('c4', 'orders-staging', 'postgres', { host: 'db.staging.example.com', port: 5432 }),
+  connection('c5', 'cache-prod', 'redis', { host: 'cache.example.com', port: 6379 }),
+  connection('c6', 'events-mongo', 'mongodb', {}),
 ];
 
 const found = (key: string, type: string, name: string, port: number, source: string, change = {}) => ({
@@ -62,9 +60,9 @@ async function mock(page: Page, start = [SHOP_DB, REDIS, MONGO], afterScan: unkn
   await page.route('**/api/connections', (route) => {
     if (route.request().method() !== 'POST')
       return route.fulfill({ json: { data: state.connections, meta: { next_cursor: null } } });
-    const body = route.request().postDataJSON() as { name: string; type: string; env: string; config: object };
+    const body = route.request().postDataJSON() as { name: string; type: string; config: object };
     state.created.push(body);
-    const made = connection('c9', body.name, body.type, body.env, body.config as Record<string, unknown>);
+    const made = connection('c9', body.name, body.type, body.config as Record<string, unknown>);
     state.connections.push(made);
     state.found = state.found.filter((item) => item.name !== body.name);
     return route.fulfill({ json: { data: made } });
@@ -129,9 +127,8 @@ test('the filter counts what each section shows, and each filter shows only its 
   ]);
   const external = page.getByRole('region', { name: 'External' });
   await expect(external.getByRole('listitem')).toHaveCount(3);
-  await expect(external.getByRole('listitem', { name: 'cache-prod' })).toContainText('PROD');
-  await expect(external.getByRole('listitem', { name: 'orders-staging' })).toContainText('STAGING');
-  await expect(external.getByRole('listitem', { name: 'events-mongo' })).toContainText('DEV');
+  // A Connection has no Environment: no PROD, STAGING or DEV badge.
+  await expect(external.getByRole('listitem', { name: 'cache-prod' })).not.toContainText('PROD');
 
   await filter.getByRole('button', { name: /^External/ }).click();
   await expect(mac).toHaveCount(0);

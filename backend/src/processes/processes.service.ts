@@ -2,7 +2,6 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
-  ConnectionEnv,
   type CreateProcessBody,
   ErrorCode,
   type LocalServer,
@@ -22,13 +21,12 @@ import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
 import { loadPty } from '../common/pty';
-import { connections, repos, sessionProcesses, sessions } from '../db/schema';
+import { repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { maskSecrets, SecretStream } from '../secrets/secret-values';
 import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
 import { descendantsOf, familyOf, isAlive, processTable, signal } from './process-tree';
-import { prodConnectionsNamedIn } from './prod-env';
 import { readScripts } from './scripts';
 
 const REPLAY_CHARS = 256 * 1024;
@@ -64,7 +62,6 @@ type Live = {
   exitCode: number | null;
   startedAt: string;
   stopRequested: boolean;
-  prod: string[];
   exited: Promise<void>;
   /** Output read from the pty and not yet sent. */
   pending: string;
@@ -325,15 +322,6 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     return servers.sort((a, b) => a.port - b.port);
   }
 
-  private prodIn(folder: string): Promise<string[]> {
-    const prod = this.store.db
-      .select({ name: connections.name, config: connections.config })
-      .from(connections)
-      .where(eq(connections.env, ConnectionEnv.Prod))
-      .all();
-    return prodConnectionsNamedIn(folder, prod);
-  }
-
   startForAgent(sessionId: string, input: { name: string; command: string; folder?: string }): Promise<SessionProcess> {
     return this.start(sessionId, input, TabOpener.Agent);
   }
@@ -403,7 +391,6 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       exit_code: live?.exitCode ?? null,
       started_at: live?.startedAt ?? row.createdAt,
       started_by: row.startedBy === TabOpener.Agent ? TabOpener.Agent : TabOpener.Operator,
-      prod_connections: live?.prod ?? [],
     };
   }
 
@@ -502,11 +489,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
 
   private async spawn(row: ProcessRow): Promise<void> {
     const shell = this.shell();
-    const [nodePty, prod, login] = await Promise.all([
-      loadPty(),
-      this.prodIn(row.folder),
-      row.command ? this.loginEnv.get(shell, row.folder) : null,
-    ]);
+    const [nodePty, login] = await Promise.all([loadPty(), row.command ? this.loginEnv.get(shell, row.folder) : null]);
     const pty = nodePty.spawn(shell, shellArgs(row.command, login), {
       name: 'xterm-256color',
       cols: 120,
@@ -524,7 +507,6 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       exitCode: null,
       startedAt: new Date().toISOString(),
       stopRequested: false,
-      prod,
       exited: new Promise<void>((resolve) => {
         finished = resolve;
       }),

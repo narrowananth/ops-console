@@ -160,6 +160,13 @@
 }
 
 @layer base {
+  /* The console fills the window by percent: the display size's zoom shrinks `100vh` along with every other length. */
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
   body {
     margin: 0;
     background: var(--color-bg);

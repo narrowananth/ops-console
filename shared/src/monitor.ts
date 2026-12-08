@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ConnectorId } from './connectors';
-import { jobPlaybookSchema, jobSkillSchema } from './triggers';
+import { jobSkillSchema } from './triggers';
 
 /** The Connectors Monitor reads logs from, in the order Integrations lists them. */
 export const LOG_SOURCES = [
@@ -206,8 +206,6 @@ export const reportSchema = z.object({
   finished_at: z.string().nullable(),
   /** The Trigger skill it followed; null on a Report from before Trigger skills. */
   skill: jobSkillSchema.nullable(),
-  /** The Playbook a Report from before Trigger skills followed; null on any other. */
-  playbook: jobPlaybookSchema.nullable(),
 });
 
 export type Report = z.infer<typeof reportSchema>;
@@ -241,8 +239,6 @@ export const fixSchema = z.object({
   finished_at: z.string().nullable(),
   /** The Trigger skill it followed; null on a Fix from before Trigger skills. */
   skill: jobSkillSchema.nullable(),
-  /** The Playbook a Fix from before Trigger skills followed; null on any other. */
-  playbook: jobPlaybookSchema.nullable(),
 });
 
 export type Fix = z.infer<typeof fixSchema>;

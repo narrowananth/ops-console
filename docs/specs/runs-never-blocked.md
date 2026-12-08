@@ -31,10 +31,9 @@ text.
 5. No call raises a Crucial Approval. A sign-in or sign-out of Claude or an integration, a credential change, a
    `security` Keychain command, a delete of the console's data or a whole repo, a write to `state.db`, a read of
    `runtime.json` and a call to the console's API with the session token run as the Access mode allows any command.
-6. No call raises a PROD write Approval. A write on a PROD Connection runs when its Access Level allows it, and a
-   `kubectl` or `helm` command on a context marked PROD runs as any other command.
-7. The operator may set Access Level read and write on a PROD Connection, when adding it and when editing it. The
-   console no longer refuses it.
+6. No call raises a PROD write Approval. A write on a Connection runs when its Access Level allows it, and a `kubectl`
+   or `helm` command runs as any other command, whatever context it targets.
+7. A Connection has no Environment or PROD label (`connections-everywhere`), so nothing refuses read and write on one.
 8. The console's own tools run at once in every Access mode, each with an Action Log row: `start_process`, `join_repo`,
    `save_file`, `spawn_sessions`, `browser_evaluate`, `run_integration`, and an Anonymous Session's setup tools (a
    test with a secret, a save, a registration, a sign-in, a Keychain read).
@@ -68,9 +67,8 @@ text.
 19. The console pushes and opens pull requests through `open_pull_request`, which runs at once. A PR Round still ends in
     its submit tool, and the console posts, commits and pushes for it.
 20. A Verification works in a scratch copy and writes a Report, and a Fix starts only when the operator confirms it.
-21. A Session reaches only the Connections in its scope, and a PR Session reaches the read Connections its Repo's
-    untracked `.env` names, PROD ones included: no PROD or dev label holds a Connection back. A Trigger run gets only
-    its skills.
+21. Every Session and every run reaches every Connection whose Access Level is not none (`connections-everywhere`). A
+    Trigger run gets only its skills.
 22. Every Bash and MCP call writes an Action Log row before it runs.
 
 ### Masking

@@ -97,7 +97,6 @@ describe('access modes', () => {
         status: 'approved',
         summary: '$ pnpm build',
         command: 'pnpm build',
-        is_prod: false,
       }),
     ]);
     expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: { command: 'pnpm build' } }]);
@@ -190,7 +189,6 @@ describe('Approvals', () => {
         session_id: expect.any(String),
         kind: 'command',
         summary: '$ rm -rf dist',
-        is_prod: false,
       },
     ]);
     expect(of(events, 'approval.decided')).toEqual([{ approval_id: approval?.id, decision: 'denied' }]);
@@ -578,7 +576,7 @@ describe('Notion Connector', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'notion', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'notion', outcome: 'pending' });
     expect(row.command).toBe('notion-update-page, page_id 1f3a-page, "Release notes"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -694,7 +692,7 @@ describe('Shortcut Connector', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'shortcut', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'shortcut', outcome: 'pending' });
     expect(row.command).toBe('stories-update, story_id 1234, "Fix the cart"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -796,7 +794,7 @@ describe('Render Connector', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'render', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'render', outcome: 'pending' });
     expect(row.command).toBe('create_cron_job, "nightly-report"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -912,7 +910,7 @@ describe('Terraform Connector', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'terraform', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'terraform', outcome: 'pending' });
     expect(row.command).toBe('create_workspace, "example-org", "staging-network"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -972,7 +970,7 @@ describe('Terraform Connector', () => {
 
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
-    const scope = mcpScope(purpose, false, source);
+    const scope = mcpScope(purpose, source);
     return scope.none ? [] : ['grafana', 'newrelic'].filter((name) => !scope.withoutConnectors.includes(name));
   };
 
@@ -1080,7 +1078,6 @@ describe('Local tools', () => {
     const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
     running.push(daemon);
     await api(daemon).get('/machine/local-tools');
-    await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
     const commands = [
       'kubectl apply -f deploy.yaml',
       'kubectl delete pod api',

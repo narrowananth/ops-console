@@ -10,6 +10,7 @@ import {
   SubagentStatus,
 } from '@ops-console/shared';
 import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { consolePx, consoleWindow } from '../app/ui-store';
 import { pinchFactor } from '../components/ui/viewer/pan-zoom';
 import { StatusIcon } from './run-breakdown';
 import { clock as clockOf, clockSeconds, legendMs, PHASE } from './run-look';
@@ -213,7 +214,9 @@ export function Timeline({
     if (!node) return;
     const box = node.getBoundingClientRect();
     const offset =
-      clientX === undefined ? viewWidth / 2 : Math.min(viewWidth, Math.max(0, clientX - box.left - size.names));
+      clientX === undefined
+        ? viewWidth / 2
+        : Math.min(viewWidth, Math.max(0, consolePx(clientX - box.left) - size.names));
     keep.current = { at: layout.timeAt(node.scrollLeft + offset), offset };
     atEnd.current = false;
     setZoom(next <= fitPx * 1.001 ? { kind: 'fit' } : { kind: 'px', px: Math.min(mostPx, next) });
@@ -264,7 +267,7 @@ export function Timeline({
     let moved = false;
     const move = (next: PointerEvent) => {
       if (Math.abs(next.clientX - from) > 4) moved = true;
-      if (moved) node.scrollLeft = base - (next.clientX - from);
+      if (moved) node.scrollLeft = base - consolePx(next.clientX - from);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -695,16 +698,20 @@ function TipHost({ bind }: { bind: (set: (tip: Tip | null) => void) => void }) {
 /** The tooltip of a bar: its phase, the call, when it starts and how long it lasts. It follows the pointer. */
 function BarTip({ tip }: { tip: Tip }) {
   const width = 280;
-  const left = Math.max(8, Math.min(tip.x + 12, window.innerWidth - width - 8));
-  const flip = tip.y > window.innerHeight - 140;
+  // The pointer is in window pixels; the tooltip is placed in the console's own, which the display size may zoom.
+  const view = consoleWindow();
+  const x = consolePx(tip.x);
+  const y = consolePx(tip.y);
+  const left = Math.max(8, Math.min(x + 12, view.width - width - 8));
+  const flip = y > view.height - 140;
   return (
     <div
       role="tooltip"
       className="pointer-events-none fixed z-60 rounded-lg bg-text px-2.5 py-2 text-[11.5px] text-card shadow-lg"
       style={{
         left,
-        top: flip ? undefined : tip.y + 14,
-        bottom: flip ? window.innerHeight - tip.y + 14 : undefined,
+        top: flip ? undefined : y + 14,
+        bottom: flip ? view.height - y + 14 : undefined,
         width,
       }}
     >

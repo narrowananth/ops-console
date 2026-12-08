@@ -1,5 +1,6 @@
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { consolePx } from '../app/ui-store';
 import { DockBottomIcon, DockRightIcon, DockWindowIcon } from '../components/ui/icons';
 import { useStored } from '../lib/remember';
 import { inspectorPath } from './inspector-window';
@@ -82,7 +83,7 @@ function Splitter({
         start.current = { at: point(event), size };
       }}
       onPointerMove={(event: PointerEvent<HTMLDivElement>) => {
-        if (start.current) onSize(start.current.size + start.current.at - point(event));
+        if (start.current) onSize(start.current.size + consolePx(start.current.at - point(event)));
       }}
       onPointerUp={(event) => {
         event.currentTarget.releasePointerCapture(event.pointerId);

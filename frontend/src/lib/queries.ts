@@ -58,7 +58,6 @@ import {
   healthChecksSettingSchema,
   healthOverviewSchema,
   healthSchema,
-  type KubeContextProd,
   keychainHandoverSchema,
   keychainWaitSchema,
   type LocalToolInstall,
@@ -878,15 +877,6 @@ export function useInstallLocalTools() {
   return useMutation({
     mutationFn: (body: LocalToolInstall) => apiSend('POST', '/machine/local-tools/install', body, localToolListSchema),
     onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
-  });
-}
-
-/** Marks a kube context PROD, or unmarks it, and reads the list again. */
-export function useMarkKubeContext() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (body: KubeContextProd) => apiSend('PUT', '/machine/local-tools/kubectl/prod', body, z.undefined()),
-    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.localTools }),
   });
 }
 
@@ -1980,7 +1970,7 @@ export function useCancelFix(id: string) {
   });
 }
 
-/** The seven Triggers in page order, each with its Trigger skill, Helper skills and settings, and the upgrade's notice. */
+/** The seven Triggers in page order, each with its Trigger skill, Helper skills and settings. */
 export function useTriggers() {
   return useQuery({ queryKey: queryKeys.triggers, queryFn: () => apiGet('/triggers', triggerListSchema) });
 }
@@ -1996,15 +1986,6 @@ export function usePatchTrigger() {
         queryKeys.triggers,
         (list) => list && { ...list, data: list.data.map((row) => (row.trigger === view.trigger ? view : row)) },
       ),
-  });
-}
-
-/** Dismisses the notice of the Playbooks the upgrade made into Custom Skills. */
-export function useDismissTriggerNotice() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiSend('DELETE', '/triggers/notice', undefined, z.undefined()),
-    onSuccess: () => client.setQueryData<TriggerList>(queryKeys.triggers, (list) => list && { ...list, notice: null }),
   });
 }
 

@@ -1,4 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { consoleRect, consoleWindow } from '../../app/ui-store';
 import { item, menu } from './item';
 
 export type DropdownOption<T extends string> = { value: T; label: string; description?: string };
@@ -111,11 +112,13 @@ export function Dropdown<T extends string>({
   // room, and scrolls inside whatever room it gets.
   useLayoutEffect(() => {
     if (!open || measured) return;
-    const box = trigger.current?.getBoundingClientRect();
+    const read = trigger.current?.getBoundingClientRect();
     const height = list.current?.scrollHeight;
-    if (!box || height === undefined) return;
+    if (!read || height === undefined) return;
+    const box = consoleRect(read);
+    const view = consoleWindow();
     const margin = 8;
-    const below = window.innerHeight - box.bottom - 4 - margin;
+    const below = view.height - box.bottom - 4 - margin;
     const above = box.top - 6 - margin;
     const preferred = opens === 'up' ? above : below;
     const other = opens === 'up' ? below : above;
@@ -127,15 +130,15 @@ export function Dropdown<T extends string>({
       // A list that would run past the window's edge lines up with the button's other edge.
       const width = list.current?.offsetWidth ?? 0;
       const sideways =
-        rest.left !== undefined && box.left + width > window.innerWidth - margin
-          ? { left: undefined, right: Math.max(margin, window.innerWidth - box.right) }
+        rest.left !== undefined && box.left + width > view.width - margin
+          ? { left: undefined, right: Math.max(margin, view.width - box.right) }
           : rest.right !== undefined && box.right - width < margin
             ? { right: undefined, left: Math.max(margin, box.left) }
             : {};
       return {
         ...rest,
         ...sideways,
-        ...(side === 'up' ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 4 }),
+        ...(side === 'up' ? { bottom: view.height - box.top + 6 } : { top: box.bottom + 4 }),
         maxHeight: Math.min(320, room),
       };
     });
@@ -170,13 +173,15 @@ export function Dropdown<T extends string>({
   };
 
   const toggle = () => {
-    const box = trigger.current?.getBoundingClientRect();
-    if (open || !box) return setPlace(null);
+    const read = trigger.current?.getBoundingClientRect();
+    if (open || !read) return setPlace(null);
+    const box = consoleRect(read);
+    const view = consoleWindow();
     setMeasured(false);
     setQuery('');
     setPlace({
-      ...(opens === 'up' ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 4 }),
-      ...(align === 'left' ? { left: box.left } : { right: window.innerWidth - box.right }),
+      ...(opens === 'up' ? { bottom: view.height - box.top + 6 } : { top: box.bottom + 4 }),
+      ...(align === 'left' ? { left: box.left } : { right: view.width - box.right }),
       minWidth: variant === 'field' ? box.width : undefined,
     });
   };

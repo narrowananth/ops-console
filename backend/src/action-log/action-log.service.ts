@@ -23,7 +23,6 @@ export type ActionToLog = {
   kind: ActionKind;
   target: string;
   command: string;
-  isProd: boolean;
   /** The Connection a database query was for. */
   connectionId?: string;
   /** Who acted; the agent unless the operator did it through the console. */
@@ -39,7 +38,6 @@ function toActionLogRow(row: ActionLogDbRow): ActionLogRow {
     session_id: row.sessionId,
     target: row.target,
     command: row.command,
-    is_prod: row.isProd,
     outcome: row.outcome,
     error_message: row.errorMessage,
     finished_at: row.finishedAt,
@@ -63,7 +61,6 @@ export class ActionLogService {
           sessionId: action.sessionId,
           target: action.target,
           command: redact(action.command),
-          isProd: action.isProd,
           connectionId: action.connectionId ?? null,
         })
         .returning()
@@ -92,7 +89,6 @@ export class ActionLogService {
     const filters: (SQL | undefined)[] = [
       query.session_id === undefined ? undefined : eq(actionLog.sessionId, query.session_id),
       query.kind === undefined ? undefined : eq(actionLog.kind, query.kind),
-      query.is_prod === undefined ? undefined : eq(actionLog.isProd, query.is_prod),
       query.outcome === undefined ? undefined : eq(actionLog.outcome, query.outcome),
     ];
     const after = afterCursor(query.cursor);
@@ -111,5 +107,5 @@ export class ActionLogService {
 }
 
 function emitLogged(emit: Emit, row: ActionLogDbRow): void {
-  emit('action.logged', { id: row.id, kind: row.kind, target: row.target, is_prod: row.isProd, outcome: row.outcome });
+  emit('action.logged', { id: row.id, kind: row.kind, target: row.target, outcome: row.outcome });
 }

@@ -178,11 +178,16 @@ describe('migration that drops the connector CHECK', () => {
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id, keeps its branches as `branches` and adds `skill`.
-    rows.reports = (rows.reports as Row[]).map(({ playbook_id, playbook_branches, ...rest }) => ({
-      ...rest,
-      branches: playbook_branches,
-      skill: null,
-    }));
+    // The Playbook leftovers migration drops the Playbook name, rules and Skills a job kept.
+    rows.reports = (rows.reports as Row[]).map(
+      ({ playbook_id, playbook_branches, playbook_name, playbook_rules, playbook_skills, ...rest }) => ({
+        ...rest,
+        branches: playbook_branches,
+        skill: null,
+      }),
+    );
+    // The Connections everywhere migration drops the PROD mark of an Action Log row.
+    rows.action_log = (rows.action_log as Row[]).map(({ is_prod, ...rest }) => rest);
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
@@ -428,7 +433,7 @@ describe('start-up recovery', () => {
 });
 
 describe('migration that ends the pull request jobs', () => {
-  it('drops the old job rows and their steps, and keeps Sessions, comment records and the steps of Verifications and Fixes', async () => {
+  it('drops the old job rows, and keeps Sessions and comment records', async () => {
     const before = await tempDir('migrations-');
     await cp(MIGRATIONS_DIR, before, { recursive: true });
     const journalFile = path.join(before, 'meta', '_journal.json');
@@ -453,10 +458,6 @@ describe('migration that ends the pull request jobs', () => {
     insert(db, 'pr_reply_checks', { id: 'rc1', repo_id: 'r1', pr_number: 1, comment_id: 'c', head_sha: 'x' });
     insert(db, 'pr_agent_reviews', { id: 'ar1', repo_id: 'r1', pr_number: 1, head_sha: 'x' });
     insert(db, 'agent_comments', { repo_id: 'r1', pr_number: 1, comment_id: 'c1', agent_review_id: 'ar1' });
-    const step = { position: 0, title: 'Step', instructions: 'Do it' };
-    insert(db, 'playbook_steps', { id: 'kept', report_id: 'rep1', ...step });
-    insert(db, 'playbook_steps', { id: 'gone-pass', comment_pass_id: 'cp1', ...step });
-    insert(db, 'playbook_steps', { id: 'gone-review', agent_review_id: 'ar1', ...step });
     db.pragma('foreign_keys = ON');
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
@@ -467,8 +468,6 @@ describe('migration that ends the pull request jobs', () => {
       .map((row) => (row as { name: string }).name);
     expect(names).not.toContain('pr_comment_passes');
     expect(names).not.toContain('pr_reply_checks');
-    // Later migrations keep the Verifications' and Fixes' steps on as job steps.
-    expect(db.prepare('SELECT id FROM job_steps').all()).toEqual([{ id: 'kept' }]);
     expect(db.prepare('SELECT id FROM pr_agent_reviews').all()).toEqual([]);
     expect(db.prepare('SELECT comment_id, agent_review_id FROM agent_comments').all()).toEqual([
       { comment_id: 'c1', agent_review_id: null },
@@ -625,6 +624,46 @@ describe('migration that makes Full access the default', () => {
       { id: 'auto', access_mode: 'full' },
       { id: 'supervised', access_mode: 'full' },
     ]);
+    db.close();
+  });
+});
+
+describe('migration that makes every Connection reachable everywhere', () => {
+  it('drops the Session scopes, the Environment and the PROD marks, and keeps every Connection, Action Log row and Approval', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0062_connections_everywhere');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+    insert(db, 'connections', { id: 'c1', name: 'pg-orders', type: 'postgres', env: 'prod', access: 'write' });
+    insert(db, 'sessions', { id: 's1', title: 'Look around' });
+    insert(db, 'session_connections', { session_id: 's1', connection_id: 'c1' });
+    insert(db, 'action_log', { id: 'act1', session_id: 's1', connection_id: 'c1', is_prod: 1, command: 'select 1' });
+    insert(db, 'approvals', { id: 'ap1', action_log_id: 'act1', session_id: 's1', kind: 'command', summary: 'Run it' });
+    db.prepare("INSERT INTO settings (key, value) VALUES ('prod_kube_contexts', '[\"prod-cluster\"]')").run();
+    const kept = Object.fromEntries(
+      ['connections', 'action_log', 'approvals'].map((table) => [table, dump(db, table)]),
+    );
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    const names = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => (row as { name: string }).name);
+    expect(names).not.toContain('session_connections');
+    expect(dump(db, 'connections')).toEqual((kept.connections as Row[]).map(({ env, ...rest }) => rest));
+    expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, ...rest }) => rest));
+    // The rebuilt Action Log keeps the Approval that points at its row.
+    expect(dump(db, 'approvals')).toEqual(kept.approvals);
+    expect(db.prepare("SELECT key FROM settings WHERE key = 'prod_kube_contexts'").all()).toEqual([]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    // A deleted Action Log row still takes its Approval with it.
+    db.prepare("DELETE FROM action_log WHERE id = 'act1'").run();
+    expect(dump(db, 'approvals')).toEqual([]);
     db.close();
   });
 });

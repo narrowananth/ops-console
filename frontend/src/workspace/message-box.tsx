@@ -13,6 +13,7 @@ import {
 } from '@ops-console/shared';
 import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { consoleRect, consoleWindow } from '../app/ui-store';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { apiBlob } from '../lib/api';
@@ -239,7 +240,7 @@ export function MessageBox({
   ];
   // A typed `#name` or `&name` is a chip when it names a Connection or a Repo this Session may use, as the menus list them.
   const connectionList = useConnections();
-  const connectionsEnabled = session.connection_ids !== null && session.pr_action === null;
+  const connectionsEnabled = session.pr_action === null;
   // Another Repo opens to a Repo or an Anonymous Session's own run, not to a pull request's.
   const reposEnabled =
     (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
@@ -407,16 +408,18 @@ function MenuLayer({ anchor, children }: { anchor: RefObject<HTMLElement>; child
     const box = anchor.current;
     if (!box) return;
     const measure = () => {
-      const at = box.getBoundingClientRect();
+      // The page may be zoomed to the display size: place the menu in the console's own pixels.
+      const at = consoleRect(box.getBoundingClientRect());
+      const windowHeight = consoleWindow().height;
       const above = at.top - MENU_GAP * 2;
-      const below = window.innerHeight - at.bottom - MENU_GAP * 2;
+      const below = windowHeight - at.bottom - MENU_GAP * 2;
       const up = above >= MENU_FLIP || above >= below;
       setPlace({
         position: 'fixed',
         left: at.left,
         width: at.width,
         maxHeight: Math.max(0, Math.min(MENU_MAX, up ? above : below)),
-        ...(up ? { bottom: window.innerHeight - at.top + MENU_GAP } : { top: at.bottom + MENU_GAP }),
+        ...(up ? { bottom: windowHeight - at.top + MENU_GAP } : { top: at.bottom + MENU_GAP }),
       });
     };
     measure();

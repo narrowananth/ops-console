@@ -1,7 +1,6 @@
 import { AccessLevel, ConnectionType, type FoundDatabase } from '@ops-console/shared';
 
 /** The PROD tag, wherever a Connection shows it. */
-export const PROD_TIP = 'Reaches production data. A label: the agent reaches it as its Claude access says.';
 
 /** What each Access Level lets the agent do on a Connection. */
 export const ACCESS_TIPS: Record<AccessLevel, string> = {

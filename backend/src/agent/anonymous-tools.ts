@@ -1,5 +1,5 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
-import { AccessLevel, ConnectionEnv, ConnectionType, ConnectorId } from '@ops-console/shared';
+import { AccessLevel, ConnectionType, ConnectorId } from '@ops-console/shared';
 import { z } from 'zod';
 import { CONSOLE_TOOLS_SERVER, guarded, text } from './session-tools';
 
@@ -16,7 +16,6 @@ const anonymousToolSchemas = {
   test_connection: z.object(connectionFields),
   save_connection: z.object({
     name: z.string(),
-    env: z.enum(ConnectionEnv),
     access: z.enum(AccessLevel).optional(),
     ...connectionFields,
   }),
@@ -105,7 +104,7 @@ export interface AnonymousTools {
  * gets it; no other run does.
  */
 export const ANONYMOUS_SETUP_INSTRUCTIONS = `You can also set up database Connections, remote MCP Servers and Connectors for the operator with the ops-console tools test_connection, save_connection, connect_connector, add_mcp_server, authenticate_mcp_server, list_connections and list_mcp_servers.
-- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user, environment (local, dev, staging, prod) and Access Level from what the operator wrote, and ask for what is missing. You cannot change or delete an existing Connection.
+- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user and Access Level from what the operator wrote, and ask for what is missing. You cannot change or delete an existing Connection.
 - A secret reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value.
 - Call test_connection before save_connection. Report a failed test and ask what to change.
 - To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.

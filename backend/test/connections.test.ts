@@ -49,7 +49,6 @@ async function start(): Promise<Ctx> {
 const PG = {
   name: 'pg-orders',
   type: 'postgres',
-  env: 'staging',
   config: { host: 'db.example.com', port: 5432, database: 'orders', user: 'reader' },
   secret: 'hunter2-secret',
 };
@@ -79,7 +78,6 @@ describe('creating', () => {
     expect(created.body.data).toMatchObject({
       name: 'pg-orders',
       access: 'read',
-      is_prod: false,
       secret_stored: true,
       config: { host: 'db.example.com', port: 5432 },
     });
@@ -172,22 +170,22 @@ describe('Access Level', () => {
     expect((await list(ctx))[0]).toMatchObject({ access: 'none' });
   });
 
-  it('gives a PROD Connection the Access Level the operator picks, write included, as any other', async () => {
+  it('takes read and write on any Connection, and drops an env sent with it', async () => {
     const ctx = await start();
-    const prod = await api(ctx.daemon).post('/connections', { ...PG, env: 'prod' });
-    expect(prod.body.data).toMatchObject({ is_prod: true, access: 'read' });
-    const write = await api(ctx.daemon).post('/connections', { ...PG, name: 'pg-2', env: 'prod', access: 'write' });
-    expect(write.body.data).toMatchObject({ is_prod: true, access: 'write' });
-    const dev = await api(ctx.daemon).post('/connections', { ...PG, name: 'pg-3', env: 'dev', access: 'write' });
-    const moved = await api(ctx.daemon).patch(`/connections/${dev.body.data.id}`, { env: 'prod' });
-    expect(moved.body.data).toMatchObject({ is_prod: true, access: 'write' });
-    expect((await api(ctx.daemon).patch(`/connections/${prod.body.data.id}`, { access: 'write' })).status).toBe(200);
+    const write = await api(ctx.daemon).post('/connections', { ...PG, access: 'write' });
+    expect(write.status).toBe(201);
+    expect(write.body.data).toMatchObject({ access: 'write' });
+    expect(write.body.data).not.toHaveProperty('env');
+    expect(write.body.data).not.toHaveProperty('is_prod');
+    const patched = await api(ctx.daemon).patch(`/connections/${write.body.data.id}`, { env: 'dev', access: 'read' });
+    expect(patched.body.data).toMatchObject({ access: 'read' });
+    expect(patched.body.data).not.toHaveProperty('env');
   });
 
   it('turns write on for ClickHouse through its env and keeps read the default', async () => {
     const ctx = await start();
     const config = { host: 'ch.example.com', http_port: 8123, database: 'default', user: 'default' };
-    const created = await api(ctx.daemon).post('/connections', { name: 'ch', type: 'clickhouse', env: 'dev', config });
+    const created = await api(ctx.daemon).post('/connections', { name: 'ch', type: 'clickhouse', config });
     expect(created.body.data.access).toBe('read');
     await settled(ctx);
     expect(JSON.parse(ctx.keychain.values.get('mcp:ch') ?? '{}').CLICKHOUSE_ALLOW_WRITE_ACCESS).toBe('false');
@@ -202,12 +200,11 @@ describe('Access Level', () => {
     const refused = await api(ctx.daemon).post('/connections', {
       name: 'r',
       type: 'redis',
-      env: 'dev',
       config: redis,
       access: 'read',
     });
     expect(refused.status).toBe(400);
-    const prod = await api(ctx.daemon).post('/connections', { name: 'r', type: 'redis', env: 'prod', config: redis });
+    const prod = await api(ctx.daemon).post('/connections', { name: 'r', type: 'redis', config: redis });
     expect(prod.body.data.access).toBe('none');
     const kafka = { bootstrap_servers: 'k:9092', sasl_mechanism: '', schema_registry_url: '', kafbat_url: '' };
     expect(
@@ -215,7 +212,6 @@ describe('Access Level', () => {
         await api(ctx.daemon).post('/connections', {
           name: 'k',
           type: 'kafka',
-          env: 'dev',
           config: kafka,
           access: 'write',
         })
@@ -226,7 +222,6 @@ describe('Access Level', () => {
         await api(ctx.daemon).post('/connections', {
           name: 'k',
           type: 'kafka',
-          env: 'dev',
           config: kafka,
           access: 'none',
         })
@@ -288,7 +283,6 @@ describe('Firebase', () => {
   const FIREBASE = {
     name: 'shop-firebase',
     type: 'firebase',
-    env: 'prod',
     config: { project_id: 'shop-123', services: ['realtime-database', 'Firestore'] },
   };
 
@@ -301,7 +295,6 @@ describe('Firebase', () => {
     expect(created.status).toBe(201);
     expect(created.body.data).toMatchObject({
       access: 'read',
-      is_prod: true,
       config: { project_id: 'shop-123', services: ['realtime_database', 'firestore'] },
     });
     await settled(ctx);
@@ -342,10 +335,9 @@ describe('Firebase', () => {
       (await post({ secret: key('shop-123'), config: { project_id: 'shop-123', services: ['hosting'] } })).status,
     ).toBe(400);
     expect((await post({ secret: key('shop-123'), access: 'write' })).body.data).toMatchObject({
-      is_prod: true,
       access: 'write',
     });
-    const dev = await post({ name: 'shop-dev', env: 'dev', secret: key('shop-123'), access: 'write' });
+    const dev = await post({ name: 'shop-dev', secret: key('shop-123'), access: 'write' });
     expect(dev.status).toBe(201);
     await settled(ctx);
     const args = (await registered(ctx.dirs[0] ?? ''))['shop-dev']?.args as string[];

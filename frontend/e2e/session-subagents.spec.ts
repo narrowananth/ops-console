@@ -28,7 +28,6 @@ const session = (extra: Record<string, unknown> = {}) => ({
   branch: 'perf/audit',
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],
@@ -64,7 +63,6 @@ const approval = (id: string, subagentId: string | null) => ({
   decided_at: null,
   target: null,
   command: 'pnpm test',
-  is_prod: false,
   subagent_id: subagentId,
   trust_cli: null,
 });

@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
 import { FolderIcon } from '../components/ui/icons';
-import { ProdTag } from '../devtools/prod-tag';
 import { useConnections, useFileMenu, useSkillMenu } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
@@ -161,7 +160,6 @@ export function useComposerMenus({
                   <>
                     <BrandIcon brand={CONNECTION_BRAND[connection.type]} size="sm" />
                     <span className="min-w-0 flex-1 truncate font-mono font-semibold">{connection.name}</span>
-                    {connection.is_prod && <ProdTag />}
                   </>
                 ),
               }))

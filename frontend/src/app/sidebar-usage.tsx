@@ -215,8 +215,8 @@ function AccountItem({
 }
 
 /**
- * The popover: a header row like the agent runs one, with the title and count, Refresh all and a link out to Accounts &
- * Privacy; a slim line under it for what the last read did; and every account in a scrolling list.
+ * The popover: one header row like the agent runs one, with the title and count, what the last read did, Refresh all and
+ * a link out to Accounts & Privacy; and every account in a scrolling list.
  */
 function AccountsPopover({
   accounts,
@@ -253,7 +253,16 @@ function AccountsPopover({
         to="/agents"
         openLabel="Open Accounts & Privacy"
         openTitle="Open Accounts & Privacy"
+        bordered
       >
+        <span
+          role={read.isError && !proxied ? 'alert' : 'status'}
+          // A basis of 0 keeps a long status from wrapping the header: it shrinks and truncates, its whole text in the title.
+          className={`min-w-0 flex-[4_1_0%] truncate text-right text-[11px] ${read.isError && !proxied ? 'text-accent-700' : 'text-neutral-700'}`}
+          title={status}
+        >
+          {status}
+        </span>
         <Pill
           disabled={read.isPending || proxied}
           title={proxied ? PROXIED : "Read every signed-in account's usage from Anthropic now"}
@@ -263,12 +272,6 @@ function AccountsPopover({
           Refresh all
         </Pill>
       </PopoverHeader>
-      <div
-        role={read.isError && !proxied ? 'alert' : 'status'}
-        className={`flex-none border-b border-divider px-4 pb-2 text-[11px] ${read.isError && !proxied ? 'text-accent-700' : 'text-neutral-700'}`}
-      >
-        {status}
-      </div>
       <ul aria-label="Claude accounts" className="m-0 min-h-0 flex-1 list-none divide-y divide-line overflow-auto p-0">
         {accounts.map((account) => (
           <AccountItem
@@ -402,7 +405,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
       {open && (
-        <SidebarPopover label="Claude accounts" room={room} width="w-112 max-w-[calc(100vw-20rem)]">
+        <SidebarPopover label="Claude accounts" room={room} width="w-185 max-w-[calc(100vw-20rem)]">
           <AccountsPopover accounts={accounts} pickId={pickId} proxied={proxied} />
         </SidebarPopover>
       )}

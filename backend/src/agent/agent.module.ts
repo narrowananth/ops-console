@@ -17,10 +17,10 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
-import { ConnectionScopes } from './connection-scopes';
 import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
+import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { Retention } from './retention';
 import { RunAnalytics } from './run-analytics';
@@ -71,7 +71,7 @@ export class AgentModule {
         SessionKinds,
         MessageInterceptors,
         ConnectionLookup,
-        ConnectionScopes,
+        ReachableConnections,
         LocalToolsNote,
         Transcripts,
         SessionForks,
@@ -102,7 +102,7 @@ export class AgentModule {
         SessionKinds,
         MessageInterceptors,
         ConnectionLookup,
-        ConnectionScopes,
+        ReachableConnections,
         LocalToolsNote,
         Attachments,
         OutputFiles,

@@ -45,11 +45,24 @@ export default async function setup(): Promise<() => Promise<void>> {
     if (runtime === null) await new Promise((resolve) => setTimeout(resolve, 100));
   }
   await writeFile(DAEMON_FILE, JSON.stringify({ url: `http://127.0.0.1:${runtime.port}`, token: runtime.token }));
+  // Every page starts at Large, 100%: the specs measure pixels at the browser's own size.
+  const storage = process.env.OC_E2E_STORAGE_FILE;
+  if (storage) {
+    const origin = `http://127.0.0.1:${runtime.port}`;
+    await writeFile(
+      storage,
+      JSON.stringify({
+        cookies: [],
+        origins: [{ origin, localStorage: [{ name: 'ops-console-ui-scale', value: 'large' }] }],
+      }),
+    );
+  }
 
   // A run stopped by a signal or a crash skips the returned teardown; without this the daemon and the temp dirs outlive it.
   const stopSync = () => {
     daemon.kill('SIGTERM');
     rmSync(DAEMON_FILE, { force: true });
+    if (process.env.OC_E2E_STORAGE_FILE) rmSync(process.env.OC_E2E_STORAGE_FILE, { force: true });
     rmSync(app, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
   };
@@ -68,6 +81,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       await new Promise((resolve) => daemon.once('exit', resolve));
     }
     await rm(DAEMON_FILE, { force: true });
+    if (process.env.OC_E2E_STORAGE_FILE) await rm(process.env.OC_E2E_STORAGE_FILE, { force: true });
     await rm(app, { recursive: true, force: true });
     await rm(dataDir, { recursive: true, force: true });
   };

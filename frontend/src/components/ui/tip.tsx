@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { consoleRect, consoleWindow } from '../../app/ui-store';
 
 /** How long the pointer rests on an element before its tip shows. Keyboard focus shows it at once. */
 const HOVER_DELAY_MS = 300;
@@ -102,12 +103,13 @@ function Bubble({ text, target }: Shown) {
   useEffect(() => {
     const bubble = ref.current;
     if (!bubble) return;
-    const anchor = target.getBoundingClientRect();
-    const size = bubble.getBoundingClientRect();
-    const below = anchor.bottom + GAP + size.height <= window.innerHeight - EDGE;
+    const anchor = consoleRect(target.getBoundingClientRect());
+    const size = consoleRect(bubble.getBoundingClientRect());
+    const view = consoleWindow();
+    const below = anchor.bottom + GAP + size.height <= view.height - EDGE;
     const top = below ? anchor.bottom + GAP : Math.max(EDGE, anchor.top - GAP - size.height);
     const centre = anchor.left + anchor.width / 2 - size.width / 2;
-    const left = Math.min(Math.max(EDGE, centre), window.innerWidth - EDGE - size.width);
+    const left = Math.min(Math.max(EDGE, centre), view.width - EDGE - size.width);
     setPlace({ left, top });
   }, [target]);
 

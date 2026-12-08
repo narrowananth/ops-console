@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Patch } from '@nestjs/common';
 import { type TriggerList, type TriggerView, triggerPatchSchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
 import { TriggersService, triggerParam } from './triggers.service';
@@ -15,12 +15,5 @@ export class TriggersController {
   @Patch(':trigger')
   update(@Param('trigger') trigger: unknown, @Body() body: unknown): { data: TriggerView } {
     return { data: this.triggers.patch(triggerParam(trigger), parseInput(triggerPatchSchema, body, 'body')) };
-  }
-
-  /** Dismisses the notice of the upgrade from Playbooks. */
-  @Delete('notice')
-  @HttpCode(204)
-  dismissNotice(): void {
-    this.triggers.dismissNotice();
   }
 }

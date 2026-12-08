@@ -139,7 +139,6 @@ async function open(page: Page, extraMessageText = '') {
             branch: 'main',
             pr_number: null,
             pr_action: null,
-            connection_ids: null,
             extra_repo_ids: [],
             pull_request: null,
             pull_requests: [],

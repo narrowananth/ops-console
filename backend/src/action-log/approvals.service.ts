@@ -63,7 +63,6 @@ export class ApprovalsService {
         session_id: request.sessionId,
         kind: request.kind,
         summary,
-        is_prod: false,
       });
     });
     return decision;
@@ -136,7 +135,6 @@ export class ApprovalsService {
         seq: SEQ,
         target: actionLog.target,
         command: actionLog.command,
-        isProd: actionLog.isProd,
       })
       .from(approvals)
       .leftJoin(actionLog, eq(approvals.actionLogId, actionLog.id))
@@ -144,7 +142,7 @@ export class ApprovalsService {
       .orderBy(desc(SEQ))
       .limit(limit)
       .all()
-      .map(({ approval, seq, target, command, isProd }) => ({
+      .map(({ approval, seq, target, command }) => ({
         seq,
         approval: {
           id: approval.id,
@@ -157,7 +155,6 @@ export class ApprovalsService {
           decided_at: approval.decidedAt,
           target,
           command,
-          is_prod: isProd ?? false,
           subagent_id: approval.subagentId,
           trust_cli: approval.trustCli,
         },

@@ -8,9 +8,7 @@ import { CONNECTOR_SERVERS, ConnectorId, type LogSource, RunPurpose } from '@ops
 export type McpScope = {
   /** Only the console's own tools: no registered server starts. */
   none: boolean;
-  /** Connection servers (databases) stay out. */
-  withoutConnections: boolean;
-  /** Connector servers, by name, that stay out. */
+  /** Connector servers, by name, that stay out. Every Connection with access starts in every run. */
   withoutConnectors: string[];
 };
 
@@ -28,17 +26,11 @@ const PR_JOB_KEEPS = ['github', 'atlassian'];
 const serverOf = (id: ConnectorId): string => (CONNECTOR_SERVERS[id] as { name: string }).name;
 
 /**
- * `scopesConnections`: the Session's kind scopes its own Connections (`SessionKindHandler.deniedServers`), so a chat
- * starts those it names. `logSource` is the log source of the Alert the run works on, when it has one: only a Datadog Alert starts the Datadog
+ * `logSource` is the log source of the Alert the run works on, when it has one: only a Datadog Alert starts the Datadog
  * server, only a Loki or New Relic Alert starts that source's hosted server, and only a CloudWatch Alert, or a run with
  * no Alert, starts the CloudWatch one. A Loki read at an address (`lokiDirect`) has no Grafana server: none starts.
  */
-export function mcpScope(
-  purpose: RunPurpose,
-  scopesConnections: boolean,
-  logSource: LogSource | null = null,
-  lokiDirect = false,
-): McpScope {
+export function mcpScope(purpose: RunPurpose, logSource: LogSource | null = null, lokiDirect = false): McpScope {
   const datadog = logSource === null || logSource === ConnectorId.Datadog ? ['datadog-pup'] : [];
   const cloudWatch = logSource === null || logSource === ConnectorId.CloudWatchLogs ? [CLOUDWATCH_SERVER] : [];
   const hosted = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs]
@@ -47,31 +39,18 @@ export function mcpScope(
     .map(serverOf);
   switch (purpose) {
     case RunPurpose.OpenPullRequest:
-      return { none: true, withoutConnections: true, withoutConnectors: [] };
+      return { none: true, withoutConnectors: [] };
     case RunPurpose.AgentReview:
     case RunPurpose.ReplyCheck:
     case RunPurpose.CommentPass:
-      return { none: false, withoutConnections: true, withoutConnectors: connectorServers(...PR_JOB_KEEPS) };
+      return { none: false, withoutConnectors: connectorServers(...PR_JOB_KEEPS) };
     case RunPurpose.Fix:
-      return {
-        none: false,
-        withoutConnections: true,
-        withoutConnectors: connectorServers(...PR_JOB_KEEPS, ...datadog, ...hosted),
-      };
+      return { none: false, withoutConnectors: connectorServers(...PR_JOB_KEEPS, ...datadog, ...hosted) };
     case RunPurpose.Verify:
-      // The Alert's log source server, and the read-only Connections it cross-checks.
-      return {
-        none: false,
-        withoutConnections: false,
-        withoutConnectors: connectorServers(...datadog, ...cloudWatch, ...hosted),
-      };
+      // The Alert's log source server.
+      return { none: false, withoutConnectors: connectorServers(...datadog, ...cloudWatch, ...hosted) };
     case RunPurpose.Chat:
-      // A kind that scopes its Connections leaves out the ones outside the scope; any other chat starts none of them.
-      return {
-        none: false,
-        withoutConnections: !scopesConnections,
-        withoutConnectors: lokiDirect ? [serverOf(ConnectorId.LokiLogs)] : [],
-      };
+      return { none: false, withoutConnectors: lokiDirect ? [serverOf(ConnectorId.LokiLogs)] : [] };
   }
 }
 

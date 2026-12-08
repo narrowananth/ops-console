@@ -1,7 +1,6 @@
 import {
   AccessLevel,
   type Connection,
-  ConnectionEnv,
   ConnectionType,
   READ_ONLY_TYPES,
   SECRET_REQUIRED,
@@ -19,7 +18,7 @@ import {
   useTestConnection,
   useUpdateConnection,
 } from '../lib/queries';
-import { ACCESS_TIPS, FIELDS, type Found, foundDrafts, PROD_TIP, SECRET_LABELS, TYPE_LABELS, toConfig } from './fields';
+import { ACCESS_TIPS, FIELDS, type Found, foundDrafts, SECRET_LABELS, TYPE_LABELS, toConfig } from './fields';
 
 const input = 'w-full border border-divider bg-card px-2 py-1.5 font-mono text-[13px] text-text';
 
@@ -46,7 +45,6 @@ export function ConnectionForm({
   const test = useTestConnection();
   const client = useQueryClient();
   const [name, setName] = useState(connection?.name ?? found?.name ?? '');
-  const [env, setEnv] = useState<ConnectionEnv>(connection?.env ?? (found ? ConnectionEnv.Local : ConnectionEnv.Dev));
   const [access, setAccess] = useState<AccessLevel>(
     connection?.access ?? (READ_ONLY_TYPES.includes(type) ? AccessLevel.Read : AccessLevel.None),
   );
@@ -71,12 +69,12 @@ export function ConnectionForm({
   const save = () => {
     if (connection) {
       update.mutate(
-        { id: connection.id, body: { name, env, access, config, ...(secret ? { secret } : {}) } },
+        { id: connection.id, body: { name, access, config, ...(secret ? { secret } : {}) } },
         { onSuccess: onDone },
       );
     } else {
       create.mutate(
-        { name, type, env, access, config, ...(secret ? { secret } : {}) },
+        { name, type, access, config, ...(secret ? { secret } : {}) },
         {
           onSuccess: () => {
             void client.invalidateQueries({ queryKey: queryKeys.foundDatabases });
@@ -95,14 +93,6 @@ export function ConnectionForm({
         </Button>
         <BrandIcon brand={CONNECTION_BRAND[type]} size="sm" />
         <strong className="text-[13px]">{connection ? connection.name : `New ${TYPE_LABELS[type]} connection`}</strong>
-        {(connection?.is_prod || env === ConnectionEnv.Prod) && (
-          <span
-            title={PROD_TIP}
-            className="rounded-full bg-accent-100 px-2 py-px text-xs font-semibold text-accent-700"
-          >
-            PROD
-          </span>
-        )}
       </div>
       <div className="flex flex-col gap-3 px-5 py-4">
         {connection && (
@@ -130,17 +120,6 @@ export function ConnectionForm({
           />
           <span className="text-xs text-neutral-700">Also the name of the MCP Server Claude sees.</span>
         </div>
-        <Segmented
-          label="Environment"
-          hint="Which data this Connection reaches. prod is production, and it shows PROD everywhere."
-          value={env}
-          onChange={setEnv}
-          options={Object.values(ConnectionEnv).map((value) => ({
-            value,
-            label: value,
-            title: value === ConnectionEnv.Prod ? PROD_TIP : undefined,
-          }))}
-        />
         {FIELDS[type].map((field) => {
           const current = connection?.config[field.key];
           return (

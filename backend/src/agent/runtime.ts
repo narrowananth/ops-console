@@ -56,7 +56,6 @@ import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
 import {
   alerts,
-  connections as connectionRows,
   connectors,
   disabledMcpServers,
   messageSkills,
@@ -104,6 +103,7 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
+import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf, saidIn } from './run-failure';
 import { activityOf } from './run-insight';
@@ -349,6 +349,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(MessageInterceptors) private readonly interceptors: MessageInterceptors,
     @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
+    @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
     @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
@@ -657,9 +658,6 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: current.messageId };
     }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
-    // A Connection the operator tags with #name is ticked like a click in the Connections menu.
-    const scope = extra.spawned ? null : kind.mentioned?.(session, text);
-    if (scope) this.sessions.update(sessionId, { connection_ids: scope });
     // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
     const repoIds =
       extra.spawned ||
@@ -774,7 +772,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const configDir = this.relay.runDir(accountId);
     const workingDir = kind.workingDir(session);
     const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
-    const prompts = toMessages(entries, undefined, kind.serverLabel).filter((message) => message.role === 'user');
+    const prompts = toMessages(entries, undefined, this.serverLabel).filter((message) => message.role === 'user');
     if (!prompts.some((message) => message.id === messageId)) {
       throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
     }
@@ -902,7 +900,7 @@ export class AgentRuntime implements OnModuleDestroy {
       createdAt: new Date().toISOString(),
       onFinish,
       onPart,
-      serverLabel: kind.serverLabel ?? null,
+      serverLabel: this.serverLabel,
       abort: spare?.run.abort ?? new AbortController(),
       stopped: false,
       paused: false,
@@ -1094,7 +1092,7 @@ export class AgentRuntime implements OnModuleDestroy {
         kind.workingDir(session),
         configDir,
         run?.sdkUuids,
-        kind.serverLabel,
+        this.serverLabel,
       );
       messages = this.withSkills(sessionId, transcript);
     }
@@ -1332,14 +1330,8 @@ export class AgentRuntime implements OnModuleDestroy {
       .flatMap(({ id }) => CONNECTOR_SERVERS[id]?.name ?? []);
   }
 
-  /** The MCP servers of every Connection. */
-  private connectionServers(): string[] {
-    return this.store.db
-      .select({ name: connectionRows.name })
-      .from(connectionRows)
-      .all()
-      .map((row) => row.name);
-  }
+  /** What a step shows for an MCP server that is a Connection: its name and Access Level. */
+  private readonly serverLabel = (server: string): string | null => this.reachable.label(server);
 
   private async runOnce(run: Run, text: string, account: AccountRow): Promise<RunResult> {
     const began = performance.now();
@@ -1514,8 +1506,7 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The setup tools: an Anonymous Session's operator chat, never a job.
     const anonymous = isOperatorChat(run) && this.anonymousTools?.offers(run.sessionId) ? this.anonymousTools : null;
-    const connectionsNote =
-      run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.(session) ?? undefined) : undefined;
+    const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
     const instructions = [kind?.instructions, connectionsNote, anonymous ? ANONYMOUS_SETUP_INSTRUCTIONS : undefined]
       .filter((part) => part !== undefined)
       .join('\n\n');
@@ -1540,16 +1531,15 @@ export class AgentRuntime implements OnModuleDestroy {
     const lokiDirect =
       (logSource === null || logSource === ConnectorId.LokiLogs) &&
       lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
-    const scope = mcpScope(run.purpose, kind?.deniedServers !== undefined, logSource, lokiDirect);
-    // Servers the operator disabled stay out of the run.
+    const scope = mcpScope(run.purpose, logSource, lokiDirect);
+    // Servers the operator disabled, and Connections with Access Level none, stay out of the run.
     const deniedServers = [
       ...this.store.db
         .select()
         .from(disabledMcpServers)
         .all()
         .map(({ name }) => name),
-      ...(kind?.deniedServers?.(session, run.purpose) ?? []),
-      ...(scope.withoutConnections ? this.connectionServers() : []),
+      ...this.reachable.outOfReach(),
       ...scope.withoutConnectors,
     ];
     // A Connector server's note goes only to a run that starts it, for a Connector that is connected.
@@ -1870,7 +1860,7 @@ export class AgentRuntime implements OnModuleDestroy {
       if (session.sdkSessionId !== message.session_id) {
         this.sessions.write(run.sessionId, { sdkSessionId: message.session_id });
       }
-      this.reportServers(run, session, message.mcp_servers);
+      this.reportServers(run, message.mcp_servers);
       return;
     }
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
@@ -1979,8 +1969,8 @@ export class AgentRuntime implements OnModuleDestroy {
    * A Connection's server that is down or needs a login is named in a step and skipped; the run goes on with the
    * others. Servers left out of this run are not reported.
    */
-  private reportServers(run: Run, session: SessionRow, servers: { name: string; status: string }[]): void {
-    const denied = new Set(this.kinds.get(session.kind)?.deniedServers?.(session, run.purpose) ?? []);
+  private reportServers(run: Run, servers: { name: string; status: string }[]): void {
+    const denied = new Set(this.reachable.outOfReach());
     const from = run.parts.length;
     for (const { name, status } of servers) {
       if ((status !== 'failed' && status !== 'needs-auth') || denied.has(name) || !this.connections.find(name))
@@ -2150,7 +2140,7 @@ export class AgentRuntime implements OnModuleDestroy {
       const mcp = mcpTool(input.tool_name);
       if (mcp?.server === CONSOLE_TOOLS_SERVER) {
         const logged = this.consoleToolCall(run, input.tool_name, toolInput, input.tool_use_id);
-        if (logged) this.logCall(run, input.tool_use_id, { ...logged, isProd: false });
+        if (logged) this.logCall(run, input.tool_use_id, logged);
         return {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
@@ -2166,7 +2156,6 @@ export class AgentRuntime implements OnModuleDestroy {
         ...call,
         // A Connector server that carries page content is logged by its tool and main inputs, never the whole call.
         ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.tool, toolInput) } : {}),
-        isProd: connection?.isProd === true,
         ...(connection ? { connectionId: connection.id } : {}),
       });
       return {};
@@ -2266,7 +2255,7 @@ export class AgentRuntime implements OnModuleDestroy {
   private logCall(
     run: Run,
     stepId: string,
-    call: { kind: ActionKind; target: string; command: string; isProd: boolean; connectionId?: string },
+    call: { kind: ActionKind; target: string; command: string; connectionId?: string },
   ): void {
     run.toolRows.set(stepId, this.actionLog.start({ sessionId: run.sessionId, ...call }));
   }

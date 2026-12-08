@@ -200,8 +200,7 @@ A skill a Trigger's run may load besides its Trigger skill, up to 8, set on the 
 Built-in skill of an installed pack. Session message holds none.
 
 **Playbook**:
-Retired. A Verification or Fix from before Trigger skills shows the Playbook it followed and its step rows, read only.
-Each Playbook the operator made became a Custom Skill.
+Retired. Each Playbook the operator made became a Custom Skill, and each agent button runs a Trigger skill instead.
 
 **Job**:
 A Trigger's run that follows its Trigger skill and then the console's closing turn: a Verification or a Fix. Review PR,
@@ -603,18 +602,15 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Environment and an Access Level. It is On this Mac when its host is local
+A database or stream the agent may use, with an Access Level. Every Session and every run reaches every Connection whose
+Access Level is not none. It is On this Mac when its host is local
 (`localhost`, `127.0.0.1`, a Docker address) and External otherwise; the host decides, nothing is stored.
 _Avoid_: datasource, DB
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it, in any Environment, PROD
-included, and the Connection's server launches with it. Nothing asks before a write it allows.
-
-**PROD**:
-The Environment tag on a Connection that reaches production data. It is a label, always visible, and changes nothing the
-agent may do: the Access Level decides that. The operator can also mark a Kubernetes context PROD, as a label the
-agent's prompt names.
+What the agent may do on a Connection: none, read, or read and write. The operator sets it, and the Connection's server
+launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
@@ -629,12 +625,6 @@ An outside service the operator signs in to, or a Log folder, an AWS profile, a 
 
 **Google bridge**:
 The stdio MCP Server the console registers for a Google Connector. It keeps nothing on disk: the launcher hands it the Connector's refresh token from the Keychain, and it mints access tokens and answers each tool call from the product's REST API. One Google sign-in serves every Claude account and CLIProxy.
-
-**Connection scope**:
-The Connections a Session's runs may reach. Empty reaches none in a `repo` or `anonymous` Session and every Connection with
-access in an earlier Dev tools one. The operator ticks them in the composer or tags one by typing `#name` in a message, and the console ticks the read ones the Repo's own
-`.env` names when a `repo` Session is made. A PR Session has no scope: each run reaches the read Connections, PROD ones included, its Repo's untracked `.env`
-names. The agent cannot change it.
 
 **Result**:
 The rows one Connection gave for one question about data, shown as a table under the Connection's name in the Session.
@@ -699,3 +689,8 @@ _Avoid_: notification, push
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,
 reloads and reopening the console.
 _Avoid_: saved state, preferences
+
+**Display size**:
+How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
+(100%). Set under Display on Accounts & Privacy, and kept by the browser.
+_Avoid_: zoom, font size

@@ -55,7 +55,7 @@ describe('Skills', () => {
 
     const { items } = (await http.get('/skills')).body.data;
     expect(items.map((item: { name: string }) => item.name)).toEqual(['alpha-method', 'zebra-method']);
-    expect(items[0]).toMatchObject({ kind: 'custom', pack: null, playbook_id: null });
+    expect(items[0]).toMatchObject({ kind: 'custom', pack: null });
   });
 
   it('refuses a bad name, an empty field, a field over its limit, and a name taken ignoring case (Behavior 2, 3)', async () => {

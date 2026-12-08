@@ -41,7 +41,7 @@ import {
   useVerifyAlert,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { Followed, JobPath, PlaybookSteps, playbookRows, runState, useTrigger } from '../triggers/job-steps';
+import { Followed, JobPath, runState, useTrigger } from '../triggers/job-steps';
 import { withSkill } from '../triggers/labels';
 import { sessionPath } from '../workspace/links';
 import { PrTabs } from '../workspace/pr-tabs';
@@ -268,12 +268,7 @@ function ReportPanel({
         )}
         {shown.status === RunStatus.Ready && (
           <>
-            {(shown.skill || shown.playbook) && (
-              <div className="flex flex-col gap-1.5">
-                <Followed job={shown} />
-                <PlaybookSteps job={shown} />
-              </div>
-            )}
+            <Followed job={shown} />
             <ReportNotes steps={shown.steps} />
             {shown.markdown ? (
               <Markdown source={shown.markdown} />
@@ -345,7 +340,6 @@ function VerificationPath({ report }: { report: Report }) {
     <>
       <Followed job={report} />
       <JobPath job={report} status={report.status} closing="Write the Report" />
-      <PlaybookSteps job={report} />
     </>
   );
 }
@@ -463,12 +457,7 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: () => void
             <Hint text="The agent follows the Fix Trigger skill in one run on the branch and commits its work. Its Session holds every turn." />
           ),
           state,
-          children: (playbookRows(fix).length > 0 || failedHere) && (
-            <>
-              <PlaybookSteps job={fix} />
-              {failedHere}
-            </>
-          ),
+          children: failedHere,
         },
       ];
     }

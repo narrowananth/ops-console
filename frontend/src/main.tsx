@@ -4,11 +4,17 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './app/app';
+import { applyDisplaySize, useUi } from './app/ui-store';
 import { takeTokenFromUrl } from './lib/session';
 
 takeTokenFromUrl();
 // `pnpm dev` runs beside the installed app: its tab says which one it is.
 if (import.meta.env.DEV) document.title = 'Ops Console (dev)';
+// Zoomed before the first paint, so the console never draws at one size and then jumps to another.
+applyDisplaySize(useUi.getState().displaySize);
+useUi.subscribe((state, before) => {
+  if (state.displaySize !== before.displaySize) applyDisplaySize(state.displaySize);
+});
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');

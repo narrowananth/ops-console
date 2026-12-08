@@ -38,7 +38,7 @@ Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only
 
 Integrations also lists programs that are already on your Mac, in two groups under Programs. Neither needs a sign-in.
 
-- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. For a kubectl context, a PROD switch marks it as production. The tag is a label, and the agent's prompt names it. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
+- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
 - Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest. This is how you see what a Connect will need before you press it.
 
 The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, show on the Connections page under On this Mac, with a Set up button. Nothing is read from them until you add one as a Connection.

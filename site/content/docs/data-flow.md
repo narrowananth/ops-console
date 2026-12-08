@@ -39,7 +39,7 @@ Claude Code, which the console runs, has its own traffic to Anthropic and its ow
 
 ## Production data
 
-Rows the agent reads from a PROD Connection are part of what goes to Anthropic's API. The Access Level you set on a Connection limits what the agent may do with it, PROD included.
+Rows the agent reads from a Connection to production data are part of what goes to Anthropic's API. The Access Level you set on a Connection limits what the agent may do with it.
 
 ## What your Mac keeps
 
