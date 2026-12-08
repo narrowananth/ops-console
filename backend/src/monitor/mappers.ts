@@ -4,7 +4,6 @@ import {
   type AlertListItem,
   AlertStatus,
   type Fix,
-  type JobPlaybook,
   type JobSkill,
   LIST_LOG_LINE_MAX,
   type Report,
@@ -12,6 +11,7 @@ import {
   type Sample,
 } from '@ops-console/shared';
 import { alertEvents, alerts, fixes, reports, reviews, routes, services } from '../db/schema';
+import { parseCopiedSkill } from '../triggers/triggers.service';
 import { suspicionOf } from './suspicious';
 
 export type AlertRow = typeof alerts.$inferSelect;
@@ -26,10 +26,13 @@ export type ServiceRow = typeof services.$inferSelect;
 export const parseJson = <T>(text: string | null, fallback: T): T =>
   text === null ? fallback : (JSON.parse(text) as T);
 
-/** What a job followed, as `jobView` reads it. */
-type Followed = { skill: JobSkill | null; playbook: JobPlaybook | null };
+/** The Trigger skill a job copied at its start; null on a job from before Trigger skills. */
+function followed(json: string | null): JobSkill | null {
+  const copied = parseCopiedSkill(json);
+  return copied && { name: copied.name, source: copied.source };
+}
 
-export function toReport(row: ReportRow, { skill, playbook }: Followed): Report {
+export function toReport(row: ReportRow): Report {
   return {
     id: row.id,
     alert_id: row.alertId,
@@ -48,8 +51,7 @@ export function toReport(row: ReportRow, { skill, playbook }: Followed): Report 
     created_at: row.createdAt,
     started_at: row.startedAt ?? row.createdAt,
     finished_at: row.finishedAt,
-    skill,
-    playbook,
+    skill: followed(row.skill),
   };
 }
 
@@ -64,7 +66,7 @@ export function toReview(row: ReviewRow): Review {
   };
 }
 
-export function toFix(row: FixRow, { skill, playbook }: Followed): Fix {
+export function toFix(row: FixRow): Fix {
   return {
     id: row.id,
     review_id: row.reviewId,
@@ -80,8 +82,7 @@ export function toFix(row: FixRow, { skill, playbook }: Followed): Fix {
     error_message: row.errorMessage,
     started_at: row.startedAt,
     finished_at: row.finishedAt,
-    skill,
-    playbook,
+    skill: followed(row.skill),
   };
 }
 

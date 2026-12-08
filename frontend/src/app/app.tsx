@@ -86,7 +86,7 @@ export function App() {
     document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
-    <div className="theme-anim flex h-screen min-h-160 flex-col bg-bg font-body text-text">
+    <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
       <Gate />
       <TipLayer />
     </div>

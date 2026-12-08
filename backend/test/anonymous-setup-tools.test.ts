@@ -85,24 +85,16 @@ async function start() {
     return server?.instance._registeredTools ?? {};
   };
   /** Sends a message whose run calls `tool` and holds it open until `callIt` has run the tool. */
-  async function call(id: string, tool: string, input: Record<string, unknown>, decision?: 'approved' | 'denied') {
+  async function call(id: string, tool: string, input: Record<string, unknown>) {
     const hold = gate();
     daemon.sdk.script({ tool: anonymousToolId(tool as never), input, hold: hold.promise });
     await http.post(`/sessions/${id}/messages`, { text: `do ${tool}` });
-    let summary: string | null = null;
-    if (decision) {
-      const [wait] = await until(pending, (list) => list.length === 1, `an Approval for ${tool}`);
-      summary = wait?.summary ?? null;
-      await http.post(`/approvals/${wait?.id}/decision`, { decision });
-    } else {
-      await until(
-        () => daemon.sdk.calls.length,
-        (count) => count > 0,
-        'the run',
-      );
-    }
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count > 0,
+      'the run',
+    );
     return {
-      summary,
       run: async () => {
         const handler = tools()[tool]?.handler;
         if (!handler) throw new Error(`${tool} is not offered`);
@@ -171,25 +163,21 @@ describe('an Anonymous Session gets the setup tools', () => {
     expect(ctx.daemon.app.get(AnonymousToolsService).offers(id)).toBe(true);
   });
 
-  it('asks before each tool that tests, saves, registers or reads a secret, in every Access mode but full', async () => {
-    const asked: [string, Record<string, unknown>, RegExp][] = [
-      ['test_connection', { ...PG, secret: 'plain-pw' }, /Test a postgres Connection to db\.example\.com:5432\/orders/],
-      ['save_connection', { ...SAVE, secret: 'plain-pw' }, /Save a DEV postgres Connection "pg-orders"/],
-      ['connect_connector', { id: 'github' }, /sign-in of the github Connector/],
-      ['authenticate_mcp_server', { name: 'sentry' }, /sign-in of the MCP Server "sentry"/],
-      [
-        'add_mcp_server',
-        { name: 'sentry', url: 'https://mcp.example.com/mcp' },
-        /Register the remote MCP Server "sentry"/,
-      ],
-      ['read_keychain_secret', { service: 'TablePlus' }, /Read the saved password of "TablePlus"/],
+  it('runs each tool that tests, saves, registers or reads a secret at once, in every Access mode', async () => {
+    const tools: [string, Record<string, unknown>][] = [
+      ['test_connection', { ...PG, secret: 'plain-pw' }],
+      ['save_connection', { ...SAVE, secret: 'plain-pw' }],
+      ['connect_connector', { id: 'github' }],
+      ['authenticate_mcp_server', { name: 'sentry' }],
+      ['add_mcp_server', { name: 'sentry', url: 'https://mcp.example.com/mcp' }],
+      ['read_keychain_secret', { service: 'TablePlus' }],
     ];
-    for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
+    for (const mode of Object.values(AccessMode)) {
       const ctx = await start();
-      for (const [tool, input, words] of asked) {
+      for (const [tool, input] of tools) {
         const id = await ctx.session(mode);
-        const held = await ctx.call(id, tool, input, 'approved');
-        expect(held.summary, `${tool} in ${mode}`).toMatch(words);
+        const held = await ctx.call(id, tool, input);
+        expect(await ctx.pending(), `${tool} in ${mode}`).toEqual([]);
         await held.run();
       }
       await ctx.daemon.stop();
@@ -197,21 +185,7 @@ describe('an Anonymous Session gets the setup tools', () => {
     }
   });
 
-  it('runs the tool for a yes and not for a no, and tells the agent not to retry', async () => {
-    const ctx = await start();
-    const id = await ctx.session();
-    const refused = await ctx.call(id, 'save_connection', { ...SAVE, secret: 'plain-pw' }, 'denied');
-    await ctx.idle(id);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
-    expect((await ctx.http.get('/connections')).body.data).toEqual([]);
-    expect(refused.summary).toContain('pg-orders');
-
-    const yes = await ctx.call(id, 'save_connection', { ...SAVE, secret: 'plain-pw' }, 'approved');
-    await yes.run();
-    expect((await ctx.http.get('/connections')).body.data[0]).toMatchObject({ name: 'pg-orders', secret_stored: true });
-  });
-
-  it('asks about nothing but a PROD write in full access', async () => {
+  it('asks about nothing in full access', async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
     const held = await ctx.call(id, 'save_connection', { ...SAVE, secret: 'plain-pw' });
@@ -223,7 +197,7 @@ describe('an Anonymous Session gets the setup tools', () => {
   it('writes an Action Log row before each call, with no secret in it', async () => {
     const ctx = await start();
     const id = await ctx.session();
-    const held = await ctx.call(id, 'test_connection', { ...PG, secret: 'plain-pw' }, 'approved');
+    const held = await ctx.call(id, 'test_connection', { ...PG, secret: 'plain-pw' });
     const rows = (await ctx.http.get('/action-log')).body.data as { command: string; outcome: string }[];
     expect(rows.map((row) => row.command)).toEqual(['test_connection postgres db.example.com:5432/orders']);
     await held.run();
@@ -243,14 +217,14 @@ describe('an Anonymous Session gets the setup tools', () => {
     expect(rows.map((row) => row.command)).toContain('list_connections');
   });
 
-  it('refuses a placeholder that was never given before it asks, and adds only a remote MCP Server', async () => {
+  it('refuses a placeholder that was never given, and adds only a remote MCP Server', async () => {
     const ctx = await start();
     const id = await ctx.session();
-    ctx.daemon.sdk.script({ tool: anonymousToolId('save_connection'), input: { ...SAVE, secret: '{{secret:9}}' } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'save it' });
-    await ctx.idle(id);
+    const save = await ctx.call(id, 'save_connection', { ...SAVE, secret: '{{secret:9}}' });
+    const answer = await save.run();
+    expect(answer.isError).toBe(true);
     expect(await ctx.pending()).toEqual([]);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
+    expect((await ctx.http.get('/connections')).body.data).toEqual([]);
 
     ctx.daemon.sdk.script({
       tool: anonymousToolId('add_mcp_server'),
@@ -289,10 +263,10 @@ describe('a secret never reaches the agent', () => {
     expect((await ctx.http.get(`/sessions/${id}/secret-requests`)).body.data).toEqual([]);
 
     // The agent passes the placeholder on; the daemon swaps it back in for the test and the save.
-    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' }, 'approved');
+    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' });
     await test.run();
     expect(ctx.tester.runs.at(-1)?.launch.env.DSN).toContain('typed-in-field');
-    const save = await ctx.call(id, 'save_connection', { ...SAVE, secret: '{{secret:1}}' }, 'approved');
+    const save = await ctx.call(id, 'save_connection', { ...SAVE, secret: '{{secret:1}}' });
     await save.run();
     const saved = (await ctx.http.get('/connections')).body.data[0];
     expect(ctx.keychain.values.get(`connection:${saved.id}`)).toBe('typed-in-field');
@@ -305,10 +279,10 @@ describe('a secret never reaches the agent', () => {
     const ctx = await start();
     const id = await ctx.session();
     const seen = await listen(ctx.daemon);
-    const held = await ctx.call(id, 'read_keychain_secret', { service: 'TablePlus' }, 'approved');
+    const held = await ctx.call(id, 'read_keychain_secret', { service: 'TablePlus' });
     const answer = await held.run();
     expect(JSON.parse(answer.content[0]?.text ?? '')).toEqual({ placeholder: '{{secret:1}}' });
-    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' }, 'approved');
+    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' });
     await test.run();
     expect(ctx.tester.runs.at(-1)?.launch.env.DSN).toContain('kc-secret');
     expect(await everywhere(ctx, id, seen.events)).not.toContain('kc-secret');
@@ -326,7 +300,7 @@ describe('a secret never reaches the agent', () => {
     const answer = await read.run();
     expect(answer.content[0]?.text).toContain(String.raw`\"password\":\"{{secret:1}}\"`);
     expect(answer.content[0]?.text).not.toContain('tp-secret');
-    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' }, 'approved');
+    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' });
     await test.run();
     expect(ctx.tester.runs.at(-1)?.launch.env.DSN).toContain('tp-secret');
     expect(await everywhere(ctx, id, seen.events)).not.toContain('tp-secret');

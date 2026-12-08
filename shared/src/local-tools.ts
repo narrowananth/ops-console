@@ -30,11 +30,8 @@ export type LocalToolId = z.infer<typeof localToolIdSchema>;
 /** `tool` is one of the eight Local tools the agent is told about; `connector` is a program a Connector uses. */
 const localToolKindSchema = z.enum(['tool', 'connector']);
 
-/**
- * One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile.
- * `prod` is true for a kube context the operator marked PROD, and false for every other item.
- */
-const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable(), prod: z.boolean() });
+/** One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile. */
+const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable() });
 
 export type LocalToolItem = z.infer<typeof localToolItemSchema>;
 
@@ -68,12 +65,7 @@ export const localToolInstallSchema = z.object({ ids: z.array(localToolIdSchema)
 
 export type LocalToolInstall = z.infer<typeof localToolInstallSchema>;
 
-/** Marks a kube context PROD, or unmarks it: a change to it asks in every Access mode. */
-export const kubeContextProdSchema = z.object({ context: z.string().min(1).max(200), prod: z.boolean() });
-
-export type KubeContextProd = z.infer<typeof kubeContextProdSchema>;
-
 export const localToolListSchema = z.object({ data: z.array(localToolSchema) });
 
-/** How a command of one of these tools changes things: `read` runs, `write` asks except in full access, `destructive` always asks. */
+/** How a command of one of these tools changes things: it reads, writes, or deletes (`destructive`). */
 export type CommandClass = 'read' | 'write' | 'destructive';

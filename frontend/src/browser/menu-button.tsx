@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { consoleRect, consoleWindow } from '../app/ui-store';
 import { item, menu } from '../components/ui/item';
 
 /**
@@ -56,13 +57,15 @@ export function MenuButton({
   }, [open]);
 
   const toggle = () => {
-    const box = trigger.current?.getBoundingClientRect();
-    if (open || !box) return setPlace(null);
-    const right = Math.max(8, window.innerWidth - box.right);
+    const read = trigger.current?.getBoundingClientRect();
+    if (open || !read) return setPlace(null);
+    const box = consoleRect(read);
+    const view = consoleWindow();
+    const right = Math.max(8, view.width - box.right);
     setPlace(
       opens === 'up'
-        ? { bottom: window.innerHeight - box.top + 4, right, maxHeight: box.top - 16 }
-        : { top: box.bottom + 4, right, maxHeight: window.innerHeight - box.bottom - 16 },
+        ? { bottom: view.height - box.top + 4, right, maxHeight: box.top - 16 }
+        : { top: box.bottom + 4, right, maxHeight: view.height - box.bottom - 16 },
     );
   };
 

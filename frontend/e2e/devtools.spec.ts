@@ -5,11 +5,10 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-10-31T10:00:00.000Z';
 
-const connection = (id: string, name: string, type: string, env: string, access: string) => ({
+const connection = (id: string, name: string, type: string, access: string) => ({
   id,
   name,
   type,
-  env,
   access,
   config: {},
   status: 'ok',
@@ -17,14 +16,13 @@ const connection = (id: string, name: string, type: string, env: string, access:
   latency_ms: 4,
   last_checked_at: NOW,
   created_at: NOW,
-  is_prod: env === 'prod',
   secret_stored: true,
 });
 
 const CONNECTIONS = [
-  connection('c1', 'pg-tenant', 'postgres', 'local', 'read'),
-  connection('c2', 'mongo-prod', 'mongodb', 'prod', 'read'),
-  connection('c3', 'redis-local', 'redis', 'local', 'none'),
+  connection('c1', 'pg-tenant', 'postgres', 'read'),
+  connection('c2', 'mongo-prod', 'mongodb', 'read'),
+  connection('c3', 'redis-local', 'redis', 'none'),
 ];
 
 const SESSION = {
@@ -39,7 +37,6 @@ const SESSION = {
   branch: null,
   pr_number: null,
   pr_action: null,
-  connection_ids: ['c1', 'c2'],
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],
@@ -99,7 +96,6 @@ const MESSAGES = [
 
 /** The daemon as an earlier Dev tools Session sees it: listed under its kind, empty under the others. */
 async function mock(page: Page) {
-  const patches: unknown[] = [];
   await page.route('**/api/connections', (route) =>
     route.fulfill({ json: { data: CONNECTIONS, meta: { next_cursor: null } } }),
   );
@@ -109,12 +105,7 @@ async function mock(page: Page) {
     return route.fulfill({ json: { data: kind === 'devtools' ? [SESSION] : [] } });
   });
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: MESSAGES } }));
-  await page.route(/\/api\/sessions\/s1$/, (route) => {
-    if (route.request().method() !== 'PATCH') return route.fulfill({ json: { data: SESSION } });
-    patches.push(route.request().postDataJSON());
-    return route.fulfill({ json: { data: { ...SESSION, connection_ids: ['c1'] } } });
-  });
-  return patches;
+  await page.route(/\/api\/sessions\/s1$/, (route) => route.fulfill({ json: { data: SESSION } }));
 }
 
 test('the sidebar has no Dev tools, and /devtools, with any query, lands on Sessions', async ({ page }) => {
@@ -139,20 +130,14 @@ test('a saved /devtools address does not bring the removed page back', async ({ 
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Dev tools' })).toHaveCount(0);
 });
 
-test('an earlier Dev tools Session opens in Sessions with its Connections, and the Session panel changes them', async ({
-  page,
-}) => {
-  const patches = await mock(page);
+test('an earlier Dev tools Session opens in Sessions, with no Connections list to change', async ({ page }) => {
+  await mock(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await expect(page.getByText(SESSION.title).first()).toBeVisible();
-  const chips = page
-    .getByRole('complementary', { name: 'Session' })
-    .getByRole('list', { name: 'Connections the agent may reach' });
-  await expect(chips.getByRole('listitem')).toHaveText([/mongo-prod\s*PROD/, /pg-tenant/]);
-
-  await chips.getByRole('button', { name: 'Remove mongo-prod from this Session' }).click();
-  await expect.poll(() => patches).toEqual([{ connection_ids: ['c1'] }]);
+  await expect(
+    page.getByRole('complementary', { name: 'Session' }).getByRole('list', { name: 'Connections the agent may reach' }),
+  ).toHaveCount(0);
 });
 
 test('a Result per Connection and the Comparison are drawn in the Session, differing rows marked', async ({ page }) => {
@@ -164,7 +149,7 @@ test('a Result per Connection and the Comparison are drawn in the Session, diffe
   await expect(pg).toContainText('acme.example.com');
   await expect(pg).toContainText('✓ 1 row · 12ms');
   const mongo = page.getByRole('region', { name: 'Result from mongo-prod' });
-  await expect(mongo).toContainText('PROD');
+  await expect(mongo).not.toContainText('PROD');
   await expect(mongo.getByRole('columnheader')).toHaveText(['field', 'value']);
   await expect(mongo.getByRole('row', { name: /plan/ })).toContainText('growth');
   await expect(mongo.getByRole('row', { name: /settings/ })).toContainText('{\n  "theme": "dark",\n  "beta": true\n}');
@@ -177,9 +162,7 @@ test('a Result per Connection and the Comparison are drawn in the Session, diffe
   await expect(page.getByText('2 rows across 2 of 2 Connections. The plan differs.')).toBeVisible();
 });
 
-test('a PROD Connection can only be read: Read / write greys out, and picking PROD drops it to Read-only', async ({
-  page,
-}) => {
+test('a Connection has no Environment, and Read / write is offered for any database', async ({ page }) => {
   await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
   await page.goto(`${daemon.url}/connections#token=${daemon.token}`);
   await page.getByRole('button', { name: '+ Add connection' }).click();
@@ -188,10 +171,8 @@ test('a PROD Connection can only be read: Read / write greys out, and picking PR
   const access = page.getByRole('group', { name: 'Claude access' });
   await access.getByText('Read / write').click();
   await expect(access.getByRole('radio', { name: 'Read / write' })).toBeChecked();
-  await page.getByRole('group', { name: 'Environment' }).getByText('prod').click();
-  await expect(access.getByRole('radio', { name: 'Read-only' })).toBeChecked();
-  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeDisabled();
-  await expect(page.getByText('A PROD Connection is read-only: Read / write is off.')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Environment' })).toHaveCount(0);
+  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeEnabled();
 
   // Firebase has a read-only server now.
   await page.getByRole('button', { name: '← Back' }).click();

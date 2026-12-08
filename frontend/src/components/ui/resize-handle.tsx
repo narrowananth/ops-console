@@ -1,5 +1,6 @@
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { consolePx } from '../../app/ui-store';
 import { useStored } from '../../lib/remember';
 
 /** How a side panel is sized: its stored key, the width it starts at, its narrowest, and what stays for its neighbour. */
@@ -47,7 +48,7 @@ export function ResizeHandle({
 }) {
   const start = useRef<{ x: number; width: number } | null>(null);
   const move = (event: PointerEvent<HTMLDivElement>) => {
-    if (start.current) onWidth(start.current.width + start.current.x - event.clientX);
+    if (start.current) onWidth(start.current.width + consolePx(start.current.x - event.clientX));
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a vertical bar that resizes is a separator; <hr> cannot take focus or drags

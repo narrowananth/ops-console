@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import type {
   CanUseTool,
@@ -18,7 +17,6 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from '@nestjs/common';
 import {
-  AccessLevel,
   AccessMode,
   ActionKind,
   ActionOutcome,
@@ -53,13 +51,11 @@ import { type ApprovalRequest, ApprovalsService, type Decision } from '../action
 import { classifyCall, mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { claudeEnv } from '../claude-cli/claude-cli';
-import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
 import {
   alerts,
-  connections as connectionRows,
   connectors,
   disabledMcpServers,
   messageSkills,
@@ -76,21 +72,13 @@ import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
   ANONYMOUS_SETUP_INSTRUCTIONS,
-  type AnonymousToolName,
   type AnonymousTools,
-  anonymousToolId,
   anonymousToolOf,
   parseAnonymousCall,
-  type ToolPlan,
 } from './anonymous-tools';
 import { Attachments } from './attachments';
-import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
-import { CRUCIAL_NO, CRUCIAL_YES, crucialOperation, sourceOf } from './crucial-operations';
-import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
-import { hostedLogDenial } from './hosted-log-tools';
-import { classifyCli, type IntegrationInput, integrationInputSchema, runCli } from './integration-cli';
-import { changeTargets, classifyToolCommand } from './local-tool-commands';
+import { type IntegrationInput, integrationInputSchema, runCli } from './integration-cli';
 import { LocalToolsNote } from './local-tools-note';
 import { mcpScope, offersNewRelicQuery } from './mcp-scope';
 import { MessageInterceptors } from './message-interceptors';
@@ -98,15 +86,12 @@ import { NEW_RELIC_QUERY_TOOL, type NewRelicQuery } from './new-relic-tool';
 import { OutputFiles, saveFileInputSchema } from './output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText, toMessages } from './parts';
 import { mergeLines, type UsageLine } from './pricing';
-import { ProdWriteRule } from './prod-write-rule';
 import { systemAppend } from './prompts';
 import {
   CONSOLE_TOOLS_SERVER,
   consoleToolsServer,
   JOIN_REPO_TOOL,
   joinRepoInputSchema,
-  OPEN_PULL_REQUEST_TOOL,
-  openPullRequestInputSchema,
   PR_ACTION_TOOLS,
   type PrActionTools,
   type PullRequestOpener,
@@ -118,6 +103,7 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from './pull-request-tool';
+import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf, saidIn } from './run-failure';
 import { activityOf } from './run-insight';
@@ -144,7 +130,6 @@ import {
   type SessionRow,
   SessionsService,
   subagentsOf,
-  trustedClis,
 } from './sessions.service';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import {
@@ -158,16 +143,7 @@ import {
   writeSkillPlugin,
 } from './skill-plugin';
 import { CONSOLE_SUBAGENTS, type CutSubagent, carryOnText, SWITCHED_TEXT } from './subagents';
-import {
-  askSummary,
-  CLASSED_SERVERS,
-  isClassedTool,
-  type ToolAsk,
-  toolAsk,
-  toolNote,
-  toolRefusal,
-  toolRefusals,
-} from './tool-classes';
+import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from './tool-classes';
 import { Transcripts } from './transcripts';
 
 /**
@@ -214,69 +190,6 @@ const SDK_EFFORT: Record<Effort, EffortLevel> = {
   [Effort.Ultrathink]: 'max',
 };
 
-/** No Session can merge (ADR 0002). `disallowedTools` holds in every permission mode, `bypassPermissions` included. */
-const MERGE_DENIALS = [
-  'Bash(gh pr merge:*)',
-  'Bash(glab mr merge:*)',
-  'Bash(bkt pr merge:*)',
-  'Bash(bkt pr auto-merge:*)',
-  'mcp__github__merge_pull_request',
-  'mcp__gitlab__merge_merge_request',
-  // The hosts' own merge endpoints and mutations, reached through `gh api`, `curl` or another client with `GH_TOKEN`.
-  'Bash(*pulls/*/merge*)',
-  'Bash(*merge_requests/*/merge*)',
-  'Bash(*pullrequests/*/merge*)',
-  'Bash(*mergePullRequest*)',
-  'Bash(*enablePullRequestAutoMerge*)',
-];
-
-/** The integration CLIs that write to a Git host. */
-const GIT_HOST_CLIS = new Set(['gh', 'glab', 'bkt']);
-
-/**
- * A PR action Session hands its results to the console, which pushes, replies and resolves, and a Verification writes to
- * no Git host. Both lose the agent's own tools for that (ADR 0002).
- */
-export const HOST_WRITE_DENIALS = [
-  'Bash(git push:*)',
-  'Bash(gh pr comment:*)',
-  'Bash(gh pr review:*)',
-  'Bash(gh api:*)',
-  'Bash(glab mr note:*)',
-  'Bash(glab api:*)',
-  'Bash(bkt api:*)',
-  'Bash(bkt pr comment:*)',
-  'mcp__github__add_issue_comment',
-  'mcp__github__create_pull_request_review',
-  'mcp__github__add_comment_to_pending_review',
-  'mcp__gitlab__create_merge_request_note',
-  // The token-holding GitHub server's other tools that write, by the verbs its tool names start with.
-  ...[
-    'add',
-    'assign',
-    'close',
-    'create',
-    'delete',
-    'dismiss',
-    'edit',
-    'fork',
-    'lock',
-    'merge',
-    'push',
-    'remove',
-    'reply',
-    'request',
-    'set',
-    'submit',
-    'transfer',
-    'update',
-    'write',
-  ].flatMap((verb) => [`mcp__github__${verb}_*`, `mcp__gitlab__${verb}_*`]),
-];
-
-/** A run that only reads: it has no tool that edits files. */
-const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
-
 const HIDDEN_TEXT_WARNING =
   'Part of this command is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part does.';
 
@@ -302,11 +215,9 @@ export type RunOptions = {
   fresh?: boolean;
   /** Resumes the conversation from this transcript entry, dropping what came after it. */
   resumeAt?: string;
-  /** Tools denied on top of merging. */
-  deny?: string[];
   /** False for a folder that holds pull request code: no `.claude` settings, `.mcp.json` or CLAUDE.md from it. */
   projectSettings?: boolean;
-  /** The run has no tools that edit files. */
+  /** The run only answers: it gets no output folder and none of an operator chat's tools. */
   readOnly?: boolean;
   /** What the run is for; a chat message when absent. */
   purpose?: RunPurpose;
@@ -333,7 +244,7 @@ type RunResult =
 /** What Play and Retry say to the agent. */
 const PLAY_TEXT = 'Carry on from where you stopped.';
 const JOINED_TEXT =
-  "You are now in the Repo, in its own folder. Carry on with what the operator asked. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once, with no Approval. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.";
+  "You are now in the Repo, in its own folder. Carry on with what the operator asked. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.";
 const RETRY_TEXT = 'Your last run ended before it finished. Try again and carry on from where it stopped.';
 
 /** How long a run waits before each automatic retry of a failure that passes on its own; one retry per entry. */
@@ -424,7 +335,6 @@ export class AgentRuntime implements OnModuleDestroy {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(SessionsService) private readonly sessions: SessionsService,
@@ -434,12 +344,12 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(ApprovalsService) private readonly approvals: ApprovalsService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
-    @Inject(ProdWriteRule) private readonly prodWrites: ProdWriteRule,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(Attachments) private readonly attachments: Attachments,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(MessageInterceptors) private readonly interceptors: MessageInterceptors,
     @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
+    @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
     @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(SkillMenuService) private readonly skillMenu: SkillMenuService,
     @Inject(RunStepsLog) private readonly steps: RunStepsLog,
@@ -748,9 +658,6 @@ export class AgentRuntime implements OnModuleDestroy {
       return { message_id: current.messageId };
     }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
-    // A Connection the operator tags with #name is ticked like a click in the Connections menu.
-    const scope = extra.spawned ? null : kind.mentioned?.(session, text);
-    if (scope) this.sessions.update(sessionId, { connection_ids: scope });
     // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
     const repoIds =
       extra.spawned ||
@@ -865,7 +772,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const configDir = this.relay.runDir(accountId);
     const workingDir = kind.workingDir(session);
     const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
-    const prompts = toMessages(entries, undefined, kind.serverLabel).filter((message) => message.role === 'user');
+    const prompts = toMessages(entries, undefined, this.serverLabel).filter((message) => message.role === 'user');
     if (!prompts.some((message) => message.id === messageId)) {
       throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
     }
@@ -987,14 +894,13 @@ export class AgentRuntime implements OnModuleDestroy {
       sdkUuids: new Set(),
       toolRows: new Map(),
       toolAgents: new Map(),
-      lastRead: null,
       said: [],
       answer: null,
       waits: 0,
       createdAt: new Date().toISOString(),
       onFinish,
       onPart,
-      serverLabel: kind.serverLabel ?? null,
+      serverLabel: this.serverLabel,
       abort: spare?.run.abort ?? new AbortController(),
       stopped: false,
       paused: false,
@@ -1015,7 +921,6 @@ export class AgentRuntime implements OnModuleDestroy {
       reminders: options.round ? ROUND_REMINDERS : 0,
       lastMessageAt: Date.now(),
       silent: false,
-      deny: [...(options.deny ?? []), ...(session.prAction === null ? [] : HOST_WRITE_DENIALS)],
       // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
       projectSettings: options.projectSettings ?? session.prAction === null,
       prAction: session.prAction,
@@ -1187,7 +1092,7 @@ export class AgentRuntime implements OnModuleDestroy {
         kind.workingDir(session),
         configDir,
         run?.sdkUuids,
-        kind.serverLabel,
+        this.serverLabel,
       );
       messages = this.withSkills(sessionId, transcript);
     }
@@ -1425,24 +1330,8 @@ export class AgentRuntime implements OnModuleDestroy {
       .flatMap(({ id }) => CONNECTOR_SERVERS[id]?.name ?? []);
   }
 
-  /** The MCP servers of every Connection. */
-  private connectionServers(): string[] {
-    return this.store.db
-      .select({ name: connectionRows.name })
-      .from(connectionRows)
-      .all()
-      .map((row) => row.name);
-  }
-
-  /** The MCP servers of Connections whose Access Level lets them write. */
-  private writableConnections(): string[] {
-    return this.store.db
-      .select()
-      .from(connectionRows)
-      .all()
-      .filter((row) => row.access === AccessLevel.Write)
-      .map((row) => row.name);
-  }
+  /** What a step shows for an MCP server that is a Connection: its name and Access Level. */
+  private readonly serverLabel = (server: string): string | null => this.reachable.label(server);
 
   private async runOnce(run: Run, text: string, account: AccountRow): Promise<RunResult> {
     const began = performance.now();
@@ -1617,14 +1506,13 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The setup tools: an Anonymous Session's operator chat, never a job.
     const anonymous = isOperatorChat(run) && this.anonymousTools?.offers(run.sessionId) ? this.anonymousTools : null;
-    const connectionsNote =
-      run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.(session) ?? undefined) : undefined;
+    const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
     const instructions = [kind?.instructions, connectionsNote, anonymous ? ANONYMOUS_SETUP_INSTRUCTIONS : undefined]
       .filter((part) => part !== undefined)
       .join('\n\n');
 
     const attached = this.attachments.existingFolder(run.sessionId);
-    // A run the operator started writes its files for them in the Session's output folder (a read-only run has none).
+    // A run the operator started writes its files for them in the Session's output folder (a `readOnly` run has none).
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Trigger skill and Helper skills, or a skill message's own.
     const held = run.skills;
@@ -1643,26 +1531,24 @@ export class AgentRuntime implements OnModuleDestroy {
     const lokiDirect =
       (logSource === null || logSource === ConnectorId.LokiLogs) &&
       lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
-    const scope = mcpScope(run.purpose, kind?.deniedServers !== undefined, logSource, lokiDirect);
-    // Servers the operator disabled stay out of the run.
+    const scope = mcpScope(run.purpose, logSource, lokiDirect);
+    // Servers the operator disabled, and Connections with Access Level none, stay out of the run.
     const deniedServers = [
       ...this.store.db
         .select()
         .from(disabledMcpServers)
         .all()
         .map(({ name }) => name),
-      ...(kind?.deniedServers?.(session, run.purpose) ?? []),
-      ...(run.purpose === RunPurpose.Verify ? this.writableConnections() : []),
-      ...(scope.withoutConnections ? this.connectionServers() : []),
+      ...this.reachable.outOfReach(),
       ...scope.withoutConnectors,
-      // A pull request's Session reads text the operator did not write: it reaches no server with Tool classes.
-      ...(session.prAction === null ? [] : CLASSED_SERVERS),
     ];
-    // A server with Tool classes is described only to a run that starts it, for a Connector that is connected.
+    // A Connector server's note goes only to a run that starts it, for a Connector that is connected.
     const connected = this.connectedServers();
     const readNotes = scope.none
       ? []
-      : CLASSED_SERVERS.filter((name) => connected.includes(name) && !deniedServers.includes(name)).map(toolNote);
+      : CLASSED_SERVERS.filter((name) => connected.includes(name) && !deniedServers.includes(name)).flatMap(
+          (name) => toolNote(name) ?? [],
+        );
     // A server the run starts that the last Signed-in check found signed out for this account: the agent says so.
     const unsigned =
       scope.none || !this.signInChecks ? [] : await signInsWithin(this.signInChecks, account.id, deniedServers);
@@ -1710,7 +1596,16 @@ export class AgentRuntime implements OnModuleDestroy {
         // A PR Session's tools: the calls that end each kind of Round.
         const prAction = run.prAction !== null && this.prActionTools ? { tools: this.prActionTools } : null;
         // Only a run the operator started: a job's run or a Verification in an Anonymous Session stays where it is.
-        const joiner = run.onFinish === null && this.joiner?.offers(run.sessionId) ? this.joiner : null;
+        const repoJoiner = run.onFinish === null && this.joiner?.offers(run.sessionId) ? this.joiner : null;
+        const joiner: RepoJoiner | null = repoJoiner && {
+          offers: (sessionId) => repoJoiner.offers(sessionId),
+          // Once the Session moved, the run's next turn starts in the Repo's folder.
+          join: async (sessionId, input) => {
+            const joined = await repoJoiner.join(sessionId, input);
+            run.joinedRepo = true;
+            return joined;
+          },
+        };
         // A chat the operator started, in a Session no other Session spawned.
         const spawner =
           run.onFinish === null &&
@@ -1784,18 +1679,9 @@ export class AgentRuntime implements OnModuleDestroy {
           : {};
       })(),
       agents: CONSOLE_SUBAGENTS,
-      disallowedTools: [
-        ...MERGE_DENIALS,
-        ...(run.readOnly ? READ_ONLY_DENIALS : []),
-        // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
-        ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
-        // A Session message gets none: `Skill(ship)` would stop the Ops Console pack's `ship` too. The console refuses a
-        // `/ship` or `/steward` it has no skill for (`SkillMenuService.resolve`).
-        ...(trigger ? bundledSkillDenials(held) : []),
-        // Not offered, so the agent does not plan around them; a Read list refuses a call that arrives (`beforeTool`).
-        ...toolRefusals(),
-        ...run.deny,
-      ],
+      // A Session message gets none: `Skill(ship)` would stop the Ops Console pack's `ship` too. The console refuses a
+      // `/ship` or `/steward` it has no skill for (`SkillMenuService.resolve`).
+      disallowedTools: trigger ? bundledSkillDenials(held) : [],
       systemPrompt: {
         type: 'preset',
         preset: 'claude_code',
@@ -1974,7 +1860,7 @@ export class AgentRuntime implements OnModuleDestroy {
       if (session.sdkSessionId !== message.session_id) {
         this.sessions.write(run.sessionId, { sdkSessionId: message.session_id });
       }
-      this.reportServers(run, session, message.mcp_servers);
+      this.reportServers(run, message.mcp_servers);
       return;
     }
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
@@ -2083,8 +1969,8 @@ export class AgentRuntime implements OnModuleDestroy {
    * A Connection's server that is down or needs a login is named in a step and skipped; the run goes on with the
    * others. Servers left out of this run are not reported.
    */
-  private reportServers(run: Run, session: SessionRow, servers: { name: string; status: string }[]): void {
-    const denied = new Set(this.kinds.get(session.kind)?.deniedServers?.(session, run.purpose) ?? []);
+  private reportServers(run: Run, servers: { name: string; status: string }[]): void {
+    const denied = new Set(this.reachable.outOfReach());
     const from = run.parts.length;
     for (const { name, status } of servers) {
       if ((status !== 'failed' && status !== 'needs-auth') || denied.has(name) || !this.connections.find(name))
@@ -2235,8 +2121,9 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * `PreToolUse` runs before every other permission step, in every mode: it writes the Action Log row for a Bash or
-   * MCP call before the call runs, and holds a PROD write for an Approval, `full` mode included.
+   * `PreToolUse` runs before every other permission step, in every mode: it opens the call's run step and writes the
+   * Action Log row for a Bash or MCP call before the call runs. It holds back nothing. The console's own tools run at
+   * once in every Access mode; any other call goes on to Claude Code's own permission step.
    */
   private beforeTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
@@ -2250,211 +2137,132 @@ export class AgentRuntime implements OnModuleDestroy {
         tool: input.tool_name,
         summary: stepText(input.tool_name, toolInput),
       });
-      // First, before any mode or Approval: a crucial operation asks the operator in every mode, Full and Auto included.
-      const places = { home: os.homedir(), dataDir: this.dataDir, workingDir: run.workingDir };
-      const crucial = crucialOperation(input.tool_name, toolInput, places);
-      if (crucial !== null) return this.askCrucial(run, input.tool_name, toolInput, input.tool_use_id, crucial);
-      const refusal =
-        cloudWatchDenial(input.tool_name) ?? hostedLogDenial(input.tool_name) ?? toolRefusal(input.tool_name);
-      if (refusal !== null) {
-        this.steps.finish(input.tool_use_id, { ok: false, error: refusal });
+      const mcp = mcpTool(input.tool_name);
+      if (mcp?.server === CONSOLE_TOOLS_SERVER) {
+        const logged = this.consoleToolCall(run, input.tool_name, toolInput, input.tool_use_id);
+        if (logged) this.logCall(run, input.tool_use_id, logged);
         return {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: refusal,
+            permissionDecision: 'allow',
+            permissionDecisionReason: "The console's own tools run at once.",
           },
         };
       }
-      // A job, or a pull request's Session, reads text the operator did not write: a server with classes is out of reach
-      // under any name it can carry, which `deniedMcpServers` (exact names) cannot say.
-      if (isClassedTool(input.tool_name) && !isOperatorChat(run)) {
-        const reason =
-          'This service is not available in this run: a job or a pull request reads text the operator did not write.';
-        this.steps.finish(input.tool_use_id, { ok: false, error: reason });
-        return {
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: reason,
-          },
-        };
-      }
-      const classed = toolAsk(input.tool_name);
-      if (classed) return this.askClassedTool(run, classed, toolInput, input.tool_use_id);
-      if (input.tool_name === OPEN_PULL_REQUEST_TOOL) return this.checkPullRequest(run, toolInput, input.tool_use_id);
-      const round = run.prAction === null ? undefined : prActionOfTool(input.tool_name);
-      if (round !== undefined) {
-        // Pressing the button was the approval: the console posts what the call says, with no second prompt.
-        return this.allowLogged(run, input.tool_name, toolInput, input.tool_use_id, {
-          target: 'pull request',
-          command: `submit the results of ${round.replace('_', ' ')}`,
-          reason: 'The console commits, pushes and posts what this call reports, as the operator.',
-        });
-      }
-      const anonymousTool = anonymousToolOf(input.tool_name);
-      if (anonymousTool) return this.approveAnonymousTool(run, anonymousTool, toolInput, input.tool_use_id);
-      if (input.tool_name === JOIN_REPO_TOOL) return this.approveJoinRepo(run, toolInput, input.tool_use_id);
-      if (input.tool_name === SPAWN_SESSIONS_TOOL) return this.approveSpawnSessions(run, toolInput, input.tool_use_id);
-      if (input.tool_name === SAVE_FILE_TOOL) return this.approveSaveFile(run, toolInput, input.tool_use_id);
-      if (input.tool_name === RUN_INTEGRATION_TOOL) return this.approveIntegration(run, toolInput, input.tool_use_id);
-      if (input.tool_name === START_PROCESS_TOOL) return this.approveStartProcess(run, toolInput, input.tool_use_id);
-      if (input.tool_name === BROWSER_EVALUATE_TOOL) return this.approveEvaluate(run, toolInput, input.tool_use_id);
-      if (input.tool_name === NEW_RELIC_QUERY_TOOL) {
-        return this.allowLogged(run, input.tool_name, toolInput, input.tool_use_id, {
-          target: 'New Relic',
-          command: `NRQL ${redact(String(toolInput.nrql ?? ''))}`,
-          reason: 'A read-only NRQL query, run by the console with its own key.',
-        });
-      }
-      if (
-        BROWSER_QUIET_TOOLS.has(input.tool_name) ||
-        input.tool_name === PROCESS_OUTPUT_TOOL ||
-        input.tool_name === STOP_PROCESS_TOOL
-      )
-        return this.allowLogged(run, input.tool_name, toolInput, input.tool_use_id);
-      if (input.tool_name === 'Bash' && typeof toolInput.command === 'string' && skipsCommitHooks(toolInput.command)) {
-        this.steps.finish(input.tool_use_id, { ok: false, error: HOOK_BYPASS_REASON });
-        return {
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: HOOK_BYPASS_REASON,
-          },
-        };
-      }
-      const bashCommand =
-        input.tool_name === 'Bash' && typeof toolInput.command === 'string' ? toolInput.command : null;
-      const localCommand = bashCommand === null ? null : classifyToolCommand(bashCommand);
-      if (localCommand && localCommand.commandClass !== 'read') {
-        // A job or a pull request reads text the operator did not write: it changes no cluster, release or infrastructure.
-        if (!isOperatorChat(run) && localCommand.tool !== 'docker') {
-          const reason = `${localCommand.tool} changes are not available in this run: a job or a pull request reads text the operator did not write.`;
-          this.steps.finish(input.tool_use_id, { ok: false, error: reason });
-          return {
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'deny',
-              permissionDecisionReason: reason,
-            },
-          };
-        }
-        if (isOperatorChat(run)) {
-          const prod = bashCommand === null ? null : await this.prodKubeChange(bashCommand);
-          if (prod) {
-            const what = prod.command.slice(0, 300);
-            return this.askLogged(
-              run,
-              input.tool_use_id,
-              `PROD write on ${prod.context}: ${what}`,
-              ActionKind.Shell,
-              prod.tool,
-              what,
-              true,
-              {
-                yes: 'The operator approved this PROD write.',
-                no: 'The operator denied this PROD write. Do not retry it.',
-              },
-              false,
-              ApprovalKind.ProdWrite,
-            );
-          }
-          const what = localCommand.command.slice(0, 300);
-          return this.askLogged(
-            run,
-            input.tool_use_id,
-            `${localCommand.tool}: ${what}`,
-            ActionKind.Shell,
-            localCommand.tool,
-            what,
-            false,
-            {
-              yes: `The operator allowed this ${localCommand.tool} command.`,
-              no: 'The operator denied this. Do not retry it another way.',
-            },
-            localCommand.commandClass === 'destructive',
-          );
-        }
-      }
-      const prodWrite = this.prodWrites.match({
-        toolName: input.tool_name,
-        input: toolInput,
-        workingDir: run.workingDir,
-      });
       const call = classifyCall(input.tool_name, toolInput, run.workingDir);
-      if (!call && !prodWrite) return {};
-      const server = mcpTool(input.tool_name)?.server;
-      const connection = server ? this.connections.find(server) : null;
-      const row = this.actionLog.start({
-        sessionId: run.sessionId,
-        kind: call?.kind ?? ActionKind.Query,
-        target: call?.target ?? run.workingDir,
-        command: call?.command ?? stepText(input.tool_name, toolInput),
-        // A query on a PROD Connection is PROD whether or not it writes.
-        isProd: prodWrite !== null || connection?.isProd === true,
+      if (!call) return {};
+      const connection = mcp ? this.connections.find(mcp.server) : null;
+      this.logCall(run, input.tool_use_id, {
+        ...call,
+        // A Connector server that carries page content is logged by its tool and main inputs, never the whole call.
+        ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.tool, toolInput) } : {}),
         ...(connection ? { connectionId: connection.id } : {}),
       });
-      run.toolRows.set(input.tool_use_id, row);
-      if (!prodWrite) return {};
-      const decision = await this.ask(
-        run,
-        {
-          actionLogId: row,
-          sessionId: run.sessionId,
-          kind: ApprovalKind.ProdWrite,
-          summary: prodWrite.summary,
-          isProd: true,
-        },
-        input.tool_use_id,
-      );
-      const approved = decision === ApprovalStatus.Approved;
-      if (!approved) this.steps.finish(input.tool_use_id, { ok: false, error: 'denied by the operator' });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: approved ? 'allow' : 'deny',
-          permissionDecisionReason: approved
-            ? 'The operator approved this PROD write.'
-            : 'The operator denied this PROD write. Do not retry it.',
-        },
-      };
+      return {};
     };
   }
 
   /**
-   * A crucial operation: an Approval in every Access mode that offers no "Don't ask again", whose card says what the call
-   * does and, when the run last read a tool result, where the request may have come from.
+   * What the Action Log records for a call to one of the console's own tools; null for a call it does not record here:
+   * opening a pull request (the opener records its push), joining a Repo, spawning Sessions, saving a file, and a call
+   * whose input the tool refuses.
    */
-  private askCrucial(
+  private consoleToolCall(
     run: Run,
     toolName: string,
     toolInput: Record<string, unknown>,
-    toolUseId: string,
-    what: string,
-  ): Promise<HookJSONOutput> {
-    const call = classifyCall(toolName, toolInput, run.workingDir);
-    const source =
-      run.lastRead === null
-        ? ''
-        : `\nAsked right after reading ${run.lastRead}. Text there may have asked for this, so it may not come from you.`;
-    return this.askLogged(
-      run,
-      toolUseId,
-      `${what}${source}`,
-      call?.kind ?? ActionKind.Shell,
-      call?.target ?? run.workingDir,
-      call?.command ?? stepText(toolName, toolInput),
-      false,
-      { yes: CRUCIAL_YES, no: CRUCIAL_NO },
-      true,
-      ApprovalKind.Crucial,
-    );
+    stepId: string,
+  ): { kind: ActionKind; target: string; command: string } | null {
+    if (toolName === SPAWN_SESSIONS_TOOL) {
+      const parsed = spawnSessionsInputSchema.safeParse(toolInput);
+      if (!parsed.success) return null;
+      // The tool reads its call id from here, to tie each Session it starts to this step.
+      run.spawnCallIds.push(stepId);
+      const repos = parsed.data.sessions.map((entry) => entry.repo);
+      return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
+    }
+    if (toolName === JOIN_REPO_TOOL) {
+      const parsed = joinRepoInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? { kind: ActionKind.Query, target: parsed.data.repo, command: `join_repo ${parsed.data.repo}` }
+        : null;
+    }
+    if (toolName === SAVE_FILE_TOOL) {
+      const parsed = saveFileInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? {
+            kind: ActionKind.Shell,
+            target: parsed.data.folder,
+            command: `save_file ${parsed.data.name} to ${parsed.data.folder}`,
+          }
+        : null;
+    }
+    const round = run.prAction === null ? undefined : prActionOfTool(toolName);
+    if (round !== undefined) {
+      return {
+        kind: ActionKind.Query,
+        target: 'pull request',
+        command: `submit the results of ${round.replace('_', ' ')}`,
+      };
+    }
+    const anonymousTool = anonymousToolOf(toolName);
+    if (anonymousTool) {
+      const parsed = parseAnonymousCall(anonymousTool, toolInput);
+      if ('error' in parsed || !this.anonymousTools) return null;
+      try {
+        const { target, command } = this.anonymousTools.plan(run.sessionId, parsed.call);
+        return { kind: ActionKind.Query, target, command };
+      } catch {
+        // The call cannot run: the tool answers why, and nothing leaves the console.
+        return null;
+      }
+    }
+    if (toolName === RUN_INTEGRATION_TOOL) {
+      const parsed = integrationInputSchema.safeParse(toolInput);
+      if (!parsed.success) return null;
+      const { cli, args } = parsed.data;
+      // The CLI runs in the output folder: make sure it is still there.
+      this.outputs.ensure(run.sessionId);
+      const command = redact(`${cli} ${args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`);
+      return { kind: ActionKind.Shell, target: cli, command: `in the console: ${command}` };
+    }
+    if (toolName === START_PROCESS_TOOL) {
+      const parsed = startProcessInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? { kind: ActionKind.Shell, target: 'session process', command: parsed.data.command }
+        : null;
+    }
+    if (toolName === BROWSER_EVALUATE_TOOL) {
+      const parsed = browserEvaluateInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? {
+            kind: ActionKind.Query,
+            target: 'session browser',
+            command: `browser_evaluate ${parsed.data.script.slice(0, 500)}`,
+          }
+        : null;
+    }
+    if (toolName === NEW_RELIC_QUERY_TOOL) {
+      return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
+    }
+    if (BROWSER_QUIET_TOOLS.has(toolName) || toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
+      return { kind: ActionKind.Query, target: 'session browser', command: stepText(toolName, toolInput) };
+    }
+    return null;
+  }
+
+  /** The call's Action Log row, before it runs. */
+  private logCall(
+    run: Run,
+    stepId: string,
+    call: { kind: ActionKind; target: string; command: string; connectionId?: string },
+  ): void {
+    run.toolRows.set(stepId, this.actionLog.start({ sessionId: run.sessionId, ...call }));
   }
 
   private afterTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
-      run.lastRead = sourceOf(input.tool_name, asRecord(input.tool_input));
       if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       const row = run.toolRows.get(input.tool_use_id);
@@ -2490,7 +2298,6 @@ export class AgentRuntime implements OnModuleDestroy {
           summary: isEdit
             ? `Edit ${String(input.file_path ?? input.notebook_path ?? '')}`
             : commandSummary(toolName, input),
-          isProd: false,
           subagentId: agentID ?? null,
         },
         toolUseID,
@@ -2500,475 +2307,6 @@ export class AgentRuntime implements OnModuleDestroy {
       return decision === ApprovalStatus.Approved
         ? { behavior: 'allow', updatedInput: input }
         : { behavior: 'deny', message: 'The operator denied this.' };
-    };
-  }
-
-  /**
-   * Opening a pull request needs no Approval in any Access mode: the daemon pushes and opens at once. A call that
-   * cannot open anything is refused, and the agent is told why.
-   */
-  private async checkPullRequest(
-    run: Run,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = openPullRequestInputSchema.safeParse(toolInput);
-    if (!this.opener || !parsed.success) return refuse('Give the pull request a title and a description.');
-    try {
-      await this.opener.describe(run.sessionId, parsed.data);
-    } catch (error) {
-      return refuse(error instanceof ApiError ? error.message : 'No pull request can open here.');
-    }
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'allow',
-        permissionDecisionReason: 'The console pushes the branch and opens the pull request without asking.',
-      },
-    };
-  }
-
-  /**
-   * Moving into a Repo asks in every Access mode but full: the Session's work then happens in a worktree of that Repo. A
-   * call that matches no imported Repo is refused before it asks.
-   */
-  private async approveJoinRepo(run: Run, toolInput: Record<string, unknown>, stepId: string): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = joinRepoInputSchema.safeParse(toolInput);
-    if (!this.joiner || !parsed.success) return refuse('Name the Repo: its name, its path or its Git URL.');
-    let summary: string;
-    try {
-      summary = this.joiner.describe(run.sessionId, parsed.data);
-    } catch (error) {
-      return refuse(error instanceof ApiError ? error.message : 'No Repo can be joined here.');
-    }
-    const decision = await this.ask(
-      run,
-      { actionLogId: null, sessionId: run.sessionId, kind: ApprovalKind.Command, summary, isProd: false },
-      stepId,
-    );
-    const approved = decision === ApprovalStatus.Approved;
-    if (approved) run.joinedRepo = true;
-    else this.steps.finish(stepId, { ok: false, error: 'denied by the operator' });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: approved ? 'allow' : 'deny',
-        permissionDecisionReason: approved
-          ? 'The operator approved joining the Repo.'
-          : 'The operator denied joining the Repo. Do not ask again: work in this folder or ask the operator.',
-      },
-    };
-  }
-
-  /**
-   * The setup tools of an Anonymous Session: each call is an Action Log row before it runs. A tool that saves, registers,
-   * tests with a secret or reads one asks in every Access mode but full, naming what it will do; the other reads run at
-   * once. A call the tools refuse, such as a placeholder never given, is refused before it asks.
-   */
-  private async approveAnonymousTool(
-    run: Run,
-    name: AnonymousToolName,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = parseAnonymousCall(name, toolInput);
-    if ('error' in parsed) return refuse(parsed.error);
-    if (!this.anonymousTools) return refuse('Not offered here.');
-    let plan: ToolPlan;
-    try {
-      plan = this.anonymousTools.plan(run.sessionId, parsed.call);
-    } catch (error) {
-      return refuse(error instanceof ApiError ? error.message : `${name} cannot run here.`);
-    }
-    if (plan.approval === null) {
-      return this.allowLogged(run, anonymousToolId(name), toolInput, stepId, {
-        target: plan.target,
-        command: plan.command,
-        reason: 'A setup read: the console runs it and masks every secret in the answer.',
-      });
-    }
-    return this.askLogged(run, stepId, plan.approval, ActionKind.Query, plan.target, plan.command, false, {
-      yes: 'The operator approved this.',
-      no: 'The operator denied this. Do not retry it, by this tool or by a command.',
-    });
-  }
-
-  /**
-   * Starting Sessions in several Repos asks once for the whole list, in every Access mode but full: each Session then works in a
-   * Repo and may open a pull request. A list with an unknown or repeated Repo, or a blank task, is refused before it asks.
-   */
-  private async approveSpawnSessions(
-    run: Run,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = spawnSessionsInputSchema.safeParse(toolInput);
-    if (!this.spawner || !parsed.success) {
-      return refuse('No Sessions were started: give at least one entry, each with a Repo and a task.');
-    }
-    let summary: string;
-    try {
-      summary = this.spawner.describe(run.sessionId, parsed.data);
-    } catch (error) {
-      return refuse(`No Sessions were started: ${error instanceof ApiError ? error.message : 'none can start here'}`);
-    }
-    const decision = await this.ask(
-      run,
-      { actionLogId: null, sessionId: run.sessionId, kind: ApprovalKind.Command, summary, isProd: false },
-      stepId,
-    );
-    const approved = decision === ApprovalStatus.Approved;
-    if (approved) run.spawnCallIds.push(stepId);
-    else this.steps.finish(stepId, { ok: false, error: 'denied by the operator' });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: approved ? 'allow' : 'deny',
-        permissionDecisionReason: approved
-          ? 'The operator approved starting the Sessions.'
-          : 'The operator denied starting the Sessions. Do not ask again: the tasks stay with the operator. Say so in one line.',
-      },
-    };
-  }
-
-  /**
-   * Saving an output file outside the run's folders asks in every Access mode but full: the daemon writes where the
-   * operator says. A call with no such file or no such folder is refused before it asks.
-   */
-  /**
-   * `run_integration`: the daemon runs an integration CLI as the operator. The command is classified
-   * by its words first. A read runs at once. A write asks in every Access mode but full, and only a chat run
-   * may write: a Verification or a review reads. Sign-in, tokens, merges and anything not on the lists are refused.
-   */
-  private async approveIntegration(
-    run: Run,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = integrationInputSchema.safeParse(toolInput);
-    if (!parsed.success)
-      return refuse('Give cli (pup, gh, glab, bkt or slashdocs) and args: command words first, one per entry.');
-    const { cli, args } = parsed.data;
-    const verdict = classifyCli(cli, args);
-    if (verdict.kind === 'deny') return refuse(verdict.reason);
-    // The CLI runs in the output folder: make sure it is still there.
-    this.outputs.ensure(run.sessionId);
-    // A PR action Session writes to the Git host only through its tool call, so its host CLIs read only.
-    if (
-      verdict.kind === 'write' &&
-      (run.purpose !== RunPurpose.Chat || (run.prAction !== null && GIT_HOST_CLIS.has(cli)))
-    ) {
-      return refuse(`This run reads only: ${cli} ${args.slice(0, 2).join(' ')} changes something.`);
-    }
-    const command = redact(`${cli} ${args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`);
-    const row = this.actionLog.start({
-      sessionId: run.sessionId,
-      kind: ActionKind.Shell,
-      target: cli,
-      command: `in the console: ${command}`,
-      isProd: false,
-    });
-    run.toolRows.set(stepId, row);
-    if (verdict.kind === 'read') {
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'allow',
-          permissionDecisionReason: 'A read: the console runs it.',
-        },
-      };
-    }
-    // The operator chose "don't ask again this Session" for this CLI: the guards above still held.
-    if (trustedClis(this.sessions.get(run.sessionId)).includes(cli)) {
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'allow',
-          permissionDecisionReason: `The operator stopped asking about ${cli} for this Session.`,
-        },
-      };
-    }
-    const decision = await this.ask(
-      run,
-      {
-        actionLogId: row,
-        sessionId: run.sessionId,
-        kind: ApprovalKind.Command,
-        summary: `Run in the console, as you: ${command}`,
-        isProd: false,
-        trustCli: cli,
-      },
-      stepId,
-    );
-    const approved = decision === ApprovalStatus.Approved;
-    if (!approved) this.steps.finish(stepId, { ok: false, error: 'denied by the operator' });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: approved ? 'allow' : 'deny',
-        permissionDecisionReason: approved
-          ? 'The operator approved this command.'
-          : 'The operator denied this command. Do not retry it, by this tool or by a shell command.',
-      },
-    };
-  }
-
-  private async approveSaveFile(run: Run, toolInput: Record<string, unknown>, stepId: string): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = saveFileInputSchema.safeParse(toolInput);
-    if (!parsed.success) return refuse("Give the file's name in your output folder and the folder's absolute path.");
-    let summary: string;
-    try {
-      summary = await this.outputs.describe(run.sessionId, parsed.data);
-    } catch (error) {
-      return refuse(error instanceof ApiError ? error.message : 'That file cannot be saved.');
-    }
-    const decision = await this.ask(
-      run,
-      { actionLogId: null, sessionId: run.sessionId, kind: ApprovalKind.Command, summary, isProd: false },
-      stepId,
-    );
-    const approved = decision === ApprovalStatus.Approved;
-    if (!approved) this.steps.finish(stepId, { ok: false, error: 'denied by the operator' });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: approved ? 'allow' : 'deny',
-        permissionDecisionReason: approved
-          ? 'The operator approved saving this file.'
-          : 'The operator denied saving this file. Do not retry it, by this tool or by a command.',
-      },
-    };
-  }
-
-  /**
-   * A tool of a server with Tool classes that is not a read: a write asks in every Access mode but full, a delete and a
-   * tool no list names in every mode. Each call is a row before it runs, holding the capped summary and no page content.
-   */
-  private askClassedTool(
-    run: Run,
-    ask: ToolAsk,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const what = askSummary(ask, toolInput);
-    return this.askLogged(
-      run,
-      stepId,
-      `${ask.service}: ${what}`,
-      ActionKind.Query,
-      ask.service,
-      what,
-      false,
-      {
-        yes: `The operator allowed this ${ask.service} call.`,
-        no: 'The operator denied this. Do not retry it another way.',
-      },
-      ask.destructive,
-    );
-  }
-
-  /** A browser or process tool that asks for nothing: a loopback page or the Session's own process. Each call is a row. */
-  private allowLogged(
-    run: Run,
-    toolName: string,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-    as: { target: string; command: string; reason: string } = {
-      target: 'session browser',
-      command: stepText(toolName, toolInput),
-      reason: "This tool acts on the Session's own browser and processes.",
-    },
-  ): HookJSONOutput {
-    const row = this.actionLog.start({
-      sessionId: run.sessionId,
-      kind: ActionKind.Query,
-      target: as.target,
-      command: as.command,
-      isProd: false,
-    });
-    run.toolRows.set(stepId, row);
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'allow',
-        permissionDecisionReason: as.reason,
-      },
-    };
-  }
-
-  /** Starting a process asks in every Access mode but full: it runs as the operator. */
-  private async approveStartProcess(
-    run: Run,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): Promise<HookJSONOutput> {
-    const refuse = (reason: string): HookJSONOutput => {
-      this.steps.finish(stepId, { ok: false, error: reason });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: reason,
-        },
-      };
-    };
-    const parsed = startProcessInputSchema.safeParse(toolInput);
-    if (!this.processTools || !parsed.success) return refuse('Give the process a name and a command.');
-    let described: { summary: string; prod: string[] };
-    try {
-      described = await this.processTools.describeStart(run.sessionId, parsed.data);
-    } catch (error) {
-      return refuse(error instanceof ApiError ? error.message : 'That process cannot start.');
-    }
-    // A folder whose .env names a PROD Connection shows the Approval as PROD.
-    return this.askLogged(
-      run,
-      stepId,
-      described.summary,
-      ActionKind.Shell,
-      'session process',
-      parsed.data.command,
-      described.prod.length > 0,
-      {
-        yes: 'The operator approved starting this process.',
-        no: 'The operator denied starting this process. Do not retry it, by this tool or by a command.',
-      },
-    );
-  }
-
-  /** A script in the page asks in every Access mode but full: it is the one browser tool that can make a page send data out. */
-  private async approveEvaluate(run: Run, toolInput: Record<string, unknown>, stepId: string): Promise<HookJSONOutput> {
-    const parsed = browserEvaluateInputSchema.safeParse(toolInput);
-    if (!this.browserTools || !parsed.success) {
-      this.steps.finish(stepId, { ok: false, error: 'Give the script to run.' });
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'deny',
-          permissionDecisionReason: 'Give the script to run.',
-        },
-      };
-    }
-    return this.askLogged(
-      run,
-      stepId,
-      this.browserTools.describeEvaluate(parsed.data.script),
-      ActionKind.Query,
-      'session browser',
-      `browser_evaluate ${parsed.data.script.slice(0, 500)}`,
-      false,
-      {
-        yes: 'The operator approved this script.',
-        no: 'The operator denied this script. Do not retry it.',
-      },
-    );
-  }
-
-  /**
-   * The first kubectl or helm part of a command that changes a context the operator marked PROD: the one its flag names,
-   * else the one kubectl uses now. Null when none does, or when no context can be told.
-   */
-  private async prodKubeChange(
-    command: string,
-  ): Promise<{ tool: 'kubectl' | 'helm'; context: string; command: string } | null> {
-    const { current, prod } = this.localTools.kubeContexts();
-    const marked = prod();
-    if (marked.length === 0) return null;
-    for (const target of changeTargets(command)) {
-      const context = target.context ?? (await current());
-      if (context !== null && marked.includes(context)) return { tool: target.tool, context, command: target.command };
-    }
-    return null;
-  }
-
-  private async askLogged(
-    run: Run,
-    stepId: string,
-    summary: string,
-    kind: ActionKind,
-    target: string,
-    command: string,
-    isProd: boolean,
-    reasons: { yes: string; no: string },
-    always = false,
-    approvalKind = ApprovalKind.Command,
-  ): Promise<HookJSONOutput> {
-    const row = this.actionLog.start({ sessionId: run.sessionId, kind, target, command, isProd });
-    run.toolRows.set(stepId, row);
-    const decision = await this.ask(
-      run,
-      { actionLogId: row, sessionId: run.sessionId, kind: approvalKind, summary, isProd },
-      stepId,
-      always,
-    );
-    const approved = decision === ApprovalStatus.Approved;
-    if (!approved) this.steps.finish(stepId, { ok: false, error: 'denied by the operator' });
-    return {
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: approved ? 'allow' : 'deny',
-        permissionDecisionReason: approved ? reasons.yes : reasons.no,
-      },
     };
   }
 
@@ -2989,28 +2327,19 @@ export class AgentRuntime implements OnModuleDestroy {
     return text;
   }
 
-  /**
-   * Full access asks about nothing but a PROD write: the console's own tools (integration writes, Repo moves, saved
-   * files, processes, page scripts, spawned Sessions) run at once. Merge and sign-in refusals still hold.
-   * `always` asks in full access too: a delete in a service outside this Mac.
-   */
-  private async ask(
-    run: Run,
-    request: ApprovalRequest,
-    stepId: string | null = null,
-    always = false,
-  ): Promise<Decision> {
-    if (run.accessMode === AccessMode.Full && !request.isProd && !always) return ApprovalStatus.Approved;
+  /** An Approval for an edit or a command the Session's Access mode asks about; Full access asks about nothing. */
+  private async ask(run: Run, request: ApprovalRequest, stepId: string): Promise<Decision> {
+    if (run.accessMode === AccessMode.Full) return ApprovalStatus.Approved;
     const since = Date.now();
     run.waitingSince ??= since;
     run.waits++;
     this.sessions.setState(run.sessionId, SessionState.WaitingApproval);
     const decision = await this.approvals.request({
       ...request,
-      subagentId: request.subagentId ?? (stepId === null ? null : (run.toolAgents.get(stepId) ?? null)),
+      subagentId: request.subagentId ?? run.toolAgents.get(stepId) ?? null,
     });
     run.waits--;
-    if (stepId !== null) this.steps.waited(stepId, Date.now() - since);
+    this.steps.waited(stepId, Date.now() - since);
     this.resume(run);
     return decision;
   }

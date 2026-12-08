@@ -26,7 +26,6 @@ const AddConnectionButton = load(() => import('../devtools/devtools-tab'), 'AddC
 const DevToolsTab = load(() => import('../devtools/devtools-tab'), 'DevToolsTab');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
-const PlaybookAddress = load(() => import('../triggers/triggers-view'), 'PlaybookAddress');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
 const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButton');
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
@@ -183,14 +182,6 @@ export function Shell() {
                     <TriggersView />
                   </Loading>
                 </Page>
-              }
-            />
-            <Route
-              path="/playbooks"
-              element={
-                <Loading>
-                  <PlaybookAddress />
-                </Loading>
               }
             />
             <Route

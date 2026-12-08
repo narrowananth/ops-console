@@ -69,7 +69,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       session_id: z.string().nullable(),
       kind: z.enum(ApprovalKind),
       summary: z.string(),
-      is_prod: z.boolean(),
     }),
   ),
   event(
@@ -85,7 +84,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       id: z.string(),
       kind: z.enum(ActionKind),
       target: z.string(),
-      is_prod: z.boolean(),
       outcome: z.enum(ActionOutcome),
     }),
   ),

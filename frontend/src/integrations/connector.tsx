@@ -86,18 +86,18 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
 const NEW_RELIC_KEY_DISCONNECT =
   'Stops the console reading New Relic and removes your User API key from the Keychain. New Relic and its logs stay as they are, and the Region and account you picked stay for the next Connect.';
 
-/** What a pane says under its sign-in step, for a Connector that limits what Sessions do with the service. */
+/** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Figma]:
-    "Read only. Sessions can look at your designs and never change them. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.",
+    "Sessions can read your designs and call Figma's other tools. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.",
   [ConnectorId.Notion]:
-    "Sessions can read your workspace. A change asks you first, a delete always asks, and Full access skips the first. Notion's own limits apply: 180 requests a minute, 600 on Business and Enterprise.",
+    "Sessions can read and change your workspace. Notion's own limits apply: 180 requests a minute, 600 on Business and Enterprise.",
   [ConnectorId.Shortcut]:
-    "Sessions can read your stories, epics and iterations. A change asks you first, a delete always asks, and Full access skips the first. A tool the console cannot place asks every time. Shortcut's own limit is 200 requests a minute.",
+    "Sessions can read and change your stories, epics and iterations. Shortcut's own limit is 200 requests a minute.",
   [ConnectorId.Render]:
-    'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let approved changes run. A change asks you first, a deploy or an environment change always asks, and Full access skips the first.',
+    'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let them make changes too, deploys and environment changes included.',
   [ConnectorId.Terraform]:
-    'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry. A change asks you first, a run always asks because an apply changes real infrastructure, and Full access skips the first.',
+    'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry, and change them: create a workspace, set a variable, start a run.',
 };
 
 const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {

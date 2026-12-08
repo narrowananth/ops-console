@@ -1,11 +1,15 @@
 import { WS_PROTOCOL } from '@ops-console/shared';
 import '@xterm/xterm/css/xterm.css';
 import { type MutableRefObject, useEffect, useRef } from 'react';
+import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
 import { sessionToken } from '../../lib/session';
 
 const TERMINAL_BG = '#0f0e0e';
 
 const SCROLLBACK_LINES = 5000;
+
+/** The terminal's font at Large; Medium and Small draw it smaller, as the rest of the console. */
+const FONT_SIZE = 13;
 
 /** The text of an `{ type: 'output', data }` message, or null for any other message. */
 function outputOf(message: unknown): string | null {
@@ -39,9 +43,14 @@ export function XtermView({
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(onMessage);
   latest.current = onMessage;
-  const screen = useRef<{ focus(): void; fit(): void } | null>(null);
+  const screen = useRef<{ focus(): void; fit(): void; scale(zoom: number): void } | null>(null);
   const hiddenNow = useRef(hidden);
   hiddenNow.current = hidden;
+  // xterm reads the pointer in window pixels and its cells in its own: it is drawn unzoomed, with the display size in
+  // its font instead, so a click and a selection land on the cell under the pointer.
+  const zoom = DISPLAY_ZOOM[useUi((state) => state.displaySize)];
+  const zoomNow = useRef(zoom);
+  zoomNow.current = zoom;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the socket belongs to the path; `socketRef` is a ref
   useEffect(() => {
@@ -68,7 +77,7 @@ export function XtermView({
       if (disposed) return;
       const terminal = new Terminal({
         convertEol: true,
-        fontSize: 13,
+        fontSize: FONT_SIZE * zoomNow.current,
         disableStdin: !interactive,
         cursorBlink: interactive,
         scrollback: SCROLLBACK_LINES,
@@ -81,6 +90,12 @@ export function XtermView({
       screen.current = {
         focus: () => terminal.focus(),
         fit: () => fit.fit(),
+        scale: (next) => {
+          const before = `${terminal.cols}x${terminal.rows}`;
+          terminal.options.fontSize = FONT_SIZE * next;
+          fit.fit();
+          if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
+        },
       };
       const sendSize = () => {
         if (ws.readyState === WebSocket.OPEN)
@@ -132,6 +147,11 @@ export function XtermView({
     };
   }, [path, interactive]);
 
+  // A new display size redraws the text at its font.
+  useEffect(() => {
+    screen.current?.scale(zoom);
+  }, [zoom]);
+
   // A view shown again takes the keyboard and the size its box has now.
   useEffect(() => {
     if (hidden) return;
@@ -143,7 +163,7 @@ export function XtermView({
     <div
       ref={host}
       className={`overflow-hidden ${hidden ? 'pointer-events-none invisible' : ''} ${className}`}
-      style={{ background: TERMINAL_BG }}
+      style={{ background: TERMINAL_BG, ...(zoom === 1 ? {} : { zoom: 1 / zoom }) }}
     />
   );
 }

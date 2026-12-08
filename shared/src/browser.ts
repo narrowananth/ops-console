@@ -97,8 +97,6 @@ export const sessionProcessSchema = z.object({
   exit_code: z.number().int().nullable(),
   started_at: z.string(),
   started_by: z.enum(TabOpener),
-  /** PROD Connections whose host the folder's `.env` files name, read when the process started. */
-  prod_connections: z.array(z.string()),
 });
 export type SessionProcess = z.infer<typeof sessionProcessSchema>;
 

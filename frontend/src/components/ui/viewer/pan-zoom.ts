@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from 'react';
+import { consolePx } from '../../../app/ui-store';
 import { wheelPixels } from '../../../browser/input';
 
 export type Size = { width: number; height: number };
@@ -92,7 +93,8 @@ export function usePinch(ref: RefObject<HTMLElement | null>, handlers: Pinch) {
     if (!target) return;
     const at = (event: { clientX: number; clientY: number }): Point => {
       const rect = target.getBoundingClientRect();
-      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      // Window pixels to the console's own, which the display size may zoom.
+      return { x: consolePx(event.clientX - rect.left), y: consolePx(event.clientY - rect.top) };
     };
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey) {
@@ -149,7 +151,7 @@ export function usePanZoom(content: Size | null, { drag: draggable = true }: { d
   };
   const pointOf = (event: { clientX: number; clientY: number }): Point => {
     const rect = ref.current?.getBoundingClientRect();
-    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+    return { x: consolePx(event.clientX - (rect?.left ?? 0)), y: consolePx(event.clientY - (rect?.top ?? 0)) };
   };
   /** Zooms around `at`, the box's middle when not given. */
   const act = (action: ZoomAction, at?: Point) => {
@@ -202,7 +204,9 @@ export function usePanZoom(content: Size | null, { drag: draggable = true }: { d
       const from = drag.current;
       if (!from) return;
       drag.current = { x: event.clientX, y: event.clientY };
-      move((shown, around) => panBy(shown, event.clientX - from.x, event.clientY - from.y, around));
+      move((shown, around) =>
+        panBy(shown, consolePx(event.clientX - from.x), consolePx(event.clientY - from.y), around),
+      );
     },
     onPointerUp: () => {
       drag.current = null;

@@ -16,7 +16,7 @@ No tunnel, no `0.0.0.0`, no CORS beyond the frontend's own origin. A review flag
 widens this.
 
 The token sits in `runtime.json`, mode 600, which the operator's own processes read. An agent run's commands and file
-tools run as the operator and can read it too; a command that names the file or calls the API with the token asks the
-operator as a Crucial operation ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
+tools run as the operator and can read it too, then call the console's API as the operator; nothing asks first
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 A run's relay key reaches its environment, so its commands can read it; the key reaches only the relay and dies with the
 run.

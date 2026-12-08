@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { PillLink } from '../agent-runs/run-controls';
+import { consoleRect, consoleWindow } from './ui-store';
 
 /**
  * The state of a popover that opens beside the sidebar from a button in its footer: the agent runs tray and the Claude
@@ -20,13 +21,12 @@ export function useSidebarPopover() {
   useEffect(() => setOpen(false), [location.key, location.pathname, location.search]);
   useLayoutEffect(() => {
     if (!open) return;
-    const fit = () =>
-      setRoom(
-        Math.max(
-          240,
-          Math.min((box.current?.getBoundingClientRect().bottom ?? window.innerHeight) - 12, window.innerHeight * 0.7),
-        ),
-      );
+    const fit = () => {
+      const view = consoleWindow();
+      const read = box.current?.getBoundingClientRect();
+      const bottom = read ? consoleRect(read).bottom : view.height;
+      setRoom(Math.max(240, Math.min(bottom - 12, view.height * 0.7)));
+    };
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);

@@ -37,6 +37,7 @@ import {
 import type { Request } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
+import { maskFile } from '../secrets/masked-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
@@ -303,7 +304,7 @@ export class SessionsController {
   file(@Param() params: unknown): StreamableFile {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = this.attachments.read(id, file);
+    const found = maskFile(this.attachments.read(id, file));
     return new StreamableFile(found.stream, {
       type: found.type,
       length: found.size,
@@ -324,7 +325,7 @@ export class SessionsController {
   async outputFile(@Param() params: unknown): Promise<StreamableFile> {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = await this.outputs.read(id, file);
+    const found = maskFile(await this.outputs.read(id, file));
     return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
   }
 

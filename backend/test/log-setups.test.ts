@@ -448,10 +448,10 @@ describe('Loki read at its own address', () => {
   it('gives the agent no Grafana server and a brief with the Samples and the filter only', () => {
     const grafana = (CONNECTOR_SERVERS[ConnectorId.LokiLogs] as { name: string }).name;
     for (const purpose of [RunPurpose.Verify, RunPurpose.Fix, RunPurpose.Chat]) {
-      expect(mcpScope(purpose, false, ConnectorId.LokiLogs, false).withoutConnectors).not.toContain(grafana);
+      expect(mcpScope(purpose, ConnectorId.LokiLogs, false).withoutConnectors).not.toContain(grafana);
     }
-    expect(mcpScope(RunPurpose.Verify, false, ConnectorId.LokiLogs, true).withoutConnectors).toContain(grafana);
-    expect(mcpScope(RunPurpose.Chat, false, null, true).withoutConnectors).toContain(grafana);
+    expect(mcpScope(RunPurpose.Verify, ConnectorId.LokiLogs, true).withoutConnectors).toContain(grafana);
+    expect(mcpScope(RunPurpose.Chat, null, true).withoutConnectors).toContain(grafana);
     expect(logSourceRule(ConnectorId.LokiLogs, 'grafana_cloud')).toContain("Grafana MCP Server's Loki tools");
     const rule = logSourceRule(ConnectorId.LokiLogs, 'direct');
     expect(rule).toContain('You have no log tool');

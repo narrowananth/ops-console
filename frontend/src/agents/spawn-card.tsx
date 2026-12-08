@@ -83,7 +83,7 @@ export function SpawnCard({ part, sessionId }: { part: SpawnPart; sessionId: str
             ? 'Reading the Sessions…'
             : waiting
               ? 'Waiting for your Approval.'
-              : 'Not started: the Approval was denied, or the list was refused. The tasks stay with you.'}
+              : 'Not started: the list was refused, or you denied it. The tasks stay with you.'}
         </span>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

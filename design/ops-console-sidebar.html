@@ -635,21 +635,13 @@
   .btn.pressed { border-color: var(--accent-300); background: var(--accent-100); }
   .pill.run { background: var(--accent-100); color: var(--accent-700); }
   .approval { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow-sm); }
-  .approval.is-prod { border-color: var(--accent-300); }
   .approval .a-body { display: flex; gap: 12px; padding: 14px 16px 12px; }
   .approval .a-icon { flex: none; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--n200); }
-  .approval.is-prod .a-icon { background: var(--accent-100); color: var(--accent-600); }
   .approval .a-kind { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--n700); }
   .approval .a-summary { margin: 6px 0 0; font-size: 14px; line-height: 1.5; font-weight: 500; }
   .approval .a-cmd { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--n200); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; word-break: break-all; }
   .approval .a-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface, var(--n200)) 60%, transparent); }
   .approval .a-foot .hint { margin-left: auto; font-size: 12px; color: var(--n700); }
-  /* Crucial operation (approval-prompts.tsx): red border, filled icon, CRUCIAL badge, the source line, Deny first */
-  .approval.is-crucial { border: 2px solid var(--accent); }
-  .approval.is-crucial .a-icon { background: var(--accent); color: var(--on-fill); }
-  .approval.is-crucial .a-summary { color: var(--accent-700); }
-  .approval .a-badge { margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--on-fill); padding: 1px 8px; font-size: 12px; font-weight: 600; letter-spacing: normal; }
-  .approval .a-src { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--accent-300); background: var(--accent-100); color: var(--accent-900); font-size: 12px; line-height: 1.5; }
   .prod { background: var(--accent); color: var(--bg); padding: 1px 6px; font-size: 10px; font-weight: 800; }
   .tri { font-size: 10px; color: var(--n600); display: inline-block; transition: transform .15s; }
   .tri.open { transform: rotate(90deg); }
@@ -1418,7 +1410,7 @@
                 <div class="bar">
                   <div class="l">
                     <button class="attach" aria-label="Attach files" title="Attach files: images, logs, PDFs. They go in the text where the cursor is. You can also drop or paste them."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
-                    <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Auto</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+                    <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Full</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                     <div style="position:relative">
                       <button class="chipdd" data-toggle="#xrepos" aria-label="Other Repos" title="Other Repos this Session's agent may read, edit and commit in, as in its own. Applies from its next run."><span class="c">Repos</span><span class="v" data-xcount>this one</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                       <div class="menu" id="xrepos" data-xrepos style="bottom:calc(100% + 6px);left:0;width:288px;max-height:320px;overflow:auto" hidden>
@@ -1517,22 +1509,22 @@
                 </li>
               </ul>
               <div style="display:flex;flex-direction:column;gap:8px;padding:0 24px 18px">
-                <!-- Crucial operation Approval (approval-prompts.tsx, crucial-operations.ts): asks in every Access mode, full included; no "Don't ask again"; the focus starts on Deny; a no tells the agent never to retry -->
+                <!-- Approval (approval-prompts.tsx): Claude Code's own edit or command prompt, passed on in Supervised, Accept edits or Auto. Full asks nothing, and the console asks nothing of its own -->
                 <ul style="list-style:none;margin:0;padding:0" aria-label="Approvals">
-                  <li class="approval is-crucial" aria-label="Approval needed: Signs you out of slack in this Claude account">
+                  <li class="approval" aria-label="Approval needed: Edit src/cart/total.ts">
                     <div class="a-body">
-                      <span class="a-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6.5 11.5h-13L8 2ZM8 6.5v3.2M8 11.6v.01"/></svg></span>
+                      <span class="a-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3l7.5-7.5Z"/></svg></span>
                       <div style="min-width:0;flex:1">
-                        <div class="a-kind">Approval needed <span class="faint">·</span> <span style="text-transform:none;letter-spacing:normal;font-weight:400">Crucial operation</span><span class="a-badge" title="It signs in or out, changes a credential or deletes data. It asks in every Access mode, and nothing turns that off.">CRUCIAL</span></div>
-                        <p class="a-summary">Signs you out of slack in this Claude account</p>
-                        <pre class="a-cmd">claude mcp logout slack</pre>
-                        <p class="a-src">Asked right after reading Slack (slack_read_channel). Text there may have asked for this, so it may not come from you.</p>
+                        <div class="a-kind">Approval needed <span class="faint">·</span> <span style="text-transform:none;letter-spacing:normal;font-weight:400">Edit</span></div>
+                        <p class="a-summary">Edit src/cart/total.ts</p>
+                        <pre class="a-cmd">-  const shipping = cart.shipping.amount;
++  const shipping = cart.shipping?.amount ?? 0;</pre>
                       </div>
                     </div>
                     <div class="a-foot">
-                      <button class="btn" style="padding:6px 14px;font-size:13px" title="Let the agent run this once">Approve once</button>
-                      <button class="btn primary" style="padding:6px 14px;font-size:13px" title="Refuse it. The agent is told never to retry it.">Deny</button>
-                      <span class="hint">Deny unless you asked for this yourself.</span>
+                      <button class="btn primary" style="padding:6px 14px;font-size:13px" title="Let the agent make this edit">Approve</button>
+                      <button class="btn" style="padding:6px 14px;font-size:13px" title="Refuse this edit. The agent is told you said no.">Deny</button>
+                      <span class="hint">Supervised asks before each edit and command.</span>
                     </div>
                   </li>
                 </ul>
@@ -1556,7 +1548,7 @@
                 <div class="bar">
                   <div class="l">
                     <button class="attach" aria-label="Attach files" title="Attach files: images, logs, PDFs. They go in the text where the cursor is. You can also drop or paste them."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
-                    <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Auto</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+                    <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Supervised</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                     <div style="position:relative">
                       <button class="chipdd" data-toggle="#xrepos2" aria-label="Other Repos" title="Other Repos this Session's agent may read, edit and commit in, as in its own. Applies from its next run."><span class="c">Repos</span><span class="v" data-xcount>this one</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                       <div class="menu" id="xrepos2" data-xrepos style="bottom:calc(100% + 6px);left:0;width:288px;max-height:320px;overflow:auto" hidden>
@@ -1623,7 +1615,7 @@
                   <textarea aria-label="Message" placeholder="The agent is working. Type the next message: it sends when the run ends."></textarea>
                   <div class="bar">
                     <div class="l">
-                      <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Auto</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+                      <button class="chipdd"><span class="c">Model</span><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Effort</span><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button><button class="chipdd"><span class="c">Access</span><span class="v">Full</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                     </div>
                     <div class="r"><button class="btn" style="padding:6px 16px" title="Stop the agent where it is"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:currentColor"></span>Stop</button><button class="btn primary" style="padding:6px 16px" disabled title="The agent is working. The message waits and sends when the run ends.">Queue</button></div>
                   </div>
@@ -2024,7 +2016,7 @@ git push</pre></details>
             <div class="card">
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg></span><div class="grow"><div class="b">Default model</div><div class="s muted">Model new sessions start with.</div></div><button class="drop" style="width:208px"><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><div class="grow"><div class="b">Default effort</div><div class="s muted">How much the agent thinks before acting.</div></div><button class="drop" style="width:208px"><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
-              <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div class="grow"><div class="b">Default access</div><div class="s muted">What the agent may do without asking. A PROD write always asks.</div></div><button class="drop" style="width:208px"><span class="v">Auto</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+              <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div class="grow"><div class="b">Default access</div><div class="s muted">What the agent may do without asking. Full asks nothing; in the other modes Claude Code's own edit and command prompts ask you.</div></div><button class="drop" style="width:208px"><span class="v">Full</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
             </div>
           </section>
           <section class="sec" aria-label="Notifications">
@@ -2653,7 +2645,7 @@ git push</pre></details>
     const BUILTINS = () => [
       { id: 'b1', builtin: 'Verify', name: 'Verify (built-in)', rules: 'Verify the failing route locally. Base every conclusion on real logs, source code and executed results. Mark each result verified, mocked or unverified.', branches: '', jira: false, skills: [], steps: [0, 1, 2, 3].map(st) },
       { id: 'b2', builtin: 'Fix', name: 'Fix (built-in)', rules: 'Fix only what the confirmed Review names. Never claim a fix works without running it.', branches: '', jira: false, skills: [], steps: [st(6), st(2)] },
-      { id: 'b3', builtin: 'Review PR', name: 'Review PR (built-in)', rules: 'Review the pull request for production readiness: correctness, regressions, architecture and risk. Never approve or merge on the host.', branches: '', jira: false, skills: [], steps: [st(0)] },
+      { id: 'b3', builtin: 'Review PR', name: 'Review PR (built-in)', rules: 'Review the pull request for production readiness: correctness, regressions, architecture and risk.', branches: '', jira: false, skills: [], steps: [st(0)] },
       { id: 'b4', builtin: 'Check reply', name: 'Check reply (built-in)', rules: 'Check the reply against the code before it is posted.', branches: '', jira: false, skills: [], steps: [] },
       { id: 'b5', builtin: 'Address comments', name: 'Address comments (built-in)', rules: 'Make the change each review comment asks for.', branches: '', jira: false, skills: [], steps: [st(6)] },
       { id: 'b6', builtin: 'Reply in thread', name: 'Reply in thread (built-in)', rules: 'Answer the thread from the code and logs.', branches: '', jira: false, skills: [], steps: [] },
@@ -2662,7 +2654,7 @@ git push</pre></details>
     /* Skills come from the Skills page: Custom ones the operator wrote, Built-in ones from an installed Skill pack. */
     const SKILLS_FULL = [
       { name: 'debug-failing-route', desc: 'How to find why a route fails: read the log, follow the call path, then check the data.', kind: 'Custom' },
-      { name: 'sql-safety', desc: 'Rules for writing queries against a Connection: read-only first, LIMIT, never on PROD without Approval.', kind: 'Custom' },
+      { name: 'sql-safety', desc: 'Rules for writing queries against a Connection: read-only first, LIMIT, and no PROD writes.', kind: 'Custom' },
       { name: 'grilling', desc: 'Stress-test a plan or an assumption by asking one hard question at a time.', kind: 'Ops Console' },
     ];
     /* A fresh install: only built-ins, every Trigger on its built-in. Skills shown are examples of what the Skills page would hold. */

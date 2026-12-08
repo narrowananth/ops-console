@@ -1,5 +1,6 @@
 import { fileToken, PASTE_AS_FILE_LIMIT } from '@ops-console/shared';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { consolePx } from '../app/ui-store';
 import { filesIn } from './attachments';
 import {
   attachedName,
@@ -482,8 +483,9 @@ function revealCaret(node: HTMLElement) {
   } else {
     const at = caret.getClientRects()[0];
     const box = node.getBoundingClientRect();
-    if (at && at.bottom > box.bottom) node.scrollTop += at.bottom - box.bottom + 8;
-    else if (at && at.top < box.top) node.scrollTop -= box.top - at.top + 8;
+    // Rects are in window pixels; a scroll is in the console's own, which the display size may zoom.
+    if (at && at.bottom > box.bottom) node.scrollTop += consolePx(at.bottom - box.bottom) + 8;
+    else if (at && at.top < box.top) node.scrollTop -= consolePx(box.top - at.top) + 8;
   }
   node.scrollIntoView({ block: 'nearest' });
 }

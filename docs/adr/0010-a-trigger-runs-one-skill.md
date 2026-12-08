@@ -1,6 +1,6 @@
 # A Trigger runs one skill; the Playbook is retired
 
-Each Trigger that starts work (Verify, Fix, Review PR, Check reply, Address comments) runs one Trigger skill in one agent run. The skill holds the steps of the work in order: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address` ship with the console and carry the steps of the built-in Playbooks they replace, and the operator may pick a Custom Skill for a Trigger instead. The console keeps the brief, the locks on the run, the closing turn or submit tool that ends it, and every write outside the run's folder: the Ticket, the branch, the push, the pull request and the posts on the Git host ([ADR 0002](0002-operator-approves-agent-never-merges.md)). Reply in thread and Session message run no Trigger skill.
+Each Trigger that starts work (Verify, Fix, Review PR, Check reply, Address comments) runs one Trigger skill in one agent run. The skill holds the steps of the work in order: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address` ship with the console and carry the steps of the built-in Playbooks they replace, and the operator may pick a Custom Skill for a Trigger instead. The console keeps the brief, the locks on the run, the closing turn or submit tool that ends it, and the job's writes outside the run's folder: the Ticket, the branch, the push, the pull request and the posts on the Git host ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)). Reply in thread and Session message run no Trigger skill.
 
 The console records no step. A job shows the skill it followed and its transcript, and a failed job starts over: Verify again for a Verification, the failed stage's retry for a Fix. Each Playbook the operator made became a Custom Skill, and its branches, Jira ticket setting and held Skills moved to the Trigger.
 
@@ -10,7 +10,7 @@ A Verification costs one agent run plus the closing turn, where the Playbook cos
 
 The console no longer knows which step a run is on. There are no step rows for a new job and no Retry or Skip from a step; a long run that fails late repeats its earlier work. Step tracking can come back later as its own decision.
 
-A Trigger skill's text is method, not a lock: a run that ignores it is still bounded by the skill list and the console's denials. The Fix PR description's parts sit in the console's PR turn, so a Custom Skill on the Fix Trigger cannot drop them.
+A Trigger skill's text is method, not a lock: a run that ignores it still has only the skills on its list, and nothing else in the run stops it ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The Fix PR description's parts sit in the console's PR turn, so a Custom Skill on the Fix Trigger cannot drop them.
 
 ## Considered Options
 

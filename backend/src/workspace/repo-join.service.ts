@@ -42,8 +42,8 @@ export function matchRepos(query: string, rows: RepoFacts[]): RepoFacts[] {
 }
 
 /**
- * Moves an Anonymous Session into an imported Repo when the agent asks and the operator approves. The Session then
- * runs in a worktree of the Repo like any `repo` Session: a branch, the Changes panel, commit hooks, the pull request.
+ * Moves an Anonymous Session into an imported Repo when the agent asks. The Session then runs in a worktree of the Repo
+ * like any `repo` Session: a branch, the Changes panel, commit hooks, the pull request.
  */
 @Injectable()
 export class RepoJoinService implements RepoJoiner {
@@ -59,11 +59,6 @@ export class RepoJoinService implements RepoJoiner {
   offers(sessionId: string): boolean {
     const session = this.sessions.get(sessionId);
     return session.kind === SessionKind.Anonymous && session.alertId === null;
-  }
-
-  describe(sessionId: string, input: JoinRepoInput): string {
-    const repo = this.find(sessionId, input);
-    return `Move this Session into the Repo ${repo.name} (${repo.path}): the agent then works in a worktree of its own, started from the newest ${repo.defaultBranch}`;
   }
 
   async join(sessionId: string, input: JoinRepoInput): Promise<{ repo: string; branch: string | null }> {

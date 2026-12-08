@@ -1,14 +1,14 @@
 # Ops Console
 
-A local console where an operator watches services, reviews what the Claude agent found, and lets
-it fix code only after approval.
+A local console where an operator watches services, reviews what the Claude agent found, and has
+it fix an Alert's code once they confirm the Report.
 
 ## Language
 
 ### People and agent
 
 **Operator**:
-The engineer using the console. The only one who approves fixes and merges PRs.
+The engineer using the console. They confirm a Report before its Fix starts and pick each Session's Access mode.
 _Avoid_: user, admin
 
 **Agent**:
@@ -48,7 +48,7 @@ last failed step.
 **Failure class**:
 Why a run or subagent failed, read from its exact error: usage limit, signed out, provider error,
 transport error, permission error, tool error, interrupted, or unknown. A failed run's card and tray row, and a
-failed subagent's row, show it with the first line of the error. An older Run outcome may also read sandbox.
+failed subagent's row, show it with the first line of the error.
 
 **Usage read**:
 Asking Anthropic, through Claude Code under a Claude account's folder, for the account's current 5-hour and
@@ -138,39 +138,31 @@ Session, while Auto-switch or Smart usage is on. Its message opens with "Resumed
 _Avoid_: auto-continue
 
 **Access mode**:
-What the agent may do in a Session without asking: supervised, accept edits, auto or full. A PROD
-write and a Crucial operation ask in every mode. Full asks about nothing else: the console's own tools (integration writes,
-`join_repo`, `save_file`, `spawn_sessions`, `start_process`, `browser_evaluate`) run at once in it.
+What the agent may do in a Session without asking: full (the default), supervised, accept edits or auto. Full asks
+nothing. In the other three, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks
+nothing on its own account in any mode: its tools run at once.
 
 **Mention**:
 A `$skill` or `@file` in a message. The text the agent reads is `$name` or `@path`; the composer and the conversation draw
 it as a chip, the skill's name in words or the file's own name with its path in the tip.
 
 **Approval**:
-The operator's yes or no on one agent action that needs it: a PROD write, a Crucial operation, or an edit or command
-in a mode that asks.
+The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full. The
+console raises none of its own. The agent's questions and a Masked field are not Approvals.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it as the operator and writes an Action Log row for it. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; tokens and merges are refused whatever the choice, and a sign-in or sign-out asks as a Crucial operation.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, writes an Action Log row for it and masks stored secrets in its output.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
 
 **Opened Repo**:
-An imported Repo, other than the Session's own, that the operator ticked in the composer's Repos icon. The operator's own runs in that Session write and read its checkout and run `git` there. The agent never pushes from it.
-
-**Crucial operation**:
-An agent call that signs in or out of Claude or an integration, changes or deletes a credential, deletes the console's
-data, a whole repo or the home folder, writes the console's database, or uses the session token: a `claude logout`, a
-CLI's `auth login`, a `security` Keychain change, a sign-out MCP tool, `rm -rf` of `state.db`, a `curl` to the console's
-API. It always raises a red Crucial Approval, in every Access mode, that "Don't ask again" never covers; Deny has the
-focus, and a no tells the agent never to retry.
-_Avoid_: sign-in guard, login block, dangerous command
+An imported Repo, other than the Session's own, that the operator ticked in the composer's Repos icon. The operator's own runs in that Session write and read its checkout and run `git` there. `open_pull_request` opens a pull request for the Session's own branch only.
 
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
 in the transcript on the turn that wrote it and opens in the console, never launched on this Mac. The agent saves a copy, or a
-folder of them, in another folder only through `save_file`, which the operator approves.
+folder of them, in another folder through `save_file`, which runs at once.
 _Avoid_: artifact, download
 
 **Viewer**:
@@ -208,8 +200,7 @@ A skill a Trigger's run may load besides its Trigger skill, up to 8, set on the 
 Built-in skill of an installed pack. Session message holds none.
 
 **Playbook**:
-Retired. A Verification or Fix from before Trigger skills shows the Playbook it followed and its step rows, read only.
-Each Playbook the operator made became a Custom Skill.
+Retired. Each Playbook the operator made became a Custom Skill, and each agent button runs a Trigger skill instead.
 
 **Job**:
 A Trigger's run that follows its Trigger skill and then the console's closing turn: a Verification or a Fix. Review PR,
@@ -390,7 +381,7 @@ repository under a new owner and the folder's `origin` has not changed. The cons
 The service holding a Repo's remote: GitHub, GitLab or Bitbucket.
 
 **Pull request opening**:
-The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description; it never pushes or opens. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which needs no Approval, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
+The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description and asks for the rest. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which runs at once, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
 
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
@@ -461,9 +452,8 @@ Connections page.
 
 **Local tool**:
 A command line tool the Mac already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
-it, lists it under On this Mac in Integrations and names it in a Session's prompt, and sorts a command of it into read, write
-or destructive: a read runs, a write asks except in full access, a delete and any command it cannot place always ask. It is
-not a Connector: there is nothing to sign in to.
+it, lists it under On this Mac in Integrations and names it in a Session's prompt. A command of it runs as any other
+command does. It is not a Connector: there is nothing to sign in to.
 _Avoid_: integration, plugin
 
 **Leftover**:
@@ -471,7 +461,7 @@ A folder in the data folder that was kept for a Session, such as its attached fi
 _Avoid_: orphan, garbage
 
 **Connector program**:
-A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this Mac beside the Local tools, with the Connectors that use it. A run is not told about it and no command of it is classed: a `gh` or `pup` command goes through the integration command tool. The console installs the ones Homebrew has; for the rest the tile says where to get it.
+A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this Mac beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones Homebrew has; for the rest the tile says where to get it.
 _Avoid_: dependency, local tool
 
 **Local server**:
@@ -480,7 +470,7 @@ running in the Session's folders. Other listeners on the Mac are not shown.
 
 **Session process**:
 A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
-database, a test watch, a shell. The operator starts it, or approves the agent's `start_process`. It runs until stopped,
+database, a test watch, a shell. The operator starts it, or the agent does with `start_process`. It runs until stopped,
 the Session is deleted or the daemon exits, and shows in the Terminals dock.
 
 **Terminals dock**:
@@ -502,8 +492,8 @@ in a delimited block. A typed value, a password field, cookies and storage are n
 _Avoid_: annotation, selection
 
 **Spawned Session**:
-A Session the agent started in an imported Repo through `spawn_sessions`, with a task the agent wrote, after the operator
-approved the whole list at once. It is a `repo` Session in every other way: its own worktree, branch and pull request, in
+A Session the agent started in an imported Repo through `spawn_sessions`, with a task the agent wrote. One call starts
+one for each Repo on its list, at once. It is a `repo` Session in every other way: its own worktree, branch and pull request, in
 the starting Session's model, effort and Access mode. It cannot start others. Its header names the Session that started it.
 _Avoid_: child chat, subtask
 
@@ -555,8 +545,8 @@ it: a Session in the Service's Repo, on the Repo's default branch, or an Anonymo
 The git worktree a Session in a Repo works in, under the data folder, made from the newest commit of the Repo's default
 branch fetched from origin. Sessions on different branches work at once, and the operator's own folder is never checked
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
-the branch's name. The console fetches the default branch before each run;
-the agent is told never to fetch, pull or push.
+the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
+opening.
 _Avoid_: checkout, working copy
 
 **Session diff**:
@@ -565,11 +555,19 @@ conversation and followed as the agent moves to another branch. It shows only on
 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a
-repository into it. When the operator names an imported Repo, the agent asks to join it: once approved the Session
+repository into it. When the operator names an imported Repo, the agent joins it with `join_repo`, and the Session
 becomes a Session in that Repo. In a chat the operator started, the agent also sets up Connections, remote MCP
-Servers and Connectors, reads files, folders, pages and other apps' Keychain items with secrets masked, and asks for a
-secret in a masked field; each of those that saves, registers or reads a secret asks for an Approval first. A Verification or Fix for a Service with no local Repo runs in one that holds a clone of the
-Service's Git URL.
+Servers and Connectors, reads files, folders, pages and other apps' Keychain items with secrets swapped for Secret
+placeholders, and asks for a secret in a Masked field. Each of these runs at once, with no Approval. A Verification or
+Fix for a Service with no local Repo runs in one that holds a clone of the Service's Git URL.
+
+**Masking**:
+The one rule the console holds over a run: a password or credential the console stores in the Keychain is never shown in
+plain text. Wherever it would reach the operator (a page, the transcript, tool output, the Action Log, the Terminals
+dock's output, a log, or text the console posts to a Git host) it reads `[redacted]`. Masking never blocks a call.
+Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts,
+`state.db`) are not masked.
+_Avoid_: redaction (a Sample's values are redacted by pattern), censoring
 
 **Masked field**:
 The password input an Anonymous Session shows when its agent needs a secret the operator has to type. The value goes to
@@ -577,8 +575,9 @@ the daemon, never to the agent, the transcript or the logs, and the agent gets a
 
 **Secret placeholder**:
 The `{{secret:<n>}}` token an Anonymous Session's agent gets in place of a secret: one the operator typed in a Masked field,
-or one the console masked in a file, page or Keychain item it read. The daemon keeps the value in memory for that Session
-and swaps it back in only inside a call it runs itself, such as a connection test or a save.
+or one the console swapped out of a file, page or Keychain item it read. The daemon keeps the value in memory for that
+Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
+the operator sees; a Secret placeholder covers what the agent gets.
 
 **PR Session**:
 The one Session of a pull request, in a detached worktree at its head commit, where Address comments, Check replies, Agent
@@ -603,18 +602,15 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Environment and an Access Level. It is On this Mac when its host is local
+A database or stream the agent may use, with an Access Level. Every Session and every run reaches every Connection whose
+Access Level is not none. It is On this Mac when its host is local
 (`localhost`, `127.0.0.1`, a Docker address) and External otherwise; the host decides, nothing is stored.
 _Avoid_: datasource, DB
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. Enforced when the server
-launches, not only shown.
-
-**PROD**:
-The Environment tag on a Connection that reaches production data. Always visible, and the agent only
-reads it: a PROD Connection is never given write access. The operator can also mark a Kubernetes context
-PROD: a `kubectl` or `helm` command that changes it asks in every Access mode, `full` included.
+What the agent may do on a Connection: none, read, or read and write. The operator sets it, and the Connection's server
+launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
@@ -627,20 +623,8 @@ stops before the model runs.
 **Connector**:
 An outside service the operator signs in to, or a Log folder, an AWS profile, a Loki data source or a New Relic account it reads logs with: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets, Google Drive, OpenTelemetry logs, CloudWatch logs, Loki logs, New Relic logs, Figma, Notion, Shortcut, Render, Terraform. It holds the sign-in, folder, profile, data source or account and registers the service's MCP Server when it has one. Each service is reached through a CLI or an MCP Server, and the daemon reads a Log folder. Loki logs and New Relic logs are read by the daemon through the hosted MCP Servers of Grafana Cloud and New Relic, or, for New Relic logs when the operator gives a User API key, through New Relic's own API. All are connected, checked and disconnected in Integrations, the one place a source is connected.
 
-**Read list**:
-The tools of a Connector's MCP Server that a run may call. The console refuses every other tool of that server, so a server with no read-only mode of its own is still read only. Figma's is the only one so far.
-
-**Tool class**:
-Whether a tool of a server with classes reads, writes or deletes. A read runs, a write asks except in full access, a delete and any tool no class places always ask. The classes are a list of tool names (Notion, Render, Terraform), or for a server that publishes none, a rule on the words of the name (Shortcut). Figma keeps its Read list, which refuses instead of asking.
-
 **Google bridge**:
 The stdio MCP Server the console registers for a Google Connector. It keeps nothing on disk: the launcher hands it the Connector's refresh token from the Keychain, and it mints access tokens and answers each tool call from the product's REST API. One Google sign-in serves every Claude account and CLIProxy.
-
-**Connection scope**:
-The Connections a Session's runs may reach. Empty reaches none in a `repo` or `anonymous` Session and every Connection with
-access in an earlier Dev tools one. The operator ticks them in the composer or tags one by typing `#name` in a message, and the console ticks the read ones the Repo's own
-`.env` names when a `repo` Session is made. A PR Session has no scope: each run reaches the non-PROD read Connections its Repo's untracked `.env`
-names. The agent cannot change it.
 
 **Result**:
 The rows one Connection gave for one question about data, shown as a table under the Connection's name in the Session.
@@ -651,7 +635,8 @@ rows whose values differ marked.
 
 **Action Log**:
 The record of every action the agent took outside its own process: query, shell command, git command,
-message, ticket, PR.
+message, ticket, PR. Each row is written before the action runs, and a stored secret in it reads `[redacted]`. It is
+never pruned.
 _Avoid_: audit trail, history
 
 ### Console
@@ -704,3 +689,8 @@ _Avoid_: notification, push
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,
 reloads and reopening the console.
 _Avoid_: saved state, preferences
+
+**Display size**:
+How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
+(100%). Set under Display on Accounts & Privacy, and kept by the browser.
+_Avoid_: zoom, font size

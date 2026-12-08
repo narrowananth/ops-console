@@ -27,6 +27,8 @@ import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { Scheduler } from './scheduler/scheduler';
+import { maskKeychainValues } from './secrets/keychain-secrets';
+import { forgetSecrets } from './secrets/secret-values';
 
 const HOST = '127.0.0.1';
 
@@ -90,6 +92,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       startup.stop();
     });
     const keychainWait = options.keychainWait ?? new KeychainWaitTracker();
+    const keychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
+    const keychainHandover = options.keychainHandover ?? new KeychainHandoverTracker();
+    cleanups.push(forgetSecrets, maskKeychainValues(keychain, keychainHandover));
     cleanups.push(function closeHub() {
       hub.close();
     });
@@ -101,9 +106,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         store: new Store(sqlite, hub),
         hub,
         startup,
-        keychain: options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait }),
+        keychain,
         keychainWait,
-        keychainHandover: options.keychainHandover ?? new KeychainHandoverTracker(),
+        keychainHandover,
         claudeBin: options.claudeBin ?? 'claude',
         modules: options.modules ?? [],
       }),

@@ -1,5 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module';
 import { ClaudeCliModule } from './claude-cli/claude-cli.module';
 import { DAEMON_ADDRESS, type DaemonAddress } from './common/daemon-address';
@@ -16,6 +16,7 @@ import type { Keychain } from './keychain/keychain';
 import { KeychainModule } from './keychain/keychain.module';
 import type { KeychainWaitTracker } from './keychain/keychain-wait';
 import { SchedulerModule } from './scheduler/scheduler.module';
+import { MaskSecretsInterceptor } from './secrets/mask-secrets.interceptor';
 import { SettingsModule } from './settings/settings.module';
 
 export type AppParts = {
@@ -57,6 +58,7 @@ export class AppModule {
         StartupRecovery,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },
+        { provide: APP_INTERCEPTOR, useClass: MaskSecretsInterceptor },
       ],
       exports: [DATA_DIR, DAEMON_ADDRESS, SESSION, STORE, WsHub, StartupRecovery, StartupQueue],
     };

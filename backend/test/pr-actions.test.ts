@@ -222,11 +222,9 @@ describe('starting a PR action', () => {
     expect(call?.prompt).toContain('submit_thread_results');
     expect(call?.options.skills).toEqual(['ops-console-skills:pr-comments-address']);
     expect(call?.options.cwd).toBe(dir);
-    // Pull request code adds no settings of its own, and the agent has no push or comment command of its own.
+    // Pull request code adds no settings of its own; nothing is denied but the skills the Round does not hold.
     expect(call?.options.settingSources).toEqual(['user']);
-    expect(call?.options.disallowedTools).toEqual(
-      expect.arrayContaining(['Bash(git push:*)', 'Bash(gh pr comment:*)']),
-    );
+    expect(call?.options.disallowedTools?.every((rule) => rule.startsWith('Skill('))).toBe(true);
 
     const [listed] = (await detail(ctx)).action_sessions;
     expect(listed).toMatchObject({ session_id: session.id, action: 'address_comments', state: 'not_submitted' });

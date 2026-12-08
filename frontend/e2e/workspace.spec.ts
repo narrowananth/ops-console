@@ -32,7 +32,6 @@ const session = (id: string, repoId: string, title: string, state = 'idle', bran
   branch,
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [] as { number: number; url: string; branch: string }[],
@@ -1197,7 +1196,7 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   await expect(popover).toContainText('Runs edits and safe commands; asks for risky ones');
   await radios.nth(3).click();
   await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'full' });
-  await expect(popover).toContainText('Edits and runs commands without asking');
+  await expect(popover).toContainText('Nothing asks: edits, commands and tools all run');
   await expect(chip).toContainText('Full access');
 });
 

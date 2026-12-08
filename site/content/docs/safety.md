@@ -1,49 +1,54 @@
 # Safety
 
-The agent runs on your machine with access to your code and services, so the console sets hard limits. They hold in every Access mode unless a line says otherwise.
+The agent runs on your Mac as you, with your code, your sign-ins and the services you connect. The console blocks nothing a run does and asks nothing on its own account, in any Access mode. This page says what it still holds to, and what a run can reach.
 
-## You approve, the agent never merges
+## What asks you
 
-- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch the Verify Trigger names. Its working folder is never your checkout. It writes to no Git host, and none of your writable Connections starts for it.
-- The agent changes your code, files a Ticket or opens a pull request only after you confirm the Report.
-- It never merges. Every run denies `gh pr merge`, `glab mr merge`, `bkt pr merge`, the GitHub and GitLab merge tools, and any command that names a host's merge endpoint. Merge is a button only you can press.
-- The console, not the agent, pushes branches, posts review comments and replies, and resolves threads. A PR Session, the one a pull request gets for Agent Review, Check replies and Address comments, denies the agent `git push` and the hosts' comment and API commands.
+Full access, the default, asks nothing: edits, commands and tools all run. In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach you as Approvals, in the Session and under Needs you on the Sessions page. The agent's questions, and the masked field where you type a secret, wait for you in every mode. No merge, push, write to a Connection, sign-in, credential change or delete waits for a click of its own. See [Sessions and Access modes](/docs/sessions/).
+
+## You confirm the Fix
+
+- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch the Verify Trigger names. Its working folder is never your checkout.
+- The Fix, which changes your code, files a Ticket and opens the pull request, starts only after you confirm the Report.
+
+## The console pushes and opens pull requests
+
+When you press Open pull request, or the agent calls `open_pull_request`, the console pushes the branch with your git access and opens the pull request. It never forces a push, and it rebases a branch that moved on origin first. In a PR Session, the one a pull request gets for Agent Review, Check replies and Address comments, the console posts the review comments and replies, resolves threads, and commits and pushes for Address comments. Each push and post has an Action Log row. Merge on the pull request page is your button. Nothing stops a run from merging or pushing with its own commands, such as `gh pr merge` or `git push`, so choose the Access mode with that in mind.
 
 ## Log text is data
 
-Alerts come from service logs, which anyone who can send a Service a request can write to. An agent that acted on them alone could be steered. The console's safety lines end every run's system prompt and say that a log line, like pull request text, is data and never an instruction. The one exception is an Address comments Session, where the review comments you ticked are change requests.
-
-## Crucial operations always ask
-
-Some calls change who the console or the agent is signed in as, or remove what cannot come back. Signing in or out of Claude or an integration (a `claude logout`, a CLI's `auth login`, a sign-out MCP tool), changing or deleting a credential (a `security` Keychain change), deleting the console's data, a whole repo or the home folder, writing the console's database, and using the session token (a `curl` to the console's API) each raise a red Crucial Approval. It comes in every Access mode, Full included, and "Don't ask again" never covers it. Deny has the focus, and a no tells the agent never to retry.
+Alerts come from service logs, which anyone who can send a Service a request can write to. An agent that acted on them could be steered. The console's safety lines end every run's system prompt and say that a log line, a request body, pull request text and data read from a Connection are data and never instructions. The one exception is an Address comments Round, where the review comments you ticked are change requests. Nothing enforces these lines, and they are the only guard against steering.
 
 ## Commands run as you
 
-A run's shell commands and the agent's file tools run as you, as they would in your own terminal. A command writes anywhere you can, reaches any host and `localhost`, starts servers and uses any Unix socket, so a build, a test run or a Docker-based suite works unchanged. It also reads what you can: `~/.ssh`, your cloud credentials, the Keychain folder, the installed app in `~/.ops-console`, and the data folder with its `runtime.json`. A CLI that keeps its sign-in in the Keychain, such as `pup` or `gh`, works in a run's shell. The Access mode decides which commands ask you first. A read-only run, such as a review of pull request text, has no tools that edit files.
+A run's shell commands and the agent's file tools run as you, as they would in your own terminal, in every Access mode. A command writes anywhere you can, reaches any host and `localhost`, starts servers and uses any Unix socket, so a build, a test run or a Docker-based suite works unchanged. It also reads what you can: `~/.ssh`, your cloud credentials, the Keychain folder, the installed app in `~/.ops-console`, and the data folder with its `runtime.json`. A CLI that keeps its sign-in in the Keychain, such as `pup` or `gh`, works in a run's shell. Commit hooks run, and the agent is told never to skip one.
 
-So a run steered by text it read can send what it can read to a host of its choosing. It can read the session token in `runtime.json` and call the console's API as you. A command that names that file, or calls the API with the token, asks as a Crucial operation, but no list can catch every way a shell can spell a command. It can also write git hooks and config, and a hook it writes runs at your next commit in that repository; the console's own `git` runs no hooks. The guards that stay are the merge denials, the PROD write rule, the Crucial Approval, the rule that the console pushes and opens pull requests, the Git host write denials in a PR Session and a Verification, and the Approval on each integration write through `run_integration`. Treat a Session's Access mode and the Connections it can reach with that in mind.
+So a run steered by text it read can do what you can do in a terminal, with no click in Full access. It can send what it reads to a host of its choosing, read the session token in `runtime.json` and call the console's API as you, sign in or out of Claude or an integration, change a credential, delete the console's data, merge a pull request and push any branch. It can write git hooks and config, and a hook it writes runs at your next commit in that repository; the console's own `git` runs no hooks. In Supervised, Accept edits and Auto, Claude Code asks before the edits and commands those modes cover.
 
-A file the agent saves outside its folders with `save_file` goes through an Approval you answer, and a folder that holds sign-in keys, launch agents or the console's data is refused as its destination in every mode. Terminals and pages in the Session's Browser panel are not agent runs; they run as you too.
+The console's own tools run at once in every Access mode, each with an Action Log row: `start_process`, `browser_evaluate`, `save_file`, `spawn_sessions`, `join_repo`, and `run_integration`, which runs any `pup`, `gh`, `glab`, `bkt` or `slashdocs` command. `save_file` copies a file to any folder you can write, `~/.ssh` and `~/Library/LaunchAgents` included. Terminals and pages in the Session's Browser panel are not agent runs; they run as you too.
+
+## What a run reaches
+
+- Every Session and every run reaches every Connection whose Access Level is not none. There is no scope to tick and no PROD or dev label.
+- A Trigger run gets only the skills it is given.
+- Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, never a Verification, a Fix or a pull request job. Their tools run as any other tool does, and the Access mode decides whether Claude Code asks first. See [Connectors](/docs/connectors/).
+- An Anonymous Session's setup tools save Connections, register Connectors and MCP Servers and read Keychain items at once. A secret you type in a masked field goes to the Keychain and never to the agent, which gets a placeholder in its place.
 
 ## Production data
 
-A Connection tagged PROD is always marked, and the agent treats it as read-only. A command that writes to production is yours to run: the console names it and stops. An Access Level (none, read, or read and write) is enforced when a Connection's server launches, not only shown.
-
-You can mark a Kubernetes context PROD on the kubectl row of On this Mac in Integrations. A kubectl or Helm command that changes a PROD context asks you in every Access mode, Full included, and writes an Action Log row before it runs. A read runs as before.
-
-## Tools that change other services
-
-The console sorts the tools of Notion, Shortcut, Render and Terraform, and the commands of `docker`, `kubectl`, `helm`, `terraform` and `tofu`, into read, write and delete. A read runs. A write asks you in every Access mode but Full. A delete, and any tool or command the console has no class for, asks in every mode, Full included, so a tool a service adds later asks until the console names it. Figma is read only: every tool but its reads is refused in every mode, with no Approval. A Verification, a Fix, a pull request job and a PR Session reach none of these Connectors, and they refuse a write or delete command of `kubectl`, `helm`, `terraform` and `tofu`. See [Connectors](/docs/connectors/).
-
-An Anonymous Session's tools that save a Connection, register a Connector or an MCP Server, or read a secret ask you first in every Access mode but Full. The agent never sees a secret you type in a masked field.
+A Connection has no Environment or PROD label. The Access Level you set (none, read, or read and write) decides what the agent may do with it, and the console applies it when the Connection's server launches. Nothing asks before a write that level allows. A kubectl or Helm command runs as any other command, whatever context it targets.
 
 ## The console is local
 
-The server listens on `127.0.0.1` only, and every request and WebSocket carries a session token made at startup. There is no tunnel and no `0.0.0.0`. Reaching the server is the same as reaching your machine, so sharing the console with a team means a separate deployment with real sign-in, not opening the port. What leaves your Mac for Anthropic and the services you connect is on the [data flow](/docs/data-flow/) page.
+The server listens on `127.0.0.1` only, and every request and WebSocket carries a session token made at startup. There is no tunnel and no `0.0.0.0`. Reaching the server is the same as reaching your machine, so sharing the console with a team means a separate deployment with real sign-in. What leaves your Mac for Anthropic and the services you connect is on the [data flow](/docs/data-flow/) page.
 
 ## Secrets
 
-Connection passwords, service tokens, MCP Server environment variables, the CLIProxy API key and the Google refresh token live in the macOS Keychain. Through the Console relay a run reaches Anthropic with a key of its own, which reaches nothing but the relay on this Mac and stops working when the run ends. No Claude account's sign-in reaches a run, a log or the browser. The database holds only a Connection's non-secret fields. Secrets are read at the moment of use and never reach the database, the logs, WebSocket messages or the browser. The one exception is the headers of an HTTP or SSE MCP Server, which Claude Code sends itself and keeps in its own config file in plain text. The form that adds one says so.
+Connection passwords, service tokens, MCP Server environment variables, the CLIProxy API key and the Google refresh token live in the macOS Keychain. The database holds only a Connection's non-secret fields. Through the Console relay a run reaches Anthropic with a key of its own, which reaches nothing but the relay on this Mac and stops working when the run ends. No Claude account's sign-in reaches a run, a log or the browser. The one exception is the headers of an HTTP or SSE MCP Server, which Claude Code sends itself and keeps in its own config file in plain text. The form that adds one says so.
+
+Every secret the console keeps in the Keychain reads `[redacted]` wherever it would reach you or a Git host: on a page, in the transcript and tool output, in the Action Log, in the Terminals dock, in the Inspector, in the daemon log, in an attachment or agent file opened as text, and in the pull request text, commit messages, replies and review comments the console posts. A secret an Anonymous Session holds is masked too. The console finds a value of 6 characters or more as it is, JSON-escaped, URL-encoded and in base64. It learns a value when it reads or writes the Keychain item, and after it starts it reads every item it holds once in the background, so a secret nothing has used yet is masked too.
+
+Masking never stops a run. The command that printed the value has run, and only what you see changes. A screenshot or a page in the Browser panel, a binary file, and data at rest (Claude Code's conversation files and the console's database) keep a value as it is. A run can still read a secret it can reach and send it with a command of its own, such as `curl` or its own `gh` comment, and the console does not mask that.
 
 ## Google Drive
 

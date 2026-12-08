@@ -81,7 +81,6 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     pr_action: row.prAction,
     pull_request: pullRequestOnBranch(row, pullRequests),
     pull_requests: pullRequests,
-    connection_ids: null,
     alert_id: row.alertId,
     extra_repo_ids: extraRepoIds(row),
     state: row.state,
@@ -119,17 +118,6 @@ export function extraRepoIds(row: SessionRow): string[] {
   try {
     const ids: unknown = JSON.parse(row.extraRepoIds);
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-/** The integration CLIs whose writes the operator stopped being asked about in the Session. */
-export function trustedClis(row: SessionRow): string[] {
-  if (row.trustedClis === null) return [];
-  try {
-    const clis: unknown = JSON.parse(row.trustedClis);
-    return Array.isArray(clis) ? clis.filter((cli): cli is string => typeof cli === 'string') : [];
   } catch {
     return [];
   }
@@ -272,13 +260,12 @@ export class SessionsService {
     else this.failures.set(id, message);
   }
 
-  /** The Session with the fields its kind adds. */
+  /** The Session with its last error and the Sessions it spawned or was spawned by. */
   view(row: SessionRow, pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id)): Session {
     return {
       ...toSession(row, pullRequests),
       last_error: this.failures.get(row.id) ?? null,
       ...this.spawnLinks(row),
-      ...this.kinds.get(row.kind)?.view?.(row),
     };
   }
 
@@ -345,12 +332,9 @@ export class SessionsService {
   /** Model, effort and access mode apply from the Session's next run. */
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
-    const own = this.kinds.get(row.kind)?.patch;
-    if (patch.connection_ids !== undefined && !own) throw validationFailed('invalid body: connection_ids');
     // Every field is checked before any is written.
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
-    own?.(row, patch);
     const values = {
       ...extraRepos,
       ...(patch.title === undefined ? {} : { title: patch.title }),
@@ -359,8 +343,6 @@ export class SessionsService {
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
     };
     if (Object.keys(values).length > 0) return this.write(id, values);
-    // A change only the kind stores, such as a devtools scope, still tells every open page.
-    if (own) this.store.write((_tx, emit) => emitSessionUpdated(emit, row));
     return row;
   }
 

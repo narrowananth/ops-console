@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, type Session, SessionKind } from '@ops-console/shared';
 import { ConsoleRelay } from '../accounts/console-relay';
 import { ApiError } from '../common/errors';
+import { ReachableConnections } from './reachable-connections';
 import { SessionKinds } from './session-kinds';
 import { SessionsService } from './sessions.service';
 import { Transcripts } from './transcripts';
@@ -20,6 +21,7 @@ export class SessionForks {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
+    @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
   ) {}
 
   async fork(sessionId: string, messageId: string): Promise<Session> {
@@ -37,14 +39,13 @@ export class SessionForks {
       kind.workingDir(source),
       configDir,
       messageId,
-      kind.serverLabel,
+      (server) => this.reachable.label(server),
     );
     if (forked === null) throw new ApiError(404, ErrorCode.NotFound, 'no such response in this session');
     const common = {
       model: source.model,
       effort: source.effort,
       access_mode: source.accessMode,
-      connection_ids: kind.view?.(source).connection_ids ?? [],
     };
     const created = await kind.create(
       source.kind === SessionKind.Repo

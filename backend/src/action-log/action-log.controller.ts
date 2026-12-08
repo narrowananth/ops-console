@@ -35,7 +35,7 @@ export class ApprovalsController {
   @Post(':id/decision')
   decide(@Param() params: unknown, @Body() body: unknown): { data: Approval } {
     const { id } = parseInput(z.object({ id: z.string().min(1) }), params, 'params');
-    const { decision, trust_session } = parseInput(approvalDecisionSchema, body, 'body');
-    return { data: this.approvals.decide(id, decision, trust_session === true) };
+    const { decision } = parseInput(approvalDecisionSchema, body, 'body');
+    return { data: this.approvals.decide(id, decision) };
   }
 }

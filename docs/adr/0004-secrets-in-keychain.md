@@ -1,4 +1,12 @@
-# Secrets in the Keychain
+# Secrets in the Keychain, masked wherever shown
+
+A password or credential the console stores in the Keychain is never shown in plain text. Wherever it would reach the
+operator, on a page, in the transcript, in a tool's output, in the Action Log, in the Terminals dock's output, in a log
+or in text the console posts to a Git host, it is replaced by `[redacted]`. Masking never blocks: the call that holds
+the value runs, and only what is shown changes. It is the one rule the console holds over an agent run
+([ADR 0002](0002-console-pushes-and-opens-pull-requests.md), [ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
+Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts and
+`state.db`) are not masked.
 
 Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
 `ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
@@ -51,6 +59,12 @@ so a run can read the copy while the server runs.
 
 ## Considered Options
 
+- **A command that prints a Keychain password asks first**: the previous design, part of the Crucial operation check,
+  which asked in every Access mode before a `security` command that printed a password or a call that used the session
+  token. It lost because the operator wants runs never blocked and never stopped on the console's account; masking
+  keeps a stored secret off the screen while the run goes on.
+- **Masking and blocking a command that would print a stored secret**: two layers. It lost for the same reason: a
+  block stops a run, and masking alone keeps the value from the operator's screens.
 - **Files in `~/.ops-console/secrets` with mode 600**, as the design shows: simple, but any process
   running as the operator can read them, and they end up in backups.
 - **Encrypted column in `state.db`**: puts the key next to the data it protects.

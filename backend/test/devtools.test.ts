@@ -1,13 +1,10 @@
-import { AccessLevel, AccessMode, ConnectionEnv, ConnectionType, SessionKind } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
+import { AccessMode, SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConnectionScopes } from '../src/agent/connection-scopes';
 import { SessionsService } from '../src/agent/sessions.service';
 import { ConnectionsModule } from '../src/connections/connections.module';
-import { actionLog, connections } from '../src/db/schema';
+import { actionLog } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { DevtoolsModule } from '../src/devtools/devtools.module';
-import { isWrite, sqlReads } from '../src/devtools/write-classifier';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
@@ -51,21 +48,18 @@ async function connect(daemon: AgentDaemon, body: Record<string, unknown>): Prom
 const MONGO_PROD = {
   name: 'mongo-prod',
   type: 'mongodb',
-  env: 'prod',
   config: { database: 'shops' },
   secret: 'mongodb://reader:s3cret@db.example.com/shops',
 };
 const PG_STAGING = {
   name: 'pg-staging',
   type: 'postgres',
-  env: 'staging',
   config: { host: 'db.example.com', port: 5432, database: 'orders', user: 'reader' },
   secret: 'hunter2',
 };
 const REDIS_LOCAL = {
   name: 'redis-local',
   type: 'redis',
-  env: 'local',
   config: { host: '127.0.0.1', port: 6379, db_index: 0 },
 };
 
@@ -77,13 +71,12 @@ const denied = (daemon: AgentDaemon, call = -1) =>
     ?.map((server) => server.serverName)
     .sort();
 
-/** An earlier Dev tools Session: none can be made any more, so the row and its scope are written directly. */
-const newSession = async (daemon: AgentDaemon, body: { connection_ids?: string[] } = {}) => {
+/** An earlier Dev tools Session: none can be made any more, so the row is written directly. */
+const newSession = async (daemon: AgentDaemon) => {
   const row = daemon.app.get(SessionsService).create({ kind: SessionKind.Devtools, access_mode: AccessMode.Full });
-  daemon.app.get(ConnectionScopes).set(row.id, body.connection_ids ?? []);
   const response = await api(daemon).get(`/sessions/${row.id}`);
   expect(response.status).toBe(200);
-  return response.body.data as { id: string; connection_ids: string[] };
+  return response.body.data as { id: string };
 };
 
 async function ask(daemon: AgentDaemon, sessionId: string, ...steps: Parameters<AgentDaemon['sdk']['script']>) {
@@ -97,7 +90,7 @@ async function ask(daemon: AgentDaemon, sessionId: string, ...steps: Parameters<
 }
 
 describe('servers outside Dev tools', () => {
-  it('a chat in another Session starts none of the Connections, so its run does not wait for their servers', async () => {
+  it('a chat in another Session starts every Connection with access too', async () => {
     const daemon = await startAgentDaemon({
       modules: [
         McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
@@ -108,83 +101,35 @@ describe('servers outside Dev tools', () => {
     await connect(daemon, MONGO_PROD);
     await connect(daemon, PG_STAGING);
     await ask(daemon, daemon.createSession(), { text: 'ok' });
-    expect(denied(daemon)).toEqual(['mongo-prod', 'pg-staging']);
+    expect(denied(daemon)).toEqual([]);
   });
 });
 
-describe('scope', () => {
-  it('stores the scope on the Session; an empty scope leaves every Connection with access in reach', async () => {
+describe('reach', () => {
+  it('reaches every Connection with access, and none with Access Level none', async () => {
     const daemon = await start();
-    const mongo = await connect(daemon, MONGO_PROD);
+    await connect(daemon, MONGO_PROD);
     await connect(daemon, PG_STAGING);
-    const all = await newSession(daemon);
-    expect(all.connection_ids).toEqual([]);
-    await ask(daemon, all.id, { text: 'ok' });
-    expect(denied(daemon)).toEqual([]);
-
-    const one = await newSession(daemon, { connection_ids: [mongo.id] });
-    expect(one.connection_ids).toEqual([mongo.id]);
-    expect((await api(daemon).get(`/sessions/${one.id}`)).body.data.connection_ids).toEqual([mongo.id]);
-    await ask(daemon, one.id, { text: 'ok' });
-    expect(denied(daemon)).toEqual(['pg-staging']);
+    await connect(daemon, { ...REDIS_LOCAL, access: 'none' });
+    const session = await newSession(daemon);
+    expect(session).not.toHaveProperty('connection_ids');
+    await ask(daemon, session.id, { text: 'ok' });
+    expect(denied(daemon)).toEqual(['redis-local']);
   });
 
-  it('sends session.updated when only the scope changes, so every open page redraws it', async () => {
+  it('applies a changed Access Level to the next run', async () => {
     const daemon = await start();
-    const mongo = await connect(daemon, MONGO_PROD);
-    const made = await newSession(daemon);
-    const listener = await listen(daemon);
-    const patched = await api(daemon).patch(`/sessions/${made.id}`, { connection_ids: [mongo.id] });
-    expect(patched.body.data.connection_ids).toEqual([mongo.id]);
-    await until(
-      () => listener.events,
-      (events) => events.some((event) => event.event === 'session.updated' && event.data.session_id === made.id),
-      'session.updated for the scope change',
-    );
-  });
-
-  it('refuses a scope that names a Connection with Access Level none', async () => {
-    const daemon = await start();
-    const redis = await connect(daemon, { ...REDIS_LOCAL, access: 'none' });
-    const mongo = await connect(daemon, MONGO_PROD);
-    const made = await newSession(daemon, { connection_ids: [mongo.id] });
-    const patched = await api(daemon).patch(`/sessions/${made.id}`, { connection_ids: [redis.id] });
-    expect([patched.status, patched.body.error.code]).toEqual([409, 'connection_no_access']);
-    expect((await api(daemon).get(`/sessions/${made.id}`)).body.data.connection_ids).toEqual([mongo.id]);
-    expect((await api(daemon).get('/sessions?kind=devtools')).body.data).toHaveLength(1);
-  });
-
-  it('applies a changed scope, or a changed Access Level, to the next run', async () => {
-    const daemon = await start();
-    const mongo = await connect(daemon, MONGO_PROD);
+    await connect(daemon, MONGO_PROD);
     const pg = await connect(daemon, PG_STAGING);
-    const session = await newSession(daemon, { connection_ids: [mongo.id] });
+    const session = await newSession(daemon);
     await ask(daemon, session.id, { text: 'one' });
-    expect(denied(daemon)).toEqual(['pg-staging']);
-
-    const patched = await api(daemon).patch(`/sessions/${session.id}`, { connection_ids: [pg.id] });
-    expect(patched.body.data.connection_ids).toEqual([pg.id]);
-    await ask(daemon, session.id, { text: 'two' });
-    expect(denied(daemon)).toEqual(['mongo-prod']);
-
-    // `none` takes the Connection out of every scope, and its server is left out too.
+    expect(denied(daemon)).toEqual([]);
     await api(daemon).patch(`/connections/${pg.id}`, { access: 'none' });
-    expect((await api(daemon).get(`/sessions/${session.id}`)).body.data.connection_ids).toEqual([]);
-    await ask(daemon, session.id, { text: 'three' });
+    await ask(daemon, session.id, { text: 'two' });
     expect(denied(daemon)).toEqual(['pg-staging']);
   });
 
-  it('drops a deleted Connection from every scope and keeps the Session', async () => {
-    const daemon = await start();
-    const mongo = await connect(daemon, MONGO_PROD);
-    const pg = await connect(daemon, PG_STAGING);
-    const session = await newSession(daemon, { connection_ids: [mongo.id, pg.id] });
-    expect((await api(daemon).delete(`/connections/${mongo.id}`)).status).toBe(204);
-    const kept = (await api(daemon).get(`/sessions/${session.id}`)).body.data;
-    expect(kept.connection_ids).toEqual([pg.id]);
-  });
-
-  it('makes no new Dev tools Session, and keeps connection_ids off other kinds', async () => {
+  it('makes no new Dev tools Session, and takes no connection_ids on any Session', async () => {
     const daemon = await start();
     const mongo = await connect(daemon, MONGO_PROD);
     const created = await api(daemon).post('/sessions', { kind: 'devtools', connection_ids: [mongo.id] });
@@ -206,6 +151,12 @@ describe('scope', () => {
     daemon.sdk.script({ wait: hold.promise }, { text: 'a' });
     daemon.sdk.script({ text: 'b' });
     expect((await api(daemon).post(`/sessions/${a.id}/messages`, { text: 'one' })).status).toBe(202);
+    // The fake SDK hands out scripts in the order runs reach it: a's run takes the held one.
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 1,
+      "a's run",
+    );
     expect((await api(daemon).post(`/sessions/${b.id}/messages`, { text: 'two' })).status).toBe(202);
     await until(
       async () => (await api(daemon).get(`/sessions/${b.id}`)).body.data.state,
@@ -217,7 +168,7 @@ describe('scope', () => {
 });
 
 describe('queries', () => {
-  it('writes the Action Log row with the Connection and is_prod before the call, and names the Connection in a step', async () => {
+  it('writes the Action Log row with the Connection before the call, and names the Connection in a step', async () => {
     const daemon = await start();
     const mongo = await connect(daemon, MONGO_PROD);
     const pg = await connect(daemon, PG_STAGING);
@@ -231,9 +182,9 @@ describe('queries', () => {
       { text: 'Found it.' },
     );
     const rows = (await api(daemon).get(`/action-log?session_id=${session.id}`)).body.data.reverse();
-    expect(rows.map((row: Record<string, unknown>) => [row.kind, row.target, row.is_prod, row.outcome])).toEqual([
-      ['query', 'mongo-prod', true, 'ok'],
-      ['query', 'pg-staging', false, 'ok'],
+    expect(rows.map((row: Record<string, unknown>) => [row.kind, row.target, row.outcome])).toEqual([
+      ['query', 'mongo-prod', 'ok'],
+      ['query', 'pg-staging', 'ok'],
     ]);
     const stored = daemon.app.get<Store>(STORE).db.select().from(actionLog).all();
     expect(stored.map((row) => row.connectionId).sort()).toEqual([mongo.id, pg.id].sort());
@@ -248,7 +199,7 @@ describe('queries', () => {
     expect(streamed).toContain('mongo-prod (read-only): find');
     // The row is written before the result: it is the first `action.logged` for the call.
     const logged = listener.events.filter((event) => event.event === 'action.logged');
-    expect(logged[0]?.data).toMatchObject({ kind: 'query', target: 'mongo-prod', is_prod: true, outcome: 'pending' });
+    expect(logged[0]?.data).toMatchObject({ kind: 'query', target: 'mongo-prod', outcome: 'pending' });
     listener.close();
   });
 
@@ -256,7 +207,7 @@ describe('queries', () => {
     const daemon = await start();
     await connect(daemon, MONGO_PROD);
     await connect(daemon, PG_STAGING);
-    await connect(daemon, { ...PG_STAGING, name: 'pg-down', env: 'dev' });
+    await connect(daemon, { ...PG_STAGING, name: 'pg-down' });
     daemon.sdk.mcpServers = [
       { name: 'mongo-prod', status: 'needs-auth' },
       { name: 'pg-staging', status: 'connected' },
@@ -284,52 +235,32 @@ describe('queries', () => {
     expect((await api(daemon).get(`/sessions/${session.id}`)).body.data.state).toBe('idle');
   });
 
-  it('does not report a server the scope left out', async () => {
+  it('does not report a Connection with Access Level none', async () => {
     const daemon = await start();
-    const pg = await connect(daemon, PG_STAGING);
-    await connect(daemon, REDIS_LOCAL);
+    await connect(daemon, PG_STAGING);
+    await connect(daemon, { ...REDIS_LOCAL, access: 'none' });
     daemon.sdk.mcpServers = [{ name: 'redis-local', status: 'failed' }];
-    const session = await newSession(daemon, { connection_ids: [pg.id] });
+    const session = await newSession(daemon);
     await ask(daemon, session.id, { text: 'Fine.' });
     const messages = (await api(daemon).get(`/sessions/${session.id}/messages`)).body.data;
     expect(JSON.stringify(messages)).not.toContain('redis-local');
   });
 });
 
-describe('PROD writes', () => {
+describe('writes', () => {
   const update: Step = {
     tool: 'mcp__mongo-prod__update-many',
     input: { collection: 'shops', update: { $set: { plan: 'pro' } } },
   };
 
-  async function writeAttempt(access: 'read' | 'write', decide: 'approved' | 'denied' | null, step: Step = update) {
+  async function writeAttempt(access: 'read' | 'write', step: Step = update) {
     const daemon = await start();
-    // The console refuses write on PROD; a Connection saved with it before that rule is made dev, then moved.
-    const made = await connect(daemon, { ...MONGO_PROD, access, ...(access === 'write' ? { env: 'dev' } : {}) });
-    if (access === 'write')
-      daemon.app
-        .get<Store>(STORE)
-        .write((tx) =>
-          tx.update(connections).set({ env: ConnectionEnv.Prod }).where(eq(connections.id, made.id)).run(),
-        );
+    await connect(daemon, { ...MONGO_PROD, access });
     const session = await newSession(daemon);
-    daemon.sdk.script(access === 'read' && 'tool' in step ? { ...step, fails: 'server is read-only' } : step);
-    await api(daemon).post(`/sessions/${session.id}/messages`, { text: 'change it' });
-    if (decide) {
-      const pending = await until(
-        async () => (await api(daemon).get('/approvals?status=pending')).body.data,
-        (list: Record<string, unknown>[]) => list.length === 1,
-        'a pending approval',
-      );
-      const [approval] = pending;
-      expect(approval).toMatchObject({ kind: 'prod_write', is_prod: true });
-      expect(approval?.summary).toContain('mongo-prod');
-      await api(daemon).post(`/approvals/${approval?.id}/decision`, { decision: decide });
-    }
-    await until(
-      async () => (await api(daemon).get(`/sessions/${session.id}`)).body.data.state,
-      (state) => state === 'idle' || state === 'failed',
-      'the run to end',
+    await ask(
+      daemon,
+      session.id,
+      access === 'read' && 'tool' in step ? { ...step, fails: 'server is read-only' } : step,
     );
     return {
       daemon,
@@ -338,81 +269,28 @@ describe('PROD writes', () => {
     };
   }
 
-  it('holds a write on a PROD Connection for an Approval, in full mode, and runs it once approved', async () => {
-    const { daemon, rows, approvals } = await writeAttempt('write', 'approved');
-    expect(approvals).toEqual([expect.objectContaining({ kind: 'prod_write', status: 'approved' })]);
-    expect(rows.map((row: Record<string, unknown>) => [row.target, row.is_prod, row.outcome])).toEqual([
-      ['mongo-prod', true, 'ok'],
-    ]);
+  it('runs a write on a Connection with Access Level write at once, with no Approval, and logs it', async () => {
+    const { daemon, rows, approvals } = await writeAttempt('write');
+    expect(approvals).toEqual([]);
+    expect(rows.map((row: Record<string, unknown>) => [row.target, row.outcome])).toEqual([['mongo-prod', 'ok']]);
     expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(['mcp__mongo-prod__update-many']);
   });
 
-  it('logs a denied write as denied, and the tool never runs', async () => {
-    const { daemon, rows } = await writeAttempt('write', 'denied');
-    expect(rows.map((row: Record<string, unknown>) => row.outcome)).toEqual(['denied']);
-    expect(daemon.sdk.ran).toEqual([]);
-  });
-
-  it('asks nothing for a PROD read', async () => {
-    const { approvals, rows } = await writeAttempt('write', null, {
+  it('asks nothing for a read', async () => {
+    const { approvals, rows } = await writeAttempt('write', {
       tool: 'mcp__mongo-prod__find',
       input: { collection: 'shops' },
     });
     expect(approvals).toEqual([]);
-    expect(rows.map((row: Record<string, unknown>) => [row.is_prod, row.outcome])).toEqual([[true, 'ok']]);
+    expect(rows.map((row: Record<string, unknown>) => row.outcome)).toEqual(['ok']);
   });
 
   it('leaves a write on a read-only Connection to its server, which refuses it, and logs it failed', async () => {
-    const { approvals, rows } = await writeAttempt('read', null);
+    const { approvals, rows } = await writeAttempt('read');
     expect(approvals).toEqual([]);
     expect(rows.map((row: Record<string, unknown>) => [row.outcome, row.error_message])).toEqual([
       ['failed', expect.stringContaining('read-only')],
     ]);
-  });
-});
-
-describe('what counts as a write', () => {
-  it('reads SQL that only selects', () => {
-    for (const sql of [
-      'select 1',
-      ' SELECT * FROM a; select 2',
-      'with x as (select 1) select * from x',
-      'explain select 1',
-      "select 'drop table a'",
-    ]) {
-      expect(sqlReads(sql), sql).toBe(true);
-    }
-  });
-
-  it('treats everything else, and anything it cannot place, as a write', () => {
-    for (const sql of [
-      'update a set b = 1',
-      'select 1; delete from a',
-      'with x as (delete from a returning *) select * from x',
-      'select * into backup from a',
-      'explain analyze delete from a',
-      'truncate a',
-      'vacuum',
-      '',
-      '-- nothing',
-    ]) {
-      expect(sqlReads(sql), sql).toBe(false);
-    }
-  });
-
-  it('knows each server type: SQL by statement, Mongo and Redis by tool, an unknown tool as a write', () => {
-    expect(isWrite(ConnectionType.Postgres, 'execute_sql', { sql: 'select 1' })).toBe(false);
-    expect(isWrite(ConnectionType.Postgres, 'execute_sql', { sql: 'drop table a' })).toBe(true);
-    expect(isWrite(ConnectionType.Postgres, 'search_objects', {})).toBe(false);
-    expect(isWrite(ConnectionType.Clickhouse, 'run_query', { query: 'select 1' })).toBe(false);
-    expect(isWrite(ConnectionType.Mongodb, 'find', {})).toBe(false);
-    expect(isWrite(ConnectionType.Mongodb, 'aggregate', { pipeline: [{ $match: {} }] })).toBe(false);
-    expect(isWrite(ConnectionType.Mongodb, 'aggregate', { pipeline: [{ $out: 'x' }] })).toBe(true);
-    expect(isWrite(ConnectionType.Mongodb, 'delete-many', {})).toBe(true);
-    expect(isWrite(ConnectionType.Redis, 'get', {})).toBe(false);
-    expect(isWrite(ConnectionType.Redis, 'hset', {})).toBe(true);
-    expect(isWrite(ConnectionType.Redis, 'a_new_tool', {})).toBe(true);
-    expect(AccessLevel.Write).toBe('write');
   });
 });
 

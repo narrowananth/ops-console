@@ -40,6 +40,6 @@ its own.
 ## Settled
 
 - **Per Session, by click**: a global list of Repos, or a path typed in a message, would let a run steered by log text
-  take in a folder the operator never chose ([ADR 0002](../adr/0002-operator-approves-agent-never-merges.md),
+  take in a folder the operator never chose ([ADR 0002](../adr/0002-console-pushes-and-opens-pull-requests.md),
   [ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 - **No separate Setting**: the sandbox still has no off switch.

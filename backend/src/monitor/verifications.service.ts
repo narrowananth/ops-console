@@ -29,7 +29,6 @@ import { StartupRecovery } from '../common/recovery';
 import { reports, routes, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { type CodeBase, codeBaseStep, GIT, Git, GitFailed } from '../repos/git';
-import { interruptSteps, jobView } from '../triggers/job-steps';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -196,7 +195,7 @@ export class VerificationsService {
       return created;
     });
     this.detach(reportId, alert);
-    return toReport(row, jobView(this.store.db, 'report', row));
+    return toReport(row);
   }
 
   /** A failed Verification keeps no scratch copy: Verify again makes a new one. */
@@ -413,10 +412,7 @@ export class VerificationsService {
    */
   private async recover(): Promise<void> {
     const running = this.store.db.select().from(reports).where(eq(reports.status, RunStatus.Running)).all();
-    for (const report of running) {
-      this.fail(report.id, report.alertId, 'interrupted');
-      this.store.write((tx) => interruptSteps(tx, { kind: 'report', id: report.id }));
-    }
+    for (const report of running) this.fail(report.id, report.alertId, 'interrupted');
     await this.dropScratch(this.store.db.select().from(reports).where(isNotNull(reports.scratchPath)).all());
     const folder = path.join(this.dataDir, 'scratch');
     for (const name of await readdir(folder).catch(() => [])) await this.git.removeWorktree(path.join(folder, name));

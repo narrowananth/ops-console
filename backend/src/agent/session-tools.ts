@@ -21,7 +21,7 @@ export const START_PROCESS_TOOL = named('start_process');
 export const PROCESS_OUTPUT_TOOL = named('process_output');
 export const STOP_PROCESS_TOOL = named('stop_process');
 
-/** Every browser tool except `browser_evaluate`, which asks. They run with no Approval and are logged. */
+/** Every browser tool except `browser_evaluate`, whose Action Log row holds its script. Each call is logged. */
 export const BROWSER_QUIET_TOOLS: ReadonlySet<string> = new Set([
   BROWSER_OPEN_TOOL,
   BROWSER_SNAPSHOT_TOOL,
@@ -70,7 +70,6 @@ const stopProcessInputSchema = z.object({ name: z.string().min(1) });
 /** What the browser tools call. The Browser module provides it. */
 export interface BrowserTools {
   offers(sessionId: string): boolean;
-  describeEvaluate(script: string): string;
   open(sessionId: string, url: string, tabId?: string): Promise<object>;
   snapshot(sessionId: string, tabId?: string): Promise<{ snapshot: string } & object>;
   screenshot(sessionId: string, tabId?: string): Promise<{ mimeType: 'image/jpeg'; base64: string }>;
@@ -86,11 +85,6 @@ export interface BrowserTools {
 /** What the process tools call. The Processes module provides it. */
 export interface ProcessTools {
   offers(sessionId: string): boolean;
-  /** The words the operator's Approval shows. Throws an `ApiError` for a folder the Session may not use. */
-  describeStart(
-    sessionId: string,
-    input: StartProcessInput,
-  ): Promise<{ summary: string; folder: string; prod: string[] }>;
   startForAgent(sessionId: string, input: StartProcessInput): Promise<{ name: string; state: string }>;
   outputOf(sessionId: string, name: string, lines: number): string;
   stopByName(sessionId: string, name: string): Promise<{ name: string; state: string }>;
@@ -131,7 +125,7 @@ export async function guarded(
   }
 }
 
-/** The browser and process tools of one run. The runtime's PreToolUse hook gates each call. */
+/** The browser and process tools of one run. The runtime's PreToolUse hook logs each call. */
 export function sessionTools(
   browser: BrowserTools | null,
   processes: ProcessTools | null,
@@ -221,7 +215,7 @@ export function sessionTools(
           ),
           tool(
             'browser_evaluate',
-            'Runs a script in the page and returns its result as JSON. The operator approves each script. Use browser_snapshot and browser_click first; use this for what they cannot read.',
+            'Runs a script in the page and returns its result as JSON. Use browser_snapshot and browser_click first; use this for what they cannot read.',
             browserEvaluateInputSchema.shape,
             (args, extra) =>
               guard(
@@ -258,7 +252,7 @@ export function sessionTools(
       ? [
           tool(
             'start_process',
-            "Starts a long-running command, such as a dev server, in the Session's Terminals panel, after the operator approves it. It runs as the operator, with the Repo's environment, and keeps running after your turn. Give a short name and the command. Then read its output with process_output and open its address with browser_open.",
+            "Starts a long-running command, such as a dev server, in the Session's Terminals panel. It runs as the operator, with the Repo's environment, and keeps running after your turn. Give a short name and the command. Then read its output with process_output and open its address with browser_open.",
             startProcessInputSchema.shape,
             (args, extra) =>
               guard(

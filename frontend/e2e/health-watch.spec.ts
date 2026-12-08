@@ -13,7 +13,6 @@ const connection = (id: string, name: string, type: string, change: Record<strin
   id,
   name,
   type,
-  env: 'local',
   access: 'read',
   config: {},
   status: 'ok',
@@ -21,7 +20,6 @@ const connection = (id: string, name: string, type: string, change: Record<strin
   latency_ms: 4,
   last_checked_at: ago(2),
   created_at: ago(1000),
-  is_prod: false,
   secret_stored: true,
   ...change,
 });
@@ -42,7 +40,6 @@ const item = (area: string, target: string, id: string, name: string, change: Re
   id,
   name,
   kind: 'postgres',
-  is_prod: false,
   status: 'ok',
   detail: null,
   latency_ms: 12,

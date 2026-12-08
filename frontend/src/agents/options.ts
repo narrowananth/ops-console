@@ -25,5 +25,5 @@ export const ACCESS_MODES: DropdownOption<AccessMode>[] = [
     description: 'Applies file edits; asks before running commands',
   },
   { value: AccessMode.Auto, label: 'Auto', description: 'Runs edits and safe commands; asks for risky ones' },
-  { value: AccessMode.Full, label: 'Full access', description: 'Edits and runs commands without asking' },
+  { value: AccessMode.Full, label: 'Full access', description: 'Nothing asks: edits, commands and tools all run' },
 ];

@@ -6,7 +6,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 
 const SIGN_IN_URL = 'https://mcp.shortcut.com/authorize';
 const NOTE =
-  "Sessions can read your stories, epics and iterations. A change asks you first, a delete always asks, and Full access skips the first. A tool the console cannot place asks every time. Shortcut's own limit is 200 requests a minute.";
+  "Sessions can read and change your stories, epics and iterations. Shortcut's own limit is 200 requests a minute.";
 
 const shortcut = (extra: Record<string, unknown> = {}) => ({
   id: 'shortcut',
@@ -36,7 +36,7 @@ async function openPane(page: Page, connector: ReturnType<typeof shortcut>, acti
 
 const connectButton = (pane: Locator) => pane.getByRole('button', { name: /^(Connect|Reconnect)$/ });
 
-test('Shortcut is not connected at first: one sign-in step with nothing to fill in, and the note on what asks', async ({
+test('Shortcut is not connected at first: one sign-in step with nothing to fill in, and the note on what Sessions may do', async ({
   page,
 }) => {
   const { main, pane } = await openPane(page, shortcut(), 'Connect');

@@ -63,21 +63,21 @@ describe('Local tools on this Mac', () => {
       found: true,
       version: '27.1.1',
       detail: null,
-      items: [{ name: 'colima', note: 'context', prod: false }],
+      items: [{ name: 'colima', note: 'context' }],
     });
     // The current context comes first, and only names are listed.
     expect(byId.kubectl).toMatchObject({
       found: true,
       version: 'v1.31.0',
       items: [
-        { name: 'prod-cluster', note: 'current', prod: false },
-        { name: 'dev-cluster', note: null, prod: false },
+        { name: 'prod-cluster', note: 'current' },
+        { name: 'dev-cluster', note: null },
       ],
     });
     expect(byId.terraform).toMatchObject({ found: true, version: 'v1.9.5' });
     expect(byId.aws.items).toEqual([
-      { name: 'default', note: null, prod: false },
-      { name: 'shop-ro', note: null, prod: false },
+      { name: 'default', note: null },
+      { name: 'shop-ro', note: null },
     ]);
     for (const id of ['helm', 'tofu', 'gcloud', 'az']) {
       expect(byId[id], id).toMatchObject({ found: false, version: null, detail: null, items: [] });
@@ -175,61 +175,12 @@ describe('Local tools on this Mac', () => {
     expect(promptOf(daemon)).not.toContain('Tools on this Mac');
   });
 
-  describe('marking a Kubernetes context PROD', () => {
-    const kubeItems = async (daemon: AgentDaemon) =>
-      ((await api(daemon).get('/machine/local-tools')).body.data as LocalTool[]).find((tool) => tool.id === 'kubectl')
-        ?.items;
-    const mark = (daemon: AgentDaemon, context: string, prod: boolean) =>
-      api(daemon).put('/machine/local-tools/kubectl/prod', { context, prod });
-
-    it('marks and unmarks a context, and the mark survives a restart of the daemon', async () => {
-      const { host } = await mac(ANSWERS, ['kubectl']);
-      const first = await start(host);
-      expect((await mark(first, 'dev-cluster', true)).status).toBe(204);
-      expect(await kubeItems(first)).toEqual([
-        { name: 'prod-cluster', note: 'current', prod: false },
-        { name: 'dev-cluster', note: null, prod: true },
-      ]);
-      const { dataDir } = first;
-      await first.stop();
-      running.splice(running.indexOf(first), 1);
-
-      const second = await start(host, dataDir);
-      expect((await kubeItems(second))?.map((item) => item.prod)).toEqual([false, true]);
-      expect((await mark(second, 'dev-cluster', false)).status).toBe(204);
-      // Unmarking what is not marked changes nothing.
-      expect((await mark(second, 'prod-cluster', false)).status).toBe(204);
-      expect((await kubeItems(second))?.map((item) => item.prod)).toEqual([false, false]);
-    });
-
-    it('takes a context of one to 200 characters and a true or false', async () => {
-      const { host } = await mac(ANSWERS, ['kubectl']);
-      const daemon = await start(host);
-      for (const body of [
-        {},
-        { context: '', prod: true },
-        { context: 'x'.repeat(201), prod: true },
-        { context: 'dev-cluster' },
-        { context: 'dev-cluster', prod: 'yes' },
-        { context: 4, prod: true },
-      ]) {
-        const res = await api(daemon).put('/machine/local-tools/kubectl/prod', body);
-        expect(res.status, JSON.stringify(body)).toBe(400);
-        expect(res.body.error.code).toBe('validation_failed');
-      }
-      expect((await kubeItems(daemon))?.every((item) => !item.prod)).toBe(true);
-    });
-
-    it('tells the agent which contexts always ask', async () => {
-      const { host } = await mac(ANSWERS, ['docker', 'kubectl']);
-      const daemon = await start(host);
-      await mark(daemon, 'prod-cluster', true);
-      const id = daemon.createSession({ access_mode: AccessMode.Full });
-      await converse(daemon, id, 'what is running?');
-      expect(promptOf(daemon)).toContain(
-        '2 contexts, current prod-cluster: prod-cluster (PROD: changes always ask), dev-cluster',
-      );
-    });
+  it('tells the agent the kube contexts, with no PROD mark', async () => {
+    const { host } = await mac(ANSWERS, ['docker', 'kubectl']);
+    const daemon = await start(host);
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'what is running?');
+    expect(promptOf(daemon)).toContain('2 contexts, current prod-cluster: prod-cluster, dev-cluster');
   });
 
   describe('installing', () => {

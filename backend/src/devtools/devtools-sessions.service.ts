@@ -2,13 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import { SessionKind } from '@ops-console/shared';
-import {
-  CLOSING_LINE,
-  COMPARE_BLOCK,
-  ConnectionScopes,
-  RESULT_BLOCK,
-  scopedConnections,
-} from '../agent/connection-scopes';
+import { CLOSING_LINE, COMPARE_BLOCK, RESULT_BLOCK } from '../agent/reachable-connections';
 import { SessionKinds } from '../agent/session-kinds';
 import { DATA_DIR } from '../common/data-dir';
 
@@ -22,19 +16,16 @@ const INSTRUCTIONS = `You answer questions about the operator's databases and qu
 - ${CLOSING_LINE}
 - Write blocks as plain JSON, no comments.`;
 
-/** Earlier Sessions of the `devtools` kind: they open, run and keep their scope, but none can be made any more. */
+/** Earlier Sessions of the `devtools` kind: they open and run, but none can be made any more. */
 @Injectable()
 export class DevtoolsSessionsService {
   constructor(
     @Inject(DATA_DIR) private readonly dataDir: string,
-    @Inject(ConnectionScopes) scopes: ConnectionScopes,
     @Inject(SessionKinds) kinds: SessionKinds,
   ) {
     kinds.register(SessionKind.Devtools, {
       workingDir: () => this.folder(),
       acceptsMessages: true,
-      // Empty means every Connection with access here.
-      ...scopedConnections(scopes, 'all'),
       instructions: INSTRUCTIONS,
     });
   }

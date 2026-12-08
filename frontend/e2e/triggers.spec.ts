@@ -114,10 +114,6 @@ test('the sidebar opens Triggers: seven Triggers under Monitor and Workspace, on
   await expect(verify.region).toContainText('The agent follows the failure through the code');
   await expect(verify.skill).toContainText('monitor-log-verify');
   await expect(verify.skill).toContainText('Ops Console');
-  // No Playbook editor is left: no New Playbook, flow, Step blocks or Rules.
-  for (const gone of [/New Playbook/, /Your Playbooks/, /Step blocks/]) {
-    await expect(page.getByText(gone)).toHaveCount(0);
-  }
 
   await row(page, 'Review PR').click();
   await expect(row(page, 'Review PR')).toHaveAttribute('aria-current', 'true');
@@ -355,74 +351,6 @@ test('the page says while it reads the Triggers, and why it could not; Retry rea
   await expect(page.getByText('Could not read Triggers')).toHaveCount(0);
 });
 
-test('after the upgrade a notice names each Playbook and the Custom Skill it became, until Dismiss', async ({
-  page,
-  request,
-}) => {
-  const deep = await makeSkill(request, 'checkout-deep-check');
-  const dismissed: string[] = [];
-  await page.route('**/api/triggers', async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.notice = [
-      { playbook: 'Checkout deep check', skill: 'checkout-deep-check', triggers: ['verify', 'session_message'] },
-      { playbook: 'Old notes', skill: 'old-notes', triggers: [] },
-    ];
-    await route.fulfill({ response, json });
-  });
-  await page.route('**/api/triggers/notice', (route) => {
-    dismissed.push(route.request().method());
-    return route.fulfill({ status: 204 });
-  });
-  await triggersPage(page);
-
-  const notice = page.getByRole('region', { name: 'Playbooks became Custom Skills' });
-  await expect(notice).toContainText('Your Playbooks are now Custom Skills');
-  await expect(notice.getByRole('listitem')).toHaveText([
-    'Checkout deep check became checkout-deep-check. Verify runs it. It ran on Session message: call it with $checkout-deep-check when you want it.',
-    'Old notes became old-notes. It ran on no Trigger.',
-  ]);
-  await expect(notice.getByRole('link', { name: 'checkout-deep-check' })).toHaveAttribute(
-    'href',
-    `/skills?skill=${deep}`,
-  );
-
-  await notice.getByRole('button', { name: 'Dismiss' }).click();
-  await expect(notice).toHaveCount(0);
-  expect(dismissed).toEqual(['DELETE']);
-});
-
-test('old Playbooks addresses open the Triggers page; a migrated Playbook opens the Custom Skill it became', async ({
-  page,
-  request,
-}) => {
-  const deep = await makeSkill(request, 'checkout-deep-check');
-  await page.route('**/api/skills', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
-    const json = await response.json();
-    for (const skill of json.data.items) if (skill.id === deep) skill.playbook_id = 'pb-deep';
-    await route.fulfill({ response, json });
-  });
-
-  await page.goto(`${daemon.url}/playbooks#token=${daemon.token}`);
-  await expect(page).toHaveURL(/\/triggers$/);
-  await expect(row(page, 'Verify')).toHaveAttribute('aria-current', 'true');
-
-  await page.goto(`${daemon.url}/playbooks?trigger=fix#token=${daemon.token}`);
-  await expect(page).toHaveURL(/\/triggers\?trigger=fix$/);
-  await expect(row(page, 'Fix')).toHaveAttribute('aria-current', 'true');
-
-  await page.goto(`${daemon.url}/playbooks?playbook=pb-gone#token=${daemon.token}`);
-  await expect(page).toHaveURL(/\/triggers$/);
-
-  await page.goto(`${daemon.url}/playbooks?playbook=pb-deep#token=${daemon.token}`);
-  await expect(page).toHaveURL(new RegExp(`/skills\\?skill=${deep}$`));
-  await expect(
-    page.getByRole('region', { name: 'Skill', exact: true }).getByRole('textbox', { name: 'Name' }),
-  ).toHaveValue('checkout-deep-check');
-});
-
 test('a Trigger running a Custom Skill over the length limit says it runs whole and asks to shorten it', async ({
   page,
   request,
@@ -444,23 +372,8 @@ test('a Trigger running a Custom Skill over the length limit says it runs whole 
 
 // The Alert page. Monitor's jobs come from the Datadog fake, so these answer with fixtures.
 
-/** The Trigger skill a job followed, as copied when it started. A Trigger skill's run records no step rows. */
-const followed = (name: string, source: 'builtin' | 'custom' = 'builtin') => ({ name, source, steps: [] });
-
-type OldRow = [title: string, status: 'done' | 'skipped' | 'failed' | 'running' | 'pending', summary: string | null];
-
-/** A job from before Trigger skills: the Playbook it followed and the step rows it kept. */
-const oldPlaybook = (name: string, rows: OldRow[]) => ({
-  name,
-  steps: rows.map(([title, status, summary]) => ({
-    title,
-    status,
-    summary,
-    // A step that ran started at NOW; one that ended, ended then too.
-    started_at: status === 'pending' || status === 'skipped' ? null : NOW,
-    finished_at: status === 'pending' || status === 'running' ? null : NOW,
-  })),
-});
+/** The Trigger skill a job followed, as copied when it started. */
+const followed = (name: string, source: 'builtin' | 'custom' = 'builtin') => ({ name, source });
 
 const report = (alertId: string, status: string, extra: Record<string, unknown> = {}) => ({
   id: `rep-${alertId}`,
@@ -481,7 +394,6 @@ const report = (alertId: string, status: string, extra: Record<string, unknown> 
   started_at: NOW,
   finished_at: status === 'running' ? null : NOW,
   skill: followed('monitor-log-verify'),
-  playbook: null,
   ...extra,
 });
 
@@ -501,7 +413,6 @@ const fix = (id: string, extra: Record<string, unknown> = {}) => ({
   started_at: NOW,
   finished_at: null,
   skill: followed('monitor-log-fix'),
-  playbook: null,
   ...extra,
 });
 
@@ -613,7 +524,6 @@ test('Verify names the Custom Skill its Trigger runs; a Report shows Followed <s
     'The Verification did not finish (The scratch copy could not be made: the disk is full.). Verify again.',
   );
   await expect(progress).toHaveText([/Follow monitor-log-verify.*Failed/, /Write the Report.*to do/]);
-  await expect(reportPanel.getByRole('list', { name: 'Playbook steps' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Retry from step|Skip step/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Verify again · checkout-deep-check' }).click();
   await expect.poll(() => verified).toEqual(['/api/alerts/a1/verifications']);
@@ -629,7 +539,6 @@ test('Verify names the Custom Skill its Trigger runs; a Report shows Followed <s
   await expect(page.getByRole('button', { name: 'Fix with agent', exact: true })).toBeVisible();
   await expect(reportPanel).toContainText('Followed monitor-log-verify Ops Console');
   await expect(reportPanel).toContainText('mergeCarts returns a cart with no shipping line.');
-  await expect(reportPanel).not.toContainText('Playbook');
   await expect(reportPanel).not.toContainText('No steps recorded');
 });
 
@@ -660,64 +569,6 @@ test('a Fix shows Followed <skill> and its stages; a failed stage shows the reas
   await expect(fixPanel.getByRole('button', { name: /Retry from step|Skip step/ })).toHaveCount(0);
   await fixPanel.getByRole('button', { name: 'Retry from Skill' }).click();
   await expect.poll(() => retried).toEqual([{ path: '/api/fixes/fix4/retry', body: null }]);
-});
-
-test('a job from before Trigger skills keeps its Playbook name and its step rows, read only', async ({ page }) => {
-  const oldReport = alert(
-    'a5',
-    'verified',
-    report('a5', 'ready', {
-      skill: null,
-      playbook: oldPlaybook('Checkout deep check', [
-        ['Find the Repo that owns it', 'done', 'checkout-api owns it: src/orders/checkout.ts:142.'],
-        ['Find who else uses it', 'skipped', 'orders-db-dev was not reachable.'],
-        ['Write the Report', 'done', 'Written.'],
-      ]),
-    }),
-  );
-  const oldFix = alert(
-    'a6',
-    'fixing',
-    report('a6', 'ready'),
-    fix('fix6', {
-      status: 'failed',
-      finished_at: NOW,
-      error_message: 'The console restarted while this Fix ran.',
-      skill: null,
-      playbook: oldPlaybook('Fix (built-in)', [
-        ['Code', 'done', 'Guarded the shipping line.'],
-        ['Tests', 'failed', '2 tests fail on the empty cart.'],
-      ]),
-    }),
-  );
-  await routeAlerts(page, [oldReport, oldFix]);
-  await routeTriggers(page);
-
-  await showAlert(page, 'a5');
-  const reportPanel = page.getByRole('region', { name: 'Report', exact: true });
-  await expect(reportPanel).toContainText('Playbook: Checkout deep check');
-  await expect(reportPanel).not.toContainText('Followed');
-  await reportPanel.getByText('Playbook steps · 2 done, 1 skipped').click();
-  const rows = reportPanel.getByRole('list', { name: 'Playbook steps' });
-  await expect(rows.getByRole('listitem')).toHaveText([
-    /Find the Repo that owns it.*checkout-api owns it: src\/orders\/checkout\.ts:142\./,
-    /Find who else uses it.*Skipped.*orders-db-dev was not reachable\./,
-    /Write the Report.*Written\./,
-  ]);
-  await expect(rows.getByRole('button')).toHaveCount(0);
-
-  await showAlert(page, 'a6');
-  const fixPanel = page.getByRole('region', { name: 'Fix', exact: true });
-  await expect(fixPanel).toContainText('Playbook: Fix (built-in)');
-  await fixPanel.getByText('Playbook steps · 1 done, 1 failed').click();
-  await expect(fixPanel.getByRole('list', { name: 'Playbook steps' }).getByRole('listitem')).toHaveText([
-    /Code.*Guarded the shipping line\./,
-    /Tests.*Failed.*2 tests fail on the empty cart\./,
-  ]);
-  await expect(fixPanel.getByRole('list', { name: 'Playbook steps' }).getByRole('button')).toHaveCount(0);
-  // Its retry runs the Trigger skill's stage again; no step of the old Playbook retries or skips.
-  await expect(fixPanel.getByRole('button', { name: 'Retry from Skill' })).toBeVisible();
-  await expect(fixPanel.getByRole('button', { name: /Retry from step|Skip step/ })).toHaveCount(0);
 });
 
 test('Cancel Fix asks first, then sends the cancel; Keep it sends nothing', async ({ page }) => {
@@ -858,7 +709,6 @@ const session = (id: string, alertId: string | null) => ({
   branch: null,
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],
@@ -885,7 +735,6 @@ test("an Alert's Session shows the skill its last job followed; another Session 
   await page.goto(`${daemon.url}/sessions?session=s2#token=${daemon.token}`);
   await expect(page.getByRole('heading', { name: 'Session s2' })).toBeVisible();
   await expect(page.getByText(/^Followed/)).toHaveCount(0);
-  await expect(page.getByRole('link', { name: /^Playbook:/ })).toHaveCount(0);
 
   // The Alert's Fix started last, so the header names the skill the Fix followed.
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

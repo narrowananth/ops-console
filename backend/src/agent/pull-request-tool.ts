@@ -103,11 +103,9 @@ export type JoinRepoInput = z.infer<typeof joinRepoInputSchema>;
 
 /** What the agent's `join_repo` tool calls. The Workspace provides it. */
 export interface RepoJoiner {
-  /** Whether this run may ask to join a Repo: an Anonymous Session with no Alert behind it. */
+  /** Whether this run may join a Repo: an Anonymous Session with no Alert behind it. */
   offers(sessionId: string): boolean;
-  /** The words the operator's Approval shows. Throws an `ApiError` when no imported Repo matches. */
-  describe(sessionId: string, input: JoinRepoInput): string;
-  /** Moves the Session into the Repo; returns where it works now. */
+  /** Moves the Session into the Repo; returns where it works now. Throws an `ApiError` when no imported Repo matches. */
   join(sessionId: string, input: JoinRepoInput): Promise<{ repo: string; branch: string | null }>;
 }
 
@@ -125,9 +123,10 @@ export type SpawnedEntry = { repo: string; sessionId: string | null; error: stri
 export interface SessionSpawner {
   /** Whether this run may spawn: a chat run the operator started, in a Session no other Session spawned. */
   offers(sessionId: string): boolean;
-  /** Checks every entry and returns the words the operator's Approval shows. Throws an `ApiError` when the batch is refused. */
-  describe(sessionId: string, input: SpawnSessionsInput): string;
-  /** Makes a Session per entry and starts its run. A Session that cannot start is reported, and the others go on. */
+  /**
+   * Makes a Session per entry and starts its run. A Session that cannot start is reported, and the others go on. Throws
+   * an `ApiError` when an entry names no Repo, or a Repo twice.
+   */
   spawn(sessionId: string, input: SpawnSessionsInput, callId: string): Promise<SpawnedEntry[]>;
 }
 
@@ -146,9 +145,7 @@ export type OpenPullRequestInput = z.infer<typeof openPullRequestInputSchema>;
 export interface PullRequestOpener {
   /** Whether a run working in `dir` for this Session may open a pull request: a Session in a Repo, on a supported Git host. */
   offers(sessionId: string, dir: string): boolean;
-  /** Throws an `ApiError` when no pull request can open. Returns a one-line description. */
-  describe(sessionId: string, input: OpenPullRequestInput): Promise<string>;
-  /** Pushes the branch and opens the pull request; an open one for the branch is returned. */
+  /** Pushes the branch and opens the pull request; an open one for the branch is returned. Throws an `ApiError` when none can open. */
   open(sessionId: string, input: OpenPullRequestInput): Promise<{ number: number; url: string }>;
 }
 
@@ -217,7 +214,7 @@ export async function runSpawnSessions(
   }
 }
 
-/** The console's tools for one run. The runtime's PreToolUse hook gates each call: joining a Repo and saving a file ask the operator, an integration write asks, a read and a pull request do not. */
+/** The console's tools for one run. Each runs at once in every Access mode; the runtime's PreToolUse hook logs the calls. */
 export function consoleToolsServer(
   tools: {
     opener: PullRequestOpener | null;
@@ -225,7 +222,7 @@ export function consoleToolsServer(
     prAction?: { tools: PrActionTools } | null;
     joiner: RepoJoiner | null;
     spawner?: SessionSpawner | null;
-    /** The tool-use id of the `spawn_sessions` call being run, set by the approval hook. */
+    /** The tool-use id of the `spawn_sessions` call being run, set by the PreToolUse hook. */
     spawnCallId?: () => string;
     saver: FileSaver | null;
     integrations?: IntegrationRunner | null;
@@ -261,7 +258,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'open_pull_request',
-              "Pushes a branch and opens a pull request on the Repo's Git host, with no Approval. When the branch has a pull request already, it pushes the new commits and returns that pull request's link. A branch that moved on origin is rebased onto it first, never forced. Commit the work first. Never push or open one any other way.",
+              "Pushes a branch and opens a pull request on the Repo's Git host. When the branch has a pull request already, it pushes the new commits and returns that pull request's link. A branch that moved on origin is rebased onto it first, never forced. Commit the work first. Never push or open one any other way.",
               openPullRequestInputSchema.shape,
               (args) => runOpenPullRequest(opener, sessionId, args),
             ),
@@ -272,7 +269,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'join_repo',
-              "Moves this Session into a Repo the operator imported, after the operator approves, so you work in the real checkout on a branch and can commit and open a pull request. Use it when the operator names a repository or says where the issue is. Give the Repo's name, its path on this machine, or its Git URL.",
+              "Moves this Session into a Repo the operator imported, so you work in the real checkout on a branch and can commit and open a pull request. Use it when the operator names a repository or says where the issue is. Give the Repo's name, its path on this machine, or its Git URL.",
               joinRepoInputSchema.shape,
               (args) => runJoinRepo(joiner, sessionId, args),
             ),
@@ -282,7 +279,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'spawn_sessions',
-              "Starts a Session in each of several imported Repos at once, after the operator approves the whole list, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, and the task for its Session, written so the agent there needs nothing else (it does not see this conversation). Each Session works on its own branch and opens its own pull request. Not for the Repo this Session works in: do that work here.",
+              "Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, and the task for its Session, written so the agent there needs nothing else (it does not see this conversation). Each Session works on its own branch and opens its own pull request. Not for the Repo this Session works in: do that work here.",
               spawnSessionsInputSchema.shape,
               (args) => runSpawnSessions(spawner, sessionId, args, spawnCallId()),
             ),
@@ -292,7 +289,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'run_integration',
-              "Runs an integration CLI (pup for Datadog, gh, glab, bkt, slashdocs) in the console, as the operator, and records it in the Action Log. Give cli and args: the command words first, then the flags, one argument per entry, no shell (for example gh with args pr, view, 12, --repo, owner/name). A read runs at once. A write (comment, create, update, mute) waits for the operator's Approval. Sign-in, tokens, extensions, aliases, config and merges are refused.",
+              'Runs an integration CLI (pup for Datadog, gh, glab, bkt, slashdocs) in the console, as the operator, and records it in the Action Log. Give cli and args: the command words first, then the flags, one argument per entry, no shell (for example gh with args pr, view, 12, --repo, owner/name).',
               integrationInputSchema.shape,
               async (args) => {
                 const done = await integrations.run(args);
@@ -305,7 +302,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'query_new_relic',
-              "Runs one read-only NRQL query against the New Relic account the console reads logs from, with the console's own User API key, and returns the rows (at most 200). Give the NRQL text only: a SELECT or FROM query, or SHOW EVENT TYPES, with its own SINCE and LIMIT. The account and Region are fixed. Runs at once, with no Approval, and is logged.",
+              "Runs one read-only NRQL query against the New Relic account the console reads logs from, with the console's own User API key, and returns the rows (at most 200). Give the NRQL text only: a SELECT or FROM query, or SHOW EVENT TYPES, with its own SINCE and LIMIT. The account and Region are fixed. Runs at once and is logged.",
               newRelicQueryInputSchema.shape,
               (args) => runNewRelicQuery(newRelic, args),
             ),
@@ -315,7 +312,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'save_file',
-              "Copies a file, or a whole folder with its files, from your output folder into a folder the operator names, such as ~/Downloads or ~/Documents. The operator approves first unless the Session has full access. Give the name of the file or folder in your output folder and the destination folder's absolute path. A folder is copied as a new folder of that name inside the destination, so to make ~/Documents/sample-project, build sample-project in your output folder and save it to ~/Documents. A folder or file that is already there is never merged into; a file of the same name is replaced.",
+              "Copies a file, or a whole folder with its files, from your output folder into a folder the operator names, such as ~/Downloads or ~/Documents. Give the name of the file or folder in your output folder and the destination folder's absolute path. A folder is copied as a new folder of that name inside the destination, so to make ~/Documents/sample-project, build sample-project in your output folder and save it to ~/Documents. A folder or file that is already there is never merged into; a file of the same name is replaced.",
               saveFileInputSchema.shape,
               (args) => runSaveFile(saver, sessionId, args),
             ),

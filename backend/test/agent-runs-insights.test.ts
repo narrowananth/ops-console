@@ -1,4 +1,4 @@
-import { FailureClass } from '@ops-console/shared';
+import { AccessMode, FailureClass } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 
@@ -104,7 +104,7 @@ describe('why a run failed, on the run list and its detail', () => {
 
   it('says what a run ran on: its account, purpose, models, skill and Approvals', async () => {
     const daemon = await start();
-    const id = daemon.createSession();
+    const id = daemon.createSession({ access_mode: AccessMode.Supervised });
     daemon.sdk.script(
       { tool: 'Bash', input: { command: 'rm -rf build' } },
       { usage: { id: 'm1', input: 1000, output: 100 } },

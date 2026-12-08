@@ -22,7 +22,6 @@ import { STORE, type Store, type Tx } from '../db/store';
 import { builtinSkillId, parseBuiltinId, SkillsService } from '../skills/skills.service';
 import { triggerLines } from './trigger-lines';
 import { type SkillTrigger, TRIGGER_SKILLS } from './trigger-skills';
-import { dismissNotice, migrationNotice } from './upgrade-records';
 
 type SessionRow = typeof sessions.$inferSelect;
 type SettingsRow = typeof triggerSettings.$inferSelect;
@@ -65,7 +64,7 @@ const byName = (a: { name: string }, b: { name: string }) =>
 
 const isSkillTrigger = (trigger: Trigger): trigger is SkillTrigger => SKILL_TRIGGERS.includes(trigger);
 
-/** A Trigger's own choices: the skill it runs, its Helper skills, Branch and Jira ticket, and the upgrade's notice. */
+/** A Trigger's own choices: the skill it runs, its Helper skills, Branch and Jira ticket. */
 @Injectable()
 export class TriggersService {
   constructor(
@@ -74,7 +73,7 @@ export class TriggersService {
   ) {}
 
   list(): TriggerList {
-    return { data: TRIGGERS.map((trigger) => this.view(trigger)), notice: migrationNotice(this.store.db) };
+    return { data: TRIGGERS.map((trigger) => this.view(trigger)) };
   }
 
   /** Saves at once; a job or Round already going keeps what it copied. */
@@ -109,10 +108,6 @@ export class TriggersService {
       if (patch.helper_ids !== undefined) this.holdHelpers(tx, trigger, patch.helper_ids);
     });
     return this.view(trigger);
-  }
-
-  dismissNotice(): void {
-    this.store.write((tx) => dismissNotice(tx));
   }
 
   /** What a job or a Round copies when it starts: the skill the Trigger runs now, its Helper skills and settings. */

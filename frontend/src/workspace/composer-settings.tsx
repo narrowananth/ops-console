@@ -267,7 +267,7 @@ export function ComposerSettings({ session }: { session: Session }) {
                 type="button"
                 aria-expanded={accessOpen}
                 aria-controls={`access-${session.id}`}
-                title="Access mode: what the agent may do without asking you. A PROD write asks in every mode; Full asks about nothing else."
+                title="Access mode: what the agent may do without asking you. Full access asks about nothing."
                 onClick={() => setAccessOpen((now) => !now)}
                 className="flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-neutral-200 px-2.5 py-1.5 text-xs text-text transition-colors hover:bg-neutral-300"
               >

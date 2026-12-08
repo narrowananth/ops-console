@@ -81,7 +81,7 @@ another.
 ## Safety
 
 The agent can start Sessions, so it can start runs that open pull requests without a click, one per Repo. That is
-the reach one chat run already has per Repo ([ADR 0002](../adr/0002-operator-approves-agent-never-merges.md)): never a
+the reach one chat run already has per Repo ([ADR 0002](../adr/0002-console-pushes-and-opens-pull-requests.md)): never a
 force push, never a merge. What is new is the count, and the one Approval gates it.
 
 - The Approval lists every Repo with the first line of its task and the task's length, in every Access mode but full, and only a
@@ -164,7 +164,7 @@ Fires for each child as for any Session; the batch card listens to it. No new ev
 
 ## ADR
 
-- **Operator approves, agent never merges** ([0002](../adr/0002-operator-approves-agent-never-merges.md)): rewritten in
+- **Operator approves, agent never merges** ([0002](../adr/0002-console-pushes-and-opens-pull-requests.md)): rewritten in
   place. Consequences gain one yes that starts several chat runs, each able to push and open a pull request without
   a click; the no-cap option is recorded under Considered Options as accepted, with its cost.
 

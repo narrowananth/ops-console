@@ -15,7 +15,7 @@ Samples and Reports the console stores reach Anthropic only when a Verification 
 
 | Route | Connectors | Who calls the service | Where the result goes |
 | ----- | ---------- | --------------------- | --------------------- |
-| CLI the daemon calls | Datadog (`pup`), GitHub (`gh`), GitLab (`glab`), Bitbucket (`bkt`), slashdocs | The daemon, for the console's own reads. For the agent, the daemon runs the command it asks for through `run_integration`: a read at once, a write after your Approval unless the Session is in full mode or you chose not to be asked again. | A console read stays on your Mac. A command the agent asked for returns its output to the agent, so it goes to Anthropic's API. |
+| CLI the daemon calls | Datadog (`pup`), GitHub (`gh`), GitLab (`glab`), Bitbucket (`bkt`), slashdocs | The daemon, for the console's own reads. For the agent, the daemon runs any command it asks for through `run_integration`, at once. | A console read stays on your Mac. A command the agent asked for returns its output to the agent, so it goes to Anthropic's API. |
 | Hosted MCP server | Loki logs, New Relic logs | The daemon, for Scans of Loki on the Grafana Cloud route and of New Relic, with no model turn. It calls Grafana Cloud's tools with a token it holds in your Keychain, which it got by signing in itself. It calls New Relic's tools with the sign-in Claude Code stored for that server, which it reads at the moment of the call and never writes or refreshes. For the agent, Claude Code calls the same servers, registered by Connect, with its own sign-in. When you choose the User API key route for New Relic, the daemon calls New Relic's own API (NerdGraph) with your key, which sits in your Keychain, and the agent asks the console to run its NRQL queries, so the agent never holds the key. | A console read stays on your Mac. What a server returns to the agent goes to Anthropic's API. Loki lines and New Relic events reach Anthropic only as Samples in a prompt or as the agent's tool output. |
 | Loki's own address | Loki logs on a self-hosted Grafana or a Direct Loki | The daemon, for Scans, with no model turn. It calls the Grafana or Loki URL you entered, which may be on your Mac or elsewhere, with the token you gave, which sits in your Keychain. The agent gets no MCP server for it and works from the Samples in its brief. | A console read stays on your Mac. Lines reach Anthropic's API only as Samples in a prompt. |
 | MCP Server Claude Code calls | Jira, Slack, Sentry, Shopify, GitHub, Datadog, Figma, Notion, Shortcut, and Bitbucket through Atlassian | Claude Code, from your Mac, with the sign-in the Connector holds | The agent, then Anthropic's API |
@@ -25,7 +25,7 @@ Samples and Reports the console stores reach Anthropic only when a Verification 
 | AWS CLI and MCP Server | CloudWatch logs | The daemon, which calls the AWS CLI as you with your profile, for the console's own reads. For the agent, Claude Code starts AWS's CloudWatch MCP server on your Mac, and it calls AWS from there with the same profile. | A console read stays on your Mac. What the MCP server returns goes to the agent, then Anthropic's API. Events reach Anthropic only as Samples in a prompt or as the agent's tool output. |
 | Google bridge | Google Docs, Google Sheets, Google Drive | The bridge the console ships, which calls the product's REST API when the agent calls a Google tool | The agent, then Anthropic's API. The agent never sees the refresh token, which stays in your Keychain. |
 
-Secrets stay in your Keychain and are read at the moment of use.
+Secrets stay in your Keychain and are read at the moment of use. Where one would reach you or your Git host, in the console's pages, logs and Terminals or in the pull requests, commits and comments it posts, the console shows `[redacted]` in its place. A command the agent runs itself sends a value it read as it is. See [Safety](/docs/safety/#secrets).
 
 The Connections page finds databases already running on your Mac by reading `docker ps` and the programs listening on local ports. It reads nothing from a database, guesses no login and sends nothing anywhere. Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, never a Verification, a Fix, or a pull request job.
 
@@ -39,7 +39,7 @@ Claude Code, which the console runs, has its own traffic to Anthropic and its ow
 
 ## Production data
 
-Rows the agent reads from a PROD Connection are part of what goes to Anthropic's API. The Access Level of a Connection limits what the agent may do with it.
+Rows the agent reads from a Connection to production data are part of what goes to Anthropic's API. The Access Level you set on a Connection limits what the agent may do with it.
 
 ## What your Mac keeps
 

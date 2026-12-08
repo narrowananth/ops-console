@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { MODEL_NAME } from '../agent-runs/run-look';
+import { consoleRect, consoleWindow } from '../app/ui-store';
 import { BranchIcon, FolderIcon, PullRequestIcon } from '../components/ui/icons';
 import { useRepoPullRequests } from '../lib/queries';
 
@@ -140,12 +141,15 @@ function Placed({ anchor, children }: { anchor: HTMLElement; children: ReactNode
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   useLayoutEffect(() => {
     const card = box.current;
-    const row = anchor.firstElementChild?.getBoundingClientRect();
-    if (!card || !row) return;
-    const size = card.getBoundingClientRect();
+    const read = anchor.firstElementChild?.getBoundingClientRect();
+    if (!card || !read) return;
+    // The page may be zoomed to the display size: place the card in the console's own pixels.
+    const row = consoleRect(read);
+    const size = consoleRect(card.getBoundingClientRect());
+    const view = consoleWindow();
     const right = row.right + GAP;
-    const left = right + size.width + EDGE <= window.innerWidth ? right : Math.max(EDGE, row.left - GAP - size.width);
-    const top = Math.min(Math.max(EDGE, row.top), Math.max(EDGE, window.innerHeight - EDGE - size.height));
+    const left = right + size.width + EDGE <= view.width ? right : Math.max(EDGE, row.left - GAP - size.width);
+    const top = Math.min(Math.max(EDGE, row.top), Math.max(EDGE, view.height - EDGE - size.height));
     setPlace({ left, top });
   }, [anchor]);
   return (

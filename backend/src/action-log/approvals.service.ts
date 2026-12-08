@@ -10,10 +10,9 @@ import {
 } from '@ops-console/shared';
 import { and, desc, eq, lt, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import { trustedClis } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { actionLog, approvals, nowIso, sessions } from '../db/schema';
+import { actionLog, approvals, nowIso } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { ActionLogService } from './action-log.service';
 import { redact } from './redact';
@@ -22,15 +21,13 @@ const SEQ = sql<number>`"approvals"."rowid"`;
 
 export type Decision = ApprovalStatus.Approved | ApprovalStatus.Denied;
 
+/** An edit or a command Claude Code's Access mode asks about. */
 export type ApprovalRequest = {
   /** Null for an edit: the Action Log does not record edits. */
   actionLogId: string | null;
   sessionId: string;
   kind: ApprovalKind;
   summary: string;
-  isProd: boolean;
-  /** An integration CLI the operator may stop being asked about for this Session. */
-  trustCli?: string;
   /** The subagent whose tool call asked, when one did. */
   subagentId?: string | null;
 };
@@ -59,7 +56,6 @@ export class ApprovalsService {
           kind: request.kind,
           summary,
           subagentId: request.subagentId ?? null,
-          trustCli: request.trustCli ?? null,
         })
         .run();
       emit('approval.requested', {
@@ -67,14 +63,13 @@ export class ApprovalsService {
         session_id: request.sessionId,
         kind: request.kind,
         summary,
-        is_prod: request.isProd,
       });
     });
     return decision;
   }
 
   /** Approving lets the call run; denying sets its Action Log row `denied` and tells the agent no. */
-  decide(id: string, decision: Decision, trustSession = false): Approval {
+  decide(id: string, decision: Decision): Approval {
     this.store.write((tx, emit) => {
       const row = tx.select().from(approvals).where(eq(approvals.id, id)).get();
       if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such approval');
@@ -82,16 +77,6 @@ export class ApprovalsService {
         throw new ApiError(409, ErrorCode.InvalidState, `the approval is already ${row.status}`);
       }
       tx.update(approvals).set({ status: decision, decidedAt: nowIso }).where(eq(approvals.id, id)).run();
-      if (trustSession && decision === ApprovalStatus.Approved && row.trustCli !== null && row.sessionId !== null) {
-        const session = tx.select().from(sessions).where(eq(sessions.id, row.sessionId)).get();
-        if (session) {
-          const clis = [...new Set([...trustedClis(session), row.trustCli])];
-          tx.update(sessions)
-            .set({ trustedClis: JSON.stringify(clis) })
-            .where(eq(sessions.id, session.id))
-            .run();
-        }
-      }
       if (decision === ApprovalStatus.Denied && row.actionLogId !== null) {
         this.actionLog.close(tx, emit, row.actionLogId, ActionOutcome.Denied, null);
       }
@@ -150,7 +135,6 @@ export class ApprovalsService {
         seq: SEQ,
         target: actionLog.target,
         command: actionLog.command,
-        isProd: actionLog.isProd,
       })
       .from(approvals)
       .leftJoin(actionLog, eq(approvals.actionLogId, actionLog.id))
@@ -158,7 +142,7 @@ export class ApprovalsService {
       .orderBy(desc(SEQ))
       .limit(limit)
       .all()
-      .map(({ approval, seq, target, command, isProd }) => ({
+      .map(({ approval, seq, target, command }) => ({
         seq,
         approval: {
           id: approval.id,
@@ -171,7 +155,6 @@ export class ApprovalsService {
           decided_at: approval.decidedAt,
           target,
           command,
-          is_prod: isProd ?? false,
           subagent_id: approval.subagentId,
           trust_cli: approval.trustCli,
         },

@@ -3,7 +3,6 @@ import {
   AccessLevel,
   CheckTarget,
   type Connection,
-  ConnectionEnv,
   type ConnectionTestResult,
   ConnectionType,
   type CreateConnection,
@@ -17,7 +16,7 @@ import { eq } from 'drizzle-orm';
 import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
-import { connections, sessionConnections } from '../db/schema';
+import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
@@ -117,12 +116,12 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     if (SECRET_REQUIRED.includes(body.type) && !body.secret) throw validationFailed('invalid body: secret');
     this.checkKey(body.type, config, body.secret ?? null);
     if (await this.taken(body.name)) throw new ApiError(409, ErrorCode.Duplicate, `${body.name} is already used`);
-    const access = this.accessFor(body.type, body.access, body.env);
+    const access = this.accessFor(body.type, body.access);
     const id = crypto.randomUUID();
     if (body.secret) await this.saveSecret(id, body.secret);
     this.store.write((tx) => {
       tx.insert(connections)
-        .values({ id, name: body.name, type: body.type, env: body.env, access, config: JSON.stringify(config) })
+        .values({ id, name: body.name, type: body.type, access, config: JSON.stringify(config) })
         .run();
     });
     const secret = body.secret ?? null;
@@ -140,7 +139,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
         ? (JSON.parse(row.config) as Record<string, unknown>)
         : this.validConfig(row.type, mergeConfig(JSON.parse(row.config) as Record<string, unknown>, body.config));
     const access = body.access ?? row.access;
-    if (body.access !== undefined || body.env !== undefined) this.accessFor(row.type, access, body.env ?? row.env);
+    if (body.access !== undefined) this.accessFor(row.type, access);
     const name = body.name ?? row.name;
     if (name !== row.name && (await this.taken(name)))
       throw new ApiError(409, ErrorCode.Duplicate, `${name} is already used`);
@@ -155,12 +154,9 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     }
     this.store.write((tx) => {
       tx.update(connections)
-        .set({ name, env: body.env ?? row.env, access, config: JSON.stringify(config) })
+        .set({ name, access, config: JSON.stringify(config) })
         .where(eq(connections.id, id))
         .run();
-      // A Connection with no access leaves every Dev tools scope.
-      if (access === AccessLevel.None)
-        tx.delete(sessionConnections).where(eq(sessionConnections.connectionId, id)).run();
     });
     return this.get(id);
   }
@@ -291,12 +287,9 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       );
   }
 
-  /** PROD is never written: a PROD Connection is read-only or has no access. */
-  private accessFor(type: ConnectionType, requested: AccessLevel | undefined, env: ConnectionEnv): AccessLevel {
+  /** The Access Level the operator picked, as far as the type's MCP Servers allow. */
+  private accessFor(type: ConnectionType, requested: AccessLevel | undefined): AccessLevel {
     const access = requested ?? (supportsReadOnly(type) ? AccessLevel.Read : AccessLevel.None);
-    if (access === AccessLevel.Write && env === ConnectionEnv.Prod) {
-      throw validationFailed('invalid body: access (a PROD Connection is read-only)');
-    }
     if (access === AccessLevel.Read && !supportsReadOnly(type)) {
       throw validationFailed(`invalid body: access (no read-only server for ${type})`);
     }
@@ -320,7 +313,6 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       id: row.id,
       name: row.name,
       type: row.type,
-      env: row.env,
       access: row.access,
       config: JSON.parse(row.config) as Record<string, unknown>,
       status: row.status,
@@ -328,7 +320,6 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       latency_ms: row.latencyMs,
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
-      is_prod: row.env === ConnectionEnv.Prod,
       secret_stored: this.stored.has(row.id),
     };
   }

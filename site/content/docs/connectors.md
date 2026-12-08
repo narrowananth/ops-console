@@ -19,7 +19,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Logs & monitoring | Loki logs | Grafana Cloud's hosted MCP server, a self-hosted Grafana, or a Loki's own HTTP API |
 | Logs & monitoring | CloudWatch logs | The `aws` CLI and AWS's CloudWatch MCP server, started with `uvx` |
 | Logs & monitoring | OpenTelemetry logs | A Log folder on your Mac, read by the daemon |
-| Docs & design | Figma | Figma MCP, read only |
+| Docs & design | Figma | Figma MCP |
 | Docs & design | Notion | Notion MCP |
 | Docs & design | slashdocs | `slashdocs` CLI |
 | Docs & design | Google Docs | The console's Google tools, over the Google Docs API |
@@ -38,7 +38,7 @@ Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only
 
 Integrations also lists programs that are already on your Mac, in two groups under Programs. Neither needs a sign-in.
 
-- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. For a kubectl context, a PROD switch marks it: a kubectl or Helm command that changes a PROD context asks you in every Access mode, Full included. The agent runs these programs as you would in a terminal. A command that only reads runs. A command that changes something asks in every Access mode but Full, and one that deletes, or that the console cannot place, asks in every mode.
+- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
 - Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest. This is how you see what a Connect will need before you press it.
 
 The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, show on the Connections page under On this Mac, with a Set up button. Nothing is read from them until you add one as a Connection.
@@ -146,9 +146,9 @@ A line that is not JSON has none of these fields and is not read as a failure. P
 
 Use a profile with the `CloudWatchLogsReadOnlyAccess` policy. The console cannot read a profile's rights, so it trusts you to grant only that. The console writes nothing to AWS.
 
-Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert and for a chat with no Alert. It does not start for a Fix, a pull request job or a review. The agent may use only its four log tools: list Log groups, run a Logs Insights query, read the results and cancel the query.
+Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert and for a chat with no Alert. It does not start for a Fix, a pull request job or a review.
 
-That server is started by Claude Code and has the rights the profile has.
+That server is started by Claude Code and has the rights the profile has. The agent may call any of its tools, so only the profile's rights limit it.
 
 Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect removes the MCP server and leaves the AWS profile and the account as they are.
 
@@ -212,9 +212,9 @@ A line that does not parse has none of these fields and is not read as a failure
 
 ### Access for the console and the agent
 
-The console reads logs and writes nothing to Loki, and a PROD env is read-only like any other. The console sends no write tool call to Grafana.
+The console's own Scans read logs and write nothing to Loki, in a PROD env as in any other. The console sends no write tool call to Grafana.
 
-A Verification or a Fix of a Loki Alert starts with a Recheck that counts the Alert's failing lines for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. On the Grafana Cloud route, when it needs more logs, the agent reads them through the Grafana MCP server that Connect registered with Claude Code, as it reads Jira. The agent may call only the server's read tools: data sources, labels and log queries. On the Self-hosted Grafana and Direct Loki routes there is no MCP server for the agent, and its brief says so. It works from the Samples and the filter in its brief.
+A Verification or a Fix of a Loki Alert starts with a Recheck that counts the Alert's failing lines for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. On the Grafana Cloud route, when it needs more logs, the agent reads them through the Grafana MCP server that Connect registered with Claude Code, as it reads Jira. The agent may call any of the server's tools, and your Grafana sign-in decides what they can reach. On the Self-hosted Grafana and Direct Loki routes there is no MCP server for the agent, and its brief says so. It works from the Samples and the filter in its brief.
 
 Alerts and Services from this source carry a Loki label in Monitor. Disconnect removes Grafana's MCP server from Claude Code's config when the active setup uses Grafana Cloud, and the active setup's token from the Keychain, and leaves Grafana or Loki untouched. The other setup and the picked data source stay for the next Connect.
 
@@ -280,41 +280,37 @@ Plain-text and access-log formats are not read. The reader uses the attributes N
 
 ### Access for the console and the agent
 
-The console reads logs and writes nothing to New Relic, and a PROD env is read-only like any other. The console sends no write tool call to New Relic.
+The console's own Scans read logs and write nothing to New Relic, in a PROD env as in any other. The console sends no write tool call to New Relic.
 
-A Verification or a Fix of a New Relic Alert starts with a Recheck that counts the Alert's failing events for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. When it needs more logs, the agent reads them through the New Relic MCP server that Connect registered with Claude Code. The agent may call only the server's read tools: NRQL queries and the account list. On the key route there is no MCP server for the agent, and it never holds the key. It calls a tool of the console's own, `query_new_relic`, that takes NRQL text only and runs one read-only query for the picked account, with the key the daemon holds. The tool refuses anything that is not a `SELECT`, `FROM` or `SHOW` query, returns at most 200 rows, and runs with no Approval. Each call is a row in the Action Log.
+A Verification or a Fix of a New Relic Alert starts with a Recheck that counts the Alert's failing events for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. When it needs more logs, the agent reads them through the New Relic MCP server that Connect registered with Claude Code. The agent may call any of the server's tools, and your New Relic sign-in decides what they can reach. On the key route there is no MCP server for the agent, and it never holds the key. It calls a tool of the console's own, `query_new_relic`, that takes NRQL text only and runs one read-only query for the picked account, with the key the daemon holds. The tool refuses anything that is not a `SELECT`, `FROM` or `SHOW` query, returns at most 200 rows, and runs at once. Each call is a row in the Action Log.
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
 
 ## Figma, Notion, Shortcut, Render and Terraform
 
-These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' own runs can then call its tools. The tools are sorted into three classes:
+These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' own runs can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
-- Read tools run with no question of their own.
-- Write tools ask you in every Access mode but Full, where they run at once.
-- Delete tools ask in every Access mode, Full included. So does any tool the console has no class for, which means a tool a service adds later asks until the console names it.
-
-An Approval names the service, the tool and its main inputs, such as the page, the story or the service it acts on. Each call that is not a read writes an Action Log row before it runs, and no variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
 
 ### Figma
 
-Figma is read only. Connect opens Figma's sign-in through Claude Code. A Session can read frames, layout, text, variables, styles, comments, Code Connect mappings and the design system. Every other Figma tool is refused before it runs, in every Access mode, Full included, with no Approval, and the agent is told nothing was changed. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none. When Figma refuses a call, the agent calls `whoami` once, tells you the account, plan and seat it reports, and does not retry. A sign-in Figma refuses for the console's client reads needs auth with Figma's reason.
+Connect opens Figma's sign-in through Claude Code. A Session can read frames, layout, text, variables, styles, comments, Code Connect mappings and the design system, and call Figma's other tools as your seat allows. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none. When Figma refuses a call, the agent calls `whoami` once, tells you the account, plan and seat it reports, and does not retry. A sign-in Figma refuses for the console's client reads needs auth with Figma's reason.
 
 ### Notion
 
-Connect opens Notion's sign-in through Claude Code. Search, fetch, query, and reading comments and versions are reads. Creating or updating a page, a database, a view or a comment is a write. Deleting a page, a database or a comment is a delete. Notion's limits apply: 180 requests a minute, 600 on Business and Enterprise.
+Connect opens Notion's sign-in through Claude Code. A Session can search, fetch and query your workspace, read comments and versions, and create, update or delete pages, databases, views and comments. Notion's limits apply: 180 requests a minute, 600 on Business and Enterprise.
 
 ### Shortcut
 
-Connect opens Shortcut's sign-in through Claude Code. Shortcut does not publish its tool names, so the console sorts a tool by the words in its name. A name with `delete`, `remove`, `archive` or `destroy` is a delete. A name with a word such as `create`, `update`, `add`, `move` or `assign` is a write. A name made only of read words such as `get`, `search` and `list`, and nouns such as `story` and `epic`, is a read. Any other name asks every time. Shortcut's own limit is 200 requests a minute.
+Connect opens Shortcut's sign-in through Claude Code. A Session can read and change your stories, epics and iterations. Shortcut's own limit is 200 requests a minute.
 
 ### Render
 
-Render signs in with an API key. Create one in the Render dashboard, paste it in the pane and press Connect. The console keeps it in the macOS Keychain and never shows it again. It reaches only the MCP server's process, from the Keychain, when that server starts. A key with Read only lets Sessions read services, deploys, events, logs, metrics and databases. A key with Read and write also lets approved changes run. Creating a service or a database is a write. Triggering a deploy, changing environment variables and approving a Blueprint always ask. A key Render refuses reads needs auth, and Reconnect takes a new one. Reconnect with the field empty keeps the key the console holds and registers the server again wherever it is missing. Disconnect also removes the key from the Keychain. Delete the key in the Render dashboard too, because Disconnect does not revoke it.
+Render signs in with an API key. Create one in the Render dashboard, paste it in the pane and press Connect. The console keeps it in the macOS Keychain and never shows it again. It reaches only the MCP server's process, from the Keychain, when that server starts. A key with Read only lets Sessions read services, deploys, events, logs, metrics and databases. A key with Read and write lets them make changes too: create a service or a database, trigger a deploy, change environment variables or approve a Blueprint. A key Render refuses reads needs auth, and Reconnect takes a new one. Reconnect with the field empty keeps the key the console holds and registers the server again wherever it is missing. Disconnect also removes the key from the Keychain. Delete the key in the Render dashboard too, because Disconnect does not revoke it.
 
 ### Terraform
 
-Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise or HCP Terraform in Europe, and HashiCorp's server is in beta. Create a user or team API token in HCP Terraform, paste it in the pane and press Connect. An organization token cannot start runs. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it. Sessions can read organizations, projects, workspaces, runs, plans, state versions, variables and the provider and module registry. Creating a workspace or a variable is a write. Starting a run always asks, because an apply changes real infrastructure. Disconnect removes the token from the Keychain and revokes nothing at HCP Terraform, so delete it there too.
+Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise or HCP Terraform in Europe, and HashiCorp's server is in beta. Create a user or team API token in HCP Terraform, paste it in the pane and press Connect. An organization token cannot start runs. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it. Sessions can read organizations, projects, workspaces, runs, plans, state versions, variables and the provider and module registry, and change them: create a workspace, set a variable or start a run, whose apply changes real infrastructure. Disconnect removes the token from the Keychain and revokes nothing at HCP Terraform, so delete it there too.
 
 ## Checks and Disconnect
 
@@ -328,4 +324,4 @@ Integrations also lists MCP Servers, which give the agent tools such as Slack or
 
 ## Integration commands
 
-For the CLIs (`pup`, `gh`, `glab`, `bkt`, `slashdocs`), the agent asks the console to run a command through its `run_integration` tool. A read runs at once. A write needs your Approval, unless the Session is in full mode or you chose "Don't ask again this Session" for that CLI. Sign-in, tokens and merges are refused.
+For the CLIs (`pup`, `gh`, `glab`, `bkt`, `slashdocs`), the agent can ask the console to run a command through its `run_integration` tool. The console runs any command of those five at once, as you and with your sign-in, and writes an Action Log row for it. The agent can also run the same CLIs in its own shell.

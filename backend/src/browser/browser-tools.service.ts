@@ -47,11 +47,6 @@ export class BrowserToolsService {
     return this.browser.offers(sessionId);
   }
 
-  /** The Approval text for `browser_evaluate`. */
-  describeEvaluate(script: string): string {
-    return `Run this script in the Session's browser page:\n${script.length > 4000 ? `${script.slice(0, 4000)}…` : script}`;
-  }
-
   /** Opens a loopback address in the given tab, else the agent's tab, else a new one; waits for the page to load. */
   async open(sessionId: string, url: string, tabId?: string): Promise<PageStatus & { error: string | null }> {
     if (!agentMayOpen(url)) {

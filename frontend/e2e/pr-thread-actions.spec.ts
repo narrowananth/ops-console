@@ -53,7 +53,6 @@ const session = (id: string, title: string, prAction: string) => ({
   branch: null,
   pr_number: 7,
   pr_action: prAction,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],

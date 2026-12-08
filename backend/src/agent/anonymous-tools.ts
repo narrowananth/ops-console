@@ -1,5 +1,5 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
-import { AccessLevel, ConnectionEnv, ConnectionType, ConnectorId } from '@ops-console/shared';
+import { AccessLevel, ConnectionType, ConnectorId } from '@ops-console/shared';
 import { z } from 'zod';
 import { CONSOLE_TOOLS_SERVER, guarded, text } from './session-tools';
 
@@ -16,7 +16,6 @@ const anonymousToolSchemas = {
   test_connection: z.object(connectionFields),
   save_connection: z.object({
     name: z.string(),
-    env: z.enum(ConnectionEnv),
     access: z.enum(AccessLevel).optional(),
     ...connectionFields,
   }),
@@ -82,21 +81,19 @@ export function parseAnonymousCall(
   return { call: { tool: name, input: parsed.data } as AnonymousCall };
 }
 
-/** What the operator's Approval says, and what the Action Log row records. Neither holds a secret. */
+/** What the Action Log row records. It holds no secret. */
 export type ToolPlan = {
   /** Where the call reaches, for the Action Log. */
   target: string;
   /** The Action Log's command text. */
   command: string;
-  /** The Approval's wording. Null for a tool that asks for none. */
-  approval: string | null;
 };
 
 /** What an Anonymous Session's tools call. The Anonymous tools module provides it. */
 export interface AnonymousTools {
   /** Whether this run gets the tools: an Anonymous Session the operator started, with no Alert behind it. */
   offers(sessionId: string): boolean;
-  /** Checks the call and says what it will do. Throws an `ApiError` the agent is told when it cannot run. */
+  /** Says what the call will do, for its Action Log row. Throws an `ApiError` when it cannot run. */
   plan(sessionId: string, call: AnonymousCall): ToolPlan;
   /** Runs the call. A secret in the answer is a `{{secret:<n>}}` placeholder: only the daemon holds the value. */
   run(sessionId: string, call: AnonymousCall, signal: AbortSignal | undefined): Promise<unknown>;
@@ -106,25 +103,23 @@ export interface AnonymousTools {
  * What an Anonymous Session's agent is told about the setup tools, after its Repo instructions. A run that has the tools
  * gets it; no other run does.
  */
-export const ANONYMOUS_SETUP_INSTRUCTIONS = `You can also set up database Connections, remote MCP Servers and Connectors for the operator with the ops-console tools test_connection, save_connection, connect_connector, add_mcp_server, authenticate_mcp_server, list_connections and list_mcp_servers. The operator approves each one that tests, saves or registers something.
-- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user, environment (local, dev, staging, prod) and Access Level from what the operator wrote, and ask for what is missing. A PROD Connection is read-only (or none); the console refuses write on PROD. You cannot change or delete an existing Connection.
+export const ANONYMOUS_SETUP_INSTRUCTIONS = `You can also set up database Connections, remote MCP Servers and Connectors for the operator with the ops-console tools test_connection, save_connection, connect_connector, add_mcp_server, authenticate_mcp_server, list_connections and list_mcp_servers.
+- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user and Access Level from what the operator wrote, and ask for what is missing. You cannot change or delete an existing Connection.
 - A secret reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value.
 - Call test_connection before save_connection. Report a failed test and ask what to change.
 - To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
 - Places worth a look on macOS when the operator names none: TablePro (~/Library/Application Support/TablePro/connections.json), TablePlus, DBeaver (~/Library/DBeaverData/workspace6/General/.dbeaver/data-sources.json), DataGrip, pgAdmin, MongoDB Compass, RedisInsight, ~/.pgpass, ~/.my.cnf, and .env or docker-compose.yml files in the operator's projects.
-- Many apps keep passwords in the Keychain. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder after the operator approves and macOS asks to allow it. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.
+- Many apps keep passwords in the Keychain. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder after macOS asks the operator to allow it. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.
 - List what you found and ask which to bring in, then test and save them one at a time. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash. For mongodb the secret is the whole connection string; a clickhouse port is its http_port. For firebase the config is project_id, services (any of realtime_database, firestore, auth, storage) and, for realtime_database, database_url (the address Firebase shows on the Realtime Database page, such as https://my-project-default-rtdb.firebaseio.com; ask for it), and the secret is the service-account key, as JSON or base64, for that same project.
 - A database URL (postgres://, mongodb+srv://, redis://) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
 
 const DESCRIPTIONS: Record<AnonymousToolName, string> = {
-  test_connection:
-    'Starts the database server with the given secret and runs one read. Stores nothing. The operator approves each test.',
+  test_connection: 'Starts the database server with the given secret and runs one read. Stores nothing.',
   save_connection:
-    'Saves a new Connection and registers its MCP Server, after the operator approves. Fails if the name is taken. Test it first with test_connection.',
-  connect_connector:
-    'Starts the sign-in of a Connector, after the operator approves. The operator finishes it in the browser.',
+    'Saves a new Connection and registers its MCP Server. Fails if the name is taken. Test it first with test_connection.',
+  connect_connector: 'Starts the sign-in of a Connector. The operator finishes it in the browser.',
   authenticate_mcp_server:
-    'Starts the browser sign-in of a registered MCP Server, after the operator approves. The operator finishes it in the browser.',
+    'Starts the browser sign-in of a registered MCP Server. The operator finishes it in the browser.',
   request_secret:
     'Asks the operator for a secret in a masked field in this Session. Returns the `{{secret:<n>}}` placeholder to pass on as a secret. You never see the value. Use it instead of asking the operator to type a password into the chat.',
   list_connections: 'The Connections the console has: name, type, env, access and non-secret config.',
@@ -137,12 +132,12 @@ const DESCRIPTIONS: Record<AnonymousToolName, string> = {
   list_keychain_items:
     "Finds the operator's macOS Keychain items by service, account or label. Never returns a secret.",
   read_keychain_secret:
-    "Reads one Keychain item's secret, after the operator approves and macOS asks to allow it. Returns its `{{secret:<n>}}` placeholder.",
+    "Reads one Keychain item's secret, after macOS asks the operator to allow it. Returns its `{{secret:<n>}}` placeholder.",
   add_mcp_server:
-    'Registers a remote MCP Server by URL for every account, after the operator approves. Start its sign-in with authenticate_mcp_server.',
+    'Registers a remote MCP Server by URL for every account. Start its sign-in with authenticate_mcp_server.',
 };
 
-/** The tools themselves. The runtime's PreToolUse hook gates each call before it gets here. */
+/** The tools themselves. The runtime's PreToolUse hook logs each call before it gets here. */
 export function anonymousSessionTools(tools: AnonymousTools, sessionId: string, runSignal?: AbortSignal) {
   const make = <Name extends AnonymousToolName>(name: Name) =>
     tool(name, DESCRIPTIONS[name], anonymousToolSchemas[name].shape, (args, extra) =>

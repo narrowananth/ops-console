@@ -59,8 +59,6 @@ export enum FailureClass {
   TransportError = 'transport_error',
   /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
   PermissionError = 'permission_error',
-  /** The Run sandbox refused or could not start. Kept for runs recorded before the console dropped the sandbox. */
-  Sandbox = 'sandbox',
   /** A tool call failed and the run ended on it. */
   ToolError = 'tool_error',
   /** The console restarted mid-run. */
@@ -302,8 +300,6 @@ export const sessionSchema = z.object({
   pull_request: z.object({ number: z.number().int(), url: z.string() }).nullable(),
   /** `repo` Sessions: every pull request the console opened for the Session, on any branch of its Repo, newest first. */
   pull_requests: z.array(z.object({ number: z.number().int(), url: z.string(), branch: z.string() })),
-  /** `devtools`, `repo` and `anonymous` Sessions: the Connections the agent may reach. Empty means every Connection with access in `devtools`, none in the others. Null for other kinds. */
-  connection_ids: z.array(z.string()).nullable(),
   /** The Monitor Alert whose Verification or Fix runs in it; null for any other Session. */
   alert_id: z.string().nullable(),
   /** Other Repos the operator opened to the agent in this Session: it reads and writes their checkouts. */
@@ -548,8 +544,6 @@ export const sessionPatchSchema = z
     model: z.enum(Model).optional(),
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
-    /** `devtools`, `repo` and `anonymous` Sessions only. */
-    connection_ids: z.array(z.string().min(1)).optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
     extra_repo_ids: z.array(z.string().min(1)).max(50).optional(),
   })
@@ -741,7 +735,6 @@ const actionLogRowSchema = z.object({
   session_id: z.string().nullable(),
   target: z.string(),
   command: z.string(),
-  is_prod: z.boolean(),
   outcome: z.enum(ActionOutcome),
   error_message: z.string().nullable(),
   finished_at: z.string().nullable(),
@@ -749,12 +742,9 @@ const actionLogRowSchema = z.object({
 
 export type ActionLogRow = z.infer<typeof actionLogRowSchema>;
 
-const booleanQuery = z.enum(['true', 'false']).transform((value) => value === 'true');
-
 export const actionLogQuerySchema = pageQuerySchema.extend({
   session_id: z.string().optional(),
   kind: z.enum(ActionKind).optional(),
-  is_prod: booleanQuery.optional(),
   outcome: z.enum(ActionOutcome).optional(),
 });
 
@@ -770,7 +760,6 @@ export const approvalSchema = z.object({
   decided_at: z.string().nullable(),
   target: z.string().nullable(),
   command: z.string().nullable(),
-  is_prod: z.boolean(),
   /** The subagent whose tool call asked; null when the main agent did. */
   subagent_id: z.string().nullable(),
   /** The integration CLI a yes may also cover for the rest of the Session; null when the Approval offers no such choice. */
@@ -880,10 +869,11 @@ export const sessionDefaultsSchema = z.object({
 
 export type SessionDefaults = z.infer<typeof sessionDefaultsSchema>;
 
+/** What a Session starts with until the operator picks other defaults. Full access: nothing asks. */
 export const SESSION_DEFAULTS: SessionDefaults = {
   model: Model.Sonnet,
   effort: Effort.High,
-  access_mode: AccessMode.Supervised,
+  access_mode: AccessMode.Full,
 };
 
 /** What the threshold must be, as the page and `PATCH /settings` both say it. */

@@ -561,7 +561,7 @@ const SESSION_STATE: Record<SessionState, PathwayState> = {
 function AlertSkill({ alertId }: { alertId: string }) {
   const alert = useAlert(alertId);
   const job = alert.data ? lastJob(alert.data) : null;
-  if (!job || (!job.skill && !job.playbook)) return null;
+  if (!job?.skill) return null;
   return (
     <div className="flex items-center gap-3 px-3 py-2 text-sm">
       <span className="flex w-4 flex-none justify-center text-neutral-700">

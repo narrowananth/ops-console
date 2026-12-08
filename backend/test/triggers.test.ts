@@ -103,8 +103,6 @@ async function storeWithPlaybooks(): Promise<{ db: Database.Database; dataDir: s
     version: 1,
     status: 'ready',
     playbook_id: 'pb-deep',
-    playbook_name: 'Checkout deep check',
-    playbook_rules: 'Never touch the orders table.',
     playbook_branches: 'production',
   });
   insert(db, 'reviews', { id: 'rev', report_id: 'rep', decision: 'confirmed', kind: 'bug' });
@@ -114,27 +112,8 @@ async function storeWithPlaybooks(): Promise<{ db: Database.Database; dataDir: s
     status: 'done',
     stage: 'pr',
     playbook_id: 'pb-deep',
-    playbook_name: 'Checkout deep check',
     playbook_branches: 'production',
     playbook_jira_ticket: 1,
-  });
-  insert(db, 'playbook_steps', {
-    id: 'st-1',
-    report_id: 'rep',
-    position: 0,
-    title: 'Trace the log',
-    instructions: 'Find the code that wrote it.',
-    status: 'done',
-    summary: 'Found it in cart.ts:12.',
-  });
-  insert(db, 'playbook_steps', {
-    id: 'st-2',
-    fix_id: 'fix',
-    position: 0,
-    title: 'Implement',
-    instructions: 'Change it.',
-    writes: 1,
-    status: 'running',
   });
   return { db, dataDir };
 }
@@ -156,11 +135,10 @@ async function daemonOn(dataDir?: string) {
 describe('the Triggers API', () => {
   const viewOf = (list: { trigger: string }[], trigger: string) => list.find((view) => view.trigger === trigger);
 
-  it('lists the seven Triggers in order, each on its built-in Trigger skill or none, with no notice', async () => {
+  it('lists the seven Triggers in order, each on its built-in Trigger skill or none', async () => {
     const http = await daemonOn();
     const listed = await http.get('/triggers');
     expect(listed.status).toBe(200);
-    expect(listed.body.notice).toBeNull();
     expect(listed.body.data.map((view: { trigger: string }) => view.trigger)).toEqual(Object.values(Trigger));
     expect(viewOf(listed.body.data, 'verify')).toEqual({
       trigger: 'verify',
@@ -239,7 +217,7 @@ describe('the Triggers API', () => {
     ).toBe(true);
   });
 
-  it('answers 404 on the Playbook, step Retry and step Skip routes', async () => {
+  it('answers 404 on the Playbook, step Retry, step Skip and upgrade notice routes', async () => {
     const http = await daemonOn();
     for (const response of [
       await http.get('/playbooks'),
@@ -247,23 +225,17 @@ describe('the Triggers API', () => {
       await http.put('/playbook-triggers/verify', { playbook_id: null }),
       await http.post('/jobs/report/r1/skip-step'),
       await http.post('/reports/r1/retry', { skip: true }),
+      await http.delete('/triggers/notice'),
     ]) {
       expect(response.status).toBe(404);
     }
   });
 
-  it('shows what the upgrade made of the Playbooks, and the notice until it is dismissed', async () => {
+  it('runs on each Trigger the Skill its Playbook became at the upgrade', async () => {
     const { db, dataDir } = await storeWithPlaybooks();
     db.close();
     const http = await daemonOn(dataDir);
     const listed = (await http.get('/triggers')).body;
-    expect(listed.notice).toEqual([
-      { playbook: 'Chat rules', skill: 'chat-rules', triggers: ['session_message'] },
-      { playbook: 'Checkout deep check', skill: 'checkout-deep-check-2', triggers: ['verify', 'fix'] },
-      { playbook: 'Checkout: deep check!', skill: 'checkout-deep-check-3', triggers: [] },
-      { playbook: 'Review it', skill: 'review-it', triggers: ['review_pr', 'thread_reply'] },
-      { playbook: 'Ship', skill: 'ship-2', triggers: [] },
-    ]);
     expect(viewOf(listed.data, 'verify')).toMatchObject({
       skill: { name: 'checkout-deep-check-2', source: 'custom' },
       helpers: [{ name: 'helper-one', source: 'custom' }],
@@ -271,19 +243,11 @@ describe('the Triggers API', () => {
     });
     expect(viewOf(listed.data, 'fix')).toMatchObject({ jira_ticket: true });
     expect(viewOf(listed.data, 'session_message')).toMatchObject({ skill: null, helpers: [] });
-    // The Skills page links each migrated Skill to the Playbook it was made from.
-    const skills = (await http.get('/skills')).body.data.items;
-    expect(skills.find((item: { name: string }) => item.name === 'checkout-deep-check-2')).toMatchObject({
-      playbook_id: 'pb-deep',
-    });
-
-    expect((await http.delete('/triggers/notice')).status).toBe(204);
-    expect((await http.get('/triggers')).body.notice).toBeNull();
   });
 });
 
-/** The steps of each Built-in Playbook as it stood before Trigger skills, in order. */
-const PLAYBOOK_STEPS: Record<SkillTrigger, string[]> = {
+/** The steps of each built-in Trigger skill, in order. */
+const SKILL_STEPS: Record<SkillTrigger, string[]> = {
   [Trigger.Verify]: [
     'Investigate the logs',
     'Map the logs to the code',
@@ -341,8 +305,8 @@ describe('the Trigger skills', () => {
       .split(/^## /m)
       .find((part) => part.startsWith(`${number}. `)) ?? '';
 
-  it('carry every step of their Built-in Playbook, in order, as a checklist item and a section of the same title', () => {
-    for (const [trigger, steps] of Object.entries(PLAYBOOK_STEPS) as [SkillTrigger, string[]][]) {
+  it('carry every step, in order, as a checklist item and a section of the same title', () => {
+    for (const [trigger, steps] of Object.entries(SKILL_STEPS) as [SkillTrigger, string[]][]) {
       const items = checklist(textOf(trigger));
       const titles = sections(textOf(trigger));
       expect(titles.slice(0, steps.length), trigger).toEqual(steps.map((title, index) => `${index + 1}. ${title}`));
@@ -355,7 +319,7 @@ describe('the Trigger skills', () => {
   });
 
   it('name no step recording, and say how a step that cannot go on ends', () => {
-    for (const trigger of Object.keys(PLAYBOOK_STEPS) as SkillTrigger[]) {
+    for (const trigger of Object.keys(SKILL_STEPS) as SkillTrigger[]) {
       expect(textOf(trigger), trigger).not.toMatch(/record_step|\brecord\b/i);
       expect(textOf(trigger), trigger).toMatch(/done, (with what you (found|did), or skipped|or skipped with why)/);
     }
@@ -478,59 +442,11 @@ describe('the upgrade from Playbooks', () => {
     ]);
   });
 
-  it('keeps the map from each Playbook to its Skill, and the notice, in settings', async () => {
+  it('keeps a job from before with its Branch and Jira ticket, and drops the Playbook tables', async () => {
     const { db } = await upgraded();
-    const setting = (key: string) =>
-      JSON.parse((db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string }).value);
-    const skillOf = (name: string) =>
-      (db.prepare('SELECT id FROM skills WHERE name = ?').get(name) as { id: string }).id;
-    expect(setting('triggers.playbook_skills')).toEqual({
-      'pb-deep': skillOf('checkout-deep-check-2'),
-      'pb-deep-2': skillOf('checkout-deep-check-3'),
-      'pb-chat': skillOf('chat-rules'),
-      'pb-review': skillOf('review-it'),
-      'pb-spare': skillOf('ship-2'),
-    });
-    expect(setting('triggers.migration_notice')).toEqual([
-      { playbook: 'Chat rules', skill: 'chat-rules', triggers: ['session_message'] },
-      { playbook: 'Checkout deep check', skill: 'checkout-deep-check-2', triggers: ['verify', 'fix'] },
-      { playbook: 'Checkout: deep check!', skill: 'checkout-deep-check-3', triggers: [] },
-      { playbook: 'Review it', skill: 'review-it', triggers: ['review_pr', 'thread_reply'] },
-      { playbook: 'Ship', skill: 'ship-2', triggers: [] },
-    ]);
-  });
-
-  it('keeps a job from before with its Playbook name, step rows, Branch and Jira ticket, and drops the Playbook tables', async () => {
-    const { db } = await upgraded();
-    expect(
-      all(db, 'SELECT id, report_id, fix_id, title, instructions, writes, status, summary FROM job_steps'),
-    ).toEqual([
-      {
-        id: 'st-1',
-        report_id: 'rep',
-        fix_id: null,
-        title: 'Trace the log',
-        instructions: 'Find the code that wrote it.',
-        writes: 0,
-        status: 'done',
-        summary: 'Found it in cart.ts:12.',
-      },
-      {
-        id: 'st-2',
-        report_id: null,
-        fix_id: 'fix',
-        title: 'Implement',
-        instructions: 'Change it.',
-        writes: 1,
-        status: 'running',
-        summary: null,
-      },
-    ]);
-    expect(all(db, 'SELECT playbook_name, branches, skill FROM reports')).toEqual([
-      { playbook_name: 'Checkout deep check', branches: 'production', skill: null },
-    ]);
-    expect(all(db, 'SELECT playbook_name, branches, jira_ticket, skill FROM fixes')).toEqual([
-      { playbook_name: 'Checkout deep check', branches: 'production', jira_ticket: 1, skill: null },
+    expect(all(db, 'SELECT branches, skill FROM reports')).toEqual([{ branches: 'production', skill: null }]);
+    expect(all(db, 'SELECT branches, jira_ticket, skill FROM fixes')).toEqual([
+      { branches: 'production', jira_ticket: 1, skill: null },
     ]);
     const columns = (table: string) => (db.pragma(`table_info(${table})`) as { name: string }[]).map((c) => c.name);
     expect(columns('reports')).not.toContain('playbook_id');
@@ -538,18 +454,14 @@ describe('the upgrade from Playbooks', () => {
     const tables = all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'playbook%'");
     expect(tables).toEqual([]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
-    // The steps still go with their job.
-    db.prepare("DELETE FROM reports WHERE id = 'rep'").run();
-    expect(all(db, 'SELECT id FROM job_steps')).toEqual([]);
   });
 
-  it('runs on a store with no Playbooks and writes no notice', async () => {
+  it('runs on a store with no Playbooks', async () => {
     const dataDir = await tempDir();
     const db = openSqlite(dataDir);
     opened.push(db);
     applyMigrations(db, await migrationsBefore(), () => {});
     applyMigrations(db, MIGRATIONS_DIR, () => {});
-    expect(all(db, "SELECT key FROM settings WHERE key LIKE 'triggers.%'")).toEqual([]);
     expect(all(db, 'SELECT * FROM trigger_settings')).toEqual([]);
   });
 });

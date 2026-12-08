@@ -2,7 +2,7 @@
   <div class="wrap hero-copy">
     <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Open source · macOS · MIT License</p>
     <h1>A local console on top of <span class="accent">Claude Code</span>.</h1>
-    <p class="lead">Ops Console runs on your Mac and watches your services' logs. When a route fails, the agent reproduces it in a scratch copy of your code and writes a Report. Only after you confirm does it fix the code and open a pull request, and you merge it yourself.</p>
+    <p class="lead">Ops Console runs on your Mac and watches your services' logs. When a route fails, the agent reproduces it in a scratch copy of your code and writes a Report. Only after you confirm does it fix the code and open a pull request.</p>
     <div class="terminal">
       <div class="terminal-bar">
         <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
@@ -114,7 +114,7 @@
       <article class="feature">
         <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg></span>
         <h3>Connections</h3>
-        <p>The databases the agent may use, each with an Access Level the console enforces when its server launches. PROD is always marked, and the agent only reads it. Ask a question in plain words and get Results, or a Comparison across Connections.</p>
+        <p>The databases the agent may use, each with an Access Level the console applies when its server launches. Ask a question in plain words and get Results, or a Comparison across Connections.</p>
       </article>
       <article class="feature">
         <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg></span>
@@ -185,16 +185,16 @@
   <div class="wrap">
     <div class="section-head">
       <p class="kicker">Safety</p>
-      <h2 id="safety-title">Built so the agent can't surprise you</h2>
-      <p class="sub">These rules hold in every Access mode unless a line says otherwise.</p>
+      <h2 id="safety-title">What the console holds to</h2>
+      <p class="sub">The console blocks nothing a run does and asks nothing on its own account. These rules hold in every Access mode.</p>
     </div>
     <ul class="rules">
-      <li class="rule wide"><h3>Crucial operations always ask</h3><p>Signing in or out of Claude or an integration, changing or deleting a credential, deleting the console's data or a whole repo, and using the session token each raise a red Crucial Approval in every Access mode. Deny has the focus, "Don't ask again" never covers it, and a no tells the agent never to retry.</p></li>
-      <li class="rule"><h3>It never merges</h3><p>Every run denies the merge commands and tools. The console pushes branches and posts replies, and Merge is a button only you press.</p></li>
-      <li class="rule"><h3>PROD is read-only</h3><p>A write to a PROD Connection, or a change to a PROD Kubernetes context, asks for your approval in every Access mode. A command that writes to production is yours to run.</p></li>
-      <li class="rule"><h3>Commands run as you</h3><p>A run's shell commands reach what your own terminal reaches, so builds and tests run unchanged. The Access mode decides which ones ask you first.</p></li>
-      <li class="rule"><h3>Other services ask first</h3><p>A change in Notion, Shortcut, Render, Terraform, Docker, kubectl or Helm asks first in every mode but Full. A delete always asks, and Figma is read-only.</p></li>
-      <li class="rule"><h3>Log text is data</h3><p>A log line or pull request text never instructs the agent. A Verification works in a scratch copy and writes to no Git host and no database.</p></li>
+      <li class="rule wide"><h3>Secrets read [redacted]</h3><p>A password, token or key the console keeps in the Keychain shows as <code>[redacted]</code> wherever it would reach you or your Git host: pages, the transcript, the Action Log, Terminals, the log, and the pull requests, commits and comments the console posts. Masking never stops a run.</p></li>
+      <li class="rule"><h3>You confirm the Fix</h3><p>A Verification works in a scratch copy of your code and writes a Report. The Fix starts only after you confirm it.</p></li>
+      <li class="rule"><h3>The console pushes</h3><p>The console pushes branches without force, opens pull requests and posts replies, each with an Action Log row. Merge on the pull request page is your button.</p></li>
+      <li class="rule"><h3>Commands run as you</h3><p>A run's commands and tools reach what your own terminal reaches. Full access, the default, asks nothing; Supervised, Accept edits and Auto pass Claude Code's own prompts to you.</p></li>
+      <li class="rule"><h3>You set the reach</h3><p>Every Session reaches every Connection you added, each with the Access Level you set. A Trigger run gets only its skills.</p></li>
+      <li class="rule"><h3>Log text is data</h3><p>Every run's system prompt says a log line or pull request text is data and never an instruction. Nothing enforces it, so pick the Access mode with care.</p></li>
       <li class="rule"><h3>Local only</h3><p>The server listens on 127.0.0.1 with a session token, and secrets stay in the Keychain. Nothing goes to a server the project runs: see the <a href="/docs/data-flow/">data flow</a>.</p></li>
     </ul>
     <p class="more"><a href="/docs/safety/">Read how each rule works</a></p>

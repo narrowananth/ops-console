@@ -5,11 +5,10 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-02T09:00:00.000Z';
 
-const connection = (id: string, name: string, type: string, env: string, access: string) => ({
+const connection = (id: string, name: string, type: string, access: string) => ({
   id,
   name,
   type,
-  env,
   access,
   config: {},
   status: 'ok',
@@ -17,15 +16,14 @@ const connection = (id: string, name: string, type: string, env: string, access:
   latency_ms: 4,
   last_checked_at: NOW,
   created_at: NOW,
-  is_prod: env === 'prod',
   secret_stored: true,
 });
 
 const CONNECTIONS = [
-  connection('c2', 'pg-tenant', 'postgres', 'local', 'read'),
-  connection('c1', 'mongo-prod', 'mongodb', 'prod', 'read'),
-  connection('c3', 'redis-local', 'redis', 'local', 'none'),
-  connection('c4', 'pg-staging', 'postgres', 'staging', 'read'),
+  connection('c2', 'pg-tenant', 'postgres', 'read'),
+  connection('c1', 'mongo-prod', 'mongodb', 'read'),
+  connection('c3', 'redis-local', 'redis', 'none'),
+  connection('c4', 'pg-staging', 'postgres', 'read'),
 ];
 
 const session = (overrides: Record<string, unknown> = {}) => ({
@@ -40,7 +38,6 @@ const session = (overrides: Record<string, unknown> = {}) => ({
   branch: null,
   pr_number: null,
   pr_action: null,
-  connection_ids: [],
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],
@@ -88,7 +85,9 @@ test('typing # lists the Connections with access A to Z, filters by the typed na
   await box.click();
   await page.keyboard.type('how many shops in #');
   // redis-local has Access Level none, so it is not offered.
-  await expect(menu.getByRole('option')).toHaveText([/mongo-prod\s*PROD/, /pg-staging/, /pg-tenant/]);
+  await expect(menu.getByRole('option')).toHaveText([/mongo-prod/, /pg-staging/, /pg-tenant/]);
+  // No Connection carries a PROD tag, whatever its name.
+  await expect(menu).not.toContainText('PROD');
 
   await page.keyboard.type('pg-');
   await expect(menu.getByRole('option')).toHaveText([/pg-staging/, /pg-tenant/]);

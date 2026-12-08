@@ -17,7 +17,6 @@ const session = (extra: Record<string, unknown> = {}) => ({
   branch: 'perf/audit',
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],

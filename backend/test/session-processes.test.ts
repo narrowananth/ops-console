@@ -394,15 +394,10 @@ describe('scripts of any kind of project', () => {
 });
 
 describe('the agent’s start_process', () => {
-  it('describes the exact command, the folder and where it runs, before anything starts', async () => {
+  it('refuses a folder outside the Session before anything starts', async () => {
     const { daemon, sessionId } = await start();
     const service = daemon.app.get(ProcessesService);
-    const described = await service.describeStart(sessionId, { name: 'web', command: 'pnpm dev --port 5173' });
-    expect(described.folder).toBe(WORKING_DIR);
-    expect(described.summary).toContain('pnpm dev --port 5173');
-    expect(described.summary).toContain(WORKING_DIR);
-    expect(described.summary).toContain("Runs as you, with this Repo's environment.");
-    await expect(service.describeStart(sessionId, { name: 'web', command: 'ls', folder: '/' })).rejects.toThrow(
+    await expect(service.startForAgent(sessionId, { name: 'web', command: 'ls', folder: '/' })).rejects.toThrow(
       /working folder/,
     );
     expect(await listProcesses(daemon, sessionId)).toEqual([]);

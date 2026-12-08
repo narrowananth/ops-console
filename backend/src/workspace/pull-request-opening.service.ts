@@ -22,6 +22,7 @@ import { ConnectorsService } from '../connectors/connectors.service';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { BranchMoved, GIT, Git, GitFailed, RebaseConflict } from '../repos/git';
+import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PullRequestsService } from './pull-requests.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
@@ -150,12 +151,6 @@ export class PullRequestOpeningService implements PullRequestOpener {
     );
   }
 
-  /** What the operator reads before approving the agent's request. */
-  async describe(sessionId: string, input: OpenPullRequestInput): Promise<string> {
-    const { repo, branch, base } = await this.resolve(sessionId, input);
-    return `Push ${branch} and open a pull request into ${base} on ${repo.host}: "${input.title}"`;
-  }
-
   /** The agent's request. It runs with no Approval: the daemon pushes with the operator's own git access, never forced. */
   async open(sessionId: string, input: OpenPullRequestInput): Promise<Published> {
     const { branch, base } = await this.resolve(sessionId, input);
@@ -201,11 +196,14 @@ export class PullRequestOpeningService implements PullRequestOpener {
     });
   }
 
+  /** The title and description go to the Git host with the secret values masked. */
   async publish(input: PublishInput): Promise<Published> {
     const key = `${input.dir}:${input.branch}`;
     const running = this.inflight.get(key);
     if (running) return { ...(await running), created: false };
-    const work = this.run(input).finally(() => this.inflight.delete(key));
+    const work = this.run({ ...input, title: maskSecrets(input.title), body: maskSecrets(input.body) }).finally(() =>
+      this.inflight.delete(key),
+    );
     this.inflight.set(key, work);
     return work;
   }
@@ -345,7 +343,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
     command: string,
     action: () => Promise<T>,
   ): Promise<T> {
-    const row = this.actionLog.start({ sessionId, kind, target, command, isProd: false, actor: ActionActor.Operator });
+    const row = this.actionLog.start({ sessionId, kind, target, command, actor: ActionActor.Operator });
     try {
       const result = await action();
       this.actionLog.finish(row, ActionOutcome.Ok);

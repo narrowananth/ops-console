@@ -34,8 +34,6 @@ export const skillSchema = z.object({
   instructions: z.string(),
   /** The pack a Built-in skill came from; null for a Custom Skill. */
   pack: z.string().nullable(),
-  /** The Playbook a Custom Skill was made from at the upgrade to Trigger skills; null for any other. */
-  playbook_id: z.string().nullable(),
 });
 
 export type Skill = z.infer<typeof skillSchema>;

@@ -32,7 +32,6 @@ const session = (id: string, repoId: string, extra: Record<string, unknown> = {}
   branch: 'main',
   pr_number: null,
   pr_action: null,
-  connection_ids: null,
   extra_repo_ids: [],
   pull_request: null,
   pull_requests: [],
@@ -121,11 +120,11 @@ test('the batch card lists each Session the call started, and opens one; the chi
   await expect(page.getByRole('link', { name: 'Started from Session s1 →' })).toBeVisible();
 });
 
-test('the batch card says nothing started when the Approval was denied', async ({ page }) => {
+test('the batch card says nothing started when the call started no Session', async ({ page }) => {
   await route(page, [session('s1', 'r1')]);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   const card = page.getByRole('region', { name: 'Sessions started together' });
   await expect(card.getByText('2 Sessions asked for')).toBeVisible();
-  await expect(card.getByText(/Not started: the Approval was denied/)).toBeVisible();
+  await expect(card.getByText(/Not started: the list was refused/)).toBeVisible();
 });

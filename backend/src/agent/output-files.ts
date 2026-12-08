@@ -21,9 +21,7 @@ export type SaveFileInput = z.infer<typeof saveFileInputSchema>;
 
 /** What the agent's `save_file` tool calls. */
 export interface FileSaver {
-  /** The words the operator's Approval shows. Throws an `ApiError` when the file or folder cannot be used. */
-  describe(sessionId: string, input: SaveFileInput): Promise<string>;
-  /** Copies the file into the folder; returns the path written. */
+  /** Copies the file into the folder; returns the path written. Throws an `ApiError` when the file or folder cannot be used. */
   save(sessionId: string, input: SaveFileInput): Promise<string>;
 }
 
@@ -47,16 +45,9 @@ const bare = (name: string) => name === path.basename(name) && !name.startsWith(
 
 const notFound = () => new ApiError(404, ErrorCode.NotFound, 'No such output file');
 
-const bytes = (size: number) =>
-  size < 1024
-    ? `${size} B`
-    : size < 1024 * 1024
-      ? `${Math.round(size / 1024)} KB`
-      : `${(size / 1024 / 1024).toFixed(1)} MB`;
-
 /**
- * Files the agent writes for the operator: one folder per Session under the data folder. The daemon serves only plain files in it, by bare name, and copies one elsewhere only after
- * the operator's Approval.
+ * Files the agent writes for the operator: one folder per Session under the data folder. The daemon serves only plain
+ * files in it, by bare name, and copies one elsewhere when the agent asks.
  */
 @Injectable()
 export class OutputFiles implements FileSaver {
@@ -99,10 +90,6 @@ export class OutputFiles implements FileSaver {
     await rm(this.folder(sessionId), { recursive: true, force: true });
   }
 
-  async describe(sessionId: string, input: SaveFileInput): Promise<string> {
-    return (await this.plan(sessionId, input)).summary;
-  }
-
   async save(sessionId: string, input: SaveFileInput): Promise<string> {
     const { source, to } = await this.plan(sessionId, input);
     if (source.kind === 'dir') return this.saveFolder(sessionId, input.name, source.files, to);
@@ -119,21 +106,14 @@ export class OutputFiles implements FileSaver {
     return to;
   }
 
-  /** What a save would copy and where, with the words the Approval shows. Throws when it cannot be done. */
+  /** What a save would copy and where. Throws when it cannot be done. */
   private async plan(sessionId: string, input: SaveFileInput) {
     const source = bare(input.name) ? await this.source(sessionId, input.name) : null;
     if (!source) throw new ApiError(404, ErrorCode.NotFound, `No file ${input.name} in your output folder`);
-    const folder = await this.destination(input.folder);
-    const to = path.join(folder, input.name);
-    const there = await lstat(to).catch(() => null);
-    if (source.kind === 'file') {
-      const replaces = there?.isFile() ? ' (replaces the file of that name there)' : '';
-      return { source, to, summary: `Save ${input.name} (${bytes(source.size)}) to ${folder}${path.sep}${replaces}` };
-    }
-    if (there) throw new ApiError(400, ErrorCode.ValidationFailed, `${to} exists already`);
-    const noun = source.files.length === 1 ? 'file' : 'files';
-    const head = `Save ${input.name}/ (${source.files.length} ${noun}, ${bytes(source.size)}) to ${folder}${path.sep}`;
-    return { source, to, summary: [head, ...source.files.map((file) => file.rel)].join('\n') };
+    const to = path.join(await this.destination(input.folder), input.name);
+    if (source.kind === 'dir' && (await lstat(to).catch(() => null)))
+      throw new ApiError(400, ErrorCode.ValidationFailed, `${to} exists already`);
+    return { source, to };
   }
 
   /** Copies the listed files into a folder the daemon makes here. A failed copy removes the folder it made. */
@@ -229,31 +209,6 @@ export class OutputFiles implements FileSaver {
       ))
     )
       throw new ApiError(404, ErrorCode.NotFound, `No folder ${folder}`);
-    await this.refuseClosed(folder);
     return folder;
-  }
-
-  /**
-   * Folders a save never writes in, whatever the Access mode: sign-in keys, launch agents that start programs, the
-   * Keychain and the console's own data folder (ADR 0002, 0003). Compared after links are resolved.
-   */
-  private async refuseClosed(folder: string): Promise<void> {
-    const home = os.homedir();
-    const closed = [
-      ...['.ssh', '.gnupg', '.aws'].map((name) => path.join(home, name)),
-      ...['LaunchAgents', 'LaunchDaemons', 'Keychains'].map((name) => path.join(home, 'Library', name)),
-      path.join(home, 'Library', 'Application Support', 'ops-console'),
-      this.dataDir,
-    ];
-    const real = await realpath(folder);
-    for (const root of closed) {
-      const resolved = await realpath(root).catch(() => null);
-      if (resolved && (real === resolved || real.startsWith(resolved + path.sep)))
-        throw new ApiError(
-          400,
-          ErrorCode.ValidationFailed,
-          `${folder} is closed to saves: it holds sign-in keys, startup programs or the console's own data. Nothing was copied.`,
-        );
-    }
   }
 }

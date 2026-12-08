@@ -51,8 +51,9 @@ A guard for a race or security case that no spec or ADR names is an invented req
 user in words a 10-year-old follows: what goes wrong, how likely it is, how much code it adds.
 Write it after their OK; until then the diff holds what was asked.
 
-Agent safety rules in [ADR 0002](docs/adr/0002-operator-approves-agent-never-merges.md) and
-[0003](docs/adr/0003-local-only-server.md) are not invented requirements: keep them.
+The console's kept rules are not invented requirements: a secret it stores is masked wherever it would reach the operator
+([ADR 0004](docs/adr/0004-secrets-in-keychain.md)), and the server stays local only
+([ADR 0003](docs/adr/0003-local-only-server.md)). Keep them.
 
 ## Prose
 
