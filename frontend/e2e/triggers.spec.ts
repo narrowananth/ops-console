@@ -1,374 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
-import { BUILTIN_SKILLS, routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-01T09:00:00.000Z';
-const auth = { Authorization: `Bearer ${daemon.token}` };
-const api = (path: string) => `${daemon.url}/api${path}`;
-
-type Saved = {
-  trigger: string;
-  skill: { id: string | null; name: string; source: string } | null;
-  helpers: { id: string; name: string }[];
-  branches: string;
-  jira_ticket: boolean;
-};
-
-async function savedList(request: APIRequestContext): Promise<Saved[]> {
-  const list = await request.get(api('/triggers'), { headers: auth });
-  return ((await list.json()) as { data: Saved[] }).data;
-}
-
-const saved = async (request: APIRequestContext, trigger: string) =>
-  (await savedList(request)).find((row) => row.trigger === trigger);
-
-/** Every test starts on the first install: no Custom Skill, and each Trigger on its built-in with no choices made. */
-async function reset(request: APIRequestContext) {
-  const skills = await request.get(api('/skills'), { headers: auth });
-  const list = (await skills.json()) as { data: { items: { id: string; kind: string }[] } };
-  for (const skill of list.data.items.filter((item) => item.kind === 'custom')) {
-    await request.delete(api(`/skills/${skill.id}`), { headers: auth });
-  }
-  for (const [trigger, builtin] of Object.entries(BUILTIN_SKILLS)) {
-    if (trigger === 'session_message') continue;
-    await request.patch(api(`/triggers/${trigger}`), {
-      headers: auth,
-      data: {
-        helper_ids: [],
-        ...(builtin ? { skill_id: null } : {}),
-        ...(trigger === 'verify' || trigger === 'fix' ? { branches: '' } : {}),
-        ...(trigger === 'fix' ? { jira_ticket: false } : {}),
-      },
-    });
-  }
-}
-
-async function makeSkill(request: APIRequestContext, name: string, description = `Use ${name} when it applies.`) {
-  const made = await request.post(api('/skills'), {
-    headers: auth,
-    data: { name, description, instructions: `Steps for ${name}.` },
-  });
-  return ((await made.json()) as { data: { id: string } }).data.id;
-}
-
-const setTrigger = (request: APIRequestContext, trigger: string, patch: Record<string, unknown>) =>
-  request.patch(api(`/triggers/${trigger}`), { headers: auth, data: patch });
-
-const triggersPage = (page: Page, query = '') => page.goto(`${daemon.url}/triggers${query}#token=${daemon.token}`);
-
-const list = (page: Page) => page.getByRole('complementary', { name: 'Triggers', exact: true });
-
-/** The Trigger's row on the left, by its name. */
-const row = (page: Page, trigger: string) => list(page).getByRole('button', { name: new RegExp(`^${trigger} `) });
-
-/** The selected Trigger's panel and its cards. */
-const panel = (page: Page, trigger: string) => {
-  const region = page.getByRole('region', { name: trigger, exact: true });
-  return {
-    region,
-    skill: region.getByRole('region', { name: 'Trigger skill', exact: true }),
-    helpers: region.getByRole('region', { name: 'Helper skills', exact: true }),
-    settings: region.getByRole('region', { name: 'Settings', exact: true }),
-  };
-};
-
-/** The Trigger skill dropdown picks `option`, given as the start of its name. */
-async function pick(page: Page, trigger: string, option: string) {
-  await page.getByRole('button', { name: `Trigger skill for ${trigger}` }).click();
-  await page
-    .getByRole('listbox', { name: `Trigger skill for ${trigger}` })
-    .getByRole('option', { name: new RegExp(`^${option}`) })
-    .click();
-}
-
-test.beforeEach(async ({ request }) => {
-  await reset(request);
-});
-
-// The Triggers page
-
-test('the sidebar opens Triggers: seven Triggers under Monitor and Workspace, on Verify, each on its built-in', async ({
-  page,
-}) => {
-  await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page.getByRole('navigation').getByRole('link', { name: 'Triggers' }).click();
-  await expect(page).toHaveURL(/\/triggers/);
-
-  await expect(list(page)).toContainText(
-    /Monitor.*Verify.*Fix.*Workspace.*Review PR.*Check reply.*Address comments.*Reply in thread.*Session message/,
-  );
-  await expect(list(page).getByRole('region', { name: 'Monitor' }).getByRole('button')).toHaveCount(2);
-  await expect(list(page).getByRole('region', { name: 'Workspace' }).getByRole('button')).toHaveCount(5);
-  for (const trigger of ['Verify', 'Fix', 'Review PR', 'Check reply', 'Address comments']) {
-    await expect(row(page, trigger)).toContainText('Built-in');
-  }
-  for (const trigger of ['Reply in thread', 'Session message']) {
-    await expect(row(page, trigger)).toContainText('No Trigger skill');
-  }
-
-  await expect(row(page, 'Verify')).toHaveAttribute('aria-current', 'true');
-  const verify = panel(page, 'Verify');
-  await expect(verify.region.getByRole('heading', { name: 'Verify' })).toBeVisible();
-  await expect(verify.region).toContainText('The agent follows the failure through the code');
-  await expect(verify.skill).toContainText('monitor-log-verify');
-  await expect(verify.skill).toContainText('Ops Console');
-
-  await row(page, 'Review PR').click();
-  await expect(row(page, 'Review PR')).toHaveAttribute('aria-current', 'true');
-  await expect(row(page, 'Verify')).not.toHaveAttribute('aria-current', 'true');
-  await expect(panel(page, 'Review PR').skill).toContainText('pr-review');
-  expect(page.url()).toContain('trigger=review_pr');
-});
-
-test('?trigger= selects that Trigger', async ({ page }) => {
-  await triggersPage(page, '?trigger=check_reply');
-  await expect(row(page, 'Check reply')).toHaveAttribute('aria-current', 'true');
-  await expect(panel(page, 'Check reply').skill).toContainText('pr-reply-check');
-});
-
-test('Reply in thread and Session message run no Trigger skill; Session message holds no Helper skills', async ({
-  page,
-}) => {
-  await triggersPage(page, '?trigger=thread_reply');
-  const reply = panel(page, 'Reply in thread');
-  await expect(reply.skill).toContainText('Runs no Trigger skill');
-  await expect(reply.skill).toContainText('change no code');
-  await expect(reply.skill.getByRole('button', { name: /^Trigger skill for/ })).toHaveCount(0);
-  await expect(reply.helpers).toBeVisible();
-  await expect(reply.settings).toHaveCount(0);
-
-  await row(page, 'Session message').click();
-  const message = panel(page, 'Session message');
-  await expect(message.skill).toContainText('Runs no Trigger skill');
-  await expect(message.skill).toContainText('type $name to run one');
-  await expect(message.helpers).toHaveCount(0);
-  await expect(message.settings).toHaveCount(0);
-});
-
-test('the built-in Trigger skill opens in Discover under Ops Console, tagged with its Trigger, and Back returns', async ({
-  page,
-}) => {
-  await triggersPage(page, '?trigger=fix');
-  await panel(page, 'Fix').skill.getByRole('link', { name: 'Open monitor-log-fix on the Skills page →' }).click();
-
-  await expect(page).toHaveURL(/\/skills\?skill=builtin%3Aops-console%2Fmonitor-log-fix/);
-  const triggerSkills = page.getByRole('list', { name: 'Ops Console Trigger skills' });
-  const opened = triggerSkills.getByRole('button', { name: /^monitor-log-fix/ });
-  await expect(opened).toHaveAttribute('aria-expanded', 'true');
-  await expect(opened).toContainText('Trigger skill · Fix');
-  await expect(triggerSkills.getByRole('button')).toHaveText([
-    /^monitor-log-verify\s*Trigger skill · Verify/,
-    /^monitor-log-fix\s*Trigger skill · Fix/,
-    /^pr-review\s*Trigger skill · Review PR/,
-    /^pr-reply-check\s*Trigger skill · Check reply/,
-    /^pr-comments-address\s*Trigger skill · Address comments/,
-  ]);
-  await expect(page.getByRole('region', { name: 'Trigger skills', exact: true })).toContainText('belong to no pack');
-
-  await page.getByRole('button', { name: '← Back to Triggers' }).click();
-  await expect(row(page, 'Fix')).toHaveAttribute('aria-current', 'true');
-});
-
-test('the dropdown lists the built-in Trigger skill first, then the Custom Skills A to Z; Escape closes it', async ({
-  page,
-  request,
-}) => {
-  await makeSkill(request, 'zeta-check');
-  await makeSkill(request, 'alpha-check');
-  await triggersPage(page);
-  await page.getByRole('button', { name: 'Trigger skill for Verify' }).click();
-  const options = page.getByRole('listbox', { name: 'Trigger skill for Verify' });
-  await expect(options.getByRole('option')).toHaveText([/^monitor-log-verify/, /^alpha-check/, /^zeta-check/]);
-  await page.keyboard.press('Escape');
-  await expect(options).toHaveCount(0);
-});
-
-test('picking a Custom Skill saves at once and reads Yours; the built-in puts it back', async ({ page, request }) => {
-  const alpha = await makeSkill(request, 'alpha-check', 'Check the checkout flow first.');
-  await triggersPage(page);
-  const verify = panel(page, 'Verify');
-
-  await pick(page, 'Verify', 'alpha-check');
-  await expect(row(page, 'Verify')).toContainText('alpha-check');
-  await expect(verify.skill).toContainText('Yours');
-  await expect(verify.skill).toContainText('Check the checkout flow first.');
-  await expect(verify.skill.getByRole('link', { name: 'Open alpha-check on the Skills page →' })).toHaveAttribute(
-    'href',
-    `/skills?skill=${alpha}`,
-  );
-  await expect.poll(async () => (await saved(request, 'verify'))?.skill?.id).toBe(alpha);
-  await expect(row(page, 'Fix')).toContainText('Built-in');
-
-  await pick(page, 'Verify', 'monitor-log-verify');
-  await expect(row(page, 'Verify')).toContainText('Built-in');
-  await expect(verify.skill).toContainText('Ops Console');
-  await expect.poll(async () => (await saved(request, 'verify'))?.skill?.id).toBeNull();
-});
-
-test('picking the Trigger skill already running sends no request', async ({ page, request }) => {
-  await makeSkill(request, 'alpha-check');
-  const patches: string[] = [];
-  await page.route('**/api/triggers/*', (route) => {
-    if (route.request().method() === 'PATCH') patches.push(new URL(route.request().url()).pathname);
-    return route.continue();
-  });
-  await triggersPage(page);
-
-  await pick(page, 'Verify', 'monitor-log-verify');
-  // A later pick on Fix proves the route counts requests: Verify sent none.
-  await row(page, 'Fix').click();
-  await pick(page, 'Fix', 'alpha-check');
-  await expect(row(page, 'Fix')).toContainText('alpha-check');
-  expect(patches).toEqual(['/api/triggers/fix']);
-});
-
-test('a Helper skill added shows with a link, leaves the list to add, and goes on Remove; each saves at once', async ({
-  page,
-  request,
-}) => {
-  const alpha = await makeSkill(request, 'alpha-method', 'Use it to read a log.');
-  await makeSkill(request, 'beta-method');
-  await triggersPage(page, '?trigger=fix');
-  const { helpers } = panel(page, 'Fix');
-  const add = helpers.getByRole('button', { name: '+ Add a Helper skill' });
-
-  await expect(helpers).toContainText('0 / 8');
-  await expect(helpers).toContainText('None.');
-  await add.click();
-  await helpers
-    .getByRole('list', { name: 'Skills to add' })
-    .getByRole('button', { name: /^alpha-method/ })
-    .click();
-  await expect(helpers).toContainText('1 / 8');
-  const held = helpers.getByRole('listitem', { name: 'alpha-method' });
-  await expect(held.getByRole('link', { name: 'alpha-method' })).toHaveAttribute('href', `/skills?skill=${alpha}`);
-  await expect.poll(async () => (await saved(request, 'fix'))?.helpers.map((helper) => helper.id)).toEqual([alpha]);
-
-  await add.click();
-  const offered = helpers.getByRole('list', { name: 'Skills to add' });
-  await expect(offered.getByRole('button', { name: /^alpha-method/ })).toHaveCount(0);
-  await expect(offered.getByRole('button', { name: /^beta-method/ })).toBeVisible();
-
-  await page.reload();
-  await helpers.getByRole('button', { name: 'Remove alpha-method' }).click();
-  await expect(helpers).toContainText('None.');
-  await expect.poll(async () => (await saved(request, 'fix'))?.helpers).toEqual([]);
-  // The Skill itself stays.
-  const skills = await request.get(api('/skills'), { headers: auth });
-  const items = ((await skills.json()) as { data: { items: { id: string }[] } }).data.items;
-  expect(items.map((skill) => skill.id)).toContain(alpha);
-});
-
-test('a Trigger holds eight Helper skills and offers no ninth until one is removed', async ({ page, request }) => {
-  const ids: string[] = [];
-  for (let n = 1; n <= 9; n += 1) ids.push(await makeSkill(request, `skill-${n}`));
-  await setTrigger(request, 'review_pr', { helper_ids: ids.slice(0, 8) });
-  await triggersPage(page, '?trigger=review_pr');
-  const { helpers } = panel(page, 'Review PR');
-  const add = helpers.getByRole('button', { name: /Add a Helper skill|Hide list/ });
-
-  await expect(helpers).toContainText('8 / 8');
-  await expect(add).toBeDisabled();
-  await helpers.getByRole('button', { name: 'Remove skill-8' }).click();
-  await expect(helpers).toContainText('7 / 8');
-  await expect(add).toBeEnabled();
-  await add.click();
-  await helpers
-    .getByRole('list', { name: 'Skills to add' })
-    .getByRole('button', { name: /^skill-9/ })
-    .click();
-  await expect(helpers).toContainText('8 / 8');
-  await expect(add).toBeDisabled();
-  await expect
-    .poll(async () => (await saved(request, 'review_pr'))?.helpers.map((helper) => helper.name))
-    .toEqual(['skill-1', 'skill-2', 'skill-3', 'skill-4', 'skill-5', 'skill-6', 'skill-7', 'skill-9']);
-});
-
-test('Branch and the Jira ticket switch save on Fix; Verify has Branch only; a pull request Trigger has neither', async ({
-  page,
-  request,
-}) => {
-  await triggersPage(page, '?trigger=fix');
-  const fix = panel(page, 'Fix');
-  const branch = fix.settings.getByRole('textbox', { name: 'Branch' });
-  const ticket = fix.settings.getByRole('switch', { name: 'Jira ticket' });
-  await expect(branch).toHaveValue('');
-  await expect(branch).toHaveAttribute('placeholder', 'production, master, main');
-  await expect(fix.settings).toContainText("Blank: the Repo's default branch.");
-  await expect(ticket).toHaveAttribute('aria-checked', 'false');
-
-  await branch.fill('production, main');
-  await branch.press('Enter');
-  await expect.poll(async () => (await saved(request, 'fix'))?.branches).toBe('production, main');
-  await ticket.click();
-  await expect(ticket).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(async () => (await saved(request, 'fix'))?.jira_ticket).toBe(true);
-  await page.reload();
-  await expect(branch).toHaveValue('production, main');
-  await expect(ticket).toHaveAttribute('aria-checked', 'true');
-
-  await row(page, 'Verify').click();
-  const verify = panel(page, 'Verify');
-  await expect(verify.settings.getByRole('textbox', { name: 'Branch' })).toHaveValue('');
-  await expect(verify.settings.getByRole('switch')).toHaveCount(0);
-
-  await row(page, 'Review PR').click();
-  await expect(panel(page, 'Review PR').settings).toHaveCount(0);
-});
-
-test('a Branch git would take as an option is not saved, and the page says why', async ({ page, request }) => {
-  await setTrigger(request, 'verify', { branches: 'main' });
-  await triggersPage(page);
-  const verify = panel(page, 'Verify');
-  const branch = verify.settings.getByRole('textbox', { name: 'Branch' });
-  await expect(branch).toHaveValue('main');
-  await branch.fill('--upload-pack=x');
-  await branch.blur();
-  await expect(verify.region.getByRole('alert')).toContainText('Not saved');
-  expect((await saved(request, 'verify'))?.branches).toBe('main');
-});
-
-test('the page says while it reads the Triggers, and why it could not; Retry reads them again', async ({ page }) => {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route('**/api/triggers', async (route) => {
-    await held;
-    await route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the store is locked' } } });
-  });
-  await triggersPage(page);
-  await expect(page.getByText('Reading Triggers…')).toBeVisible();
-  release();
-  // The query tries three more times before it gives up.
-  await expect(page.getByText('Could not read Triggers: the store is locked')).toBeVisible({ timeout: 15_000 });
-
-  await page.unroute('**/api/triggers');
-  await page.getByRole('button', { name: 'Retry' }).click();
-  await expect(row(page, 'Verify')).toBeVisible();
-  await expect(page.getByText('Could not read Triggers')).toHaveCount(0);
-});
-
-test('a Trigger running a Custom Skill over the length limit says it runs whole and asks to shorten it', async ({
-  page,
-  request,
-}) => {
-  const deep = await makeSkill(request, 'checkout-deep-check');
-  await setTrigger(request, 'verify', { skill_id: deep });
-  // Only the upgrade can store a Skill this long, so the read is made to say so.
-  await page.route('**/api/skills', async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    for (const skill of json.data.items) if (skill.id === deep) skill.instructions = 'x'.repeat(20_001);
-    await route.fulfill({ response, json });
-  });
-  await triggersPage(page);
-  await expect(panel(page, 'Verify').skill.getByRole('note')).toContainText(
-    'checkout-deep-check is 20,001 characters, over the 20,000 a Custom Skill holds.',
-  );
-});
 
 // The Alert page. Monitor's jobs come from the Datadog fake, so these answer with fixtures.
 
@@ -403,9 +38,6 @@ const fix = (id: string, extra: Record<string, unknown> = {}) => ({
   session_id: null,
   stage: 'steps',
   status: 'running',
-  jira_key: null,
-  jira_url: null,
-  ticket_skipped: null,
   branch: 'fix/orders-empty-cart',
   pr_number: null,
   pr_url: null,
@@ -503,12 +135,9 @@ async function routeAlerts(page: Page, all: ReturnType<typeof alert>[]) {
 const showAlert = (page: Page, id: string) =>
   page.goto(`${daemon.url}/monitor?service=checkout-api&alert=${id}#token=${daemon.token}`);
 
-test('Verify names the Custom Skill its Trigger runs; a Report shows Followed <skill> and no step list; Verify again runs it whole', async ({
-  page,
-}) => {
+test('a Report shows Followed <skill> and no step list; Verify again runs it whole', async ({ page }) => {
   const verified: string[] = [];
   await routeAlerts(page, Object.values(ALERTS));
-  await routeTriggers(page, { verify: 'checkout-deep-check' });
   // Registered last, so it answers before the Alert reads above.
   await page.route('**/api/alerts/*/verifications', (route) => {
     verified.push(new URL(route.request().url()).pathname);
@@ -525,7 +154,7 @@ test('Verify names the Custom Skill its Trigger runs; a Report shows Followed <s
   );
   await expect(progress).toHaveText([/Follow monitor-log-verify.*Failed/, /Write the Report.*to do/]);
   await expect(page.getByRole('button', { name: /Retry from step|Skip step/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Verify again · checkout-deep-check' }).click();
+  await page.getByRole('button', { name: 'Verify again', exact: true }).click();
   await expect.poll(() => verified).toEqual(['/api/alerts/a1/verifications']);
 
   await showAlert(page, 'a2');
@@ -534,9 +163,11 @@ test('Verify names the Custom Skill its Trigger runs; a Report shows Followed <s
   await expect(page.getByRole('button', { name: 'Agent verifying…' })).toBeDisabled();
 
   await showAlert(page, 'a3');
-  await expect(page.getByRole('button', { name: 'Verify again · checkout-deep-check' })).toBeVisible();
-  // Fix runs its built-in, so its buttons name no skill.
+  await expect(page.getByRole('button', { name: 'Verify again', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fix with agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText(
+    "In a Session on the local Repo: a branch, the agent's run of the Fix Trigger skill, a push and a pull request.",
+  );
   await expect(reportPanel).toContainText('Followed monitor-log-verify Ops Console');
   await expect(reportPanel).toContainText('mergeCarts returns a cart with no shipping line.');
   await expect(reportPanel).not.toContainText('No steps recorded');
@@ -547,21 +178,19 @@ test('a Fix shows Followed <skill> and its stages; a failed stage shows the reas
 }) => {
   const retried: { path: string; body: string | null }[] = [];
   await routeAlerts(page, Object.values(ALERTS));
-  await routeTriggers(page, { fix: 'safe-db-fix' });
   await page.route('**/api/fixes/*/retry', (route) => {
     retried.push({ path: new URL(route.request().url()).pathname, body: route.request().postData() });
     return route.fulfill({ status: 202, json: { data: { ...(ALERTS.fixing.fix as object), status: 'running' } } });
   });
 
   await showAlert(page, 'a3');
-  await expect(page.getByRole('button', { name: 'Fix with agent · safe-db-fix' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Fix as improvement · safe-db-fix' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Fix with agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Fix as improvement', exact: true })).toBeVisible();
 
   await showAlert(page, 'a4');
   const fixPanel = page.getByRole('region', { name: 'Fix', exact: true });
   await expect(fixPanel).toContainText('Followed monitor-log-fix Ops Console');
   await expect(fixPanel.getByRole('list', { name: 'Fix progress' }).getByRole('listitem')).toHaveText([
-    /Ticket.*Skipped.*No Jira connected\./,
     /Branch.*done.*fix\/orders-empty-cart/,
     /Skill.*Failed.*The agent made no change to the code, so there is nothing to push\./,
     /Pull request.*to do/,
@@ -574,7 +203,6 @@ test('a Fix shows Followed <skill> and its stages; a failed stage shows the reas
 test('Cancel Fix asks first, then sends the cancel; Keep it sends nothing', async ({ page }) => {
   const cancelled: string[] = [];
   await routeAlerts(page, Object.values(ALERTS));
-  await routeTriggers(page);
   await page.route('**/api/fixes/*/cancel', (route) => {
     cancelled.push(new URL(route.request().url()).pathname);
     return route.fulfill({ json: { data: { ...(ALERTS.fixing.fix as object), status: 'abandoned' } } });
@@ -600,7 +228,6 @@ test("a running Report and Fix each stop their Session's run", async ({ page }) 
   const verifying = { ...alert('a7', 'verifying', report('a7', 'running')), session_id: 'sv7' };
   const fixing = alert('a8', 'fixing', report('a8', 'ready'), fix('fix8', { session_id: 'sf8' }));
   await routeAlerts(page, [verifying, fixing]);
-  await routeTriggers(page);
   await page.route('**/api/sessions/*/stop', (route) => {
     stopped.push(new URL(route.request().url()).pathname);
     return route.fulfill({ status: 204 });
@@ -668,15 +295,12 @@ const agentReview = (extra: Record<string, unknown>) => ({
   ...extra,
 });
 
-test('Review PR names the Custom Skill its Trigger runs, and reads reviewed once the agent has reviewed this commit', async ({
-  page,
-}) => {
-  await routeTriggers(page, { review_pr: 'prod-readiness' });
+test('Review PR reads reviewed once the agent has reviewed this commit', async ({ page }) => {
   const detail = { current: pullRequest(null) };
   await page.route('**/api/repos/r1/pull-requests/7', (route) => route.fulfill({ json: { data: detail.current } }));
   await page.goto(`${daemon.url}/pull-requests?pr=r1/7#token=${daemon.token}`);
 
-  const button = page.getByRole('button', { name: 'Review PR · prod-readiness' });
+  const button = page.getByRole('button', { name: 'Review PR', exact: true });
   await expect(button).toBeEnabled();
   await expect(page.getByRole('button', { name: /^Agent Review/ })).toHaveCount(0);
   await expect(page.getByText('Not reviewed by the agent')).toBeVisible();

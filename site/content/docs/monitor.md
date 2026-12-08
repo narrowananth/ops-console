@@ -10,10 +10,10 @@ Monitor shows one tab per connected log source after All sources, each with its 
 2. **Verification.** You start one. The agent tries to explain the Alert from the code, in a scratch copy: it follows the log through the code, replays the request, tests with mock data when it can, and cross-checks your Connections.
 3. **Report.** The Verification ends in a Report: the evidence, the replayed request and its result, the root cause and the proposed fix. If it fails, Verify again runs it from the start.
 4. **Review.** You confirm the Report as a bug or an improvement, or dismiss it. A dismissal can be undone.
-5. **Fix.** After you confirm, the agent works on a branch. By default that means a code change, mocked tests, the full test suite and a diff review. If Jira is connected and the Fix Trigger's Jira ticket switch is on, it makes a Ticket first. If the agent cannot fix it, it commits nothing and the Fix fails with its reason.
+5. **Fix.** After you confirm, the agent works on a branch, `fix/<slug>`, made from the newest commit of the Repo's default branch. It changes the code, writes mocked tests, runs the full test suite and reviews the diff. If the agent cannot fix it, it commits nothing and the Fix fails with its reason.
 6. **Pull request.** The console pushes the branch and opens the pull request. A merged pull request resolves the Alert. You merge it yourself.
 
-An open Alert that no Scan has seen for 14 days is resolved by the console. A Verification works in a scratch copy at the newest commit of the branch the Verify Trigger names, and the scratch copy is removed when the Report is ready.
+An open Alert that no Scan has seen for 14 days is resolved by the console. A Verification works in a scratch copy at the newest commit of the Repo's default branch on origin, and the scratch copy is removed when the Report is ready.
 
 ## Suspicious Alerts
 
@@ -23,9 +23,8 @@ An Alert whose route or log line looks like an attack probe carries a Suspicious
 
 Triggers are the places that start the agent: Verify and Fix in Monitor, and Review PR, Check reply, Address comments, Reply in thread and Session message on the Sessions and Pull requests pages. Each of the first five runs one Trigger skill in one run. The skill holds the steps of the work in order; the console keeps the brief, the closing turn, and every push and post.
 
-- **Trigger skills** ship with the console: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address`. They are read-only. On the Triggers page you can pick one of your own Custom Skills for a Trigger instead.
-- **Helper skills** are up to 8 more skills a Trigger's run may load, from the built-in packs or your own.
-- **Settings** on the Triggers page: the branches Verify and Fix read the code from, and whether a Fix makes a Ticket.
+- **Trigger skills** ship with the console: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address`. They are read-only, and each Trigger always runs its own. A Trigger's run loads no pack skill and none of yours. On the Skills page, Discover lists them with the Ops Console pack's skills, each tagged with the button that runs it.
+- **Nothing to set.** Verify and Fix read the code from the Repo's default branch, and a Fix makes no Jira issue. Your own skills run from a Session message.
 - **Re-runs** start over: Verify again for a Verification, and Retry on a Fix's failed stage.
 
 Whatever the Trigger, the console fetches origin before every run and tells the agent to work from the newest production branch.

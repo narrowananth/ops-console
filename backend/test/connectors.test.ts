@@ -627,20 +627,15 @@ describe('config', () => {
     expect((await one(ctx, 'datadog')).config).toMatchObject({ reports_folder: 'reports' });
   });
 
-  it('keeps blank fields and merges nested ones', async () => {
+  it('keeps blank fields and refuses unknown ones', async () => {
     const ctx = await start();
-    const saved = await api(ctx.daemon).patch('/connectors/jira', {
-      config: { site: 'example.atlassian.net', project_key: '', issue_types: { bug: 'Defect' } },
-    });
+    const saved = await api(ctx.daemon).patch('/connectors/jira', { config: { site: 'example.atlassian.net' } });
     expect(saved.status).toBe(200);
-    expect(saved.body.data.config).toMatchObject({
-      site: 'example.atlassian.net',
-      project_key: '',
-      issue_types: { bug: 'Defect', improvement: 'Improvement' },
-      in_review_status: 'In Review',
-    });
-    const unknown = await api(ctx.daemon).patch('/connectors/jira', { config: { nope: 1 } });
-    expect(unknown.status).toBe(400);
+    const blank = await api(ctx.daemon).patch('/connectors/jira', { config: { site: '' } });
+    expect(blank.body.data.config).toEqual({ site: 'example.atlassian.net' });
+    for (const config of [{ nope: 1 }, { project_key: 'OPS' }]) {
+      expect((await api(ctx.daemon).patch('/connectors/jira', { config })).status).toBe(400);
+    }
     const secret = await api(ctx.daemon).patch('/connectors/loki_logs', { config: { secret: 'glc_example_secret' } });
     expect(secret.status).toBe(400);
     expect(JSON.stringify(await one(ctx, 'loki_logs'))).not.toContain('glc_example_secret');

@@ -128,10 +128,9 @@ describe('Default skills for documents and diagrams', () => {
     expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:held', ...DEFAULTS]);
   });
 
-  it('stays out of a pull request action run: its skill list is its Trigger skill and Helper skills', async () => {
+  it('stays out of a pull request action run: its skill list is its Trigger skill', async () => {
     const { daemon, http } = await start();
-    const held = await http.post('/skills', { name: 'held', description: 'Use it.', instructions: 'Do it.' });
-    await http.patch('/triggers/review_pr', { helper_ids: [held.body.data.id] });
+    await http.post('/skills', { name: 'mine', description: 'Use it.', instructions: 'Do it.' });
     const id = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
@@ -139,7 +138,7 @@ describe('Default skills for documents and diagrams', () => {
     await converse(daemon, id, 'review it');
     expect(pluginPaths(daemon)).toHaveLength(1);
     expect(pluginPaths(daemon)).not.toContain(copyOf(id));
-    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:held']);
+    expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:pr-review']);
   });
 
   it('tells every run to prefer the Repo or folder skill and fall back to docs and diagrams', async () => {

@@ -11,7 +11,6 @@ import {
   ReviewDecision,
   RunStatus,
   type Sample,
-  Trigger,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -34,15 +33,13 @@ import {
   useAlertEvents,
   useAlertReports,
   useCancelFix,
-  useConnectors,
   useRetryFix,
   useReviewAlert,
   useUndoDismissal,
   useVerifyAlert,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { Followed, JobPath, runState, useTrigger } from '../triggers/job-steps';
-import { withSkill } from '../triggers/labels';
+import { Followed, JobPath, runState } from '../triggers/job-steps';
 import { sessionPath } from '../workspace/links';
 import { PrTabs } from '../workspace/pr-tabs';
 import { STATUS_TIP } from './alert-status';
@@ -360,7 +357,6 @@ function Steps({ report }: { report: Report }) {
 }
 
 const STAGE_LABEL: Record<FixStage, string> = {
-  [FixStage.Ticket]: 'Ticket',
   [FixStage.Branch]: 'Branch',
   [FixStage.Steps]: 'Skill',
   [FixStage.Pr]: 'PR',
@@ -376,9 +372,8 @@ const FIX_STATE: Record<FixStatus, PathwayState> = {
 const outLink = 'font-semibold text-text';
 
 /**
- * The Fix as a path: Ticket, Branch, the agent's run of the Fix Trigger skill, and PR, each with what it made. The
- * ticket shows as skipped, with why, when Jira was not connected or the ticket was not made. A failed stage carries the
- * console's reason and Retry.
+ * The Fix as a path: Branch, the agent's run of the Fix Trigger skill, and PR, each with what it made. A failed stage
+ * carries the console's reason and Retry.
  */
 function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: () => void; retrying: boolean }) {
   const cancel = useCancelFix(fix.id);
@@ -418,36 +413,6 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: () => void
   const steps: PathwayStep[] = FIX_STAGES.flatMap((stage, index): PathwayStep[] => {
     const state = stageState(index);
     const failedHere = state === 'failed' && retry;
-    if (stage === FixStage.Ticket) {
-      const noJira = state === 'done' && fix.jira_key === null;
-      return [
-        {
-          key: stage,
-          title: 'Ticket',
-          aside: (
-            <Hint text="The Jira issue for this Fix. Made only when Jira is connected and the Fix Trigger's Jira ticket switch is on. Its key starts the branch name." />
-          ),
-          state: noJira ? 'skipped' : state,
-          children: (fix.jira_key || noJira || failedHere) && (
-            <>
-              {fix.jira_key && (
-                <a href={fix.jira_url ?? undefined} target="_blank" rel="noreferrer" className={outLink}>
-                  {fix.jira_key} →
-                </a>
-              )}
-              {noJira && (
-                <span>
-                  {fix.ticket_skipped
-                    ? `No ticket: ${fix.ticket_skipped}. The Fix went on without one.`
-                    : 'No Jira connected.'}
-                </span>
-              )}
-              {failedHere}
-            </>
-          ),
-        },
-      ];
-    }
     if (stage === FixStage.Steps) {
       return [
         {
@@ -563,7 +528,6 @@ function FixProgress({ fix, onRetry, retrying }: { fix: Fix; onRetry: () => void
             ) : null}
             , and the Repo goes back to the source branch. The Alert returns to the Review, so you can start a new Fix
             or dismiss it.
-            {fix.jira_key ? ` Jira ${fix.jira_key} stays as it is.` : ''}
           </p>
         </ConfirmDialog>
       )}
@@ -639,22 +603,16 @@ const HISTORY_ICON = <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2" />;
 export function AlertView({ id, onClose }: { id: string; onClose: () => void }) {
   const alert = useAlert(id);
   const events = useAlertEvents(id);
-  const connectors = useConnectors();
   const verify = useVerifyAlert(id);
   const review = useReviewAlert(id);
   const undo = useUndoDismissal(id);
   const retry = useRetryFix(alert.data?.fix?.id ?? '');
-  const verifyTrigger = useTrigger(Trigger.Verify);
-  const fixTrigger = useTrigger(Trigger.Fix);
   const [tab, setTab] = useState<DrawerTab>('overview');
   // The Report version the Report panel shows.
   const [viewed, setViewed] = useStored(`monitor.report.${id}`, z.string().nullable(), null);
   if (alert.isPending) return <Empty>Reading the Alert…</Empty>;
   if (alert.isError) return <Empty>Could not read the Alert: {alert.error.message}</Empty>;
   const data = alert.data;
-  const jira = connectors.data?.data.find((connector) => connector.id === 'jira');
-  const jiraUp = jira?.status === 'ok';
-  const ticket = jiraUp && fixTrigger?.jira_ticket === true;
   const report = data.latest_report;
   const verifying = data.status === AlertStatus.Verifying;
   // Shown greyed while the agent verifies, so a second click cannot start another run.
@@ -664,7 +622,8 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
   // A Verification that ran, written or stopped short, runs again whole.
   const again = data.status === AlertStatus.Verified || report?.status === RunStatus.Failed;
   const kind = report?.kind ?? ReportKind.Bug;
-  const fixSteps = `${ticket ? 'a Jira ticket, ' : ''}a branch, the agent's run of the Fix Trigger skill, a push and a pull request. Nothing merges by itself.`;
+  const fixSteps =
+    "a branch, the agent's run of the Fix Trigger skill, a push and a pull request. Nothing merges by itself.";
   const other = kind === ReportKind.Bug ? ReportKind.Improvement : ReportKind.Bug;
   const reviewing = data.status === AlertStatus.Verified && report?.kind;
 
@@ -848,14 +807,14 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                   onClick={() => review.mutate({ decision: ReviewDecision.Confirmed, kind })}
                 >
                   {review.isPending && <Spinner />}
-                  {withSkill('Fix with agent', fixTrigger?.skill)}
+                  Fix with agent
                 </Button>
                 <Button
                   disabled={review.isPending}
                   title={`Confirm it as ${other === ReportKind.Bug ? 'a bug' : 'an improvement'} instead, then start the same Fix`}
                   onClick={() => review.mutate({ decision: ReviewDecision.Confirmed, kind: other })}
                 >
-                  {withSkill(`Fix as ${other}`, fixTrigger?.skill)}
+                  Fix as {other}
                 </Button>
                 <Button
                   variant="ghost"
@@ -867,14 +826,8 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                 </Button>
               </div>
               <span className="text-xs text-neutral-700">
-                {data.service.repo_id ? 'In a Session on the local Repo' : 'In an anonymous Session with a clone'}:{' '}
-                {ticket ? 'a Jira ticket, then ' : ''}a branch, the agent's run of the Fix Trigger skill, a push and a
-                pull request.
-                {ticket
-                  ? ''
-                  : jiraUp
-                    ? " The Fix Trigger's Jira ticket switch is off, so the branch is fix/<name>."
-                    : ' Jira is not connected, so the branch is fix/<name>.'}
+                {data.service.repo_id ? 'In a Session on the local Repo' : 'In an anonymous Session with a clone'}: a
+                branch, the agent's run of the Fix Trigger skill, a push and a pull request.
               </span>
             </section>
           )}
@@ -897,7 +850,9 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                   ? 'Agent verifying…'
                   : verify.isPending
                     ? 'Starting the agent…'
-                    : withSkill(again ? 'Verify again' : 'Verify with agent', verifyTrigger?.skill)}
+                    : again
+                      ? 'Verify again'
+                      : 'Verify with agent'}
               </Button>
             </div>
           )}

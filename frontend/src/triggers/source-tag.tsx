@@ -9,7 +9,7 @@ const LOOK: Record<SkillSource, { text: string; tip: string; style: string }> = 
   [SkillSource.Custom]: { text: 'Yours', tip: 'One of your Custom Skills.', style: 'bg-accent text-on-fill' },
 };
 
-/** Where a Trigger skill comes from: the console's own, or one of the operator's Custom Skills. */
+/** Where the skill a job followed comes from: the console's own, or a Custom Skill an older job copied. */
 export function SourceTag({ source }: { source: SkillSource }) {
   const look = LOOK[source];
   return (

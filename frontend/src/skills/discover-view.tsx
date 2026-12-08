@@ -1,14 +1,12 @@
-import { BUILTIN_ID_PREFIX, type PackSkill, type SkillPack, TRIGGER_LABELS, TRIGGERS } from '@ops-console/shared';
+import { BUILTIN_ID_PREFIX, type PackSkill, type SkillPack, TRIGGER_LABELS, type Trigger } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { item } from '../components/ui/item';
-import { useInstallPack, useSkillPacks, useTriggers } from '../lib/queries';
+import { useInstallPack, useSkillPacks } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
-import { triggersUsing } from '../triggers/labels';
-import { packHolders, UninstallPackDialog } from './uninstall-pack';
+import { UninstallPackDialog } from './uninstall-pack';
 
 function PackState({ pack }: { pack: SkillPack }) {
   const text = pack.installed ? 'Installed' : 'Install';
@@ -64,8 +62,7 @@ export function DiscoverView({ tabs }: { tabs: ReactNode }) {
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate font-semibold">{pack.name}</span>
                   <span className="truncate text-xs text-neutral-700">
-                    {pack.skills.length} skills
-                    {pack.trigger_skills.length > 0 && ` · ${pack.trigger_skills.length} Trigger skills`}
+                    {pack.skills.length + pack.trigger_skills.length} skills
                   </span>
                 </span>
                 <PackState pack={pack} />
@@ -95,9 +92,8 @@ function PackView({
   onOpenSkill: (id: string | null) => void;
 }) {
   const install = useInstallPack();
-  const triggers = useTriggers().data?.data ?? [];
   const [asking, setAsking] = useState(false);
-  const holders = packHolders(triggers, pack.id);
+  const triggerSkills = pack.trigger_skills.length;
   const idOf = (name: string) => `${BUILTIN_ID_PREFIX}${pack.id}/${name}`;
   const row = (id: string) => ({ opened: openSkill === id, onToggle: () => onOpenSkill(openSkill === id ? null : id) });
 
@@ -110,7 +106,7 @@ function PackView({
           {pack.installed ? (
             <Button
               className="px-2.5 py-1 text-xs text-accent-700"
-              title="Remove every skill of this pack from the Triggers that hold them as Helper skills and from the / menu. Asks first."
+              title="Remove this pack's skills from the / menu. Asks first."
               onClick={() => setAsking(true)}
             >
               Uninstall
@@ -120,7 +116,7 @@ function PackView({
               variant="primary"
               className="px-2.5 py-1 text-xs"
               disabled={install.isPending}
-              title={`Make all ${pack.skills.length} skills available as Helper skills and in the / menu`}
+              title={`Make all ${pack.skills.length} skills available in the / menu`}
               onClick={() => install.mutate(pack.id)}
             >
               {install.isPending && <Spinner />}
@@ -138,8 +134,7 @@ function PackView({
             packId={pack.id}
             name={pack.name}
             skillCount={pack.skills.length}
-            holders={holders}
-            triggerSkillCount={pack.trigger_skills.length}
+            triggerSkillCount={triggerSkills}
             onDone={() => setAsking(false)}
           />
         )}
@@ -148,66 +143,42 @@ function PackView({
           aria-label={`${pack.name} skills`}
           className="m-0 flex list-none flex-col overflow-hidden rounded-xl border border-line bg-card p-0"
         >
-          {ascending(pack.skills, (skill) => skill.name).map((skill) => {
-            const id = idOf(skill.name);
-            const held = triggersUsing(triggers, id).helps;
-            return (
-              <SkillRow key={skill.name} skill={skill} {...row(id)}>
-                {held.length === 0 ? ' No Trigger holds it.' : ' Helper skill of '}
-                {held.map((trigger, index) => (
-                  <span key={trigger}>
-                    {index > 0 && ', '}
-                    <Link to={`/triggers?trigger=${trigger}`}>{TRIGGER_LABELS[trigger].label}</Link>
-                  </span>
-                ))}
-              </SkillRow>
-            );
-          })}
+          {ascending<PackSkill & { trigger?: Trigger }>(
+            [...pack.skills, ...pack.trigger_skills],
+            (skill) => skill.name,
+          ).map((skill) => (
+            <SkillRow
+              key={skill.name}
+              skill={skill}
+              tag={skill.trigger && <ButtonTag trigger={skill.trigger} />}
+              {...row(idOf(skill.name))}
+            />
+          ))}
         </ul>
         <p className="m-0 text-xs text-neutral-700">
-          {pack.installed
-            ? `Uninstall removes all ${pack.skills.length}.`
-            : `Install makes all ${pack.skills.length} available as Helper skills and in the / menu.`}
+          {triggerSkills > 0
+            ? pack.installed
+              ? `Uninstall takes its ${pack.skills.length} skills out of the / menu. The ${triggerSkills} Trigger skills stay.`
+              : `Install adds ${pack.skills.length} skills to the / menu. The ${triggerSkills} Trigger skills are always on.`
+            : pack.installed
+              ? `Uninstall removes all ${pack.skills.length}.`
+              : `Install makes all ${pack.skills.length} available in the / menu.`}
         </p>
-        {pack.trigger_skills.length > 0 && (
-          <section aria-label="Trigger skills" className="flex flex-col gap-2">
-            <h3 className="m-0 text-sm">Trigger skills</h3>
-            <p className="m-0 text-xs text-neutral-700">
-              The method each Trigger follows unless you pick one of your Custom Skills for it on the Triggers page.
-              They ship with the console and belong to no pack: installing or uninstalling {pack.name} neither adds nor
-              removes them.
-            </p>
-            <ul
-              aria-label={`${pack.name} Trigger skills`}
-              className="m-0 flex list-none flex-col overflow-hidden rounded-xl border border-line bg-card p-0"
-            >
-              {[...pack.trigger_skills]
-                .sort((a, b) => TRIGGERS.indexOf(a.trigger) - TRIGGERS.indexOf(b.trigger))
-                .map((skill) => (
-                  <SkillRow
-                    key={skill.name}
-                    skill={skill}
-                    tag={
-                      <span
-                        title={`${TRIGGER_LABELS[skill.trigger].label} runs this skill unless you pick one of your Custom Skills for it`}
-                        className="inline-flex flex-none items-center rounded-full bg-neutral-200 px-2 py-px text-[10px] whitespace-nowrap text-neutral-700"
-                      >
-                        Trigger skill · {TRIGGER_LABELS[skill.trigger].label}
-                      </span>
-                    }
-                    {...row(idOf(skill.name))}
-                  >
-                    {' '}
-                    <Link to={`/triggers?trigger=${skill.trigger}`}>
-                      Open {TRIGGER_LABELS[skill.trigger].label} on the Triggers page
-                    </Link>
-                  </SkillRow>
-                ))}
-            </ul>
-          </section>
-        )}
       </div>
     </section>
+  );
+}
+
+/** The tag on a Trigger skill: the button that runs it. */
+function ButtonTag({ trigger }: { trigger: Trigger }) {
+  const label = TRIGGER_LABELS[trigger];
+  return (
+    <span
+      title={`The ${label} button runs this skill. It ships with the console and stays when the pack is uninstalled.`}
+      className="inline-flex flex-none items-center rounded-full bg-neutral-200 px-2 py-px text-[10px] whitespace-nowrap text-neutral-700"
+    >
+      {label} button
+    </span>
   );
 }
 
@@ -217,14 +188,11 @@ function SkillRow({
   tag,
   opened,
   onToggle,
-  children,
 }: {
   skill: PackSkill;
   tag?: ReactNode;
   opened: boolean;
   onToggle: () => void;
-  /** Said after the read-only line, such as the Triggers that hold the skill. */
-  children: ReactNode;
 }) {
   return (
     <li className="border-b border-line last:border-b-0">
@@ -248,7 +216,6 @@ function SkillRow({
           </pre>
           <p className="m-0 text-xs text-neutral-700">
             Read-only: the console keeps this text and updates it with the console.
-            {children}
           </p>
         </div>
       )}

@@ -3,8 +3,6 @@ import {
   AlertActor,
   AlertEventKind,
   AlertStatus,
-  branchList,
-  ConnectorId,
   ErrorCode,
   FIX_STAGES,
   type Fix,
@@ -14,18 +12,16 @@ import {
   PrState,
   RunPurpose,
   SessionKind,
-  Severity,
   Trigger,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { redact } from '../action-log/redact';
-import { failedBecause, type RunSummary, STOPPED } from '../agent/runs';
+import { failedBecause, type RunSummary } from '../agent/runs';
 import { AgentRuntime } from '../agent/runtime';
 import { parseAgentJson } from '../common/agent-json';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
-import { ConnectorsService } from '../connectors/connectors.service';
 import { alerts, fixes, reports, repos, reviews, routes, services, sessions } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { type CodeBase, cloneUrl, codeBaseStep, GIT, Git, GitFailed, parseRemote } from '../repos/git';
@@ -44,9 +40,7 @@ import { logSourceRoute } from './log-source-config';
 import { type AlertRow, type FixRow, type ReportRow, type ReviewRow, type ServiceRow, toFix } from './mappers';
 import { PROD_PARITY_ASK, recheck } from './prod-parity';
 
-const ticketSchema = z.object({ key: z.string().min(1), url: z.string().min(1) });
 const descriptionSchema = z.object({ description: z.string().trim().min(1) });
-const okSchema = z.object({ ok: z.literal(true) });
 
 const JSON_ONLY = 'Answer with one JSON block and nothing after it.';
 
@@ -77,9 +71,6 @@ type Context = {
   fresh: boolean;
 };
 
-/** Why a Fix has no ticket when the Fix Trigger's Jira ticket setting is off. */
-export const NO_TICKET_SETTING = "the Fix Trigger's Jira ticket setting is off";
-
 @Injectable()
 export class FixesService {
   private readonly logger = new Logger('monitor');
@@ -94,7 +85,6 @@ export class FixesService {
     @Inject(AlertsService) private readonly alerts: AlertsService,
     @Inject(AlertSessions) private readonly sessions: AlertSessions,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
-    @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
     @Inject(AnonymousSessionsService) private readonly anonymous: AnonymousSessionsService,
     @Inject(PullRequestsService) private readonly pulls: PullRequestsService,
@@ -123,21 +113,12 @@ export class FixesService {
     return toFix(row);
   }
 
-  /**
-   * The Fix a confirmed Review starts, holding the copy of the Fix Trigger's skill, Helper skills, Branch and Jira
-   * ticket setting as they are now (Behavior 13).
-   */
+  /** The Fix a confirmed Review starts, holding its copy of the Fix Trigger skill (Behavior 13). */
   insert(tx: Tx, reviewId: string): FixRow {
-    const copy = this.triggers.copyFor(Trigger.Fix);
+    const skill = this.triggers.copyFor(Trigger.Fix);
     return tx
       .insert(fixes)
-      .values({
-        id: crypto.randomUUID(),
-        reviewId,
-        skill: JSON.stringify(copy.skill),
-        branches: copy.branches,
-        jiraTicket: copy.jiraTicket,
-      })
+      .values({ id: crypto.randomUUID(), reviewId, skill: JSON.stringify(skill) })
       .returning()
       .get();
   }
@@ -158,7 +139,7 @@ export class FixesService {
     const fix = this.row(id);
     if (fix.status !== FixStatus.Failed) throw new ApiError(409, ErrorCode.InvalidState, `the Fix is ${fix.status}`);
     // A Fix that failed before its first agent turn still owes the new conversation (Behavior 26).
-    const unstarted = fix.jiraKey === null && (fix.stage === FixStage.Ticket || fix.stage === FixStage.Branch);
+    const unstarted = fix.stage === FixStage.Branch;
     const row = this.store.write((tx, emit) => {
       const updated = tx
         .update(fixes)
@@ -187,8 +168,7 @@ export class FixesService {
 
   /**
    * Cancels a running or failed Fix that has no pull request: stops its run, puts its uncommitted changes on the stash,
-   * checks out the source branch, deletes the Fix branch, and takes the Alert back to `verified` for a new Review. The
-   * Jira ticket, if any, is left as it is.
+   * checks out the source branch, deletes the Fix branch, and takes the Alert back to `verified` for a new Review.
    */
   async cancel(id: string): Promise<Fix> {
     const fix = this.row(id);
@@ -282,7 +262,6 @@ export class FixesService {
     place: { dir: string; fallback: string; detached: boolean },
   ): Promise<string | null> {
     if (!fix.branch) return null;
-    const listed = branchList(fix.branches ?? '');
     try {
       let current = await this.git.currentBranch(place.dir);
       if (current === fix.branch) {
@@ -290,7 +269,7 @@ export class FixesService {
           await this.git.stash(place.dir, `ops-console: cancelled Fix ${fix.branch}`);
         }
         const fallback = (await this.git.defaultBranch(place.dir)) ?? place.fallback;
-        const base = await this.git.codeBase(place.dir, listed.length > 0 ? listed : [place.fallback, fallback]);
+        const base = await this.git.codeBase(place.dir, [place.fallback, fallback]);
         if (place.detached) await this.git.checkoutDetached(place.dir, base.ref);
         else await this.git.checkout(place.dir, base.branch, false);
         current = base.branch;
@@ -354,7 +333,6 @@ export class FixesService {
   }
 
   private async stage(stage: FixStage, context: Context): Promise<void> {
-    if (stage === FixStage.Ticket) return this.ticket(context);
     if (stage === FixStage.Branch) return this.branch(context);
     if (stage === FixStage.Steps) return this.followSkill(context);
     return this.pullRequest(context);
@@ -363,7 +341,7 @@ export class FixesService {
   /** One run of the Fix Trigger skill on the Fix branch. A Fix from before Trigger skills copies the skill now. */
   private async followSkill(context: Context): Promise<void> {
     if (context.fix.skill === null) {
-      const { skill } = this.triggers.copyFor(Trigger.Fix);
+      const skill = this.triggers.copyFor(Trigger.Fix);
       this.store.write((tx) =>
         tx
           .update(fixes)
@@ -389,21 +367,10 @@ export class FixesService {
   }
 
   private brief(context: Context): string {
-    const jira = context.fix.jiraKey ? `Jira: ${context.fix.jiraKey}. ` : '';
     const rule = logSourceRule(context.alert.connector, logSourceRoute(this.store.db, context.alert.connector));
     return `Fix for Alert "${context.alert.title}" on ${context.service.name}.
-${jira}Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.
+Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.
 ${context.recheckLine}\n${rule}`;
-  }
-
-  /** Jira is optional: with it the Fix makes a ticket and names the branch after its key. */
-  private jiraUp(): boolean {
-    try {
-      this.connectors.require(ConnectorId.Jira);
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   private takeFresh(context: Context): boolean {
@@ -432,87 +399,19 @@ ${context.recheckLine}\n${rule}`;
     return summary;
   }
 
-  /** One agent run whose answer must carry the stage's JSON. */
-  private async ask<T extends z.ZodType>(context: Context, prompt: string, schema: T): Promise<z.infer<T>> {
-    const parsed = parseAgentJson((await this.turn(context, prompt)).text, schema);
-    if (!parsed) throw new StageFailed('the agent did not answer as asked');
-    return parsed;
-  }
-
-  /**
-   * The ticket exists after this stage, once: a retry finds the key and skips it (Behavior 22). With the Fix
-   * Trigger's Jira ticket setting off (the default), Jira not connected, or the ticket not made, there is no ticket
-   * and the branch is `fix/<slug>`; the Fix goes on, and keeps why. Only the operator's Stop fails the stage.
-   */
-  private async ticket(context: Context): Promise<void> {
-    if (context.fix.jiraKey || context.fix.branch) return;
-    if (!context.fix.jiraTicket) return this.noTicket(context, NO_TICKET_SETTING);
-    if (!this.jiraUp()) return this.noTicket(context, null);
-    try {
-      await this.createTicket(context);
-    } catch (error) {
-      if (error instanceof StageFailed && (error.message === STOPPED || error.message === CANCELLED)) throw error;
-      const reason = error instanceof Error && error.message ? error.message : 'Jira failed';
-      this.logger.warn(`fix ${context.fix.id} goes on without a ticket: ${reason}`);
-      this.noTicket(context, reason);
-    }
-  }
-
-  private noTicket(context: Context, reason: string | null): void {
+  /** Names the Fix branch `fix/<slug>`, once: a retry keeps the name. */
+  private nameBranch(context: Context): void {
     const branch = `fix/${context.slug}`;
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(fixes)
-        .set({ branch, ticketSkipped: reason?.slice(0, 500) ?? null })
-        .where(eq(fixes.id, context.fix.id))
-        .returning()
-        .get() as FixRow;
-      this.announce(tx, emit, row);
-    });
-    context.fix = this.row(context.fix.id);
-  }
-
-  private async createTicket(context: Context): Promise<void> {
-    const jira = (await this.connectors.get(ConnectorId.Jira)).config as {
-      project_key: string;
-      issue_types: { bug: string; improvement: string };
-    };
-    const kind = context.review.kind ?? 'bug';
-    const issueType = jira.issue_types[kind];
-    const priority = context.alert.severity === Severity.High ? 'High' : 'Medium';
-    const created = await this.ask(
-      context,
-      `Create a Jira issue through the Atlassian MCP server. Project ${jira.project_key}, issue type "${issueType}", priority ${priority}, summary "${context.alert.title}". Put this Report in the description:
-
-${context.report.markdown ?? context.report.rootCause}
-
-Change nothing else. ${JSON_ONLY}
-
-\`\`\`json
-{ "key": "ABC-123", "url": "https://example.atlassian.net/browse/ABC-123" }
-\`\`\``,
-      ticketSchema,
-    );
-    const branch = `${created.key}-${context.slug}`;
-    this.store.write((tx, emit) => {
-      const row = tx
-        .update(fixes)
-        .set({ jiraKey: created.key, jiraUrl: created.url, branch })
-        .where(eq(fixes.id, context.fix.id))
-        .returning()
-        .get() as FixRow;
-      this.alerts.record(tx, context.alert.id, AlertEventKind.TicketCreated, AlertActor.Agent, {
-        jira_key: created.key,
-        jira_url: created.url,
-      });
+      const row = tx.update(fixes).set({ branch }).where(eq(fixes.id, context.fix.id)).returning().get() as FixRow;
       this.announce(tx, emit, row);
     });
     context.fix = this.row(context.fix.id);
   }
 
   private async branch(context: Context): Promise<void> {
-    const branch = context.fix.branch;
-    if (!branch) throw new StageFailed('the Fix has no branch name');
+    if (!context.fix.branch) this.nameBranch(context);
+    const branch = context.fix.branch as string;
     const session = this.store.db.select().from(sessions).where(eq(sessions.id, context.sessionId)).get();
     if (session?.kind === SessionKind.Anonymous) {
       const dir = this.anonymous.folder(context.sessionId);
@@ -529,13 +428,12 @@ Change nothing else. ${JSON_ONLY}
   }
 
   /**
-   * A new Fix branch starts from the newest commit of the first branch in the Fix Trigger's Branch that origin has,
-   * the Repo's default branch when blank; the local branch stands in when origin cannot be reached.
+   * A new Fix branch starts from the newest commit of the Repo's default branch on origin; the local branch stands in
+   * when origin cannot be reached.
    */
   private async base(context: Context, dir: string, fallback: string): Promise<CodeBase> {
-    const listed = branchList(context.fix.branches ?? '');
     try {
-      const base = await this.git.codeBase(dir, listed.length > 0 ? listed : [fallback]);
+      const base = await this.git.codeBase(dir, [fallback]);
       this.logger.log(`fix ${context.fix.id} branches from ${codeBaseStep(base)}`);
       return base;
     } catch (error) {
@@ -548,8 +446,6 @@ Change nothing else. ${JSON_ONLY}
    * no pull request: the Fix fails with what the agent said last, which names why it could not go on.
    */
   private async pullRequest(context: Context): Promise<void> {
-    const key = context.fix.jiraKey;
-    const prefix = key ? `${key}: ` : '';
     let fix = this.row(context.fix.id);
     if (fix.prNumber === null) {
       const branch = fix.branch;
@@ -557,7 +453,7 @@ Change nothing else. ${JSON_ONLY}
       const place = await this.prPlace(context);
       const summary = await this.turn(
         context,
-        `${this.brief(context)}\n\nCommit the work${key ? ` with a message that starts with "${key}:"` : ''} on branch ${branch}. Do not push and do not open a pull request: the console does both. Write the pull request's description.\n\n${this.prMaterial(context, fix)}\n\n${CANNOT_GO_ON}\n\n${JSON_ONLY}\n\n\`\`\`json\n{ "description": "markdown" }\n\`\`\``,
+        `${this.brief(context)}\n\nCommit the work on branch ${branch}. Do not push and do not open a pull request: the console does both. Write the pull request's description.\n\n${this.prMaterial(context)}\n\n${CANNOT_GO_ON}\n\n${JSON_ONLY}\n\n\`\`\`json\n{ "description": "markdown" }\n\`\`\``,
       );
       const written = parseAgentJson(summary.text, descriptionSchema);
       const base = await this.base(context, place.dir, place.fallback);
@@ -566,14 +462,7 @@ Change nothing else. ${JSON_ONLY}
         throw new StageFailed(written === null && said ? redact(said) : `the agent made no commit on ${branch}`);
       }
       if (!written) throw new StageFailed('the agent did not answer as asked');
-      const opened = await this.publish(
-        context,
-        place,
-        base,
-        branch,
-        `${prefix}${context.alert.title}`,
-        written.description,
-      );
+      const opened = await this.publish(context, place, base, branch, context.alert.title, written.description);
       fix = this.store.write(
         (tx) =>
           tx
@@ -582,14 +471,6 @@ Change nothing else. ${JSON_ONLY}
             .where(eq(fixes.id, fix.id))
             .returning()
             .get() as FixRow,
-      );
-    }
-    if (key) {
-      const jira = (await this.connectors.get(ConnectorId.Jira)).config as { in_review_status: string };
-      await this.ask(
-        context,
-        `Move Jira issue ${key} to "${jira.in_review_status}" through the Atlassian MCP server and link ${fix.prUrl} on it. Change nothing else. ${JSON_ONLY}\n\n\`\`\`json\n{ "ok": true }\n\`\`\``,
-        okSchema,
       );
     }
     this.store.write((tx, emit) => {
@@ -642,18 +523,14 @@ Change nothing else. ${JSON_ONLY}
   }
 
   /** What the pull request's description is written from: the Report and the links. */
-  private prMaterial(context: Context, fix: FixRow): string {
-    const links = [
-      fix.jiraUrl && `- Jira: ${fix.jiraUrl}`,
-      `- Alert: "${context.alert.title}" on ${context.service.name}`,
-    ];
+  private prMaterial(context: Context): string {
     return `Write the description by the console's pull request description rule, in depth, from this material, from what you did in this Fix and from the diff of the branch. It covers the issue summary, the root cause, the implementation, the affected services, the testing evidence (what ran, what was mocked, what was not verified), regression considerations, the log evidence and related pull requests. End it with a "Prod parity" section of ${PROD_PARITY_ASK}; for Data and Dependencies, say what this Fix's tests mocked.
 
 The Report:
 ${context.report.markdown ?? `Root cause: ${context.report.rootCause}. Proposed fix: ${context.report.proposedFix}.`}
 
 Links:
-${links.filter(Boolean).join('\n')}`;
+- Alert: "${context.alert.title}" on ${context.service.name}`;
   }
 
   private setStage(fixId: string, stage: FixStage): void {
@@ -709,7 +586,6 @@ ${links.filter(Boolean).join('\n')}`;
       alert_id: this.alertOf(tx, fix.id),
       stage: fix.stage,
       status: fix.status,
-      jira_key: fix.jiraKey,
       pr_number: fix.prNumber,
     });
   }

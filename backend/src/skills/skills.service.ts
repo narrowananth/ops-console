@@ -15,7 +15,7 @@ import {
 } from '@ops-console/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { ApiError } from '../common/errors';
-import { installedSkillPacks, skills, triggerHelperSkills } from '../db/schema';
+import { installedSkillPacks, skills } from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
 import { TRIGGER_OF_SKILL, TRIGGER_SKILLS } from '../triggers/trigger-skills';
 import { BUILTIN_SKILL_NAMES, type CatalogPack, SKILL_CATALOG } from './skill-catalog';
@@ -26,10 +26,10 @@ const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 /** A Built-in skill's id. */
-export const builtinSkillId = (packId: string, name: string): string => `${BUILTIN_ID_PREFIX}${packId}/${name}`;
+const builtinSkillId = (packId: string, name: string): string => `${BUILTIN_ID_PREFIX}${packId}/${name}`;
 
 /** The pack and name in a Built-in skill's id, or null for any other id. */
-export function parseBuiltinId(id: string): { packId: string; name: string } | null {
+function parseBuiltinId(id: string): { packId: string; name: string } | null {
   if (!id.startsWith(BUILTIN_ID_PREFIX)) return null;
   const rest = id.slice(BUILTIN_ID_PREFIX.length);
   const slash = rest.indexOf('/');
@@ -38,7 +38,7 @@ export function parseBuiltinId(id: string): { packId: string; name: string } | n
 
 const catalogPack = (id: string): CatalogPack | undefined => SKILL_CATALOG.find((pack) => pack.id === id);
 
-/** The pack Discover shows the Trigger skills under, though they belong to none. */
+/** The pack Discover lists the Trigger skills with, though they belong to none. */
 const TRIGGER_SKILLS_SHOWN_UNDER = 'ops-console';
 
 /** The Skills the operator keeps: Custom ones and the Built-in skills of installed packs. */
@@ -73,11 +73,10 @@ export class SkillsService {
     return this.packView(pack, true);
   }
 
-  /** Uninstalls a pack and takes its skills off every Trigger's Helper skills; a job that copied one keeps its copy. */
+  /** Uninstalls a pack: its skills leave Yours. The Trigger skills shown with it stay. */
   uninstallPack(id: string): void {
     if (!catalogPack(id)) throw new ApiError(404, ErrorCode.NotFound, 'no such Skill pack');
     this.store.write((tx, emit) => {
-      tx.delete(triggerHelperSkills).where(eq(triggerHelperSkills.packId, id)).run();
       const removed = tx.delete(installedSkillPacks).where(eq(installedSkillPacks.packId, id)).returning().get();
       if (removed) emit('skills.changed', {});
     });
@@ -99,15 +98,6 @@ export class SkillsService {
   customNamed(name: string): SkillCopy | null {
     const row = this.store.db.select().from(skills).where(sql`${skills.name} = ${name} COLLATE NOCASE`).get();
     return row ? { ...this.copyOf(row) } : null;
-  }
-
-  /** Whether a Built-in skill id names an installed pack's skill. */
-  isInstalledBuiltin(id: string): boolean {
-    const parsed = parseBuiltinId(id);
-    return (
-      parsed !== null &&
-      this.installedBuiltins().some(({ pack, skill }) => pack.id === parsed.packId && skill.name === parsed.name)
-    );
   }
 
   /** Every Custom Skill and installed Built-in skill, for the menu. */
@@ -168,10 +158,6 @@ export class SkillsService {
     return this.view(row);
   }
 
-  /**
-   * A Trigger that ran the Skill goes back to its built-in Trigger skill, and the Skill leaves every Trigger's Helper
-   * skills (the foreign keys do both); jobs that copied it keep their copy.
-   */
   remove(id: string): void {
     this.requireCustom(id);
     this.store.write((tx, emit) => {
@@ -179,22 +165,6 @@ export class SkillsService {
       tx.delete(skills).where(eq(skills.id, id)).run();
       emit('skills.changed', {});
     });
-  }
-
-  /** A Custom Skill, as a run copies it; null when there is none with this id. */
-  customCopy(id: string): SkillCopy | null {
-    const row = this.store.db.select().from(skills).where(eq(skills.id, id)).get();
-    return row ? this.copyOf(row) : null;
-  }
-
-  /** An installed pack's skill by its Built-in skill id, as a run copies it; null for any other id. */
-  builtinCopy(id: string): SkillCopy | null {
-    const parsed = parseBuiltinId(id);
-    const found =
-      parsed === null
-        ? undefined
-        : this.installedBuiltins().find(({ pack, skill }) => pack.id === parsed.packId && skill.name === parsed.name);
-    return found ? { id, kind: SkillKind.Builtin, ...found.skill } : null;
   }
 
   private copyOf(row: SkillRow): SkillCopy {

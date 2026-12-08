@@ -208,7 +208,7 @@ export class PrActionsService implements PrActionTools {
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not fetch the branch from origin: ${why}`);
     }
     // The Round's turns load this skill too: `TriggersService.forSession` reads the same Trigger.
-    const skill = this.triggers.copyFor(PR_ACTION_TRIGGER[action] as SkillTrigger).skill.name;
+    const skill = this.triggers.copyFor(PR_ACTION_TRIGGER[action] as SkillTrigger).name;
     let brief: string;
     let kept: string | null;
     if (action === PrAction.Review) {

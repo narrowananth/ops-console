@@ -154,13 +154,13 @@ After the last step the console asks for the Report in its own format, with no f
 
 const FIX = `# Fix a Monitor Alert
 
-Implement a stable fix for the confirmed root cause, following the codebase's own standards, and validate it fully before the console pushes it and opens the pull request. The console has already fetched origin, made the Ticket when the Fix asks for one, made the Fix branch from the newest production commit, rechecked the log source for the last hour and written the brief: the Alert, the Service, the Report's root cause and proposed fix, and how to read more logs for this Alert's log source. After your last step the console asks for the commit and the pull request description; the last section of this skill lists what to have ready.
+Implement a stable fix for the confirmed root cause, following the codebase's own standards, and validate it fully before the console pushes it and opens the pull request. The console has already fetched origin, made the Fix branch from the newest production commit, rechecked the log source for the last hour and written the brief: the Alert, the Service, the Report's root cause and proposed fix, and how to read more logs for this Alert's log source. After your last step the console asks for the commit and the pull request description; the last section of this skill lists what to have ready.
 
 ## Ground rules
 
 - Investigate before implementing; understand the production code before changing it; reuse existing logic and patterns.
 - Keep the branch to this issue only: no unrelated changes.
-- Do not create a Jira ticket: the console asks for one only when the Fix Trigger's Jira ticket setting is on.
+- Do not create a Jira ticket.
 - Follow the project's build, test and formatting conventions.
 
 ## How each step ends
@@ -245,7 +245,7 @@ Read the complete git diff before it is committed.
 
 After your last step the console asks for two things in one turn, then pushes the branch and opens the pull request itself. When the Fix cannot go on, commit nothing and answer that turn with why: the console opens no pull request, and the Fix fails with your answer.
 
-**The commit.** Commit the work on the Fix branch, following the project's commit conventions. When there is a Ticket, the message starts with its key.
+**The commit.** Commit the work on the Fix branch, following the project's commit conventions.
 
 **The pull request description**, written in depth from the Report, what each step found or did, and the diff of the branch. It covers:
 - the issue summary;
@@ -515,9 +515,9 @@ Each reply says what changed and in which files or methods, with the validation 
 ${ADDRESS_COMMIT_RULE} When the branch moved, the console rebases onto the new tip; only a conflict there stops it, and then it posts nothing. It then posts each reply in its thread. A refused call says why: fix it and call again.`;
 
 /**
- * The Trigger skills the console ships: the one skill each of the five Triggers that start the agent on its work runs
- * until the operator picks a Custom Skill for it. Text only and read-only; no Skill pack holds them, so installing or
- * uninstalling a pack neither adds nor removes them.
+ * The Trigger skills the console ships: the one skill each of the five Triggers that start the agent on its work runs.
+ * Text only and read-only; no Skill pack holds them, so installing or uninstalling a pack neither adds nor removes
+ * them.
  */
 export const TRIGGER_SKILLS: Record<SkillTrigger, PackSkill> = {
   [Trigger.Verify]: {

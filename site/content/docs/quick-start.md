@@ -20,7 +20,7 @@ Open Sessions, pick the Repo and a branch, and write the task. Pick No Repo for 
 
 ## 5. Connect your services
 
-Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira for Tickets, and more. Most sign in in your browser. Render and Terraform take a key you paste, and a Log folder is chosen on your Mac. See [Connectors](/docs/connectors/).
+Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira, and more. Most sign in in your browser. Render and Terraform take a key you paste, and a Log folder is chosen on your Mac. See [Connectors](/docs/connectors/).
 
 ## 6. Watch a Service
 

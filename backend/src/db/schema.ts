@@ -38,7 +38,6 @@ import {
   SessionState,
   type Severity,
   type SubagentStatus,
-  type Trigger,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -56,7 +55,7 @@ import {
 
 /**
  * What a job copied when it started: `skill` is the Trigger skill it follows, as JSON `{ name, source, description,
- * instructions, helpers }`; null on a job from before Trigger skills.
+ * instructions }`; null on a job from before Trigger skills.
  */
 function jobCopyColumns() {
   return { skill: text() };
@@ -763,8 +762,6 @@ export const reports = sqliteTable(
     startedAt: text('started_at'),
     finishedAt: text('finished_at'),
     ...jobCopyColumns(),
-    /** The Verify Trigger's Branch as copied at start: where the code is read from. Null before Branch. */
-    branches: text(),
     /** The scratch copy's folder; null once removed. */
     scratchPath: text('scratch_path'),
   },
@@ -810,16 +807,12 @@ export const fixes = sqliteTable(
     stage: text()
       .$type<FixStage>()
       .notNull()
-      .default('ticket' as FixStage),
+      .default('branch' as FixStage),
     status: text()
       .$type<FixStatus>()
       .notNull()
       .default('running' as FixStatus),
-    jiraKey: text('jira_key'),
-    jiraUrl: text('jira_url'),
-    /** Why the ticket stage went on without a ticket while Jira was connected; null otherwise. */
-    ticketSkipped: text('ticket_skipped'),
-    /** `<jira_key>-<slug>`, set with the key; `fix/<slug>` without a ticket. */
+    /** `fix/<slug>`, set at the Branch stage. */
     branch: text(),
     prNumber: integer('pr_number'),
     prUrl: text('pr_url'),
@@ -827,10 +820,6 @@ export const fixes = sqliteTable(
     startedAt: text('started_at').notNull().default(nowIso),
     finishedAt: text('finished_at'),
     ...jobCopyColumns(),
-    /** The Fix Trigger's Branch as copied at start: where the code is read from. Null before Branch. */
-    branches: text(),
-    /** The Fix Trigger's Jira ticket setting as copied at start. */
-    jiraTicket: bool('jira_ticket').notNull().default(false),
   },
   (table) => [
     index('fixes_session_idx').on(table.sessionId),
@@ -895,54 +884,6 @@ export const messageSkills = sqliteTable(
   (table) => [
     index('message_skills_session_idx').on(table.sessionId, table.createdAt),
     check('message_skills_kind', sql`${table.kind} IN ('builtin', 'custom', 'project')`),
-  ],
-);
-
-/** A Trigger's own choices. No row: the built-in Trigger skill, blank Branch, no Ticket, no Helper skills. */
-export const triggerSettings = sqliteTable(
-  'trigger_settings',
-  {
-    trigger: text().$type<Trigger>().primaryKey().notNull(),
-    /** The Custom Skill the Trigger runs; null: its built-in Trigger skill. Never set on a chat Trigger. */
-    skillId: text('skill_id').references(() => skills.id, { onDelete: 'set null' }),
-    /** Comma-separated branches Verify and Fix read the code from, the first one origin has; blank: the default branch. */
-    branches: text().notNull().default(''),
-    /** Fix makes a Jira ticket first, when Jira is connected. */
-    jiraTicket: bool('jira_ticket').notNull().default(false),
-    updatedAt: text('updated_at').notNull().default(nowIso),
-  },
-  (table) => [
-    check(
-      'trigger_settings_trigger',
-      sql`${table.trigger} IN ('verify', 'fix', 'review_pr', 'check_reply', 'address_comments', 'thread_reply', 'session_message')`,
-    ),
-    check('trigger_settings_jira_ticket_bool', sql`${table.jiraTicket} IN (0, 1)`),
-    check(
-      'trigger_settings_chat_skill',
-      sql`${table.skillId} IS NULL OR ${table.trigger} NOT IN ('thread_reply', 'session_message')`,
-    ),
-  ],
-);
-
-/** The skills a Trigger's run may load besides its Trigger skill: a Custom Skill, or a Built-in skill of an installed pack. */
-export const triggerHelperSkills = sqliteTable(
-  'trigger_helper_skills',
-  {
-    id: text().primaryKey().notNull(),
-    trigger: text().$type<Trigger>().notNull(),
-    skillId: text('skill_id').references(() => skills.id, { onDelete: 'cascade' }),
-    packId: text('pack_id'),
-    skillName: text('skill_name'),
-  },
-  (table) => [
-    uniqueIndex('trigger_helper_skills_one_idx').on(
-      table.trigger,
-      sql`coalesce(${table.skillId}, ${table.packId} || '/' || ${table.skillName})`,
-    ),
-    check(
-      'trigger_helper_skills_one_kind',
-      sql`(${table.skillId} IS NOT NULL) + (${table.packId} IS NOT NULL AND ${table.skillName} IS NOT NULL) = 1`,
-    ),
   ],
 );
 

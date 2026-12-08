@@ -22,7 +22,7 @@ export type Run = {
   accessMode: AccessMode;
   /** The console's lines for the run's Trigger; null for none. */
   lines: string | null;
-  /** The skills the run may load: its Trigger skill and Helper skills, or a skill message's own. */
+  /** The skills the run may load: its Trigger skill, or a skill message's own. */
   skills: SkillCopy[];
   /** The run loads the folder's own `.claude` settings, `.mcp.json` and CLAUDE.md; false for a folder that holds pull request code. */
   projectSettings: boolean;

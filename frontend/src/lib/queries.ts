@@ -128,12 +128,7 @@ import {
   statusCodeCountSchema,
   storageReportSchema,
   type Tab,
-  type Trigger,
-  type TriggerList,
-  type TriggerPatch,
   tabSchema,
-  triggerListSchema,
-  triggerViewSchema,
   type UpdateConnection,
   type UpdateMcpServer,
   type UpdateWhen,
@@ -196,7 +191,6 @@ export const queryKeys = {
   keychainWait: ['keychain-wait'] as const,
   keychainHandover: ['keychain-handover'] as const,
   secretRequests: (id: string) => ['secret-requests', id] as const,
-  triggers: ['triggers'] as const,
   skills: ['skills'] as const,
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
@@ -1970,25 +1964,6 @@ export function useCancelFix(id: string) {
   });
 }
 
-/** The seven Triggers in page order, each with its Trigger skill, Helper skills and settings. */
-export function useTriggers() {
-  return useQuery({ queryKey: queryKeys.triggers, queryFn: () => apiGet('/triggers', triggerListSchema) });
-}
-
-/** Saves a Trigger's change at once; the Trigger it answers with replaces the one in the list. */
-export function usePatchTrigger() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ trigger, patch }: { trigger: Trigger; patch: TriggerPatch }) =>
-      apiSend('PATCH', `/triggers/${trigger}`, patch, z.object({ data: triggerViewSchema })).then((b) => b.data),
-    onSuccess: (view) =>
-      client.setQueryData<TriggerList>(
-        queryKeys.triggers,
-        (list) => list && { ...list, data: list.data.map((row) => (row.trigger === view.trigger ? view : row)) },
-      ),
-  });
-}
-
 /** The installed packs' Built-in skills and the operator's Custom Skills, A to Z. */
 export function useSkills() {
   return useQuery({
@@ -1997,14 +1972,12 @@ export function useSkills() {
   });
 }
 
-/** A Skill's name shows on the Triggers that run or hold it, and a deleted one leaves them, so they are read again. */
 function useSkillMutation<V, R>(send: (variables: V) => Promise<R>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: send,
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.skills });
-      void client.invalidateQueries({ queryKey: queryKeys.triggers });
     },
   });
 }
@@ -2033,7 +2006,7 @@ export function useSkillPacks() {
   });
 }
 
-/** Installing or uninstalling a pack changes the Skills and the Triggers holding its skills; a menu reads when it opens. */
+/** Installing or uninstalling a pack changes the Skills; a menu reads when it opens. */
 function usePackMutation<V>(send: (variables: V) => Promise<unknown>) {
   const client = useQueryClient();
   return useMutation({
@@ -2041,7 +2014,6 @@ function usePackMutation<V>(send: (variables: V) => Promise<unknown>) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.skillPacks });
       void client.invalidateQueries({ queryKey: queryKeys.skills });
-      void client.invalidateQueries({ queryKey: queryKeys.triggers });
     },
   });
 }

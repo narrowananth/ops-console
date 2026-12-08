@@ -5,7 +5,6 @@ import {
   AlertActor,
   AlertEventKind,
   AlertStatus,
-  branchList,
   CONNECTOR_NAMES,
   ConnectorId,
   type NewRelicRoute,
@@ -161,8 +160,8 @@ export class VerificationsService {
   }
 
   /**
-   * Answers with the Report in `running`, holding the copy of the Verify Trigger's skill and Branch as they are now.
-   * The clone, the scratch copy and the run go on in the background; `alert.verified` reports the end.
+   * Answers with the Report in `running`, holding its copy of the Verify Trigger skill. The clone, the scratch copy and
+   * the run go on in the background; `alert.verified` reports the end.
    */
   async start(alertId: string): Promise<Report> {
     const alert = this.alerts.row(alertId);
@@ -170,7 +169,7 @@ export class VerificationsService {
     const { service } = this.serviceOf(alert);
     // A Service with neither a Repo nor a Git URL is refused before a Report exists.
     this.sessions.sourceOf(service);
-    const copy = this.triggers.copyFor(Trigger.Verify);
+    const skill = this.triggers.copyFor(Trigger.Verify);
     const reportId = crypto.randomUUID();
     const row = this.store.write((tx) => {
       const version =
@@ -181,7 +180,7 @@ export class VerificationsService {
           .get()?.v ?? 0) + 1;
       const created = tx
         .insert(reports)
-        .values({ id: reportId, alertId, version, skill: JSON.stringify(copy.skill), branches: copy.branches })
+        .values({ id: reportId, alertId, version, skill: JSON.stringify(skill) })
         .returning()
         .get();
       this.alerts.transition(
@@ -267,10 +266,9 @@ export class VerificationsService {
   }
 
   /**
-   * A git worktree of the code, in the data directory, at the newest commit of the first branch in the Verify
-   * Trigger's Branch that origin has: the Repo's default branch when it is blank. When origin cannot be reached the
-   * local branch stands in, and the Report says so. Earlier Reports' copies go first (Behavior 25). The operator's
-   * checkout keeps its branch and uncommitted work.
+   * A git worktree of the code, in the data directory, at the newest commit of the Repo's default branch on origin.
+   * When origin cannot be reached the local branch stands in, and the Report says so. Earlier Reports' copies go first
+   * (Behavior 25). The operator's checkout keeps its branch and uncommitted work.
    */
   private async makeScratch(
     report: ReportRow,
@@ -286,15 +284,12 @@ export class VerificationsService {
         .all(),
     );
     const repo = source.kind === 'repo' ? source.repo.path : this.anonymous.folder(sessionId);
-    const listed = branchList(report.branches ?? '');
-    const names =
-      listed.length > 0
-        ? listed
-        : [source.kind === 'repo' ? source.repo.defaultBranch : ((await this.git.defaultBranch(repo)) ?? 'main')];
+    const branch =
+      source.kind === 'repo' ? source.repo.defaultBranch : ((await this.git.defaultBranch(repo)) ?? 'main');
     const dir = path.join(this.dataDir, 'scratch', report.id);
     let base: CodeBase;
     try {
-      base = await this.git.codeBase(repo, names);
+      base = await this.git.codeBase(repo, [branch]);
       onPart({ kind: 'step', text: codeBaseStep(base) });
       await mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
       await this.git.addWorktree(repo, dir, base.sha);

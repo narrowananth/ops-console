@@ -39,7 +39,6 @@ test('the sidebar holds every page, and Setup is no page of it', async ({ page }
     'Repos',
     'Accounts & Privacy',
     'Agent runs',
-    'Triggers',
     'Skills',
   ]);
 

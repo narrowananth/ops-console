@@ -2,7 +2,7 @@ import type { PackSkill } from '@ops-console/shared';
 
 /**
  * The skills every run but a pull request action's loads, for the work every Session does: documents and diagrams. A
- * Helper skill or a skill the Repo or folder provides for the same output comes first (`DOCUMENT_SKILLS_RULE`).
+ * skill the run was given or the Repo or folder provides for the same output comes first (`DOCUMENT_SKILLS_RULE`).
  * Text only, and not in the catalog: they need no install, and neither Discover nor the `$` menu lists them.
  */
 export const DEFAULT_SKILLS: PackSkill[] = [

@@ -7,6 +7,7 @@ import { ADDRESS_COMMIT_RULE } from '../src/agent/pull-request-tool';
 import { applyMigrations } from '../src/db/migrate';
 import { openSqlite } from '../src/db/open';
 import { type SkillTrigger, TRIGGER_SKILLS } from '../src/triggers/trigger-skills';
+import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../src/triggers/triggers.service';
 import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
 import { MIGRATIONS_DIR, tempDir } from './helpers';
 
@@ -30,13 +31,13 @@ function insert(db: Database.Database, table: string, values: Row): void {
   );
 }
 
-/** The migrations a store had before Trigger skills. */
-async function migrationsBefore(): Promise<string> {
+/** The migrations a store had before `tag`: before Trigger skills unless named. */
+async function migrationsBefore(tag = '0060_trigger_skills'): Promise<string> {
   const dir = await tempDir('migrations-');
   await cp(MIGRATIONS_DIR, dir, { recursive: true });
   const journalFile = path.join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
-  journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0060_trigger_skills');
+  journal.entries.length = journal.entries.findIndex((entry) => entry.tag === tag);
   await writeFile(journalFile, JSON.stringify(journal));
   return dir;
 }
@@ -132,94 +133,12 @@ async function daemonOn(dataDir?: string) {
   return api(daemon);
 }
 
-describe('the Triggers API', () => {
-  const viewOf = (list: { trigger: string }[], trigger: string) => list.find((view) => view.trigger === trigger);
-
-  it('lists the seven Triggers in order, each on its built-in Trigger skill or none', async () => {
-    const http = await daemonOn();
-    const listed = await http.get('/triggers');
-    expect(listed.status).toBe(200);
-    expect(listed.body.data.map((view: { trigger: string }) => view.trigger)).toEqual(Object.values(Trigger));
-    expect(viewOf(listed.body.data, 'verify')).toEqual({
-      trigger: 'verify',
-      skill: {
-        id: null,
-        name: 'monitor-log-verify',
-        source: 'builtin',
-        description: TRIGGER_SKILLS[Trigger.Verify].description,
-      },
-      helpers: [],
-      branches: '',
-      jira_ticket: false,
-      updated_at: null,
-    });
-    for (const chat of ['thread_reply', 'session_message']) {
-      expect(viewOf(listed.body.data, chat)).toMatchObject({ skill: null, helpers: [] });
-    }
-  });
-
-  it('saves a Custom Skill, Branch and the Jira ticket at once, and puts back the built-in on null', async () => {
-    const http = await daemonOn();
-    const mine = (
-      await http.post('/skills', { name: 'deep-check', description: 'Use it.', instructions: 'Look deep.' })
-    ).body.data;
-    const fix = await http.patch('/triggers/fix', {
-      skill_id: mine.id,
-      branches: 'production, main',
-      jira_ticket: true,
-    });
-    expect(fix.status).toBe(200);
-    expect(fix.body.data).toMatchObject({
-      trigger: 'fix',
-      skill: { id: mine.id, name: 'deep-check', source: 'custom', description: 'Use it.' },
-      branches: 'production, main',
-      jira_ticket: true,
-      updated_at: expect.any(String),
-    });
-    // A patch keeps what it leaves out.
-    expect((await http.patch('/triggers/fix', { helper_ids: [] })).body.data).toMatchObject({
-      skill: { id: mine.id },
-      branches: 'production, main',
-      jira_ticket: true,
-    });
-    const back = await http.patch('/triggers/fix', { skill_id: null });
-    expect(back.body.data.skill).toMatchObject({ id: null, name: 'monitor-log-fix', source: 'builtin' });
-    expect(viewOf((await http.get('/triggers')).body.data, 'fix')).toMatchObject({ branches: 'production, main' });
-  });
-
-  it('refuses what a Trigger does not take, and an unknown Trigger', async () => {
-    const http = await daemonOn();
-    const mine = (await http.post('/skills', { name: 'mine', description: 'Use it.', instructions: 'Do it.' })).body
-      .data;
-    const unknown = await http.patch('/triggers/no_such_trigger', {});
-    expect([unknown.status, unknown.body.error.code]).toEqual([404, 'not_found']);
-    for (const [trigger, body] of [
-      ['thread_reply', { skill_id: mine.id }],
-      ['session_message', { skill_id: mine.id }],
-      ['verify', { skill_id: 'no-such-skill' }],
-      ['verify', { skill_id: 'builtin:ops-console/ship' }],
-      ['review_pr', { branches: 'main' }],
-      ['verify', { jira_ticket: true }],
-      ['verify', { branches: 'main, -x' }],
-      ['fix', { branches: 'main..production' }],
-      ['verify', { helper_ids: [mine.id, mine.id] }],
-      ['verify', { rules: 'Old Playbook field.' }],
-    ] as const) {
-      const refused = await http.patch(`/triggers/${trigger}`, body);
-      expect([refused.status, refused.body.error.code], `${trigger} ${JSON.stringify(body)}`).toEqual([
-        400,
-        'validation_failed',
-      ]);
-    }
-    // Nothing was saved.
-    expect(
-      (await http.get('/triggers')).body.data.every((view: { updated_at: null }) => view.updated_at === null),
-    ).toBe(true);
-  });
-
-  it('answers 404 on the Playbook, step Retry, step Skip and upgrade notice routes', async () => {
+describe('the Triggers', () => {
+  it('answers 404 on the Triggers, Playbook, step Retry, step Skip and upgrade notice routes', async () => {
     const http = await daemonOn();
     for (const response of [
+      await http.get('/triggers'),
+      await http.patch('/triggers/fix', { jira_ticket: true }),
       await http.get('/playbooks'),
       await http.post('/playbooks', { name: 'x' }),
       await http.put('/playbook-triggers/verify', { playbook_id: null }),
@@ -231,18 +150,26 @@ describe('the Triggers API', () => {
     }
   });
 
-  it('runs on each Trigger the Skill its Playbook became at the upgrade', async () => {
-    const { db, dataDir } = await storeWithPlaybooks();
-    db.close();
-    const http = await daemonOn(dataDir);
-    const listed = (await http.get('/triggers')).body;
-    expect(viewOf(listed.data, 'verify')).toMatchObject({
-      skill: { name: 'checkout-deep-check-2', source: 'custom' },
-      helpers: [{ name: 'helper-one', source: 'custom' }],
-      branches: 'production, main',
-    });
-    expect(viewOf(listed.data, 'fix')).toMatchObject({ jira_ticket: true });
-    expect(viewOf(listed.data, 'session_message')).toMatchObject({ skill: null, helpers: [] });
+  it("copy the console's own Trigger skill for each Trigger that runs one", () => {
+    const triggers = new TriggersService();
+    for (const trigger of Object.keys(TRIGGER_SKILLS) as SkillTrigger[]) {
+      expect(triggers.copyFor(trigger), trigger).toEqual({ ...TRIGGER_SKILLS[trigger], source: 'builtin' });
+    }
+  });
+
+  it("load a job's Trigger skill alone, even from a copy that held Helper skills", () => {
+    const copied = parseCopiedSkill(
+      JSON.stringify({
+        name: 'deep-check',
+        source: 'custom',
+        description: 'Use it.',
+        instructions: 'Look deep.',
+        helpers: [{ name: 'helper-one', source: 'custom', description: 'Helps.', instructions: 'Help.' }],
+      }),
+    );
+    expect(skillCopies(copied as CopiedSkill)).toEqual([
+      { id: 'deep-check', kind: 'custom', name: 'deep-check', description: 'Use it.', instructions: 'Look deep.' },
+    ]);
   });
 });
 
@@ -422,36 +349,20 @@ describe('the upgrade from Playbooks', () => {
     expect(named('pr-review-custom').id).toBe('sk-clash');
   });
 
-  it('gives a Trigger the Skill its Playbook became, its Branch and Jira ticket, and the Skills it held as Helper skills', async () => {
+  it('keeps a job from before, and drops the Playbook and Trigger settings tables and their columns', async () => {
     const { db } = await upgraded();
-    const skillOf = (name: string) =>
-      (db.prepare('SELECT id FROM skills WHERE name = ?').get(name) as { id: string }).id;
-    expect(all(db, 'SELECT trigger, skill_id, branches, jira_ticket FROM trigger_settings ORDER BY trigger')).toEqual([
-      { trigger: 'fix', skill_id: skillOf('checkout-deep-check-2'), branches: 'production, main', jira_ticket: 1 },
-      { trigger: 'review_pr', skill_id: skillOf('review-it'), branches: '', jira_ticket: 0 },
-      { trigger: 'verify', skill_id: skillOf('checkout-deep-check-2'), branches: 'production, main', jira_ticket: 0 },
-    ]);
-    // Session message holds no Helper skill; Reply in thread may.
-    expect(
-      all(db, 'SELECT trigger, skill_id, pack_id, skill_name FROM trigger_helper_skills ORDER BY trigger, pack_id'),
-    ).toEqual([
-      { trigger: 'fix', skill_id: 'sk-helper', pack_id: null, skill_name: null },
-      { trigger: 'review_pr', skill_id: null, pack_id: 'caveman', skill_name: 'caveman-review' },
-      { trigger: 'thread_reply', skill_id: null, pack_id: 'caveman', skill_name: 'caveman-review' },
-      { trigger: 'verify', skill_id: 'sk-helper', pack_id: null, skill_name: null },
-    ]);
-  });
-
-  it('keeps a job from before with its Branch and Jira ticket, and drops the Playbook tables', async () => {
-    const { db } = await upgraded();
-    expect(all(db, 'SELECT branches, skill FROM reports')).toEqual([{ branches: 'production', skill: null }]);
-    expect(all(db, 'SELECT branches, jira_ticket, skill FROM fixes')).toEqual([
-      { branches: 'production', jira_ticket: 1, skill: null },
-    ]);
+    expect(all(db, 'SELECT id, skill FROM reports')).toEqual([{ id: 'rep', skill: null }]);
+    expect(all(db, 'SELECT id, stage, skill FROM fixes')).toEqual([{ id: 'fix', stage: 'pr', skill: null }]);
     const columns = (table: string) => (db.pragma(`table_info(${table})`) as { name: string }[]).map((c) => c.name);
     expect(columns('reports')).not.toContain('playbook_id');
+    expect(columns('reports')).not.toContain('branches');
     expect(columns('fixes')).not.toContain('playbook_id');
-    const tables = all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'playbook%'");
+    expect(columns('fixes')).not.toContain('branches');
+    expect(columns('fixes')).not.toContain('jira_ticket');
+    const tables = all(
+      db,
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'playbook%' OR name LIKE 'trigger%')",
+    );
     expect(tables).toEqual([]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
   });
@@ -462,6 +373,58 @@ describe('the upgrade from Playbooks', () => {
     opened.push(db);
     applyMigrations(db, await migrationsBefore(), () => {});
     applyMigrations(db, MIGRATIONS_DIR, () => {});
-    expect(all(db, 'SELECT * FROM trigger_settings')).toEqual([]);
+    expect(all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'trigger%'")).toEqual([]);
+  });
+});
+
+describe('the upgrade to Trigger skills of their own', () => {
+  it('moves a Fix at the Ticket stage to Branch, drops its Jira columns, and keeps only the Jira site', async () => {
+    const dataDir = await tempDir();
+    const db = openSqlite(dataDir);
+    opened.push(db);
+    applyMigrations(db, await migrationsBefore('0064_trigger_runs_its_own_skill'), () => {});
+    db.prepare("UPDATE connectors SET config = json(?) WHERE id = 'jira'").run(
+      JSON.stringify({
+        site: 'example.atlassian.net',
+        project_key: 'OPS',
+        issue_types: { bug: 'Bug', improvement: 'Improvement' },
+        in_review_status: 'In Review',
+        create_tickets: true,
+      }),
+    );
+    insert(db, 'services', { id: 'svc', name: 'shop-api', env: 'prod', connector: 'datadog' });
+    insert(db, 'routes', { id: 'route', service_id: 'svc', method: 'GET', path: '/cart' });
+    insert(db, 'alerts', {
+      id: 'alert',
+      route_id: 'route',
+      connector: 'datadog',
+      fingerprint: 'f',
+      status: 'verified',
+    });
+    insert(db, 'reports', { id: 'rep', alert_id: 'alert', version: 1, status: 'ready', branches: 'production' });
+    insert(db, 'reviews', { id: 'rev', report_id: 'rep', decision: 'confirmed', kind: 'bug' });
+    insert(db, 'fixes', {
+      id: 'fix',
+      review_id: 'rev',
+      status: 'failed',
+      stage: 'ticket',
+      jira_key: 'OPS-1',
+      branches: 'production',
+      jira_ticket: 1,
+    });
+    insert(db, 'trigger_settings', { trigger: 'fix', branches: 'production', jira_ticket: 1 });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+    expect(db.prepare('SELECT * FROM fixes').all()).toEqual([
+      expect.objectContaining({ id: 'fix', stage: 'branch', status: 'failed', branch: null }),
+    ]);
+    const columns = db.pragma('table_info(fixes)') as { name: string; dflt_value: string | null }[];
+    for (const gone of ['jira_key', 'jira_url', 'ticket_skipped', 'branches', 'jira_ticket']) {
+      expect(columns.map((column) => column.name)).not.toContain(gone);
+    }
+    expect(columns.find((column) => column.name === 'stage')?.dflt_value).toBe("'branch'");
+    const jira = db.prepare("SELECT config FROM connectors WHERE id = 'jira'").get() as { config: string };
+    expect(JSON.parse(jira.config)).toEqual({ site: 'example.atlassian.net' });
+    expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 });

@@ -207,7 +207,7 @@ export type RunOptions = {
   cwd?: string;
   /** The console's lines for the run's Trigger. */
   lines?: string | null;
-  /** The skills the run may load: a job's copy of its Trigger skill and Helper skills, or a skill message's own. */
+  /** The skills the run may load: a job's copy of its Trigger skill, or a skill message's own. */
   skills?: SkillCopy[];
   /** The opening turn of a pull request Round: it is reminded of its submit call when it ends without one that passed. */
   round?: boolean;
@@ -1514,7 +1514,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const attached = this.attachments.existingFolder(run.sessionId);
     // A run the operator started writes its files for them in the Session's output folder (a `readOnly` run has none).
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
-    // The run's Trigger skill and Helper skills, or a skill message's own.
+    // The run's Trigger skill, or a skill message's own.
     const held = run.skills;
     // The run's skills sit in a folder of their own.
     const skillFolder = held.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;

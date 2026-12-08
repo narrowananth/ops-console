@@ -7,7 +7,6 @@ import { usePrefetchPullRequests } from '../lib/queries';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { Page } from './page';
-import { ReturnButton } from './return-button';
 import { Sidebar } from './sidebar';
 import { UpdateNotice } from './updates';
 
@@ -31,7 +30,6 @@ const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButt
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
-const TriggersView = load(() => import('../triggers/triggers-view'), 'TriggersView');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -172,31 +170,15 @@ export function Shell() {
               }
             />
             <Route
-              path="/triggers"
-              element={
-                <Page
-                  title="Triggers"
-                  sub="The skill the agent follows when each Trigger starts it, and the skills it may load"
-                >
-                  <Loading>
-                    <TriggersView />
-                  </Loading>
-                </Page>
-              }
-            />
-            <Route
               path="/skills"
               element={
                 <Page
                   title="Skills"
-                  sub="Methods the agent follows or loads. Give them to a Trigger on the Triggers page."
+                  sub="Methods the agent follows or loads. Type $name in a Session to run one."
                   actions={
-                    <>
-                      <ReturnButton />
-                      <Suspense fallback={null}>
-                        <NewSkillButton />
-                      </Suspense>
-                    </>
+                    <Suspense fallback={null}>
+                      <NewSkillButton />
+                    </Suspense>
                   }
                 >
                   <Loading>

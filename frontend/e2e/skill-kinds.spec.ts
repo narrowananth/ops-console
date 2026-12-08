@@ -7,7 +7,7 @@ const NOW = '2026-11-08T09:00:00.000Z';
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-/** Every test starts with no pack installed and no Skill of the operator's, so no Trigger holds a Helper skill. */
+/** Every test starts with no pack installed and no Skill of the operator's. */
 async function reset(request: APIRequestContext) {
   await request.delete(api('/skill-packs/caveman/install'), { headers: auth });
   await request.delete(api('/skill-packs/ops-console/install'), { headers: auth });
@@ -39,22 +39,41 @@ test('Discover lists packs; Install makes the skills available, read in the pack
 
   const packs = page.getByRole('complementary', { name: 'Skill packs' });
   await expect(packs.getByRole('button', { name: /Caveman/ })).toContainText('9 skills');
-  await expect(packs.getByRole('button', { name: /Ops Console/ })).toContainText('9 skills');
+  // Its nine skills and the five the buttons run.
+  await expect(packs.getByRole('button', { name: /Ops Console/ })).toContainText('14 skills');
   await packs.getByRole('button', { name: /Ops Console/ }).click();
   const opsSkills = page.getByRole('list', { name: 'Ops Console skills' });
-  for (const name of [
-    'code-review',
-    'commit-message',
-    'grilling',
-    'humanizer',
-    'pr',
-    'refactor',
-    'retro',
-    'ship',
-    'spec',
+  await expect(opsSkills.getByRole('button')).toHaveText(
+    [
+      'code-review',
+      'commit-message',
+      'grilling',
+      'humanizer',
+      'monitor-log-fix',
+      'monitor-log-verify',
+      'pr',
+      'pr-comments-address',
+      'pr-reply-check',
+      'pr-review',
+      'refactor',
+      'retro',
+      'ship',
+      'spec',
+    ].map((name) => new RegExp(`^${name}(?![a-z-])`)),
+  );
+  // Each skill a button runs is tagged with the button.
+  for (const [name, button] of [
+    ['monitor-log-verify', 'Verify'],
+    ['monitor-log-fix', 'Fix'],
+    ['pr-review', 'Review PR'],
+    ['pr-reply-check', 'Check reply'],
+    ['pr-comments-address', 'Address comments'],
   ]) {
-    await expect(opsSkills.getByRole('button', { name: new RegExp(`^${name} `) })).toBeVisible();
+    await expect(opsSkills.getByRole('button', { name: new RegExp(`^${name}(?![a-z-])`) })).toContainText(
+      `${button} button`,
+    );
   }
+  await expect(opsSkills.getByText(/ button$/)).toHaveCount(5);
 
   await packs.getByRole('button', { name: /Caveman/ }).click();
   await page.getByRole('button', { name: 'Install', exact: true }).click();
@@ -73,72 +92,47 @@ test('Discover lists packs; Install makes the skills available, read in the pack
   await expect(page.getByRole('complementary', { name: 'Skills', exact: true }).getByText('caveman')).toHaveCount(0);
 });
 
-type Saved = { trigger: string; helpers: { id: string }[] };
-
-const helpersOf = async (request: APIRequestContext, trigger: string) => {
-  const list = await request.get(api('/triggers'), { headers: auth });
-  return ((await list.json()) as { data: Saved[] }).data.find((row) => row.trigger === trigger)?.helpers;
-};
-
-test('a link to a pack skill opens it in its pack; Uninstall asks, names the Triggers holding it, and takes it off', async ({
+test('a link to a pack skill opens it in its pack; Uninstall asks first and takes the pack off', async ({
   page,
   request,
 }) => {
   await request.post(api('/skill-packs/caveman/install'), { headers: auth });
-  await request.patch(api('/triggers/fix'), {
-    headers: auth,
-    data: { helper_ids: ['builtin:caveman/caveman-commit'] },
-  });
   await openSkills(page, '?skill=builtin%3Acaveman%2Fcaveman-commit');
   const skills = page.getByRole('list', { name: 'Caveman skills' });
   await expect(skills.getByRole('button', { name: /caveman-commit/ })).toHaveAttribute('aria-expanded', 'true');
-  await expect(skills).toContainText('Helper skill of Fix');
-  await expect(skills.getByRole('link', { name: 'Fix' })).toHaveAttribute('href', '/triggers?trigger=fix');
 
   await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText('All 9 skills');
-  await expect(dialog).toContainText('Fix holds skills of it as Helper skills and will lose them.');
+  await expect(dialog).toContainText('All 9 skills leave the / menu.');
+  await expect(dialog).not.toContainText('stay');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Uninstall' }).click();
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
-  expect(await helpersOf(request, 'fix')).toEqual([]);
 });
 
 test('uninstalling Ops Console says its Trigger skills stay, and they do', async ({ page, request }) => {
   await request.post(api('/skill-packs/ops-console/install'), { headers: auth });
   await openSkills(page, '?pack=ops-console');
+  await expect(
+    page.getByText('Uninstall takes its 9 skills out of the / menu. The 5 Trigger skills stay.'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Uninstall', exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toContainText('Its Trigger skills stay: they belong to no pack.');
+  await expect(page.getByRole('alertdialog')).toContainText(
+    'All 9 skills leave the / menu. Its 5 Trigger skills stay.',
+  );
   await page.getByRole('alertdialog').getByRole('button', { name: 'Uninstall' }).click();
   await expect(page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
   await expect(
-    page.getByRole('list', { name: 'Ops Console Trigger skills' }).getByRole('button', { name: /^monitor-log-verify/ }),
+    page.getByText('Install adds 9 skills to the / menu. The 5 Trigger skills are always on.'),
   ).toBeVisible();
-});
-
-test('the Helper skill picker offers pack and Custom skills with their badges', async ({ page, request }) => {
-  await request.post(api('/skill-packs/caveman/install'), { headers: auth });
-  await request.post(api('/skills'), {
-    headers: auth,
-    data: { name: 'my-method', description: 'Mine.', instructions: 'Steps.' },
-  });
-  await page.goto(`${daemon.url}/triggers?trigger=fix#token=${daemon.token}`);
-  const helpers = page
-    .getByRole('region', { name: 'Fix', exact: true })
-    .getByRole('region', { name: 'Helper skills', exact: true });
-  const offered = helpers.getByRole('list', { name: 'Skills to add' });
-  await helpers.getByRole('button', { name: '+ Add a Helper skill' }).click();
-  await expect(offered.getByRole('button', { name: /^caveman-commit/ })).toContainText('Caveman');
-  await expect(offered.getByRole('button', { name: /^my-method/ })).toContainText('Custom');
-  await offered.getByRole('button', { name: /^caveman-commit/ }).click();
-  await helpers.getByRole('button', { name: '+ Add a Helper skill' }).click();
-  await offered.getByRole('button', { name: /^my-method/ }).click();
-  await expect(helpers.getByRole('listitem')).toHaveCount(2);
-  await expect(helpers.getByRole('listitem', { name: 'caveman-commit' })).toContainText('Caveman');
+  await expect(
+    page
+      .getByRole('list', { name: 'Ops Console skills' })
+      .getByRole('button', { name: /^monitor-log-verify(?![a-z-])/ }),
+  ).toContainText('Verify button');
 });
 
 const REPO = {

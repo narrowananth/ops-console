@@ -168,7 +168,6 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'skills.changed') {
         refetch(queryKeys.skills);
-        refetch(queryKeys.triggers);
         refetch(queryKeys.skillPacks);
       }
     };

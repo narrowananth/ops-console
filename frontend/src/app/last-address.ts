@@ -11,7 +11,6 @@ const PAGE_PATHS = [
   '/connections',
   '/repos',
   '/agents',
-  '/triggers',
   '/skills',
 ];
 const FIRST_PAGE = '/monitor';

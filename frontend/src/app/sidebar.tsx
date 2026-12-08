@@ -69,12 +69,6 @@ const ICONS = {
       <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
     </>,
   ),
-  triggers: icon(
-    <>
-      <path d="M5 4h11l3 3v13H5z" />
-      <path d="M9 10h6M9 14h6M9 18h3" />
-    </>,
-  ),
   runs: icon(<path d="M3 12h4l3-8 4 16 3-8h4" />),
   skills: icon(<path d="M12 3l2.4 5.6L20 10l-4.2 3.8L17 20l-5-3-5 3 1.2-6.2L4 10l5.6-1.4z" />),
 };
@@ -89,7 +83,6 @@ const PAGES = [
   { group: 'Connect', path: '/repos', label: 'Repos', icon: ICONS.repos },
   { group: 'Claude', path: '/agents', label: 'Accounts & Privacy', icon: ICONS.agents },
   { group: 'Claude', path: '/agent-runs', label: 'Agent runs', icon: ICONS.runs },
-  { group: 'Claude', path: '/triggers', label: 'Triggers', icon: ICONS.triggers },
   { group: 'Claude', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
 

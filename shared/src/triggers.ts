@@ -11,109 +11,21 @@ export enum Trigger {
   SessionMessage = 'session_message',
 }
 
-/** Triggers in the order the Triggers page lists them. */
-export const TRIGGERS: Trigger[] = Object.values(Trigger);
-
-/** Triggers that start a job: a run that follows the Trigger skill, then the console's closing turn. */
-export const JOB_TRIGGERS: readonly Trigger[] = [Trigger.Verify, Trigger.Fix];
-
-/** Triggers that start a Round in a pull request's PR Session. */
-export const PR_ACTION_TRIGGERS: readonly Trigger[] = [Trigger.ReviewPr, Trigger.CheckReply, Trigger.AddressComments];
-
-/** Triggers that run a Trigger skill. */
-export const SKILL_TRIGGERS: readonly Trigger[] = [...JOB_TRIGGERS, ...PR_ACTION_TRIGGERS];
-
-export const TRIGGER_LABELS: Record<Trigger, { tab: string; label: string }> = {
-  [Trigger.Verify]: { tab: 'Monitor', label: 'Verify' },
-  [Trigger.Fix]: { tab: 'Monitor', label: 'Fix' },
-  [Trigger.ReviewPr]: { tab: 'Workspace', label: 'Review PR' },
-  [Trigger.CheckReply]: { tab: 'Workspace', label: 'Check reply' },
-  [Trigger.AddressComments]: { tab: 'Workspace', label: 'Address comments' },
-  [Trigger.ThreadReply]: { tab: 'Workspace', label: 'Reply in thread' },
-  [Trigger.SessionMessage]: { tab: 'Workspace', label: 'Session message' },
+export const TRIGGER_LABELS: Record<Trigger, string> = {
+  [Trigger.Verify]: 'Verify',
+  [Trigger.Fix]: 'Fix',
+  [Trigger.ReviewPr]: 'Review PR',
+  [Trigger.CheckReply]: 'Check reply',
+  [Trigger.AddressComments]: 'Address comments',
+  [Trigger.ThreadReply]: 'Reply in thread',
+  [Trigger.SessionMessage]: 'Session message',
 };
-
-export const TRIGGER_LIMITS = {
-  /** Helper skills per Trigger. */
-  helpers: 8,
-  branches: 200,
-} as const;
-
-/** A branch name the console passes to git: no option, no `..`, no space. */
-const BRANCH_NAME = /^(?!-)(?!.*\.\.)[\w./-]+$/;
-
-/** A Trigger's Branch field as the names it lists, in order; blank lists none. */
-export function branchList(branches: string): string[] {
-  return branches
-    .split(',')
-    .map((name) => name.trim())
-    .filter(Boolean);
-}
 
 /** Where a skill comes from, as its tag reads: the console's own (Ops Console) or the operator's (Yours). */
 export enum SkillSource {
   Builtin = 'builtin',
   Custom = 'custom',
 }
-
-/** A Trigger's Trigger skill. `id` is the Custom Skill's; null for the built-in Trigger skill. */
-export const triggerSkillSchema = z.object({
-  id: z.string().nullable(),
-  name: z.string(),
-  source: z.enum(SkillSource),
-  description: z.string(),
-});
-
-export type TriggerSkill = z.infer<typeof triggerSkillSchema>;
-
-/** A Helper skill. A Built-in skill's id is `builtin:<pack id>/<skill name>`, as on the Skills page. */
-export const helperSkillSchema = z.object({ id: z.string(), name: z.string(), source: z.enum(SkillSource) });
-
-export type HelperSkill = z.infer<typeof helperSkillSchema>;
-
-/** What the Triggers page reads for one Trigger. */
-export const triggerViewSchema = z.object({
-  trigger: z.enum(Trigger),
-  /** Null on Reply in thread and Session message. */
-  skill: triggerSkillSchema.nullable(),
-  /** A to Z. */
-  helpers: z.array(helperSkillSchema),
-  /** The branches Verify and Fix read the code from, comma-separated, the first one origin has. Blank: the default. */
-  branches: z.string(),
-  /** Fix makes a Jira ticket first, when Jira is connected. */
-  jira_ticket: z.boolean(),
-  /** Null while the Trigger has no saved choice. */
-  updated_at: z.string().nullable(),
-});
-
-export type TriggerView = z.infer<typeof triggerViewSchema>;
-
-export const triggerListSchema = z.object({ data: z.array(triggerViewSchema) });
-
-export type TriggerList = z.infer<typeof triggerListSchema>;
-
-const branchesSchema = z
-  .string()
-  .trim()
-  .max(TRIGGER_LIMITS.branches)
-  .refine((value) => branchList(value).every((name) => BRANCH_NAME.test(name)), 'not a branch name');
-
-export const triggerPatchSchema = z
-  .object({
-    /** A Custom Skill's id; null puts back the built-in Trigger skill. */
-    skill_id: z.string().min(1).nullable().optional(),
-    /** Replaces the list. */
-    helper_ids: z
-      .array(z.string().min(1))
-      .max(TRIGGER_LIMITS.helpers, `at most ${TRIGGER_LIMITS.helpers} Helper skills`)
-      .refine((ids) => new Set(ids).size === ids.length, 'a Helper skill twice')
-      .optional(),
-    branches: branchesSchema.optional(),
-    jira_ticket: z.boolean().optional(),
-  })
-  .strict();
-
-export type TriggerPatch = z.infer<typeof triggerPatchSchema>;
 
 /** The Trigger skill a Verification or a Fix followed, as copied at its start. */
 export const jobSkillSchema = z.object({ name: z.string(), source: z.enum(SkillSource) });
