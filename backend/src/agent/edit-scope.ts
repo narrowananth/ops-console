@@ -35,8 +35,7 @@ export type EditScope = {
 
 /**
  * The folders that count as the run's own: its working folder, output folder, opened Repos, config folder, temp and tool
- * caches. `run_integration` runs a CLI outside the sandbox with the operator's sign-in, so it refuses a file argument
- * outside them.
+ * caches.
  */
 export function editRoots(scope: EditScope): string[] {
   const home = scope.home ?? os.homedir();

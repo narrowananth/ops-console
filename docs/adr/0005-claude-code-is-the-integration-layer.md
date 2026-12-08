@@ -30,8 +30,8 @@ lives in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)). Only one route 
 replaces the other. The agent never sees the key: a run reaches New Relic through a read-only NRQL tool of the console's
 own `ops-console` MCP server, which the daemon runs with the key. Scans read through the same queries on either route.
 Judgment work runs as agent sessions. The agent writes a pull request's text; the console pushes the branch and opens
-the pull request through the Git host's CLI, since a run's sandbox cannot reach the operator's keys or sign-ins.
-The same limit reaches the agent's own use of those CLIs: a chat run asks the console to run one through its `run_integration` tool, and the daemon runs it as the operator ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
+the pull request through the Git host's CLI, as the operator ([ADR 0002](0002-operator-approves-agent-never-merges.md)).
+A run uses those CLIs in its own shell with the operator's sign-in, or asks the console to run one through its `run_integration` tool, which the daemon runs as the operator and records ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 
 Claude Code keeps an MCP server's OAuth sign-in in the Keychain item of the Claude Code folder it runs with, and each
 Claude account has a folder of its own. So by default every run works in one shared folder, the Claude Code home, and
@@ -56,7 +56,7 @@ request on the next account, so the run keeps the home and its integration sign-
 offers Try relay again. Only with every account refused do runs work in their accounts' own folders, where an
 integration Claude Code signs in to needs its own sign-in, and the run says so. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
 there is removed before each run, and its sign-in and settings files count as sign-in files for the Crucial operation
-check ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)).
+check ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 
 The Hosted bridge puts the daemon in the path of each access token: with the daemon stopped, a bridge cannot start.
 The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still

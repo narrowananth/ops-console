@@ -157,7 +157,6 @@ test('the troubleshooting page has its place, its sections and its links', async
     'Install',
     'Start and stop',
     'Keychain',
-    'Run sandbox',
     'Permissions',
     'Integrations',
     'When it is not here',

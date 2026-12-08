@@ -34,12 +34,12 @@ its own.
    Session panel, never a path in a message or a tool call.
 7. A Repo removed from the console drops out of the next run. A Session never lists its own Repo, and the same Repo is
    kept once.
-8. Everything else about the Run sandbox is unchanged ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)): the
+8. Everything else about the Run sandbox is unchanged ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)): the
    Keychain folder and the installed app stay unreadable, and the Access mode still decides which commands ask.
 
 ## Settled
 
 - **Per Session, by click**: a global list of Repos, or a path typed in a message, would let a run steered by log text
   take in a folder the operator never chose ([ADR 0002](../adr/0002-operator-approves-agent-never-merges.md),
-  [ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)).
+  [ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 - **No separate Setting**: the sandbox still has no off switch.

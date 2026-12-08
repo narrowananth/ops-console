@@ -17,21 +17,13 @@ Alerts come from service logs, which anyone who can send a Service a request can
 
 Some calls change who the console or the agent is signed in as, or remove what cannot come back. Signing in or out of Claude or an integration (a `claude logout`, a CLI's `auth login`, a sign-out MCP tool), changing or deleting a credential (a `security` Keychain change), deleting the console's data, a whole repo or the home folder, writing the console's database, and using the session token (a `curl` to the console's API) each raise a red Crucial Approval. It comes in every Access mode, Full included, and "Don't ask again" never covers it. Deny has the focus, and a no tells the agent never to retry.
 
-## The agent is sandboxed
+## Commands run as you
 
-Every run's shell commands go through the macOS sandbox (Seatbelt). The sandbox guards the Keychain and what reaches it, and nothing else. A command writes anywhere, reaches any host and `localhost`, starts servers and uses any Unix socket, as it would in your own terminal, so a build, a test run or a Docker-based suite works unchanged. Closed to a run's commands:
+A run's shell commands and the agent's file tools run as you, as they would in your own terminal. A command writes anywhere you can, reaches any host and `localhost`, starts servers and uses any Unix socket, so a build, a test run or a Docker-based suite works unchanged. It also reads what you can: `~/.ssh`, your cloud credentials, the Keychain folder, the installed app in `~/.ops-console`, and the data folder with its `runtime.json`. A CLI that keeps its sign-in in the Keychain, such as `pup` or `gh`, works in a run's shell. The Access mode decides which commands ask you first. A read-only run, such as a review of pull request text, has no tools that edit files.
 
-- the login Keychain folder, `~/Library/Keychains`;
-- the installed app, `~/.ops-console`;
-- the data folder's `runtime.json`, whose session token calls the console's API as you, Approvals included;
-- the git control files the console's own `git` reads outside the sandbox (hooks, config and the files that say where a worktree lives);
-- a read-only run's working folder.
+So a run steered by text it read can send what it can read to a host of its choosing. It can read the session token in `runtime.json` and call the console's API as you. A command that names that file, or calls the API with the token, asks as a Crucial operation, but no list can catch every way a shell can spell a command. It can also write git hooks and config, and a hook it writes runs at your next commit in that repository; the console's own `git` runs no hooks. The guards that stay are the merge denials, the PROD write rule, the Crucial Approval, the rule that the console pushes and opens pull requests, the Git host write denials in a PR Session and a Verification, and the Approval on each integration write through `run_integration`. Treat a Session's Access mode and the Connections it can reach with that in mind.
 
-The agent's file tools are held to the same closed paths: no reading the Keychain folder, the installed app or `runtime.json`, no editing the git control files. If the sandbox is unavailable, the run fails: the console never runs a command outside it, and no setting turns it off. Accounts & Privacy shows whether it works, under On this machine.
-
-Because commands can reach any host, a run steered by text it read can send what it can read to a host of its choosing, and can read the rest of the data folder. It cannot take the session token to the console's API to approve its own request, because `runtime.json` is closed to it and a call with the token asks as a Crucial operation. The guards that stay are the merge denials, the PROD write rule, the Crucial Approval, the rule that the console pushes and opens pull requests, and the Approval on each integration write. Treat a Session's Access mode and the Connections it can reach with that in mind.
-
-The agent's saves outside its folders go through an Approval you answer, and a folder that holds sign-in keys, launch agents or the console's data is refused in every mode. Terminals are not agent runs and are not sandboxed, and neither is a page in the Session's Browser panel.
+A file the agent saves outside its folders with `save_file` goes through an Approval you answer, and a folder that holds sign-in keys, launch agents or the console's data is refused as its destination in every mode. Terminals and pages in the Session's Browser panel are not agent runs; they run as you too.
 
 ## Production data
 

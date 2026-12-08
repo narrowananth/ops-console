@@ -401,7 +401,7 @@ describe('the agent’s start_process', () => {
     expect(described.folder).toBe(WORKING_DIR);
     expect(described.summary).toContain('pnpm dev --port 5173');
     expect(described.summary).toContain(WORKING_DIR);
-    expect(described.summary).toContain("Runs as you, outside the sandbox, with this Repo's environment.");
+    expect(described.summary).toContain("Runs as you, with this Repo's environment.");
     await expect(service.describeStart(sessionId, { name: 'web', command: 'ls', folder: '/' })).rejects.toThrow(
       /working folder/,
     );

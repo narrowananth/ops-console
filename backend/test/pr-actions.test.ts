@@ -835,7 +835,7 @@ describe('Review with agent, posting', () => {
 });
 
 describe('what a PR action Session may do', () => {
-  it('offers the three submit tools and none of the Session tools that leave the sandbox', async () => {
+  it('offers the three submit tools and none of the Session tools that run as the operator', async () => {
     const ctx = await start();
     await address(ctx);
     const servers = ctx.daemon.sdk.calls[0]?.options.mcpServers ?? {};

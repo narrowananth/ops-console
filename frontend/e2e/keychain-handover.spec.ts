@@ -15,9 +15,6 @@ async function mockStatus(page: Page, handover: () => unknown, wait: unknown = I
   await page.route('**/api/terminals/disk-access', (route) =>
     route.fulfill({ json: { data: { granted: true, app_path: '/Applications/Ops Console.app' } } }),
   );
-  await page.route('**/api/terminals/run-sandbox', (route) =>
-    route.fulfill({ json: { data: { status: 'on', reason: null } } }),
-  );
   await page.route('**/api/terminals/start-at-login', (route) =>
     route.fulfill({ json: { data: { on: true, dev_build: false } } }),
   );

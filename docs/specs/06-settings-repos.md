@@ -25,7 +25,7 @@ Sessions, Verifications and Fixes run inside a local git repository, and Monitor
 
 - **Identity**: a Repo is its top folder. Two Repos may share a name; the path tells them apart.
 - **Live, not stored**: branch, dirty state and the branch list. A branch and dirty read is kept 10 seconds.
-- **Git without programs**: the console runs `git` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, because it runs outside the Run sandbox in folders an agent run wrote in ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)).
+- **Git without programs**: the console runs `git` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, because it runs outside the Run sandbox in folders an agent run wrote in ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 - **Groups**: not in this spec. Repos are one flat list.
 - **Project servers**: a name a user or local server already holds wins over the same name in a `.mcp.json`. A removed project server keeps no Repo, so Authenticate on its row is refused with `validation_failed`; it is added again from the form.
 

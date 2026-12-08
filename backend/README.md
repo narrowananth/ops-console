@@ -28,7 +28,7 @@ src/
 ├── monitor/            # Services, Scans, Alerts, Verification, Fix
 ├── devtools/           # devtools Sessions scoped to Connections
 ├── anonymous-tools/    # the setup tools of an Anonymous Session, masked secrets
-├── machine/            # Full Disk Access, Start at login, Run sandbox gates
+├── machine/            # Full Disk Access and Start at login gates, Local tools
 └── updates/            # newest GitHub release, install, auto-update
 drizzle/                # Drizzle Kit output, never edited once applied
 test/                   # daemon on a temporary data folder; fakes for claude, MCP and Keychain

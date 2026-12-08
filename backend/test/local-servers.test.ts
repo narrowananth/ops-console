@@ -94,8 +94,8 @@ describe('local servers', () => {
     });
   });
 
-  it("leaves out the agent's own listener, the sandbox's filtering proxy, though its folder is the Session's", async () => {
-    // The proxy is a port of the `claude` process, which runs in the Session's folder and answers only as a proxy.
+  it("leaves out the agent's own listener, though its folder is the Session's", async () => {
+    // The listener is a port of the `claude` process, which runs in the Session's folder and serves no page.
     // A copy of node named `claude`: `ps` names a process by its real path, so a link would read as `node`.
     const agent = path.join(await tempDir('ops-console-agent-'), 'claude');
     await copyFile(process.execPath, agent, constants.COPYFILE_FICLONE);

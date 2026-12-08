@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { lstatSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,7 +53,7 @@ import { type ApprovalRequest, ApprovalsService, type Decision } from '../action
 import { classifyCall, mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { claudeEnv } from '../claude-cli/claude-cli';
-import { DATA_DIR, RUNTIME_FILE } from '../common/data-dir';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
@@ -91,7 +90,7 @@ import { CRUCIAL_NO, CRUCIAL_YES, crucialOperation, sourceOf } from './crucial-o
 import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
-import { classifyCli, type IntegrationInput, integrationInputSchema, outsideFile, runCli } from './integration-cli';
+import { classifyCli, type IntegrationInput, integrationInputSchema, runCli } from './integration-cli';
 import { changeTargets, classifyToolCommand } from './local-tool-commands';
 import { LocalToolsNote } from './local-tools-note';
 import { mcpScope, offersNewRelicQuery } from './mcp-scope';
@@ -123,7 +122,6 @@ import {
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf, saidIn } from './run-failure';
 import { activityOf } from './run-insight';
-import { gitControl, runSandbox, worktreeGitDirs } from './run-sandbox';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
 import { isOperatorChat, isTriggerRun, type Run, RunRegistry, type RunSummary } from './runs';
@@ -277,7 +275,7 @@ export const HOST_WRITE_DENIALS = [
   ].flatMap((verb) => [`mcp__github__${verb}_*`, `mcp__gitlab__${verb}_*`]),
 ];
 
-/** A run that only reads: it has no tool that edits files, and its sandbox leaves the working folder read-only. */
+/** A run that only reads: it has no tool that edits files. */
 const READ_ONLY_DENIALS = ['Edit', 'MultiEdit', 'NotebookEdit', 'Write'];
 
 const HIDDEN_TEXT_WARNING =
@@ -289,40 +287,6 @@ function commandSummary(toolName: string, input: Record<string, unknown>): strin
   return toolName === 'Bash' && shown !== `$ ${String(input.command ?? '')}`
     ? `${shown}\n${HIDDEN_TEXT_WARNING}`
     : shown;
-}
-
-/** A permission rule's form of an absolute path. */
-const absolute = (file: string) => `/${file}`;
-
-/**
- * File tools run in Claude Code's own process, outside the Run sandbox's profile (ADR 0006), so the same limits are
- * permission rules, which `disallowedTools` holds in every mode: no reading the login Keychain folder or the installed
- * app, and no editing the git control files the daemon's `git` later reads.
- */
-function fileToolDenials(
-  workingDir: string,
-  home: string = os.homedir(),
-  repoFolders: string[] = [],
-  dataDir?: string,
-): string[] {
-  const closed = [path.join(home, 'Library', 'Keychains', '**'), path.join(home, '.ops-console', '**')];
-  return [
-    ...closed.flatMap((file) => [`Read(${absolute(file)})`, `Edit(${absolute(file)})`]),
-    // The daemon's session token reaches its API as the operator. Claude Code holds `Read` rules for `Grep` and `Glob` too.
-    ...(dataDir === undefined ? [] : [`Read(${absolute(path.join(dataDir, RUNTIME_FILE))})`]),
-    ...[workingDir, ...repoFolders]
-      .flatMap((folder) => gitControl(folder, gitFileOf(folder)))
-      .map((file) => `Edit(${absolute(file)})`),
-  ];
-}
-
-/** Whether the folder's `.git` is a file, as it is in a worktree. */
-function gitFileOf(workingDir: string): boolean {
-  try {
-    return lstatSync(path.join(workingDir, '.git')).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /** How a run the console starts itself differs from an operator's message. */
@@ -1420,8 +1384,8 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * `gh` keeps its token in the login Keychain, which the Run sandbox blocks, so a run signs `gh` in through
-   * `GH_TOKEN` with the copy the GitHub Connector holds (ADR 0006). With no Connector there is none to give.
+   * A run signs `gh` in through `GH_TOKEN` with the copy the GitHub Connector holds, so `gh` works in a run even where
+   * the operator never signed `gh` in. With no Connector there is none to give.
    */
   private async githubEnv(): Promise<Record<string, string>> {
     const server = CONNECTOR_SERVERS[ConnectorId.Github];
@@ -1575,9 +1539,7 @@ export class AgentRuntime implements OnModuleDestroy {
             (used?.output_tokens ?? 0) +
             (used?.cache_read_input_tokens ?? 0) +
             (used?.cache_creation_input_tokens ?? 0);
-          // Only a sandbox refusal is worth the operator's eyes; other result text stays in the transcript.
           const said = message.subtype === 'success' ? message.result : message.errors?.join('; ');
-          if (failed && typeof said === 'string' && /sandbox/i.test(said)) run.failure = said;
           // Every failure's words go to its Run outcome, with the code of the API error that came before them.
           if (failed && typeof said === 'string' && said !== '') {
             run.error = {
@@ -1668,7 +1630,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Trigger skill and Helper skills, or a skill message's own.
     const held = run.skills;
-    // The run's skills sit in a folder of their own that the Run sandbox lets it read.
+    // The run's skills sit in a folder of their own.
     const skillFolder = held.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
     // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
     const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
@@ -1715,17 +1677,6 @@ export class AgentRuntime implements OnModuleDestroy {
     const tools: string[] = [];
     const options: Options = {
       cwd: run.workingDir,
-      sandbox: runSandbox({
-        workingDir: run.workingDir,
-        repos: repoFolders.map((folder) => ({ path: folder, gitFile: gitFileOf(folder) })),
-        readOnly: run.readOnly,
-        gitFile: gitFileOf(run.workingDir),
-        dataDir: this.dataDir,
-        // A Session's own worktree commits into the Repo's git folder, which sits outside it.
-        ...(kind?.ownWorktree && run.workingDir === kind.workingDir(session)
-          ? { gitDirs: worktreeGitDirs(run.workingDir) }
-          : {}),
-      }),
       // A folder that holds pull request code never adds its own settings, hooks, servers or memory to the run.
       ...(run.projectSettings ? {} : { settingSources: ['user' as const] }),
       ...(scope.none ? { strictMcpConfig: true } : {}),
@@ -1776,7 +1727,7 @@ export class AgentRuntime implements OnModuleDestroy {
         const browser = operatorChat && this.browserTools?.offers(run.sessionId) ? this.browserTools : null;
         const processes = operatorChat && this.processTools?.offers(run.sessionId) ? this.processTools : null;
         const saver = outputFolder === null ? null : this.outputs;
-        // The integration CLIs run in the daemon, outside the sandbox, in the Session's output folder.
+        // The integration CLIs run in the daemon, as the operator, in the Session's output folder.
         const integrations =
           outputFolder === null
             ? null
@@ -1838,7 +1789,6 @@ export class AgentRuntime implements OnModuleDestroy {
       agents: CONSOLE_SUBAGENTS,
       disallowedTools: [
         ...MERGE_DENIALS,
-        ...fileToolDenials(run.workingDir, undefined, repoFolders, this.dataDir),
         ...(run.readOnly ? READ_ONLY_DENIALS : []),
         // Log text steers a Verification: it writes to no Git host and to no Connection (ADR 0002).
         ...(run.purpose === RunPurpose.Verify ? HOST_WRITE_DENIALS : []),
@@ -1946,7 +1896,7 @@ export class AgentRuntime implements OnModuleDestroy {
   /**
    * The attempt failed in a way that passes on its own: the silence watchdog cut it, Claude Code's process died
    * (`thrown`, with no error the console can name), or the API was overloaded, failing or out of reach. A failure the
-   * console already explained (the Run sandbox, the Session folder, the Skills) is not.
+   * console already explained (the Keychain, the Session folder, the Skills) is not.
    */
   private transient(run: Run, thrown: boolean): boolean {
     if (run.silent) return true;
@@ -2725,11 +2675,11 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Saving an output file outside the run's folders asks in every Access mode but full: the daemon, outside the sandbox, writes
-   * where the operator says. A call with no such file or no such folder is refused before it asks.
+   * Saving an output file outside the run's folders asks in every Access mode but full: the daemon writes where the
+   * operator says. A call with no such file or no such folder is refused before it asks.
    */
   /**
-   * `run_integration`: the daemon runs an integration CLI outside the Run sandbox (ADR 0006). The command is classified
+   * `run_integration`: the daemon runs an integration CLI as the operator. The command is classified
    * by its words first. A read runs at once. A write asks in every Access mode but full, and only a chat run
    * may write: a Verification or a review reads. Sign-in, tokens, merges and anything not on the lists are refused.
    */
@@ -2754,10 +2704,6 @@ export class AgentRuntime implements OnModuleDestroy {
     const { cli, args } = parsed.data;
     const verdict = classifyCli(cli, args);
     if (verdict.kind === 'deny') return refuse(verdict.reason);
-    const outputFolder = this.outputs.ensure(run.sessionId);
-    const file = outsideFile(args, [...run.editRoots, run.workingDir, outputFolder], outputFolder);
-    if (file)
-      return refuse(`${file} is a file outside your folders: the CLI runs outside the sandbox and may not read it.`);
     // A PR action Session writes to the Git host only through its tool call, so its host CLIs read only.
     if (
       verdict.kind === 'write' &&
@@ -2770,7 +2716,7 @@ export class AgentRuntime implements OnModuleDestroy {
       sessionId: run.sessionId,
       kind: ActionKind.Shell,
       target: cli,
-      command: `outside the sandbox: ${command}`,
+      command: `in the console: ${command}`,
       isProd: false,
     });
     run.toolRows.set(stepId, row);
@@ -2779,7 +2725,7 @@ export class AgentRuntime implements OnModuleDestroy {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'allow',
-          permissionDecisionReason: 'A read: the console runs it outside the sandbox.',
+          permissionDecisionReason: 'A read: the console runs it.',
         },
       };
     }
@@ -2799,7 +2745,7 @@ export class AgentRuntime implements OnModuleDestroy {
         actionLogId: row,
         sessionId: run.sessionId,
         kind: ApprovalKind.Command,
-        summary: `Run outside the sandbox, as you: ${command}`,
+        summary: `Run in the console, as you: ${command}`,
         isProd: false,
         trustCli: cli,
       },
@@ -2911,7 +2857,7 @@ export class AgentRuntime implements OnModuleDestroy {
     };
   }
 
-  /** Starting a process asks in every Access mode but full: it runs as the operator, outside the sandbox. */
+  /** Starting a process asks in every Access mode but full: it runs as the operator. */
   private async approveStartProcess(
     run: Run,
     toolInput: Record<string, unknown>,
@@ -3046,7 +2992,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * Full access asks about nothing but a PROD write: the console's own tools (integration writes, Repo moves, saved
-   * files, processes, page scripts, spawned Sessions) run at once. Merge, sign-in and sandbox refusals still hold.
+   * files, processes, page scripts, spawned Sessions) run at once. Merge and sign-in refusals still hold.
    * `always` asks in full access too: a delete in a service outside this Mac.
    */
   private async ask(

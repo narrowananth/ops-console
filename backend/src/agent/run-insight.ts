@@ -300,7 +300,7 @@ export function classifyFailure(input: {
       kind: FailureKind.WriteBlocked,
       what_happened: doing,
       likely_cause:
-        'The Run sandbox closes the login Keychain folder and the git control files, and a read-only run cannot change its working folder.',
+        'The file or folder is not writable for the operator, or a read-only run tried to change its working folder.',
       what_to_do: 'Tell the agent to leave that path alone, then Retry.',
       raw,
       resets_at: null,

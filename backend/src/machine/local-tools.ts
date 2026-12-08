@@ -473,5 +473,5 @@ function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
     }
     return `${tool.id} (${facts.filter(Boolean).join('; ')})`;
   };
-  return `Tools on this Mac. ${found.map(describe).join(', ')}. They run with the operator's own logins, inside your sandbox, as in their terminal. A command that changes something asks the operator first (docker run, exec or build; kubectl apply, exec or scale; helm install; terraform import), and a delete, a terraform apply or destroy, and any command the console cannot place always ask. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
+  return `Tools on this Mac. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. A command that changes something asks the operator first (docker run, exec or build; kubectl apply, exec or scale; helm install; terraform import), and a delete, a terraform apply or destroy, and any command the console cannot place always ask. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
 }

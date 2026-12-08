@@ -43,7 +43,7 @@ async function start() {
 }
 
 describe('the agent starts processes and uses the browser', () => {
-  it('asks for start_process in every Access mode but full, showing the command and that it runs outside the sandbox (26)', async () => {
+  it('asks for start_process in every Access mode but full, showing the command and that it runs as the operator (26)', async () => {
     const { server } = await writeFixtures();
     for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
       const ctx = await start();
@@ -53,7 +53,7 @@ describe('the agent starts processes and uses the browser', () => {
       await ctx.http.post(`/sessions/${id}/messages`, { text: 'start the api' });
       const [wait] = await until(ctx.pending, (list) => list.length === 1, `an Approval in ${mode} mode`);
       expect(wait?.summary).toContain(command);
-      expect(wait?.summary).toContain('outside the sandbox');
+      expect(wait?.summary).toContain('Runs as you');
       // The tool has not run before the yes.
       expect(ctx.daemon.sdk.ran).toEqual([]);
       await ctx.http.post(`/approvals/${wait?.id}/decision`, { decision: 'approved' });

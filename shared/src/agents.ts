@@ -59,7 +59,7 @@ export enum FailureClass {
   TransportError = 'transport_error',
   /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
   PermissionError = 'permission_error',
-  /** The Run sandbox refused or could not start. */
+  /** The Run sandbox refused or could not start. Kept for runs recorded before the console dropped the sandbox. */
   Sandbox = 'sandbox',
   /** A tool call failed and the run ended on it. */
   ToolError = 'tool_error',
@@ -310,7 +310,7 @@ export const sessionSchema = z.object({
   extra_repo_ids: z.array(z.string()),
   state: z.enum(SessionState),
   last_message_preview: z.string().nullable(),
-  /** Why the last run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */
+  /** Why the last run failed, when the console can say, such as the Keychain did not answer. */
   last_error: z.string().nullable(),
   created_at: z.string(),
   last_active_at: z.string(),

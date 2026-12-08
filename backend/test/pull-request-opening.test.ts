@@ -377,7 +377,8 @@ describe('Pull request opening', () => {
     expect(append).toContain(OPEN_PULL_REQUEST_TOOL);
     // Every run is told to work from the newest production branch, whichever skill it follows.
     expect(append).toContain('Latest code first');
-    expect(append).toContain('Never run git fetch');
+    expect(append).toContain('Never push yourself');
+    expect(append).not.toContain('Never run git fetch');
   });
 
   it('gives the console tool to a Session in its Repo folder and to no other run (1)', async () => {
@@ -431,7 +432,7 @@ describe('Pull request opening', () => {
         (list) => list.length === 1,
         'the Approval',
       );
-      expect(approval?.summary).toBe('Run outside the sandbox, as you: gh pr comment 12 --body hi');
+      expect(approval?.summary).toBe('Run in the console, as you: gh pr comment 12 --body hi');
       await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
       await until(
         async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,

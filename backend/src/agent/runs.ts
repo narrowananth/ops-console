@@ -110,7 +110,7 @@ export type Run = {
   silent: boolean;
   /** The folders the agent's file tools may write in; set when the run starts. */
   editRoots: string[];
-  /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */
+  /** Why the run failed, when the console can say, such as the Keychain did not answer. */
   failure: string | null;
   /** The exact error the run ended on, every kind, for its Run outcome; unset when there was none. */
   error?: RunError | undefined;

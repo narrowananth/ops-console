@@ -292,7 +292,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'run_integration',
-              "Runs an integration CLI (pup for Datadog, gh, glab, bkt, slashdocs) outside your sandbox, as the operator, where their sign-in works. Give cli and args: the command words first, then the flags, one argument per entry, no shell (for example gh with args pr, view, 12, --repo, owner/name). A read runs at once. A write (comment, create, update, mute) waits for the operator's Approval. Sign-in, tokens, extensions, aliases, config and merges are refused. Your commands cannot run these CLIs themselves.",
+              "Runs an integration CLI (pup for Datadog, gh, glab, bkt, slashdocs) in the console, as the operator, and records it in the Action Log. Give cli and args: the command words first, then the flags, one argument per entry, no shell (for example gh with args pr, view, 12, --repo, owner/name). A read runs at once. A write (comment, create, update, mute) waits for the operator's Approval. Sign-in, tokens, extensions, aliases, config and merges are refused.",
               integrationInputSchema.shape,
               async (args) => {
                 const done = await integrations.run(args);

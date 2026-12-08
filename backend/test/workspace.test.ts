@@ -1286,14 +1286,12 @@ describe('Agent Review', () => {
     );
     expect(ctx.daemon.sdk.calls).toHaveLength(calls + 1);
     expect(ctx.daemon.sdk.calls.at(-1)?.prompt).toContain('Can we skip the check?');
-    // The answer is a discussion: it holds the host-write denials, loads no project settings and cannot change the
-    // checkout it runs in.
+    // The answer is a discussion: it holds the host-write denials, loads no project settings and has no edit tools.
     const answered = ctx.daemon.sdk.calls.at(-1)?.options;
     expect(answered?.disallowedTools).toEqual(
       expect.arrayContaining(['Bash(git push:*)', 'Bash(gh api:*)', 'Write', 'Edit']),
     );
     expect(answered?.settingSources).toEqual(['user']);
-    expect(answered?.sandbox?.filesystem?.allowWrite).not.toContain(answered?.cwd);
     // Like a job's turn, it sees only its Helper skills and the Default skills, and the bundled skills are blocked.
     expect(answered?.skills).toEqual(['ops-console-defaults:docs', 'ops-console-defaults:diagrams']);
     expect(answered?.disallowedTools).toEqual(

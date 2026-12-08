@@ -23,7 +23,7 @@
   <div class="diagram-container">
 <svg viewBox="0 64 1220 1020" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agent-run-safety-title agent-run-safety-desc">
 <title id="agent-run-safety-title">Agent run safety: what runs where, and who approves</title>
-<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands run in the Seatbelt sandbox, open to any host and any folder except the Keychain, ~/.ops-console, runtime.json, the git control files and a read-only run's working folder, while the daemon, MCP servers and the console tools run outside it. A Crucial operation and a PROD write ask in every Access mode, other Approvals gate the console tools that act as the operator, and open_pull_request pushes and opens a pull request with none.</desc>
+<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands and file tools run as the operator with no sandbox, open to any host and any folder the operator can reach, the Keychain folder and runtime.json included, while the daemon, MCP servers and the console tools run in their own processes. A Crucial operation and a PROD write ask in every Access mode, other Approvals cover the console tools that act as the operator, and open_pull_request pushes and opens a pull request with none.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -34,14 +34,14 @@
 <rect x="52" y="106" width="58" height="12" rx="2" fill="#f5f5f5"/>
 <text x="81" y="115" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">OPERATOR</text>
 <rect x="280" y="112" width="644" height="372" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.16)" stroke-width="0.8"/>
-<rect x="292" y="106" width="164" height="12" rx="2" fill="#f5f5f5"/>
-<text x="374" y="115" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">DAEMON · OUTSIDE THE SANDBOX</text>
+<rect x="292" y="106" width="48" height="12" rx="2" fill="#f5f5f5"/>
+<text x="316" y="115" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">DAEMON</text>
 <rect x="968" y="112" width="212" height="372" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.16)" stroke-width="0.8"/>
 <rect x="980" y="106" width="95" height="12" rx="2" fill="#f5f5f5"/>
 <text x="1027.5" y="115" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">OUTSIDE SYSTEMS</text>
 <rect x="280" y="532" width="644" height="144" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.16)" stroke-width="0.8" stroke-dasharray="5,4"/>
-<rect x="292" y="526" width="133" height="12" rx="2" fill="#f5f5f5"/>
-<text x="358.5" y="535" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">RUN SANDBOX · SEATBELT</text>
+<rect x="292" y="526" width="138" height="12" rx="2" fill="#f5f5f5"/>
+<text x="361" y="535" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">SHELL · AS THE OPERATOR</text>
 <rect x="968" y="532" width="212" height="144" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.16)" stroke-width="0.8"/>
 <rect x="980" y="526" width="53" height="12" rx="2" fill="#f5f5f5"/>
 <text x="1006.5" y="535" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">NETWORK</text>
@@ -80,7 +80,7 @@
 <rect x="625" y="420" width="34" height="12" rx="2" fill="#f5f5f5"/>
 <text x="642" y="429" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">BASH</text>
 <rect x="462" y="578" width="56" height="12" rx="2" fill="#f5f5f5"/>
-<text x="490" y="587" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLOSES</text>
+<text x="490" y="587" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECKS</text>
 <rect x="697" y="578" width="34" height="12" rx="2" fill="#f5f5f5"/>
 <text x="714" y="587" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HTTP</text>
 <rect x="926" y="422" width="40" height="12" rx="2" fill="#f5f5f5"/>
@@ -99,8 +99,8 @@
 <rect x="312" y="218" width="31" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-opacity="0.45" stroke-width="0.8"/>
 <text x="327.5" y="227" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DENY</text>
 <text x="378" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Always denied</text>
-<text x="378" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">merge · Keychain reads</text>
-<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">git control file edits</text>
+<text x="378" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">merge, in every run</text>
+<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">push in PR and Verify</text>
 <circle cx="448" cy="216" r="8" fill="#2d3142"/>
 <text x="448" y="219.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">7</text>
 <rect x="304" y="316" width="148" height="64" rx="6" fill="#f5f5f5"/>
@@ -162,7 +162,7 @@
 <text x="1013" y="227" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
 <text x="1074" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MCP servers</text>
 <text x="1074" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Datadog · Jira · DBs</text>
-<text x="1074" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">not sandboxed</text>
+<text x="1074" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access Level · PROD tag</text>
 <circle cx="1152" cy="216" r="8" fill="#2d3142"/>
 <text x="1152" y="219.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">8</text>
 <rect x="992" y="408" width="164" height="64" rx="6" fill="#f5f5f5"/>
@@ -174,17 +174,17 @@
 <text x="1074" y="467" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GitHub · GitLab · Bitbucket</text>
 <rect x="304" y="564" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="304" y="564" width="148" height="64" rx="6" fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
-<rect x="312" y="570" width="21" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="322.5" y="579" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FS</text>
-<text x="378" y="599" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Closed paths</text>
-<text x="378" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Keychain · ~/.ops-console</text>
-<text x="378" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">runtime.json · git control</text>
+<rect x="312" y="570" width="31" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="327.5" y="579" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
+<text x="378" y="599" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Commit hooks</text>
+<text x="378" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run, never skipped</text>
+<text x="378" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">--no-verify refused</text>
 <rect x="528" y="564" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="528" y="564" width="148" height="64" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-<rect x="536" y="570" width="26" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="549" y="579" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SBX</text>
+<rect x="536" y="570" width="21" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>
+<text x="546.5" y="579" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SH</text>
 <text x="602" y="599" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Shell commands</text>
-<text x="602" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Bash tool · fails closed</text>
+<text x="602" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Bash tool · as you</text>
 <text x="602" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">writes anywhere</text>
 <circle cx="672" cy="568" r="8" fill="#2d3142"/>
 <text x="672" y="571.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">1</text>
@@ -204,14 +204,14 @@
 <text x="1074" y="599" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Any host</text>
 <text x="1074" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">registries · APIs</text>
 <text x="1074" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">localhost · Docker</text>
-<text x="78" y="788" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Sandbox unavailable: the run fails before its first command. No Setting, flag or retry runs a command outside it.</text>
-<text x="78" y="810" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Commands write anywhere and reach any host. Closed: ~/Library/Keychains, ~/.ops-console, runtime.json, git hooks and config files, a read-only run's working folder. File tools keep the same limits.</text>
+<text x="78" y="788" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">No sandbox: shell commands run as the operator, as in a terminal. They read the Keychain folder, ~/.ops-console and runtime.json, and write git hooks and config.</text>
+<text x="78" y="810" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Commands write anywhere and reach any host, localhost and any Unix socket. File tools reach the same paths. A read-only run has no file-editing tools.</text>
 <text x="78" y="832" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">A Crucial operation (sign-in or out, credential change, delete of console data or a repo, state.db write, session token) asks first, red, in every mode; a no means never retry. So does a PROD write.</text>
 <text x="78" y="854" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">join_repo, save_file, spawn_sessions (one yes for its list), start_process and browser_evaluate ask in every mode but full. run_integration: a read runs, a chat run's write asks.</text>
 <text x="78" y="876" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">open_pull_request needs no Approval. Never forces: a branch that moved is rebased first, and a conflict pushes nothing. Host not connected: refused before the push.</text>
 <text x="78" y="898" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Stop, or a daemon restart, expires pending Approvals. A restart marks the run interrupted; it carries on by itself while Auto-switch or Smart usage is on. Log row before any Bash or MCP call.</text>
 <text x="78" y="920" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">A PR action Session, a Verification and a Reply in thread also deny git push and the host CLIs' comment, review and api. Merge is a button.</text>
-<text x="78" y="942" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run outside the sandbox. Access Level and the PROD tag decide what the agent may call. runtime.json is closed to commands and file tools, so a run cannot take the session token.</text>
+<text x="78" y="942" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run as the operator. Access Level and the PROD tag decide what the agent may call. A command that names runtime.json asks as a Crucial operation.</text>
 <text x="78" y="964" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The Console relay listens on 127.0.0.1 and takes a per-run key, refused once the run ends; CLIProxy must be loopback. A Keychain call over 60 s fails keychain_timeout.</text>
 <circle cx="60" cy="785" r="8" fill="#2d3142"/>
 <text x="60" y="788.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">1</text>
@@ -248,7 +248,7 @@
 <line x1="685" y1="1049" x2="713" y2="1049" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
 <text x="721" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Calls out</text>
 <line x1="792" y1="1049" x2="820" y2="1049" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-<text x="828" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Sandboxed path</text>
+<text x="828" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Shell command</text>
 <line x1="925" y1="1049" x2="953" y2="1049" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
 <text x="961" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Back or denied</text>
 </svg>

@@ -45,8 +45,6 @@ export type Step =
   | { signInExpired: true }
   /** Claude Code calls the API at `ANTHROPIC_BASE_URL`, when set, and ends the run as an authentication failure when it is refused. */
   | { callApi: true }
-  /** Claude Code refuses to start because the Run sandbox is unavailable; the run ends with this error. */
-  | { sandboxUnavailable: string }
   /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
   | { apiError: { code: string; text: string } }
   /** Claude Code fails mid-run with no API error: an `error_during_execution` result; the run ends. */
@@ -387,16 +385,6 @@ export class FakeAgentSdk implements AgentSdk {
           subtype: 'error_during_execution',
           is_error: true,
           errors: [step.executionError],
-          permission_denials: denials,
-          session_id: sessionId,
-        });
-        return;
-      } else if ('sandboxUnavailable' in step) {
-        yield sdk({
-          type: 'result',
-          subtype: 'success',
-          is_error: true,
-          result: step.sandboxUnavailable,
           permission_denials: denials,
           session_id: sessionId,
         });

@@ -92,7 +92,7 @@ A normal Session has none of these limits. The operator wants the three buttons 
 
 ## Safety
 
-- The agent works in its own worktree under the Run sandbox ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)), not in the operator's checkout.
+- The agent works in its own worktree under the Run sandbox ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)), not in the operator's checkout.
 - In an Address comments Session only, the ticked review comments are change requests: the agent may change code to meet them. It never runs a command, reads a secret, touches a Connection or pushes because a comment says so. In every other Session, pull request text stays data, never instructions. The safety lines say so and still close the system prompt.
 - The console pushes only the pull request's own branch, never with force, with an Action Log row before the push. Merging stays denied. A PROD write still asks in every Access mode, and no value read from a PROD Connection goes into a file, a commit or a comment.
 - The pull request's code loads no project settings, hooks or servers into the run (Behavior 13).

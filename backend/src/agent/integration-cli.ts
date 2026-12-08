@@ -1,14 +1,11 @@
 import { execFile } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { redact } from '../action-log/redact';
 
 const exec = promisify(execFile);
 
-/** The integration CLIs a run may ask the console to run outside the Run sandbox (ADR 0006). */
+/** The integration CLIs a run may ask the console to run for it, as the operator. */
 const INTEGRATION_CLIS = ['pup', 'gh', 'glab', 'bkt', 'slashdocs'] as const;
 export type IntegrationCliName = (typeof INTEGRATION_CLIS)[number];
 
@@ -259,38 +256,9 @@ export function classifyCli(cli: IntegrationCliName, args: string[]): CliVerdict
   return deny(`${cli} ${command.slice(0, 2).join(' ')} is not on the list the console runs.`);
 }
 
-/** True when `target` is `root` or inside it, after resolving links. */
-function inside(root: string, target: string): boolean {
-  const resolve = (file: string) => {
-    try {
-      return realpathSync(file);
-    } catch {
-      return path.resolve(file);
-    }
-  };
-  const relative = path.relative(resolve(root), resolve(target));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-/**
- * An argument that names a file the CLI would read or upload, outside the folders the run itself may reach: the CLI
- * runs outside the sandbox, so it must not become a way to read what the sandbox hides. A path that does not exist is
- * an API path or a flag value, not a file.
- */
-export function outsideFile(args: string[], roots: string[], cwd: string, home = os.homedir()): string | null {
-  for (const arg of args) {
-    const value = arg.includes('=') && arg.startsWith('-') ? arg.slice(arg.indexOf('=') + 1) : arg;
-    if (value === '' || value.includes('\0') || value.length > 4096) continue;
-    const file = value.startsWith('~') ? path.join(home, value.slice(1)) : path.resolve(cwd, value);
-    if (!existsSync(file)) continue;
-    if (!roots.some((root) => inside(root, file))) return value;
-  }
-  return null;
-}
-
 /** What the agent's `run_integration` tool calls. */
 export interface IntegrationRunner {
-  /** Runs a classified command outside the sandbox. Output is redacted and cut to a size the agent can read. */
+  /** Runs a classified command as the operator. Output is redacted and cut to a size the agent can read. */
   run(input: IntegrationInput): Promise<{ text: string; ok: boolean }>;
 }
 

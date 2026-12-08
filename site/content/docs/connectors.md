@@ -148,7 +148,7 @@ Use a profile with the `CloudWatchLogsReadOnlyAccess` policy. The console cannot
 
 Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert and for a chat with no Alert. It does not start for a Fix, a pull request job or a review. The agent may use only its four log tools: list Log groups, run a Logs Insights query, read the results and cancel the query.
 
-That server is started by Claude Code, outside the Run sandbox, and it has the rights the profile has.
+That server is started by Claude Code and has the rights the profile has.
 
 Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect removes the MCP server and leaves the AWS profile and the account as they are.
 

@@ -51,7 +51,7 @@ export type Published = { number: number; url: string; created: boolean };
 
 /**
  * Pushing a branch and opening its pull request. The agent only commits and writes the text; the console does the
- * rest in the daemon, outside the Run sandbox, as the operator (ADR 0005, ADR 0006). Same steps for every Git host.
+ * rest in the daemon, as the operator (ADR 0002, ADR 0005). Same steps for every Git host.
  */
 @Injectable()
 export class PullRequestOpeningService implements PullRequestOpener {

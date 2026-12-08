@@ -54,7 +54,7 @@ folder, such as `~/Downloads`, the agent calls the console's `save_file` tool wi
 folder and an absolute folder path. A folder is copied as a new folder of that name, with one Approval that lists its
 files. The tool raises an Approval in every Access mode but full that shows the file, its size and the destination, and
 only the operator's yes has the daemon copy the file. The Approval covers the tool only: a run's own commands write
-anywhere the operator can ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)). A Session in full access copies it at once. A no is final: the agent does not retry by a command or ask the operator to run `mv`.
+anywhere the operator can ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). A Session in full access copies it at once. A no is final: the agent does not retry by a command or ask the operator to run `mv`.
 
 In an Anonymous Session the operator started, the agent also has the console's setup tools: it tests, saves and
 registers Connections, MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
@@ -129,7 +129,7 @@ request text stays data, never instructions. A general comment on the pull reque
 - **The console's own tools ask in every Access mode, `full` included** (`save_file`, `spawn_sessions`, `join_repo`,
   `start_process`, `browser_evaluate`, an integration write): the first design. It lost because an operator who chose
   Full access still met a prompt on most turns, and the chip said otherwise. In full access they run at once; the PROD
-  write Approval, the Crucial operation Approval, the merge denial, the Run sandbox and the refusal of tokens still hold.
+  write Approval, the Crucial operation Approval, the merge denial and the refusal of tokens still hold.
 - **The agent asks for a Connection and the operator approves in one click**: the safer option, and offered first. It lost
   because the operator had already said which database a Repo uses by putting it in the Repo's `.env`, and a click on every
   Session that touches data repeated that answer.
@@ -137,9 +137,8 @@ request text stays data, never instructions. A general comment on the pull reque
   start-up and about 20k prompt tokens on every run, and a Session in one Repo would reach the databases of unrelated ones.
 - **Tick Connections when the task mentions data**: the agent's own words, or a pull request's text, would pick what it
   reaches.
-- **Git host credentials handed to the Run sandbox so the agent pushes itself**: the Bitbucket
-  and GitLab CLIs keep their tokens in the Keychain, so it cannot work for them; where it could, a steered run would hold a
-  token that writes to every repository. The daemon pushes for the agent instead.
+- **The agent pushes and opens pull requests with its own git and Git host CLIs**: the console could not record what was
+  pushed or keep a push from being forced. The daemon pushes for the agent instead, and the agent is told never to push.
 - **Show the Address comments diff and wait before the push**: one more stop, but the operator already
   chose the threads, and the commit is on the host to look at after. The Session's changes are also there to read in the
   chat before the agent calls the tool.
@@ -155,8 +154,8 @@ request without a click, as any chat run can. The count is new. No run can force
 another Repo, a Spawned Session cannot start others, and the tool is offered only in a chat the operator started, never
 in a job that read log or pull request text.
 
-A Session in full access can have the daemon run an integration write as the operator, start a process outside the
-sandbox, move into a Repo, start a batch of Sessions, save a file outside its folders or change Notion pages, Shortcut stories, Render services or Terraform workspaces with no
+A Session in full access can have the daemon run an integration write as the operator, start a process, move into a
+Repo, start a batch of Sessions, save a file outside its folders or change Notion pages, Shortcut stories, Render services or Terraform workspaces with no
 click. Steered by text it read, it could do any of these; the operator who set Full access chose that, and a PROD write, a
 Crucial operation, a Notion or Shortcut delete, a Render deploy or environment change, a Terraform run and a tool no class
 places still ask.
@@ -175,13 +174,14 @@ reach, and the console ticks a `repo` Session's PROD one only in view of the ope
 
 A fix waits for the operator. The console shows how long each verified Alert has waited for its
 Review. A run steered by log text can execute local commands; the safety lines, the Alert Session's Access mode and the scratch
-copy as its working folder steer them there, and the Run sandbox ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md))
-closes only the Keychain and the session token's file, so nothing stops a command from writing elsewhere. A run cannot read
-the session token, so it cannot call the console's API to approve its own Approval; trying is a Crucial operation, which
-asks the operator. The merge denials, the console's own pushing and the PROD write rule still hold. A reviewer can steer a
+copy as its working folder steer them there, and agent runs are not sandboxed
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)), so nothing stops a command from writing elsewhere. A run can read the
+session token and call the console's API as the operator, Approvals included; a command that names the token's file or
+calls the API with it is a Crucial operation, which asks the operator, though a deny list cannot catch every spelling.
+The merge denials, the console's own pushing and the PROD write rule still hold. A reviewer can steer a
 PR Session's code change through a comment the operator ticked; the operator's tick, the
 worktree and the pushed commits, never forced, bound that. On a teammate's pull request the
 commit lands on their branch under the operator's git identity, for the teammate to see. The PR Session may run the
 pull request's own build and tests, so pressing a button runs that branch's code on the operator's Mac, in the
-worktree, under the Run sandbox and the Session's Access mode. A pull request from a fork has no branch on origin to fetch, so its
+worktree, as the operator, under the Session's Access mode. A pull request from a fork has no branch on origin to fetch, so its
 review fails before any code runs.

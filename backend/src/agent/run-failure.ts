@@ -37,9 +37,8 @@ const BY_CODE: Record<string, { failureClass: FailureClass; retryable: boolean |
   [ErrorCode.KeychainTimeout]: verdict(FailureClass.PermissionError, true),
 };
 
-/** Read in this order: a sandbox refusal often says "Operation not permitted" too. */
+/** Read in this order. */
 const BY_TEXT: { pattern: RegExp; failureClass: FailureClass; retryable: boolean | null }[] = [
-  { pattern: /sandbox/i, ...verdict(FailureClass.Sandbox, false) },
   { pattern: /usage limit|rate[ _-]?limit|\b429\b/i, ...verdict(FailureClass.UsageLimit, true) },
   {
     pattern: /\b401\b|authenticat|not logged in|log ?in again|invalid api key|oauth token/i,

@@ -320,8 +320,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * The home's settings load into every run that shares it, outside the sandbox for a hook: a hook found there, which
-   * the console never writes, is removed before the run starts.
+   * The home's settings load into every run that shares it: a hook found there, which the console never writes, is
+   * removed before the run starts.
    */
   private async dropHomeHooks(): Promise<void> {
     for (const name of ['settings.json', 'settings.local.json']) {
