@@ -29,31 +29,13 @@ function localPath(given: string): string {
   return path.resolve(home, given);
 }
 
-/** The login Keychain folder and the installed app: the setup tools never read them (ADR 0006). */
-const closedFolders = () => {
-  const home = os.homedir();
-  return [path.join(home, 'Library', 'Keychains'), path.join(home, '.ops-console')];
-};
-
 /** `realpath`, or the same path when nothing is there yet. */
 const resolved = (file: string) => realpath(file).catch(() => file);
 
-/**
- * The path with its links resolved, refused when it is a closed folder or lies under one. The tools read what this
- * returns, so a link swapped in after the check cannot lead in.
- */
+/** The path as the operator wrote it, and with its links resolved, which the tools read. */
 async function openable(given: string): Promise<{ shown: string; real: string }> {
   const shown = localPath(given);
-  const real = await resolved(shown);
-  for (const folder of closedFolders()) {
-    const closed = await resolved(folder);
-    if (real === closed || real.startsWith(closed + path.sep)) {
-      throw validationFailed(
-        `${shown} is closed to the agent: the login Keychain folder and the installed app are never read`,
-      );
-    }
-  }
-  return { shown, real };
+  return { shown, real: await resolved(shown) };
 }
 
 function fileError(error: unknown, where: string): ApiError {

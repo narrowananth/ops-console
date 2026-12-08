@@ -37,19 +37,21 @@ decision.
    asks in every Access mode but full unless the operator chose "Don't ask again this Session" for that CLI, and sign-in,
    tokens and merges are refused. It no longer refuses an argument that names a file outside the run's folders, since the
    run's own shell reads those files.
+8. The setup tools of an Anonymous Session read and list any local path the operator can, the Keychain folder and
+   `~/.ops-console` included. What they return still has its secrets swapped for placeholders.
 
 ### What must not regress
 
-8. Every run denies the merge commands, the GitHub and GitLab MCP merge tools and the hosts' merge endpoints, in every
+9. Every run denies the merge commands, the GitHub and GitLab MCP merge tools and the hosts' merge endpoints, in every
    Access mode.
-9. The console pushes and opens every pull request. A PR action Session and a Verification deny `git push`, the host
+10. The console pushes and opens every pull request. A PR action Session and a Verification deny `git push`, the host
    CLIs' comment, review and `api` commands and the host MCP write tools.
-10. A Crucial operation asks in every Access mode, `full` included, among them a command that names `runtime.json` and a
+11. A Crucial operation asks in every Access mode, `full` included, among them a command that names `runtime.json` and a
     call to the console's `/api` with a sign-in header. A PROD write asks in every Access mode.
-11. `start_process` asks in every Access mode but full. A read-only run has no file-editing tools.
-12. A run gets `GH_TOKEN` from the GitHub Connector when it holds one. The daemon's `git` turns off hooks and
+12. `start_process` asks in every Access mode but full. A read-only run has no file-editing tools.
+13. A run gets `GH_TOKEN` from the GitHub Connector when it holds one. The daemon's `git` turns off hooks and
     `core.fsmonitor` on every call. Commit hooks run, and the agent may not skip them.
-13. Keychain calls keep their 60-second and 90-second limits and the banner past 10 seconds. Session processes and the
+14. Keychain calls keep their 60-second and 90-second limits and the banner past 10 seconds. Session processes and the
     Session's browser page behave as before.
 
 ## Settled
@@ -113,13 +115,14 @@ label on an older failed run, with a tip saying it comes from before the sandbox
 
 ## Seams
 
-- **Run options the fake Agent SDK receives** (backend + SQLite): 1, 2, 3, 8, 9, 11, 12.
+- **Run options the fake Agent SDK receives** (backend + SQLite): 1, 2, 3, 9, 10, 12, 13.
 - **Run failure classification** (unit): 4, 5.
 - **Machine routes** (backend + SQLite): 6.
 - **Accounts & Privacy, On this machine** (browser): 6.
 - **`run_integration` called through the fake Agent SDK** (backend + SQLite): 7.
-- **Crucial operation check** (unit): 10.
-- **Keychain wait and handover** (browser), **Session processes** (backend + SQLite): 13.
+- **Setup tools' local reads** (unit): 8.
+- **Crucial operation check** (unit): 11.
+- **Keychain wait and handover** (browser), **Session processes** (backend + SQLite): 14.
 
 ## Out of scope
 

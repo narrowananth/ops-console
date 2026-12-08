@@ -22,8 +22,8 @@ The Access mode decides which other edits and commands ask the operator. `WebFet
 
 The setup tools of an Anonymous Session run in the daemon. They save Connections, register MCP Servers and Connectors,
 read the operator's Keychain, and read a local file or folder or a web page. Each that writes or reads a secret raises
-an Approval in every Access mode but full. The file and folder reads refuse the Keychain folder and `~/.ops-console`,
-compared after links are resolved, and what they return has its secrets swapped for placeholders. A Session process
+an Approval in every Access mode but full. The file and folder reads open any path the operator can, the Keychain folder
+and `~/.ops-console` included, and what they return has its secrets swapped for placeholders. A Session process
 (the Terminals dock) and the Session's browser page run as the operator too, outside any agent run
 ([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)).
 
@@ -115,8 +115,7 @@ next commit there; the daemon's own `git` runs none. It can reach a database tun
 credential it can read, start a server others on the network may reach, and write into the package caches, so it could
 poison a cached package for a later build. A read-only run, such as the answer to a reply in a pull request thread,
 has no file-editing tools, but its shell commands can still change the checkout it runs in, which for a reply is the
-Repo's own folder. The setup tools' file reads still refuse the Keychain folder and `~/.ops-console`, which a run's own
-commands can read.
+Repo's own folder.
 
 The guards that stay are the merge denials, the console's pushing and opening of pull requests, the Git host write
 denials in a PR action Session and a Verification, the Crucial operation and PROD write Approvals, the `run_integration`

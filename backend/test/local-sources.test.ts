@@ -29,33 +29,14 @@ afterAll(() => {
   process.env.HOME = savedHome;
 });
 
-/** Each way to name a closed file, and the folder it sits in. */
-const closedFiles = [
-  ['a direct path', path.join(home, 'Library', 'Keychains', 'login.keychain-db')],
-  ['the ~/ form', '~/.ops-console/runtime.json'],
-  ['a link into the app folder', path.join(outside, 'to-app', 'runtime.json')],
-  ['a link in the home folder', '~/keys/login.keychain-db'],
-  ['a .. traversal', '~/Documents/../.ops-console/runtime.json'],
-];
-const closedFolders = [
-  ['a direct path', path.join(home, 'Library', 'Keychains')],
-  ['the ~/ form', '~/.ops-console'],
-  ['a link into the app folder', path.join(outside, 'to-app')],
-  ['a link in the home folder', '~/keys'],
-  ['a .. traversal', '~/Library/../.ops-console/secrets'],
-];
-
 describe('the setup read tools', () => {
-  it.each(closedFiles)('read_local_file refuses %s', async (_how, given) => {
-    await expect(readLocalFile(given, keep)).rejects.toMatchObject({
-      message: expect.stringContaining('closed to the agent'),
-    });
-  });
-
-  it.each(closedFolders)('list_local_folder refuses %s', async (_how, given) => {
-    await expect(listLocalDir(given)).rejects.toMatchObject({
-      message: expect.stringContaining('closed to the agent'),
-    });
+  it('reads the installed app folder and lists the Keychain folder, as any other folder', async () => {
+    expect((await readLocalFile('~/.ops-console/runtime.json', keep)).path).toBe(
+      path.join(home, '.ops-console', 'runtime.json'),
+    );
+    expect((await readLocalFile(path.join(outside, 'to-app', 'runtime.json'), keep)).size).toBe(5);
+    expect((await listLocalDir('~/keys')).entries.map((entry) => entry.name)).toEqual(['login.keychain-db']);
+    expect((await listLocalDir('~/.ops-console')).entries.map((entry) => entry.name)).toContain('secrets');
   });
 
   it('a read macOS refuses tells the operator to turn on Full Disk Access', async () => {
