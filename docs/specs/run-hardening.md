@@ -1,7 +1,7 @@
 # Agent run hardening
 
 **Status:** shipped. The closed data folder in item 4 is superseded by [open-run-sandbox](open-run-sandbox.md)
-and [ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md); the other items hold, with PR action Sessions in place of
+and [ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md); the other items hold, with PR action Sessions in place of
 Agent Review, Reply check and Comment pass.
 **Design:** none. No screen changes.
 

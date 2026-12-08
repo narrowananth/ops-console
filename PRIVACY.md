@@ -63,7 +63,7 @@ Ops Console sends nothing to the project. These things go elsewhere, because you
 | A Grafana or Loki at an address you entered | Log queries the console sends for each Scan, with the token you gave, and the log lines that come back | On each Scan of that Loki logs setup. The address may be on your Mac or elsewhere. |
 | Your databases and other servers added as Connections or MCP Servers | Queries the agent runs and what they return | When the agent uses them. The Access Level and PROD tag of a Connection limit what it may do. |
 | GitHub | A request for the latest release, and the download of an update | When you run `ops-console update`, and when the console checks for a new version |
-| Any host a command the agent runs reaches | A build, a test, a package install or `curl` that a run executes, and the agent's web tools | When the agent runs such a command. The Run sandbox does not limit hosts, so this can be any server your Mac can reach. |
+| Any host a command the agent runs reaches | A build, a test, a package install or `curl` that a run executes, and the agent's web tools | When the agent runs such a command. Nothing limits the hosts a run's commands reach, so this can be any server your Mac can reach. |
 | Websites | The pages you or the agent open in a Session's Browser panel | When a page is opened. The Inspector (Chrome's DevTools) comes with the console and calls no other host, not even Google's field-data and module hosts |
 | npm and other package sources | Package downloads for tools such as an MCP Server that starts with `npx` | When that server starts |
 

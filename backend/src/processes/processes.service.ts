@@ -36,7 +36,7 @@ const STOP_GRACE_MS = 1500;
 const RESTART_GRACE_MS = 500;
 const MAX_OUTPUT_LINES = 500;
 /** A started server needs a moment before it listens: the scanner is asked this often, for this long. */
-/** Claude Code's own process: it runs the Run sandbox's filtering proxy on a loopback port, which serves no page. */
+/** Claude Code's own process: a port it listens on serves no page. */
 const AGENT_PROCESS = 'claude';
 const LISTEN_POLL_MS = 500;
 const LISTEN_WATCH_MS = 30_000;
@@ -101,7 +101,7 @@ const waitUntil = async (done: () => boolean, ms: number): Promise<boolean> => {
 };
 
 /**
- * Commands the daemon runs for a Session, as the operator and outside the Run sandbox. The rows persist; what is
+ * Commands the daemon runs for a Session, as the operator. The rows persist; what is
  * running exists only in memory, so after a daemon restart every row is stopped.
  */
 @Injectable()
@@ -335,7 +335,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     return {
       folder,
       prod,
-      summary: `Start "${input.name}" in ${folder}:\n${input.command}\nRuns as you, outside the sandbox, with this Repo's environment.${warning}`,
+      summary: `Start "${input.name}" in ${folder}:\n${input.command}\nRuns as you, with this Repo's environment.${warning}`,
     };
   }
 

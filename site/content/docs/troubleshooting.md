@@ -108,14 +108,6 @@ The call waited 90 seconds for the Keychain handover to move its item. The hando
 
 The On this machine section gives a reason, such as `it is not an app bundle` or `its bundle fails codesign --verify --strict`. The items stay with the previous version's app, so macOS may ask for the login password once per item. Fix or delete the previous version's folder under `~/.ops-console/versions`, then run `ops-console stop` and `ops-console start`. The check runs again on the start.
 
-## Run sandbox
-
-### The Run sandbox reads unavailable
-
-`Agent runs fail rather than run without the sandbox.`
-
-`/usr/bin/sandbox-exec` failed or took more than 5 seconds, and Accounts & Privacy gives its last line as the reason, under On this machine. Agent runs fail until it works, and no setting turns the sandbox off. Include the reason in an issue, as described under [When it is not here](#when-it-is-not-here).
-
 ## Permissions
 
 ### Full Disk Access is off

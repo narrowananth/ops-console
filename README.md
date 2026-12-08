@@ -33,7 +33,7 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   health checks say when any of them breaks.
 - **Anonymous Sessions.** A Session with no Repo can also add Connections, MCP Servers and Connectors from what you type,
   after you approve each one, and asks for a password in a masked field the agent never sees. Accounts & Privacy shows
-  whether Full Disk Access, Start at login and the Run sandbox work.
+  whether Full Disk Access and Start at login work.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
   made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
   Session. A run cut by a passing failure retries after 5 s, 30 s and 2 min, and one a restart cut off carries on while Auto-switch or Smart
@@ -46,11 +46,8 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 
 ## How it keeps the agent safe
 
-- **Run sandbox.** Every run's shell commands run in the macOS sandbox. It is open to the network and to writes, as your
-  own terminal is, and closed to the login Keychain folder, the installed app, the session token's file and git control
-  files. It has no switch,
-  and a run fails when the sandbox is unavailable. See [ADR 0006](docs/adr/0006-agent-runs-sandboxed-by-the-os.md).
-- **Approvals.** The Access mode decides which edits and commands ask you first. A write to a PROD Connection asks in
+- **Approvals.** A run's commands run as you, as in your own terminal ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)).
+  The Access mode decides which edits and commands ask you first. A write to a PROD Connection asks in
   every mode, and so does a Crucial operation: a sign-in or sign-out, a credential change or a delete of the console's
   data, shown as a red card with Deny first.
 - **PROD is read-only** for the agent unless you set write access on that Connection and approve the action. A command

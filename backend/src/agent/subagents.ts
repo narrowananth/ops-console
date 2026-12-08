@@ -3,7 +3,7 @@ import type { AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 /**
  * The subagents every run can hand work to with the Agent tool, besides the SDK's own. Each takes the part of a run
  * that reads or prints a lot, so the main agent's context keeps the answer and not the output. They run under the
- * run's own sandbox, permission rules and hooks: a subagent gets no reach the main agent does not have.
+ * run's own permission rules and hooks: a subagent gets no reach the main agent does not have.
  */
 export const CONSOLE_SUBAGENTS: Record<string, AgentDefinition> = {
   explorer: {

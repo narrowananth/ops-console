@@ -47,8 +47,8 @@ last failed step.
 
 **Failure class**:
 Why a run or subagent failed, read from its exact error: usage limit, signed out, provider error,
-transport error, permission error, sandbox, tool error, interrupted, or unknown. A failed run's card and tray row, and a
-failed subagent's row, show it with the first line of the error.
+transport error, permission error, tool error, interrupted, or unknown. A failed run's card and tray row, and a
+failed subagent's row, show it with the first line of the error. An older Run outcome may also read sandbox.
 
 **Usage read**:
 Asking Anthropic, through Claude Code under a Claude account's folder, for the account's current 5-hour and
@@ -151,19 +151,13 @@ The operator's yes or no on one agent action that needs it: a PROD write, a Cruc
 in a mode that asks.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it outside the Run sandbox, as the operator. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; tokens and merges are refused whatever the choice, and a sign-in or sign-out asks as a Crucial operation.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it as the operator and writes an Action Log row for it. A read runs at once; a write needs an Approval, unless the Session's Access mode is full or the operator chose "Don't ask again this Session" for that CLI, which holds until the Session is deleted; tokens and merges are refused whatever the choice, and a sign-in or sign-out asks as a Crucial operation.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
 
 **Opened Repo**:
-An imported Repo, other than the Session's own, that the operator ticked in the composer's Repos icon. The operator's own runs in that Session write and read its checkout and run `git` there, inside the Run sandbox. The agent never pushes from it.
-
-**Run sandbox**:
-The operating-system limit on an agent run's commands, closed to the login Keychain folder, the installed app and the
-git control files the daemon's `git` reads, and open to everything else: writes anywhere, any host, `localhost`, servers
-and Unix sockets. A read-only run may not change its working folder. It applies in every Access mode, and a run fails
-when the sandbox is unavailable. The agent's file tools are held to the same closed paths; the console checks them.
+An imported Repo, other than the Session's own, that the operator ticked in the composer's Repos icon. The operator's own runs in that Session write and read its checkout and run `git` there. The agent never pushes from it.
 
 **Crucial operation**:
 An agent call that signs in or out of Claude or an integration, changes or deletes a credential, deletes the console's
@@ -485,7 +479,7 @@ A Session's process listening on a loopback port, with its port, name and folder
 running in the Session's folders. Other listeners on the Mac are not shown.
 
 **Session process**:
-A command the daemon runs for a Session as the operator, outside the Run sandbox, in the Session worktree: a dev server, a
+A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
 database, a test watch, a shell. The operator starts it, or approves the agent's `start_process`. It runs until stopped,
 the Session is deleted or the daemon exits, and shows in the Terminals dock.
 

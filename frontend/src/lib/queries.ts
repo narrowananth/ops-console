@@ -101,7 +101,6 @@ import {
   runDetailSchema,
   runFailureSchema,
   runInsightsSchema,
-  runSandboxSchema,
   type ScanWindow,
   type Session,
   type SessionDefaults,
@@ -193,7 +192,6 @@ export const queryKeys = {
   sessionPullRequest: (id: string) => ['session-pull-request', id] as const,
   diskAccess: ['disk-access'] as const,
   startAtLogin: ['start-at-login'] as const,
-  runSandbox: ['run-sandbox'] as const,
   localTools: ['local-tools'] as const,
   foundDatabases: ['found-databases'] as const,
   keychainWait: ['keychain-wait'] as const,
@@ -863,15 +861,6 @@ export function useStartAtLogin() {
 export function useOpenLoginItemsSettings() {
   return useMutation({
     mutationFn: () => apiSend('POST', '/terminals/start-at-login/settings', undefined, z.undefined()),
-  });
-}
-
-/** Read again each time Accounts & Privacy opens: the daemon tests the sandbox then. */
-export function useRunSandbox() {
-  return useQuery({
-    queryKey: queryKeys.runSandbox,
-    queryFn: () => apiGet('/terminals/run-sandbox', z.object({ data: runSandboxSchema })).then((r) => r.data),
-    refetchOnMount: 'always',
   });
 }
 

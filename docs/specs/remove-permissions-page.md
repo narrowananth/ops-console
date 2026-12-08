@@ -30,7 +30,7 @@ The Permissions page holds a Full Disk Access row, a Start at login row, a Keych
 
 ## Safety
 
-No change. The Run sandbox stays on by default ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)) and the status reads the same endpoint.
+No change. The Run sandbox stays on by default ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)) and the status reads the same endpoint.
 
 ## UI
 

@@ -1,9 +1,9 @@
-# A Session's pages call any host, and its processes run outside the sandbox
+# A Session's pages call any host, and its processes run as the operator
 
 A Session has a Browser panel and a Terminals dock. The panel runs the operator's own Google Chrome in the daemon, headless,
 one profile per Session, and draws it in the page. It blocks nothing: CSS, scripts, fonts, frames, WebSockets and requests
 to any host work as in the operator's own Chrome, so a frontend the Session runs behaves as it will in production. The
-dock runs a Session process: a command the daemon starts as the operator, outside the Run sandbox, in the Session's
+dock runs a Session process: a command the daemon starts as the operator, in the Session's
 worktree, with the environment the operator's login shell builds, until the operator stops it, the Session is deleted or
 the daemon exits. A frontend, a backend and a database run side by side.
 
@@ -14,7 +14,7 @@ rc files cost on every start. Until the first read of a folder has finished, a c
 the operator types in is always a login shell.
 
 The operator starts a process, or approves the agent's `start_process` call, which shows the exact command and says it
-runs outside the sandbox, in every Access mode but full. The agent drives the panel in a chat the operator started with the
+runs as the operator with the Repo's environment, in every Access mode but full. The agent drives the panel in a chat the operator started with the
 `browser_*` tools, with no Approval, but only on loopback pages (`localhost`, `*.localhost`, `127.x.x.x`, `::1`, not the console's own
 ports); it opens no other host and acts on no tab that has left loopback. `browser_evaluate` asks in every Access mode but full. No
 job, no PR action Session, no `pr_review` Session and no read-only run has these tools. The operator's own address field opens any `http` or
@@ -28,8 +28,8 @@ that only read. It refuses every other domain and method, among them `Browser`, 
 `Page` navigation and screencast, and the two methods that would read a file or stall requests; it answers the calls that
 attach child targets with an empty result. Chrome is never started with a remote debugging port.
 
-A run's commands can reach any host and `localhost` too ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)), but the
-servers they start end with the run.
+A run's commands also run as the operator and reach any host and `localhost`
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)), but the servers they start end with the run.
 
 ## Considered Options
 
@@ -40,11 +40,11 @@ servers they start end with the run.
   defeats running the real frontend.
 - **Loopback only for the page and for the operator's address field**: the safest reach. It lost because the operator
   must test pages that call real APIs, and may open a staging site as in any browser. Only the agent keeps loopback.
-- **The agent starts servers inside its sandboxed run**: the servers end with the run, so no project stays up.
+- **The agent starts servers from its own run's commands**: the servers end with the run, so no project stays up.
 - **An Approval on each browser tool call**: it stops the agent on every click. The reach is a loopback page the operator
   watches, so only `browser_evaluate` asks.
 - **Chrome with `--remote-debugging-port`, DevTools pointed at it**: no relay to write. It lost because any process on the
-  Mac, the sandboxed agent included, could then drive the Session's Chrome and read its cookies around the mediated
+  Mac, the agent's own commands included, could then drive the Session's Chrome and read its cookies around the mediated
   `browser_*` tools and the token (ADR 0003).
 - **A DevTools frontend from a package or a Google host**: `chrome-devtools-frontend` on npm is 68 MB of source with no
   built files; `devtools-frontend-prebuilt` is a 2021 build by one person with no licence file; the copy at

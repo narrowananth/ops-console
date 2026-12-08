@@ -15,9 +15,8 @@ const run = (
 ) => gitPool.run(() => exec(bin, args, { ...options, encoding: 'utf8' }));
 
 /**
- * Repository settings that make `git` run a program: a hook or `core.fsmonitor`. The daemon runs `git` outside the Run
- * sandbox in folders an agent run wrote in (ADR 0006), so it turns both off on every call; `-c` outranks the
- * repository's own config.
+ * Repository settings that make `git` run a program: a hook or `core.fsmonitor`. The daemon runs `git` in folders an
+ * agent run wrote in, so it turns both off on every call; `-c` outranks the repository's own config.
  */
 const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 

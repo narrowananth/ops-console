@@ -46,7 +46,7 @@ A server that reads its key only from a file path, as Firebase's does with a ser
 gets a copy for as long as it runs. The launcher reads the key from the Keychain when the server
 starts, writes it to a new private folder (mode 700, the file 600) under `mcp-files` in the data folder, and removes the
 folder when the server exits. The Keychain stays the only lasting copy; a launcher killed before it can clean up leaves
-the folder in `mcp-files`. The data folder is readable to a run's commands ([ADR 0006](0006-agent-runs-sandboxed-by-the-os.md)),
+the folder in `mcp-files`. The data folder is readable to a run's commands ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)),
 so a run can read the copy while the server runs.
 
 ## Considered Options

@@ -88,7 +88,7 @@ force push, never a merge. What is new is the count, and the one Approval gates 
   yes starts any child.
 - The tool is offered only in a run the operator started, never in a job, so text read from logs or a pull request
   cannot reach it. A spawned Session cannot call it, so one yes never grows into more Sessions.
-- Each child runs under the Run sandbox ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)) with its own Session
+- Each child runs under the Run sandbox ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)) with its own Session
   worktree and output folder. It reads nothing of the parent's.
 - Only imported Repos match. A Git URL with no imported Repo is refused; nothing is cloned.
 - The Repos' production branches are fetched by the console before each child's first run, as for any Session.

@@ -2038,12 +2038,11 @@ git push</pre></details>
             </div>
           </section>
           <section class="sec" aria-label="On this machine" id="on-this-machine">
-            <div class="sec-h"><div class="grow"><h2>On this machine</h2><p>What macOS lets the console do, and what an agent run can reach.</p></div></div>
+            <div class="sec-h"><div class="grow"><h2>On this machine</h2><p>What macOS lets the console do.</p></div></div>
             <div class="card">
               <ul style="display:flex;flex-direction:column">
               <li class="perm" aria-label="Full Disk Access"><div class="row"><strong class="grow" style="font-size:14px">Full Disk Access</strong><span class="status bad" style="font-size:12px;padding:2px 8px">&#10005; off</span></div><span class="muted">Reads every folder on this Mac.</span><span class="muted">Drag Ops Console from the Finder window into the list and switch it on, then run <code>ops-console stop</code> and <code>ops-console start</code>.</span><div class="row"><button class="btn xs primary">Open System Settings</button><button class="btn xs">Check again</button></div></li>
               <li class="perm" aria-label="Start at login"><div class="row"><strong class="grow" style="font-size:14px">Start at login</strong><span class="status ok" style="font-size:12px;padding:2px 8px">&#9679; on</span></div><span class="muted">Runs in the background. macOS lists it under App Background Activity.</span><div class="row"><button class="btn xs">Open Login Items</button></div></li>
-              <li class="perm" aria-label="Run sandbox"><div class="row"><strong class="grow" style="font-size:14px">Run sandbox</strong><span class="status ok" style="font-size:12px;padding:2px 8px">&#9679; on</span></div><span class="muted">Keeps an agent run's commands out of the login Keychain. They write anywhere, reach any host and use localhost, as in your terminal.</span></li>
               <li class="perm" aria-label="Keychain"><div class="row"><strong class="grow" style="font-size:14px">Keychain</strong><span class="status" style="font-size:12px;padding:2px 8px">&#9680; asks each time</span></div><span class="muted">macOS asks before each saved password.</span><div role="alert" aria-label="Keychain handover" style="color:var(--accent-700)"><span>Handover refused: previous app failed its check</span><br><span class="mono xs">its bundle fails `codesign --verify --strict`</span></div></li>
               </ul>
             </div>

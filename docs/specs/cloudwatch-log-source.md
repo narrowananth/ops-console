@@ -62,7 +62,7 @@ A team whose services log to AWS CloudWatch cannot point Monitor at them through
 
 ## Safety
 
-The agent's reach grows by one MCP server. It runs outside the Run sandbox, as Claude Code starts it, with the profile's AWS rights. The agent may call only its four log tools, which describe and query and change nothing. A run's own commands can read `~/.aws` and reach AWS, since the sandbox closes only the Keychain, the installed app and the git control files ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)), so the tool list limits the server and the profile's policy is the bound on the agent (20). Nothing in the console writes to AWS, and a PROD account is read-only whatever the env. The daemon reads logs by calling the AWS CLI as the operator, as it calls `pup` and `gh`. Samples in the brief and the agent's tool output go to Anthropic's API as part of the run.
+The agent's reach grows by one MCP server. It runs outside the Run sandbox, as Claude Code starts it, with the profile's AWS rights. The agent may call only its four log tools, which describe and query and change nothing. A run's own commands can read `~/.aws` and reach AWS, since the sandbox closes only the Keychain, the installed app and the git control files ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)), so the tool list limits the server and the profile's policy is the bound on the agent (20). Nothing in the console writes to AWS, and a PROD account is read-only whatever the env. The daemon reads logs by calling the AWS CLI as the operator, as it calls `pup` and `gh`. Samples in the brief and the agent's tool output go to Anthropic's API as part of the run.
 
 ## Database
 

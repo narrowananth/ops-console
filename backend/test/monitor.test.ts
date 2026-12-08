@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import {
   AlertStatus,
@@ -1225,12 +1224,6 @@ describe('Fix', () => {
     const prompts = ctx.daemon.sdk.calls.slice(before).map((call) => call.prompt);
     expect(prompts).toHaveLength(2);
     expect(prompts.some((prompt) => prompt.includes('Atlassian'))).toBe(false);
-    // No run reads the login Keychain folder, a Fix's included: the console pushes and opens the pull request.
-    const keychain = path.join(os.homedir(), 'Library', 'Keychains');
-    const denied = (call: { options: { sandbox?: { filesystem?: { denyRead?: string[] } } } }) =>
-      call.options.sandbox?.filesystem?.denyRead ?? [];
-    expect(before).toBeGreaterThan(0);
-    expect(ctx.daemon.sdk.calls.every((call) => denied(call).includes(keychain))).toBe(true);
     // The agent only wrote the description. The console pushed the branch and opened the pull request.
     expect(prompts.at(-1)).toContain('Do not push and do not open a pull request');
     expect(ctx.host.opened).toEqual([

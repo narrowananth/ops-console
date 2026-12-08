@@ -4,8 +4,6 @@ import type { SessionRow } from './sessions.service';
 export type SessionKindHandler = {
   /** Where the agent runs for this Session. */
   workingDir: (session: SessionRow) => string;
-  /** The Session's working folder is a git worktree of its own: its runs may write the Repo's git folder (not its hooks or config). */
-  ownWorktree?: boolean;
   /** Makes ready what the Session's own runs need, such as its worktree, before each run; a throw fails the run. */
   prepare?: (session: SessionRow) => Promise<void>;
   /**

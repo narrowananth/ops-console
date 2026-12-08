@@ -13,9 +13,6 @@ test('a Keychain wait shows a banner on every page until it ends', async ({ page
   await page.route('**/api/terminals/disk-access', (route) =>
     route.fulfill({ json: { data: { granted: true, app_path: '/Applications/Ops Console.app' } } }),
   );
-  await page.route('**/api/terminals/run-sandbox', (route) =>
-    route.fulfill({ json: { data: { status: 'on', reason: null } } }),
-  );
   let push = null as ((data: unknown) => void) | null;
   await page.routeWebSocket('**/ws', (socket) => {
     push = (data) =>
@@ -37,29 +34,4 @@ test('a Keychain wait shows a banner on every page until it ends', async ({ page
   await expect.poll(() => push !== null).toBe(true);
   push?.(wait);
   await expect(banner).toHaveCount(0);
-});
-
-test('Accounts & Privacy reads the Run sandbox as on, or unavailable with the reason, and has no control for it', async ({
-  page,
-}) => {
-  let sandbox: { status: string; reason: string | null } = { status: 'on', reason: null };
-  await page.route('**/api/terminals/run-sandbox', (route) => route.fulfill({ json: { data: sandbox } }));
-  await page.route('**/api/terminals/keychain-wait', (route) =>
-    route.fulfill({ json: { data: { waiting: false, since: null, pending: 0 } } }),
-  );
-  await page.route('**/api/terminals/disk-access', (route) =>
-    route.fulfill({ json: { data: { granted: true, app_path: '/Applications/Ops Console.app' } } }),
-  );
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
-  await expect(page.getByRole('alert', { name: 'Keychain wait' })).toHaveCount(0);
-
-  const row = page.getByRole('main').getByRole('listitem', { name: 'Run sandbox' });
-  await expect(row).toContainText('on');
-  await expect(row.getByRole('button')).toHaveCount(0);
-  await expect(row.getByRole('switch')).toHaveCount(0);
-
-  sandbox = { status: 'unavailable', reason: 'sandbox-exec is not permitted' };
-  await page.reload();
-  await expect(row).toContainText('unavailable');
-  await expect(row).toContainText('sandbox-exec is not permitted');
 });

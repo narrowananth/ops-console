@@ -53,7 +53,6 @@ export class WorkspaceSessionsService {
   ) {
     kinds.register(SessionKind.Repo, {
       workingDir: (session) => this.worktreeDir(session.id),
-      ownWorktree: true,
       acceptsMessages: true,
       ...scopedConnections(scopes, 'none'),
       create: (body) => this.create(parseInput(createRepoSessionSchema, body, 'body')),

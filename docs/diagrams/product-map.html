@@ -201,7 +201,7 @@
 <text x="90" y="1379.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">up now, Clean up by itself.</text>
 <circle cx="75" cy="1390.0" r="1.6" fill="#bf4520"/>
 <text x="80" y="1393.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Notifications: finish chime and volume, three desktop alerts, an Alert status row and a test alert. On this machine:</text>
-<text x="90" y="1406.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Full Disk Access, Start at login, Run sandbox.</text>
+<text x="90" y="1406.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Full Disk Access, Start at login.</text>
 <text x="70" y="1426.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">ACTIONS</text>
 <circle cx="75" cy="1435.0" r="1.6" fill="#bf4520"/>
 <text x="80" y="1438.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Add or remove an account. Delete Sessions that ended, or every Session (type DELETE). Clear what no Session holds.</text>
@@ -262,15 +262,15 @@
 <rect x="824" y="1558.0" width="6" height="242" rx="3" fill="#4f5d75"/>
 <text x="846" y="1592.0" font-family="'Instrument Serif', serif" font-size="26" fill="#2d3142">Outside the browser</text>
 <text x="1558" y="1588.0" text-anchor="end" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" letter-spacing="0.08em" fill="#4f5d75">OUTSIDE THE BROWSER · daemon · CLI · agent</text>
-<text x="846" y="1628.0" font-family="'Geist', system-ui, sans-serif" font-size="11.5" font-weight="500" fill="#2d3142">What runs on the Mac without a page: the daemon, the CLI, installs and the agent&#x27;s sandbox.</text>
+<text x="846" y="1628.0" font-family="'Geist', system-ui, sans-serif" font-size="11.5" font-weight="500" fill="#2d3142">What runs on the Mac without a page: the daemon, the CLI, installs and the agent&#x27;s shell.</text>
 <text x="846" y="1647.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">PANES</text>
 <circle cx="851" cy="1656.5" r="1.6" fill="#4f5d75"/>
 <text x="856" y="1659.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">launchd keeps the daemon on 127.0.0.1:4545 and starts it at login. CLI: start, stop, status, open, logs, update,</text>
 <text x="866" y="1673.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">uninstall. install.sh and the Homebrew entry command put versions in ~/.ops-console.</text>
 <text x="846" y="1692.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">ACTIONS</text>
 <circle cx="851" cy="1701.5" r="1.6" fill="#4f5d75"/>
-<text x="856" y="1704.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">An agent run&#x27;s shell commands run in the Run sandbox, which closes the Keychain, ~/.ops-console and the git control</text>
-<text x="866" y="1718.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">files. The agent never merges; the console pushes and opens pull requests.</text>
+<text x="856" y="1704.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">An agent run&#x27;s shell commands run as the operator, with no sandbox, as in their own terminal.</text>
+<text x="866" y="1718.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">The agent never merges; the console pushes and opens pull requests.</text>
 <text x="846" y="1737.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">STATES AND EDGES</text>
 <circle cx="851" cy="1746.5" r="1.6" fill="#4f5d75"/>
 <text x="856" y="1749.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Start-up recovery fails runs left working and expires their Approvals. A new version takes over the Keychain items</text>

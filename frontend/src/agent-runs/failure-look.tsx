@@ -32,7 +32,7 @@ const CLASS: Record<FailureClass, { label: string; tone: string; tip: string }> 
   [FailureClass.Sandbox]: {
     label: 'Sandbox',
     tone: 'bg-accent-100 text-accent-700',
-    tip: 'The Run sandbox refused or could not start.',
+    tip: 'The Run sandbox refused or could not start. Only runs from before the console dropped the sandbox.',
   },
   [FailureClass.ToolError]: {
     label: 'Tool error',

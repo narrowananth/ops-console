@@ -5,7 +5,7 @@
 
 ## Problem
 
-The Run sandbox limited writes, hosts, `localhost` and Unix sockets, so a Gradle build (a lock socket), a Testcontainers suite (Docker's socket), a test that called an unlisted host and a hook that wrote to an unopened cache each failed inside a run. Each fix was another list, switch or Approval, and the operator redid the same setup on every Session. What cannot be undone is the Keychain. The sandbox keeps that and gets out of the way otherwise ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)).
+The Run sandbox limited writes, hosts, `localhost` and Unix sockets, so a Gradle build (a lock socket), a Testcontainers suite (Docker's socket), a test that called an unlisted host and a hook that wrote to an unopened cache each failed inside a run. Each fix was another list, switch or Approval, and the operator redid the same setup on every Session. What cannot be undone is the Keychain. The sandbox keeps that and gets out of the way otherwise ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 
 ## Behavior
 

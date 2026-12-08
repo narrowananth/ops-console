@@ -258,7 +258,7 @@ export function sessionTools(
       ? [
           tool(
             'start_process',
-            "Starts a long-running command, such as a dev server, in the Session's Terminals panel, after the operator approves it. It runs as the operator, outside your sandbox, with the Repo's environment, and keeps running after your turn. Give a short name and the command. Then read its output with process_output and open its address with browser_open.",
+            "Starts a long-running command, such as a dev server, in the Session's Terminals panel, after the operator approves it. It runs as the operator, with the Repo's environment, and keeps running after your turn. Give a short name and the command. Then read its output with process_output and open its address with browser_open.",
             startProcessInputSchema.shape,
             (args, extra) =>
               guard(

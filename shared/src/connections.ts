@@ -204,11 +204,6 @@ export const startAtLoginSchema = z.object({ on: z.boolean().nullable(), dev_bui
 
 export type StartAtLogin = z.infer<typeof startAtLoginSchema>;
 
-/** Whether an agent run's commands can run inside the Run sandbox. `reason` says why not. */
-export const runSandboxSchema = z.object({ status: z.enum(['on', 'unavailable']), reason: z.string().nullable() });
-
-export type RunSandbox = z.infer<typeof runSandboxSchema>;
-
 /** The Keychain wait: `waiting` once a call has been pending past 10 seconds; `since` is when the oldest began. */
 export const keychainWaitSchema = z.object({
   waiting: z.boolean(),

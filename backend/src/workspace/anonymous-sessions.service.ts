@@ -40,7 +40,7 @@ export class AnonymousSessionsService {
     kinds.register(SessionKind.Anonymous, {
       workingDir: (session) => this.folder(session.id),
       acceptsMessages: true,
-      // A clone in the folder gets its default branch fetched here: the run's sandbox has no git keys to fetch it.
+      // A clone in the folder gets its default branch fetched here, before each run.
       refresh: async (session) => {
         const dir = this.folder(session.id);
         if (!existsSync(path.join(dir, '.git'))) return;

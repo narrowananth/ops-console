@@ -30,7 +30,7 @@ export type Run = {
   projectSettings: boolean;
   /** The button this run's Session was opened from, when it is a PR action Session. */
   prAction: PrAction | null;
-  /** The run may not change its working folder. */
+  /** The run has no tools that edit files. */
   readOnly: boolean;
   /** What the run is for, kept with its usage. */
   purpose: RunPurpose;
@@ -108,9 +108,7 @@ export type Run = {
   lastMessageAt: number;
   /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
   silent: boolean;
-  /** The folders the agent's file tools may write in; set when the run starts. */
-  editRoots: string[];
-  /** Why the run failed, when the console can say: the Run sandbox is unavailable, or the Keychain did not answer. */
+  /** Why the run failed, when the console can say, such as the Keychain did not answer. */
   failure: string | null;
   /** The exact error the run ended on, every kind, for its Run outcome; unset when there was none. */
   error?: RunError | undefined;

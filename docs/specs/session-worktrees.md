@@ -60,7 +60,7 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
 ## Safety
 
 The Run sandbox lets a Session's own run write in its worktree and in the Repo's git folder, where its commits go. The
-hooks and config of that folder, and the files that point a worktree to it, stay closed ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)).
+hooks and config of that folder, and the files that point a worktree to it, stay closed ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 The agent still never pushes.
 
 ## Database

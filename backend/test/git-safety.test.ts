@@ -36,7 +36,7 @@ async function plant(repo: string): Promise<{ hook: string; monitor: string }> {
   return { hook, monitor };
 }
 
-describe('the daemon’s git, outside the Run sandbox (ADR 0006)', () => {
+describe('the daemon’s git, in folders an agent run wrote in', () => {
   it('runs no hook and no fsmonitor program from the repository’s own config', async () => {
     const repo = await makeRepo();
     const { hook, monitor } = await plant(repo);

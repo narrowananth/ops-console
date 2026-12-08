@@ -96,7 +96,7 @@ The operator reported a set of faults and gaps in daily use:
 
 ## Safety
 
-An Anonymous Session's agent gains tools that write the console's own records and read local files. Each asks first (27), the secret never reaches the agent or the transcript, and the console masks what it reads. The file and folder reads refuse the login Keychain folder and `~/.ops-console`, links resolved ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)). This reverses nothing in ADR 0002, 0004 or 0005; it moves where the Setup agent's tools live. ADR 0006 and 0007 lose their Setup agent paragraphs. The Run sandbox does not change. Nothing else changes in the agent's reach.
+An Anonymous Session's agent gains tools that write the console's own records and read local files. Each asks first (27), the secret never reaches the agent or the transcript, and the console masks what it reads. The file and folder reads refuse the login Keychain folder and `~/.ops-console`, links resolved ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)). This reverses nothing in ADR 0002, 0004 or 0005; it moves where the Setup agent's tools live. ADR 0006 and 0007 lose their Setup agent paragraphs. The Run sandbox does not change. Nothing else changes in the agent's reach.
 
 ## API
 

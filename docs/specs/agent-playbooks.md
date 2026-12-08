@@ -145,7 +145,7 @@ patch. They have no place to write that down, so they retype it in every Session
 ### Safety and what must not regress
 
 28. Nothing a Playbook says widens the agent's reach. Merging stays denied, a PROD write still asks, Access Levels
-    and disabled MCP Servers still hold, the Run sandbox ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md))
+    and disabled MCP Servers still hold, the Run sandbox ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md))
     applies, and a Verification still writes to no Connection.
 29. Every job and chat turn carries the mock data rule: mock data is made up, shaped like the real data, and no
     value read from a PROD Connection is written to a file, a commit, a PR or its comments, a Ticket or a Report.
@@ -200,7 +200,7 @@ patch. They have no place to write that down, so they retype it in every Session
 ## Safety
 
 - A Verification may write files and run local commands. Its working folder is its scratch copy, and the step text
-  and the safety lines keep it there; the Run sandbox ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md))
+  and the safety lines keep it there; the Run sandbox ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md))
   closes the Keychain, `~/.ops-console` and git control files, not the rest of the disk. It writes to no
   Connection, reads PROD only where the Connection has read access, and runs with the Alert Session's Access mode.
 - Playbook text is the operator's own, but step instructions run next to log lines that anyone who can call the
@@ -471,7 +471,7 @@ Server to client, each time a job's step changes status.
   in a worktree in the data directory that is thrown away, never in the operator's checkout or a Connection. Trade-off:
   the operator gets a cause proven by a test before deciding, at the cost of letting a run steered by log text
   execute commands locally. The safety lines and the Alert Session's Access mode bound that, and the Run sandbox
-  ([ADR 0006](../adr/0006-agent-runs-sandboxed-by-the-os.md)) guards the Keychain. The rule that a Verification reads
+  ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)) guards the Keychain. The rule that a Verification reads
   only is a Considered Option there.
 
 ## Seams

@@ -8,7 +8,6 @@ import {
   useKeychainWait,
   useOpenDiskAccessSettings,
   useOpenLoginItemsSettings,
-  useRunSandbox,
   useStartAtLogin,
 } from '../lib/queries';
 
@@ -37,15 +36,14 @@ function Row({
   );
 }
 
-/** What macOS lets the console do, and what an agent run's commands can reach: one row each with where it stands. */
+/** What macOS lets the console do: one row each with where it stands. */
 export function MachineSection() {
   return (
     <div id="on-this-machine" className="scroll-mt-6">
-      <Section title="On this machine" sub="What macOS lets the console do, and what an agent run can reach.">
+      <Section title="On this machine" sub="What macOS lets the console do.">
         <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
           <DiskAccessRow />
           <StartAtLoginRow />
-          <RunSandboxRow />
           <KeychainRow />
         </ul>
       </Section>
@@ -166,39 +164,6 @@ function StartAtLoginRow() {
         <div role="alert" className="text-accent-700">
           {openSettings.error.message}
         </div>
-      )}
-    </Row>
-  );
-}
-
-/** Whether agent runs' commands run inside the Run sandbox. Read-only: no Setting turns it off. */
-function RunSandboxRow() {
-  const sandbox = useRunSandbox();
-  const state = sandbox.data;
-  const pill = !state
-    ? { glyph: '… checking', className: 'bg-neutral-200 text-neutral-700', tip: 'Testing the sandbox.' }
-    : state.status === 'on'
-      ? {
-          glyph: '● on',
-          className: 'bg-ok/12 text-ok',
-          tip: 'Agent runs cannot read the login Keychain folder or the installed app, or change git hooks and config.',
-        }
-      : {
-          glyph: '✕ unavailable',
-          className: 'bg-accent-100 text-accent-700',
-          tip: 'Agent runs fail rather than run without the sandbox.',
-        };
-  return (
-    <Row name="Run sandbox" pill={pill}>
-      <span className="text-neutral-700">
-        Keeps an agent run's commands out of the login Keychain. They write anywhere, reach any host and use localhost,
-        as in your terminal.
-      </span>
-      {state?.status === 'unavailable' && <span className="text-accent-700">{state.reason}</span>}
-      {sandbox.error && (
-        <span role="alert" className="text-accent-700">
-          {sandbox.error.message}
-        </span>
       )}
     </Row>
   );

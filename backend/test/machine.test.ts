@@ -2,7 +2,6 @@ import type { DiskAccess, StartAtLogin } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DiskAccessGate } from '../src/machine/disk-access';
 import { MachineModule } from '../src/machine/machine.module';
-import type { RunSandboxGate } from '../src/machine/run-sandbox-gate';
 import type { StartAtLoginGate } from '../src/machine/start-at-login';
 import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
 
@@ -76,11 +75,9 @@ describe('what the daemon needs from this Mac', () => {
     expect(after.body.data).toEqual({ on: true, dev_build: false });
   });
 
-  it('reports the Run sandbox as the gate finds it', async () => {
-    const gate: RunSandboxGate = { check: async () => ({ status: 'unavailable', reason: 'sandbox-exec failed' }) };
-    const daemon = await start({ runSandbox: gate });
-    const read = await api(daemon).get('/terminals/run-sandbox');
-    expect(read.body.data).toEqual({ status: 'unavailable', reason: 'sandbox-exec failed' });
+  it('no longer serves a Run sandbox check', async () => {
+    const daemon = await start();
+    expect((await api(daemon).get('/terminals/run-sandbox')).status).toBe(404);
   });
 
   it('serves the Keychain wait and handover with no other module loaded', async () => {

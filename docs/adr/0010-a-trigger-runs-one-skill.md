@@ -10,7 +10,7 @@ A Verification costs one agent run plus the closing turn, where the Playbook cos
 
 The console no longer knows which step a run is on. There are no step rows for a new job and no Retry or Skip from a step; a long run that fails late repeats its earlier work. Step tracking can come back later as its own decision.
 
-A Trigger skill's text is method, not a lock: a run that ignores it is still bounded by the sandbox, the skill list and the console's denials. The Fix PR description's parts sit in the console's PR turn, so a Custom Skill on the Fix Trigger cannot drop them.
+A Trigger skill's text is method, not a lock: a run that ignores it is still bounded by the skill list and the console's denials. The Fix PR description's parts sit in the console's PR turn, so a Custom Skill on the Fix Trigger cannot drop them.
 
 ## Considered Options
 
