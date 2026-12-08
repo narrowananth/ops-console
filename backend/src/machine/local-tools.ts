@@ -257,19 +257,6 @@ export class LocalToolsScanner {
     await this.host.brew(formula, { ...process.env, PATH: searchPath });
   }
 
-  /** The context `kubectl` uses now, asked of kubectl itself; null when kubectl is missing, fails or times out. */
-  async currentKubeContext(): Promise<string | null> {
-    try {
-      const searchPath = await this.host.loginPath();
-      const bin = await onPath('kubectl', searchPath);
-      if (!bin) return null;
-      const out = await this.host.exec(bin, ['config', 'current-context'], { ...process.env, PATH: searchPath });
-      return firstLine(out) || null;
-    } catch {
-      return null;
-    }
-  }
-
   async hasHomebrew(): Promise<boolean> {
     return (await onPath('brew', await this.host.loginPath())) !== null;
   }
@@ -343,23 +330,7 @@ export class LocalToolsService implements OnApplicationBootstrap {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: PROD_KUBE_CONTEXTS_KEY, schema: prodContextsSchema, default: [] });
-    note.use((kubeContexts) => noteOf(this.view(this.tools ?? []), kubeContexts), {
-      current: () => this.currentKubeContext(),
-      prod: () => this.prodContexts(),
-    });
-  }
-
-  /**
-   * The context a kubectl command with no flag changes, read from kubectl at the moment of asking: a `use-context` or a
-   * terminal may have switched it since the last scan. The last scan's answer stands in when kubectl does not answer.
-   */
-  async currentKubeContext(): Promise<string | null> {
-    return (await this.scanner.currentKubeContext()) ?? this.scanned().current;
-  }
-
-  private scanned(): { current: string | null } {
-    const kubectl = this.tools?.find((tool) => tool.id === 'kubectl');
-    return { current: kubectl?.items.find((item) => item.note === 'current')?.name ?? null };
+    note.use((kubeContexts) => noteOf(this.view(this.tools ?? []), kubeContexts));
   }
 
   /** Marks a kube context PROD, or unmarks it. */
@@ -468,10 +439,10 @@ function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
     if (tool.id === 'docker') facts.push(...tool.items.map((item) => `context ${item.name}`));
     if (tool.id === 'kubectl' && kubeContexts && tool.items.length > 0) {
       const current = tool.items.find((item) => item.note === 'current');
-      const names = tool.items.map((item) => (item.prod ? `${item.name} (PROD: changes always ask)` : item.name));
+      const names = tool.items.map((item) => (item.prod ? `${item.name} (PROD)` : item.name));
       facts.push(`${tool.items.length} contexts${current ? `, current ${current.name}` : ''}: ${names.join(', ')}`);
     }
     return `${tool.id} (${facts.filter(Boolean).join('; ')})`;
   };
-  return `Tools on this Mac. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. A command that changes something asks the operator first (docker run, exec or build; kubectl apply, exec or scale; helm install; terraform import), and a delete, a terraform apply or destroy, and any command the console cannot place always ask. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
+  return `Tools on this Mac. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
 }

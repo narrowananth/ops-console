@@ -12,6 +12,10 @@ export interface Keychain {
   set(key: string, value: string): Promise<void>;
   get(key: string): Promise<string | null>;
   delete(key: string): Promise<void>;
+  /** The keys this app holds; `null` until the list is complete. A stand-in may keep none. */
+  manifest?(): string[] | null;
+  /** Calls `listener` with each value held now and each one read or written from now on, for the masking of secrets. */
+  watchValues?(listener: (key: string, value: string) => void): void;
 }
 
 /** One call waits this long for the Mac to answer, then fails. */
@@ -111,6 +115,7 @@ export class LoginKeychain implements Keychain {
   private readonly gate: Gate;
   private readonly slots: Slots;
   private readonly values = new Map<string, string>();
+  private readonly watchers = new Set<(key: string, value: string) => void>();
   /** Every key this app holds. `trusted` once a file or a finished handover says the list is complete. */
   private readonly keys = new Set<string>();
   private trusted = false;
@@ -139,7 +144,7 @@ export class LoginKeychain implements Keychain {
 
   private async write(key: string, value: string, gated: boolean): Promise<void> {
     await this.call((entry) => entry.setPassword(value), key, gated);
-    this.values.set(key, value);
+    this.hold(key, value);
     this.remember(key, true);
   }
 
@@ -147,8 +152,18 @@ export class LoginKeychain implements Keychain {
     const kept = this.values.get(key);
     if (kept !== undefined) return kept;
     const value = (await this.call((entry) => entry.getPassword(), key)) ?? null;
-    if (value !== null) this.values.set(key, value);
+    if (value !== null) this.hold(key, value);
     return value;
+  }
+
+  watchValues(listener: (key: string, value: string) => void): void {
+    this.watchers.add(listener);
+    for (const [key, value] of this.values) listener(key, value);
+  }
+
+  private hold(key: string, value: string): void {
+    this.values.set(key, value);
+    for (const listener of this.watchers) listener(key, value);
   }
 
   async delete(key: string): Promise<void> {

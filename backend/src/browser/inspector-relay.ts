@@ -1,6 +1,7 @@
 import type { CDPSession } from 'playwright-core';
 import { WebSocket } from 'ws';
 import { z } from 'zod';
+import { maskJsonText } from '../secrets/secret-values';
 
 /** CDP domains the Inspector window may use whole. They read and change the page's own state, as its DevTools do. */
 const ALLOWED_DOMAINS = new Set([
@@ -139,8 +140,9 @@ export class InspectorRelay {
     this.onClosed(this);
   }
 
+  /** What the window shows has the secret values masked, as the page's requests and storage may carry them. */
   private send(message: object): void {
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(maskJsonText(JSON.stringify(message)));
   }
 
   private async receive(text: string): Promise<void> {

@@ -23,9 +23,9 @@ export enum ConnectorId {
   LokiLogs = 'loki_logs',
   /** Logs of a New Relic account, read through New Relic's hosted MCP server. */
   NewRelicLogs = 'new_relic_logs',
-  /** Figma's designs, read through its hosted MCP server. Read only: the console refuses every tool off the Read list. */
+  /** Figma's designs, through its hosted MCP server. */
   Figma = 'figma',
-  /** Notion's pages and databases, through its hosted MCP server. Its tools are sorted into Tool classes: a change asks, a delete always asks. */
+  /** Notion's pages and databases, through its hosted MCP server. Its tools are sorted into Tool classes: read, write and delete. */
   Notion = 'notion',
   /** Shortcut's stories, epics and iterations, through its hosted MCP server. Its tool names are unpublished, so the Tool classes are a rule on the words of the name. */
   Shortcut = 'shortcut',

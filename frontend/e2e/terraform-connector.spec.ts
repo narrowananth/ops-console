@@ -7,7 +7,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const KEY = 'tfe_example_token_123';
 const KEY_PAGE = 'https://app.terraform.io/app/settings/tokens';
 const NOTE =
-  'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry. A change asks you first, a run always asks because an apply changes real infrastructure, and Full access skips the first.';
+  'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry, and change them: create a workspace, set a variable, start a run.';
 
 const terraform = (extra: Record<string, unknown> = {}) => ({
   id: 'terraform',

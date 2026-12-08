@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective 5 December 2026.
+Effective 8 December 2026.
 
 Ops Console is open-source software that runs on your own Mac. This page says what it stores, what leaves your Mac and where it goes, and how to remove it.
 
@@ -28,6 +28,8 @@ The data folder, `~/Library/Application Support/ops-console`, holds:
 The daemon log is `~/Library/Logs/ops-console/daemon.log`.
 
 Secrets are kept in your macOS Keychain, not in the database, the log or the browser: Connection passwords, service tokens, the CLIProxy API key, an MCP Server's environment variables and the Google refresh token. Each Claude account's sign-in stays in the Keychain item Claude Code made for it; the Console relay reads it there to send the agent's requests to Anthropic, keeps it in memory only and never writes it. One exception is the headers of an HTTP or SSE MCP Server, which Claude Code sends itself and keeps in its own configuration file in plain text. The form that adds one says so.
+
+Wherever a secret the console keeps in the Keychain would reach you or your Git host, the console shows `[redacted]` in its place. That covers its pages and answers, the transcript and tool output, the Action Log, the Terminals dock, the Inspector, the daemon log, attachments and agent files it opens as text, and the pull request text, commit messages, replies and review comments it posts. A secret an Anonymous Session holds is treated the same way. The console finds a value as it is and in the forms JSON, a URL and base64 give it, once it is 6 characters or longer. Masking never stops the agent: the command that printed or sent the value has already run, and only what you are shown changes. It does not reach screenshots or pages in a Session's Browser panel, binary files, or what is already on disk: Claude Code's conversation files and the console's database keep text as the run wrote it. A command the agent runs itself, such as `curl` or its own `gh` comment, sends a value as it is.
 
 Text the agent reads or writes, including what a tool returned from a database or a service, is saved in your Session history on your Mac until you delete it. The Monitor deletes Scans, their results and Alert events older than 30 days by itself, and resolves an open Alert that no Scan has seen for 14 days. It keeps an Alert's sample log lines until you clear them. The detail of each run and the history of health checks are deleted after 90 days, also for a Session you deleted. The Usage history holds no text, only counts and costs, and is kept for as long as Ops Console runs on your Mac: deleting Sessions or the daily clean-up never removes it. Nothing else is deleted by itself unless you turn it on.
 
@@ -61,7 +63,7 @@ Ops Console sends nothing to the project. These things go elsewhere, because you
 | The AI provider behind your Claude account, or the CLIProxy you set up | Your prompts, the files the agent reads, and the results of every tool it uses, which can include database rows, logs, pull requests, messages and documents | Whenever the agent runs. That provider handles it under its own terms. Through the Console relay, the default, the console sends each request from your Mac to Anthropic's API with the sign-in of the Claude account it picked. CLIProxy runs on your own machine and passes it to the providers you configured. |
 | The services you connect: Datadog, GitHub, GitLab, Bitbucket and Atlassian, Slack, Sentry, Shopify, slashdocs, Google, AWS CloudWatch, Grafana Cloud, New Relic, Figma, Notion, Shortcut, Render, HCP Terraform | Requests the console or the agent makes with your sign-in, and what they return | When you connect, check or use the service, or the agent calls one of its tools |
 | A Grafana or Loki at an address you entered | Log queries the console sends for each Scan, with the token you gave, and the log lines that come back | On each Scan of that Loki logs setup. The address may be on your Mac or elsewhere. |
-| Your databases and other servers added as Connections or MCP Servers | Queries the agent runs and what they return | When the agent uses them. The Access Level and PROD tag of a Connection limit what it may do. |
+| Your databases and other servers added as Connections or MCP Servers | Queries the agent runs and what they return | When the agent uses them. The Access Level you set on a Connection limits what it may do, in any Environment, PROD included. |
 | GitHub | A request for the latest release, and the download of an update | When you run `ops-console update`, and when the console checks for a new version |
 | Any host a command the agent runs reaches | A build, a test, a package install or `curl` that a run executes, and the agent's web tools | When the agent runs such a command. Nothing limits the hosts a run's commands reach, so this can be any server your Mac can reach. |
 | Websites | The pages you or the agent open in a Session's Browser panel | When a page is opened. The Inspector (Chrome's DevTools) comes with the console and calls no other host, not even Google's field-data and module hosts |

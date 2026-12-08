@@ -48,7 +48,7 @@ A new operator has installed the console and signed in to a Claude account, but 
 
 ## Safety
 
-No change to what the agent may do. The stand-in answers reads only, and every other `pup` command fails. The Fix and the pull request follow the Playbook and [ADR 0002](../adr/0002-operator-approves-agent-never-merges.md): the operator confirms the Report, and the agent never merges.
+No change to what the agent may do. The stand-in answers reads only, and every other `pup` command fails. The Fix and the pull request follow the Playbook and [ADR 0002](../adr/0002-console-pushes-and-opens-pull-requests.md): the operator confirms the Report, and the agent never merges.
 
 ## Rejected
 

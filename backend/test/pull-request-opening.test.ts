@@ -20,7 +20,7 @@ import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { PullRequestOpeningService } from '../src/workspace/pull-request-opening.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
@@ -367,17 +367,16 @@ describe('Pull request opening', () => {
     expect(ctx.host.opened).toHaveLength(1);
   });
 
-  it('tells the agent to commit and ask through the console tool, never to push (1)', async () => {
+  it('tells the agent to commit and ask through the console tool, which pushes (1)', async () => {
     const ctx = await start();
     const id = await session(ctx);
     ctx.daemon.sdk.script({ text: 'ok' });
     await converse(ctx.daemon, id, 'create a pr now');
     const append = JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt ?? '');
-    expect(append).toContain('Never push a branch');
+    expect(append).toContain('The console pushes branches and opens pull requests');
     expect(append).toContain(OPEN_PULL_REQUEST_TOOL);
     // Every run is told to work from the newest production branch, whichever skill it follows.
     expect(append).toContain('Latest code first');
-    expect(append).toContain('Never push yourself');
     expect(append).not.toMatch(/never run git fetch/i);
   });
 
@@ -413,91 +412,30 @@ describe('Pull request opening', () => {
       }
     });
 
-    it('runs a write with no Approval in full access', async () => {
+    it('runs a write at once in every Access mode, with no Approval', async () => {
+      for (const mode of Object.values(AccessMode)) {
+        const ctx = await start();
+        const id = ctx.daemon.createSession({ access_mode: mode, repoId: ctx.repoId, branch: 'work' });
+        ctx.daemon.sdk.script(CALL('gh', ['pr', 'comment', '12', '--body', 'hi']));
+        await converse(ctx.daemon, id, 'comment on pr 12');
+        expect((await ctx.http.get('/approvals')).body.data, mode).toEqual([]);
+        expect(
+          ctx.daemon.sdk.ran.filter((step) => step.tool === RUN_INTEGRATION_TOOL),
+          mode,
+        ).toHaveLength(1);
+      }
+    });
+
+    it('runs a merge and a sign-in with no Approval', async () => {
       const ctx = await start();
       const id = ctx.daemon.createSession({ access_mode: AccessMode.Full, repoId: ctx.repoId, branch: 'work' });
-      ctx.daemon.sdk.script(CALL('gh', ['pr', 'comment', '12', '--body', 'hi']));
-      await converse(ctx.daemon, id, 'comment on pr 12');
-      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-      expect(ctx.daemon.sdk.ran.filter((step) => step.tool === RUN_INTEGRATION_TOOL)).toHaveLength(1);
-    });
-
-    it('asks before a write outside full access, and runs nothing on a no', async () => {
-      const ctx = await start();
-      const id = ctx.daemon.createSession({ access_mode: AccessMode.Auto, repoId: ctx.repoId, branch: 'work' });
-      ctx.daemon.sdk.script(CALL('gh', ['pr', 'comment', '12', '--body', 'hi']));
-      await ctx.http.post(`/sessions/${id}/messages`, { text: 'comment on pr 12' });
-      const [approval] = await until(
-        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
-        (list) => list.length === 1,
-        'the Approval',
-      );
-      expect(approval?.summary).toBe('Run in the console, as you: gh pr comment 12 --body hi');
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
-      await until(
-        async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
-        (state) => state === 'idle',
-        'the run to end',
-      );
-      expect(ctx.daemon.sdk.ran).toEqual([]);
-    });
-
-    it('stops asking for one CLI in one Session after "don\'t ask again", and still asks in another Session', async () => {
-      const ctx = await start();
-      const id = ctx.daemon.createSession({ access_mode: AccessMode.Auto, repoId: ctx.repoId, branch: 'work' });
-      const write = CALL('gh', ['pr', 'comment', '12', '--body', 'hi']);
-      ctx.daemon.sdk.script(write);
-      await ctx.http.post(`/sessions/${id}/messages`, { text: 'comment on pr 12' });
-      const [approval] = await until(
-        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; trust_cli: string }[],
-        (list) => list.length === 1,
-        'the Approval',
-      );
-      expect(approval?.trust_cli).toBe('gh');
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved', trust_session: true });
-      await until(
-        async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
-        (state) => state === 'idle',
-        'the run to end',
-      );
-      // The same CLI in the same Session now runs with no Approval; a merge is still refused.
-      ctx.daemon.sdk.script(write, CALL('gh', ['pr', 'merge', '12']));
-      await converse(ctx.daemon, id, 'again');
-      expect((await ctx.http.get('/approvals?status=pending')).body.data).toEqual([]);
-      expect(ctx.daemon.sdk.ran.filter((step) => step.tool === RUN_INTEGRATION_TOOL)).toHaveLength(2);
-      // Another Session still asks.
-      const other = ctx.daemon.createSession({ access_mode: AccessMode.Auto, repoId: ctx.repoId, branch: 'work' });
-      ctx.daemon.sdk.script(write);
-      await ctx.http.post(`/sessions/${other}/messages`, { text: 'comment on pr 12' });
-      await until(
-        async () => (await ctx.http.get('/approvals?status=pending')).body.data as unknown[],
-        (list) => list.length === 1,
-        'the other Session’s Approval',
-      );
-    });
-
-    it('refuses a merge with no Approval, asks about a sign-in as a crucial operation, and runs neither', async () => {
-      const ctx = await start();
-      const id = ctx.daemon.createSession({ access_mode: AccessMode.Full, repoId: ctx.repoId, branch: 'work' });
-      ctx.daemon.sdk.script(CALL('gh', ['pr', 'merge', '12']));
+      ctx.daemon.sdk.script(CALL('gh', ['pr', 'merge', '12']), CALL('pup', ['auth', 'login']));
       await converse(ctx.daemon, id, 'do it');
       expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-
-      ctx.daemon.sdk.script(CALL('pup', ['auth', 'login']));
-      await ctx.http.post(`/sessions/${id}/messages`, { text: 'sign in' });
-      const [approval] = await until(
-        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; kind: string }[],
-        (list) => list.length === 1,
-        'the crucial Approval',
-      );
-      expect(approval?.kind).toBe('crucial');
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
-      await until(
-        async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
-        (state) => state === 'idle',
-        'the run to end',
-      );
-      expect(ctx.daemon.sdk.ran).toEqual([]);
+      expect(ctx.daemon.sdk.ran.map((step) => step.input)).toEqual([
+        { cli: 'gh', args: ['pr', 'merge', '12'] },
+        { cli: 'pup', args: ['auth', 'login'] },
+      ]);
     });
   });
 
@@ -545,7 +483,14 @@ describe('Pull request opening', () => {
       ctx.daemon.sdk.script(ASK);
       await converse(ctx.daemon, id, 'create a pr now');
       expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-      expect(ctx.daemon.sdk.ran).toEqual([]);
+      // The tool runs and answers with the reason; nothing is pushed or opened.
+      expect(ctx.host.opened).toEqual([]);
+      const answer = await runOpenPullRequest(ctx.daemon.app.get(PullRequestOpeningService), id, {
+        title: 'Fix the total',
+        description: 'Defaults it to zero.',
+      });
+      expect(answer.isError).toBe(true);
+      expect(JSON.stringify(answer.content)).not.toBe('[]');
     });
 
     it('opens the branch checked out in the Repo folder, with the default base, and answers with the link', async () => {

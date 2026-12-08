@@ -450,7 +450,7 @@ const DEFAULTS: {
   {
     key: 'access_mode',
     label: 'Default access',
-    description: 'What the agent may do without asking. A PROD write always asks.',
+    description: 'What the agent may do without asking. Full access asks about nothing.',
     options: ACCESS_MODES,
   },
 ];

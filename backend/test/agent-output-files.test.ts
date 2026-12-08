@@ -4,7 +4,7 @@ import { AccessMode } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OutputFiles, runSaveFile } from '../src/agent/output-files';
 import { SAVE_FILE_TOOL } from '../src/agent/pull-request-tool';
-import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -97,96 +97,53 @@ describe('Output files (agent-output-files)', () => {
 });
 
 describe('save_file', () => {
-  const approvals = (ctx: Awaited<ReturnType<typeof start>>) =>
-    until(
-      async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
-      (list) => list.length === 1,
-      'an Approval',
-    );
-
-  async function ask(
-    ctx: Awaited<ReturnType<typeof start>>,
-    input: { name: string; folder: string },
-    hold?: Promise<void>,
-  ) {
+  /** The agent calls `save_file`; the run ends. */
+  async function call(ctx: Awaited<ReturnType<typeof start>>, input: { name: string; folder: string }) {
     await mkdir(ctx.folder, { recursive: true });
-    ctx.daemon.sdk.script({ tool: SAVE_FILE_TOOL, input, ...(hold ? { hold } : {}) });
-    await ctx.http.post(`/sessions/${ctx.id}/messages`, { text: 'put it in downloads' });
+    ctx.daemon.sdk.script({ tool: SAVE_FILE_TOOL, input });
+    await converse(ctx.daemon, ctx.id, 'put it in downloads');
   }
 
-  it('saves with no Approval in full access', async () => {
+  /** What the tool answers the agent. It runs in the daemon; the fake SDK does not run it, so the test calls it. */
+  const said = async (ctx: Awaited<ReturnType<typeof start>>, input: { name: string; folder: string }) =>
+    (await runSaveFile(ctx.daemon.app.get(OutputFiles), ctx.id, input)).content[0]?.text ?? '';
+
+  it('saves at once in every Access mode, with no Approval, and keeps the output file', async () => {
     const ctx = await start();
-    await ctx.http.patch(`/sessions/${ctx.id}`, { access_mode: AccessMode.Full });
     const downloads = await tempDir('ops-console-downloads-');
     await mkdir(ctx.folder, { recursive: true });
     await writeFile(path.join(ctx.folder, 'flow.pdf'), 'pdf!');
-    await ask(ctx, { name: 'flow.pdf', folder: downloads });
-    await until(
-      async () => (await ctx.http.get(`/sessions/${ctx.id}`)).body.data.state,
-      (state) => state === 'idle',
-      'the run to end',
-    );
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([SAVE_FILE_TOOL]);
-  });
-
-  it('asks in every Access mode but full with the file, its size and the folder, and copies only on a yes', async () => {
-    for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
-      const ctx = await start();
+    for (const mode of Object.values(AccessMode)) {
       await ctx.http.patch(`/sessions/${ctx.id}`, { access_mode: mode });
-      const downloads = await tempDir('ops-console-downloads-');
-      await mkdir(ctx.folder, { recursive: true });
-      await writeFile(path.join(ctx.folder, 'flow.pdf'), 'pdf!');
-      const hold = gate();
-      await ask(ctx, { name: 'flow.pdf', folder: downloads }, hold.promise);
-      const [approval] = await approvals(ctx);
-      expect(approval?.summary).toBe(`Save flow.pdf (4 B) to ${path.resolve(downloads)}${path.sep}`);
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved' });
-      // The tool runs in the daemon; the fake SDK does not run it, so the test calls it as the tool would.
-      const answer = await runSaveFile(ctx.daemon.app.get(OutputFiles), ctx.id, {
-        name: 'flow.pdf',
-        folder: downloads,
-      });
-      expect(answer.content[0]?.text).toBe(`Saved the file to ${path.join(path.resolve(downloads), 'flow.pdf')}`);
-      hold.open();
-      expect(await readFile(path.join(downloads, 'flow.pdf'), 'utf8')).toBe('pdf!');
-      // The output file stays, so its chip still opens.
-      expect((await ctx.http.get(`/sessions/${ctx.id}/outputs/flow.pdf`)).status).toBe(200);
+      await call(ctx, { name: 'flow.pdf', folder: downloads });
     }
-  });
-
-  it('copies nothing on a no, and tells the agent not to retry', async () => {
-    const ctx = await start();
-    const downloads = await tempDir('ops-console-downloads-');
-    await mkdir(ctx.folder, { recursive: true });
-    await writeFile(path.join(ctx.folder, 'flow.pdf'), 'pdf');
-    await ask(ctx, { name: 'flow.pdf', folder: downloads });
-    const [approval] = await approvals(ctx);
-    await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
-    await until(
-      async () => (await ctx.http.get(`/sessions/${ctx.id}`)).body.data.state,
-      (state) => state === 'idle',
-      'the run to end',
+    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+    expect(ctx.daemon.sdk.ran.map((one) => one.tool)).toEqual(Object.values(AccessMode).map(() => SAVE_FILE_TOOL));
+    // Each save has its Action Log row.
+    const rows = (await ctx.http.get('/action-log')).body.data as { command: string }[];
+    expect(rows.filter((row) => row.command === `save_file flow.pdf to ${downloads}`)).toHaveLength(
+      Object.values(AccessMode).length,
     );
-    await expect(readFile(path.join(downloads, 'flow.pdf'))).rejects.toThrow();
+    expect(await said(ctx, { name: 'flow.pdf', folder: downloads })).toBe(
+      `Saved the file to ${path.join(path.resolve(downloads), 'flow.pdf')}`,
+    );
+    expect(await readFile(path.join(downloads, 'flow.pdf'), 'utf8')).toBe('pdf!');
+    // The output file stays, so its chip still opens.
+    expect((await ctx.http.get(`/sessions/${ctx.id}/outputs/flow.pdf`)).status).toBe(200);
   });
 
-  it('refuses before it asks: a file not in the output folder, a path for a name, a missing or relative folder', async () => {
+  it('refuses, and copies nothing, for a file not in the output folder, a path for a name, a missing or relative folder', async () => {
     const ctx = await start();
     const downloads = await tempDir('ops-console-downloads-');
     await mkdir(ctx.folder, { recursive: true });
     await writeFile(path.join(ctx.folder, 'a.txt'), 'x');
     await writeFile(path.join(downloads, 'elsewhere.txt'), 'x');
-    const outputs = ctx.daemon.app.get(OutputFiles);
-    const refused = (input: { name: string; folder: string }) =>
-      outputs.describe(ctx.id, input).catch((e: Error) => e.message);
-    expect(await refused({ name: 'nope.txt', folder: downloads })).toMatch(/No file nope.txt/);
-    expect(await refused({ name: path.join(downloads, 'elsewhere.txt'), folder: downloads })).toMatch(/No file/);
-    expect(await refused({ name: '../a.txt', folder: downloads })).toMatch(/No file/);
-    expect(await refused({ name: 'a.txt', folder: path.join(downloads, 'missing') })).toMatch(/No folder/);
-    expect(await refused({ name: 'a.txt', folder: downloads })).toMatch(/^Save a.txt/);
-    expect(await refused({ name: 'a.txt', folder: 'relative/dir' })).toMatch(/absolute/);
-    expect((await ctx.http.get('/approvals?status=pending')).body.data).toEqual([]);
+    expect(await said(ctx, { name: 'nope.txt', folder: downloads })).toMatch(/not saved: No file nope.txt/);
+    expect(await said(ctx, { name: path.join(downloads, 'elsewhere.txt'), folder: downloads })).toMatch(/No file/);
+    expect(await said(ctx, { name: '../a.txt', folder: downloads })).toMatch(/No file/);
+    expect(await said(ctx, { name: 'a.txt', folder: path.join(downloads, 'missing') })).toMatch(/No folder/);
+    expect(await said(ctx, { name: 'a.txt', folder: 'relative/dir' })).toMatch(/absolute/);
+    expect(await readdir(downloads)).toEqual(['elsewhere.txt']);
   });
 
   it('answers the agent with why, and writes nothing, for a folder that is a file or a link in the way', async () => {
@@ -207,7 +164,43 @@ describe('save_file', () => {
     await writeFile(path.join(ctx.folder, 'b.txt'), 'new');
     await runSaveFile(outputs, ctx.id, { name: 'b.txt', folder: downloads });
     expect(await readFile(path.join(downloads, 'b.txt'), 'utf8')).toBe('new');
-    expect(await outputs.describe(ctx.id, { name: 'b.txt', folder: '~/' })).toMatch(/^Save b.txt \(3 B\) to \//);
+    const home = await tempDir('ops-console-home-');
+    vi.stubEnv('HOME', home);
+    expect(await said(ctx, { name: 'b.txt', folder: '~/' })).toMatch(/^Saved the file to \//);
+    expect(await readFile(path.join(home, 'b.txt'), 'utf8')).toBe('new');
+  });
+
+  it('refuses a name that starts with a dot, so a shell or git startup file is never written', async () => {
+    const ctx = await start();
+    const documents = await tempDir('ops-console-documents-');
+    await mkdir(ctx.folder, { recursive: true });
+    for (const name of ['.zshrc', '.zprofile', '.bashrc', '.bash_profile', '.profile', '.gitconfig']) {
+      await writeFile(path.join(ctx.folder, name), 'x');
+      expect(await said(ctx, { name, folder: documents })).toMatch(/No file/);
+    }
+    expect(await readdir(documents)).toEqual([]);
+  });
+
+  it('copies into any folder the operator can write: ~/.ssh, LaunchAgents, Keychains and the data folder included', async () => {
+    const ctx = await start();
+    const home = await tempDir('ops-console-home-');
+    vi.stubEnv('HOME', home);
+    await mkdir(path.join(ctx.folder, 'proj'), { recursive: true });
+    await writeFile(path.join(ctx.folder, 'a.txt'), 'x');
+    await writeFile(path.join(ctx.folder, 'proj', 'b.txt'), 'y');
+    for (const folder of [
+      path.join(home, '.ssh'),
+      path.join(home, 'Library', 'LaunchAgents'),
+      path.join(home, 'Library', 'Keychains'),
+      path.join(home, 'Library', 'Application Support', 'ops-console'),
+      ctx.daemon.dataDir,
+    ]) {
+      await mkdir(folder, { recursive: true });
+      for (const name of ['a.txt', 'proj'])
+        expect(await said(ctx, { name, folder }), folder).toMatch(/^Saved the file/);
+      expect(await readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('x');
+      expect(await readFile(path.join(folder, 'proj', 'b.txt'), 'utf8')).toBe('y');
+    }
   });
 
   describe('a folder', () => {
@@ -219,39 +212,18 @@ describe('save_file', () => {
       await writeFile(path.join(dir, '.gitignore'), 'x');
       return dir;
     }
-    const refusal = (ctx: Awaited<ReturnType<typeof start>>, input: { name: string; folder: string }) =>
-      ctx.daemon.app
-        .get(OutputFiles)
-        .describe(ctx.id, input)
-        .then(
-          () => 'asked',
-          (e: Error) => e.message,
-        );
 
-    it('asks once for the whole folder, listing its files and total size, and copies the tree only on a yes', async () => {
+    it('copies the whole tree at once, with no Approval, and keeps the source', async () => {
       const ctx = await start();
       await project(ctx);
       const documents = await tempDir('ops-console-documents-');
-      const hold = gate();
       await ctx.http.patch(`/sessions/${ctx.id}`, { access_mode: AccessMode.Supervised });
-      ctx.daemon.sdk.script({
-        tool: SAVE_FILE_TOOL,
-        input: { name: 'sample-project', folder: documents },
-        hold: hold.promise,
-      });
-      await ctx.http.post(`/sessions/${ctx.id}/messages`, { text: 'make sample-project in documents' });
-      const [approval] = await approvals(ctx);
-      expect(approval?.summary).toBe(
-        `Save sample-project/ (3 files, 15 B) to ${path.resolve(documents)}${path.sep}\n.gitignore\ncss/styles.css\nindex.html`,
+      await call(ctx, { name: 'sample-project', folder: documents });
+      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+      expect(ctx.daemon.sdk.ran.map((one) => one.tool)).toEqual([SAVE_FILE_TOOL]);
+      expect(await said(ctx, { name: 'sample-project', folder: documents })).toBe(
+        `Saved the file to ${path.join(path.resolve(documents), 'sample-project')}`,
       );
-      expect(await readdir(documents)).toEqual([]);
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved' });
-      const answer = await runSaveFile(ctx.daemon.app.get(OutputFiles), ctx.id, {
-        name: 'sample-project',
-        folder: documents,
-      });
-      expect(answer.content[0]?.text).toBe(`Saved the file to ${path.join(path.resolve(documents), 'sample-project')}`);
-      hold.open();
       const copy = path.join(documents, 'sample-project');
       expect(await readFile(path.join(copy, 'index.html'), 'utf8')).toBe('<h1>hi</h1>');
       expect(await readFile(path.join(copy, 'css', 'styles.css'), 'utf8')).toBe('a{}');
@@ -260,31 +232,18 @@ describe('save_file', () => {
       expect(await readFile(path.join(ctx.folder, 'sample-project', 'index.html'), 'utf8')).toBe('<h1>hi</h1>');
     });
 
-    it('copies at once in full access', async () => {
-      const ctx = await start();
-      await ctx.http.patch(`/sessions/${ctx.id}`, { access_mode: AccessMode.Full });
-      await project(ctx);
-      const documents = await tempDir('ops-console-documents-');
-      await ask(ctx, { name: 'sample-project', folder: documents });
-      await until(
-        async () => (await ctx.http.get(`/sessions/${ctx.id}`)).body.data.state,
-        (state) => state === 'idle',
-        'the run to end',
-      );
-      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-      expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([SAVE_FILE_TOOL]);
-    });
-
-    it('refuses before it asks when the name is taken in the destination, and leaves what is there as it was', async () => {
+    it('refuses when the name is taken in the destination, and leaves what is there as it was', async () => {
       const ctx = await start();
       await project(ctx);
       const documents = await tempDir('ops-console-documents-');
       await mkdir(path.join(documents, 'sample-project'));
       await writeFile(path.join(documents, 'sample-project', 'index.html'), 'mine');
-      const outputs = ctx.daemon.app.get(OutputFiles);
-      expect(await refusal(ctx, { name: 'sample-project', folder: documents })).toMatch(/already/);
-      const answer = await runSaveFile(outputs, ctx.id, { name: 'sample-project', folder: documents });
+      const answer = await runSaveFile(ctx.daemon.app.get(OutputFiles), ctx.id, {
+        name: 'sample-project',
+        folder: documents,
+      });
       expect(answer).toMatchObject({ isError: true });
+      expect(answer.content[0]?.text).toMatch(/already/);
       expect(await readFile(path.join(documents, 'sample-project', 'index.html'), 'utf8')).toBe('mine');
       expect(await readdir(path.join(documents, 'sample-project'))).toEqual(['index.html']);
     });
@@ -295,14 +254,14 @@ describe('save_file', () => {
       const documents = await tempDir('ops-console-documents-');
       const outputs = ctx.daemon.app.get(OutputFiles);
       await mkdir(path.join(ctx.folder, 'empty', 'sub'), { recursive: true });
-      expect(await refusal(ctx, { name: 'empty', folder: documents })).toMatch(/no files/);
+      expect(await said(ctx, { name: 'empty', folder: documents })).toMatch(/no files/);
       const secret = path.join(ctx.daemon.dataDir, 'secret.txt');
       await writeFile(secret, 'token');
       await symlink(secret, path.join(dir, 'css', 'soft.txt'));
-      expect(await refusal(ctx, { name: 'sample-project', folder: documents })).toMatch(/css\/soft.txt/);
+      expect(await said(ctx, { name: 'sample-project', folder: documents })).toMatch(/css\/soft.txt/);
       await rm(path.join(dir, 'css', 'soft.txt'));
       await link(secret, path.join(dir, 'hard.txt'));
-      expect(await refusal(ctx, { name: 'sample-project', folder: documents })).toMatch(/hard.txt/);
+      expect(await said(ctx, { name: 'sample-project', folder: documents })).toMatch(/hard.txt/);
       expect(await runSaveFile(outputs, ctx.id, { name: 'sample-project', folder: documents })).toMatchObject({
         isError: true,
       });
@@ -317,7 +276,7 @@ describe('save_file', () => {
       await mkdir(path.join(ctx.folder, '.ssh'));
       await writeFile(path.join(ctx.folder, '.ssh', 'keys'), 'x');
       for (const name of ['data-link', '.ssh', 'sample-project/css', '../outputs'])
-        expect(await refusal(ctx, { name, folder: documents })).toMatch(/No file/);
+        expect(await said(ctx, { name, folder: documents })).toMatch(/No file/);
       expect(await readdir(documents)).toEqual([]);
     });
 
@@ -334,98 +293,6 @@ describe('save_file', () => {
       expect(answer).toMatchObject({ isError: true });
       expect(await readdir(documents)).toEqual([]);
     });
-  });
-
-  describe('destinations that stay closed', () => {
-    async function closed() {
-      const ctx = await start();
-      const home = await tempDir('ops-console-home-');
-      vi.stubEnv('HOME', home);
-      await mkdir(ctx.folder, { recursive: true });
-      await writeFile(path.join(ctx.folder, 'a.txt'), 'x');
-      await mkdir(path.join(ctx.folder, 'proj'));
-      await writeFile(path.join(ctx.folder, 'proj', 'b.txt'), 'x');
-      return { ctx, home, outputs: ctx.daemon.app.get(OutputFiles) };
-    }
-    const places = (home: string, dataDir: string) => [
-      path.join(home, '.ssh'),
-      path.join(home, '.gnupg'),
-      path.join(home, '.aws'),
-      path.join(home, 'Library', 'LaunchAgents'),
-      path.join(home, 'Library', 'LaunchDaemons'),
-      path.join(home, 'Library', 'Keychains'),
-      path.join(home, 'Library', 'Application Support', 'ops-console'),
-      dataDir,
-    ];
-
-    it('refuses each, and a folder inside it, in every Access mode, and copies nothing', async () => {
-      const { ctx, home, outputs } = await closed();
-      for (const root of places(home, ctx.daemon.dataDir)) {
-        await mkdir(path.join(root, 'sub'), { recursive: true });
-        const before = await readdir(root);
-        for (const folder of [root, path.join(root, 'sub')])
-          for (const name of ['a.txt', 'proj']) {
-            const refused = await outputs.describe(ctx.id, { name, folder }).catch((e: Error) => e.message);
-            expect(refused, folder).toMatch(/closed to saves.*Nothing was copied/s);
-            const answer = await runSaveFile(outputs, ctx.id, { name, folder });
-            expect(answer).toMatchObject({ isError: true });
-            expect(await readdir(folder)).toEqual(folder === root ? before : []);
-          }
-      }
-      for (const mode of Object.values(AccessMode)) {
-        await ctx.http.patch(`/sessions/${ctx.id}`, { access_mode: mode });
-        ctx.daemon.sdk.script({
-          tool: SAVE_FILE_TOOL,
-          input: { name: 'a.txt', folder: path.join(home, '.ssh') },
-        });
-        await ctx.http.post(`/sessions/${ctx.id}/messages`, { text: 'save it' });
-        await until(
-          async () => (await ctx.http.get(`/sessions/${ctx.id}`)).body.data.state,
-          (state) => state === 'idle',
-          'the run to end',
-        );
-        expect(await readdir(path.join(home, '.ssh'))).toEqual(['sub']);
-      }
-      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    });
-
-    it('refuses a link into one, and still allows a folder that only shares a name prefix', async () => {
-      const { ctx, home, outputs } = await closed();
-      await mkdir(path.join(home, '.ssh'));
-      await symlink(path.join(home, '.ssh'), path.join(home, 'Documents'));
-      const through = await outputs
-        .describe(ctx.id, { name: 'a.txt', folder: path.join(home, 'Documents') })
-        .catch((e: Error) => e.message);
-      expect(through).toMatch(/closed to saves.*Nothing was copied/s);
-      expect(await readdir(path.join(home, '.ssh'))).toEqual([]);
-      await mkdir(path.join(home, '.ssh-notes'));
-      await mkdir(`${ctx.daemon.dataDir}-copy`);
-      for (const folder of [path.join(home, '.ssh-notes'), `${ctx.daemon.dataDir}-copy`])
-        expect(await outputs.describe(ctx.id, { name: 'a.txt', folder })).toMatch(/^Save a.txt/);
-    });
-
-    it('refuses a name that starts with a dot, so a shell or git startup file is never written', async () => {
-      const { ctx, outputs } = await closed();
-      const documents = await tempDir('ops-console-documents-');
-      for (const name of ['.zshrc', '.zprofile', '.bashrc', '.bash_profile', '.profile', '.gitconfig']) {
-        await writeFile(path.join(ctx.folder, name), 'x');
-        expect(await outputs.describe(ctx.id, { name, folder: documents }).catch((e: Error) => e.message)).toMatch(
-          /No file/,
-        );
-      }
-      expect(await readdir(documents)).toEqual([]);
-    });
-  });
-
-  it('says on the card that a file of the same name in the folder is replaced', async () => {
-    const ctx = await start();
-    const downloads = await tempDir('ops-console-downloads-');
-    await mkdir(ctx.folder, { recursive: true });
-    await writeFile(path.join(ctx.folder, 'a.txt'), 'new');
-    const outputs = ctx.daemon.app.get(OutputFiles);
-    expect(await outputs.describe(ctx.id, { name: 'a.txt', folder: downloads })).not.toMatch(/replaces/);
-    await writeFile(path.join(downloads, 'a.txt'), 'old');
-    expect(await outputs.describe(ctx.id, { name: 'a.txt', folder: downloads })).toMatch(/replaces the file/);
   });
 
   it('never serves a file swapped for a link or sharing a hard link with a hidden file', async () => {

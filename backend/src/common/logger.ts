@@ -1,4 +1,5 @@
 import type { LoggerService } from '@nestjs/common';
+import { maskSecrets } from '../secrets/secret-values';
 
 export type WriteLog = (line: string) => void;
 
@@ -32,6 +33,7 @@ export class DaemonLogger implements LoggerService {
     if (level === 'INFO' && QUIET_CONTEXTS.has(context)) return;
     const stack = rest.find((part) => typeof part === 'string' && part.includes('\n    at '));
     const text = message instanceof Error ? (message.stack ?? message.message) : String(message);
-    this.writeLog(`${new Date().toISOString()} ${level} [${context}] ${text}${stack ? `\n${stack}` : ''}`);
+    const line = `${new Date().toISOString()} ${level} [${context}] ${text}${stack ? `\n${stack}` : ''}`;
+    this.writeLog(maskSecrets(line));
   }
 }

@@ -13,7 +13,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { classOf } from '../src/agent/run-failure';
-import { AgentRuntime, HOST_WRITE_DENIALS } from '../src/agent/runtime';
+import { AgentRuntime } from '../src/agent/runtime';
 import { repos, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
@@ -141,21 +141,17 @@ describe('Agent run options', () => {
   });
 });
 
-describe('What a run may not do (ADR 0002)', () => {
-  it('denies the hosts’ merge endpoints to every run, not only the merge commands', async () => {
+describe('What a run may do (ADR 0002)', () => {
+  it('denies no tool to a chat, a Verification or a read-only run: merges, Git host writes and edits all run', async () => {
     const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
     await converse(daemon, daemon.createSession(), 'go');
-    const denied = daemon.sdk.calls.at(-1)?.options.disallowedTools ?? [];
-    expect(denied).toEqual(
-      expect.arrayContaining([
-        'Bash(gh pr merge:*)',
-        'Bash(*pulls/*/merge*)',
-        'Bash(*merge_requests/*/merge*)',
-        'Bash(*pullrequests/*/merge*)',
-        'Bash(*mergePullRequest*)',
-        'Bash(*enablePullRequestAutoMerge*)',
-      ]),
-    );
+    await runtime.runFor(daemon.createSession(), 'verify', null, { purpose: RunPurpose.Verify }).finished;
+    await runtime.runFor(daemon.createSession(), 'answer', null, { readOnly: true }).finished;
+    expect(daemon.sdk.calls).toHaveLength(3);
+    // A Verification, as any run the console starts, is left only the bundled skills it is not given.
+    for (const call of daemon.sdk.calls)
+      expect((call.options.disallowedTools ?? []).filter((rule) => !rule.startsWith('Skill('))).toEqual([]);
   });
 
   it('loads a Session’s own project settings, and a run in a folder that holds pull request code only the user’s', async () => {
@@ -166,26 +162,6 @@ describe('What a run may not do (ADR 0002)', () => {
     const id = daemon.createSession();
     await runtime.runFor(id, 'review', null, { projectSettings: false }).finished;
     expect(daemon.sdk.calls.at(-1)?.options.settingSources).toEqual(['user']);
-  });
-
-  it('holds a Verification away from Git host writes and writable Connections', async () => {
-    const daemon = await start();
-    const runtime = daemon.app.get(AgentRuntime);
-    await runtime.runFor(daemon.createSession(), 'verify', null, { purpose: RunPurpose.Verify }).finished;
-    const verify = daemon.sdk.calls.at(-1)?.options.disallowedTools ?? [];
-    expect(verify).toEqual(expect.arrayContaining(HOST_WRITE_DENIALS));
-    await runtime.runFor(daemon.createSession(), 'chat', null, {}).finished;
-    expect(daemon.sdk.calls.at(-1)?.options.disallowedTools).not.toContain('Bash(git push:*)');
-  });
-
-  it('gives a read-only run no edit tools', async () => {
-    const daemon = await start();
-    const runtime = daemon.app.get(AgentRuntime);
-    await runtime.runFor(daemon.createSession(), 'answer', null, { readOnly: true }).finished;
-    const call = daemon.sdk.calls.at(-1);
-    expect(call?.options.disallowedTools).toEqual(
-      expect.arrayContaining(['Edit', 'MultiEdit', 'NotebookEdit', 'Write']),
-    );
   });
 });
 

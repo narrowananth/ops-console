@@ -169,9 +169,13 @@ describe('migration that drops the connector CHECK', () => {
       'action_log',
     ];
     const rows = Object.fromEntries(tables.map((table) => [table, dump(db, table)]));
-    // A later migration moves these columns out of `sessions`, and another drops `run_blocked_hosts`.
+    // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, and another moves
+    // every Session to Full access.
     rows.sessions = (rows.sessions as Row[]).map(
-      ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => rest,
+      ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => ({
+        ...rest,
+        access_mode: 'full',
+      }),
     );
     // The Trigger skills migration drops a Report's Playbook id, keeps its branches as `branches` and adds `skill`.
     rows.reports = (rows.reports as Row[]).map(({ playbook_id, playbook_branches, ...rest }) => ({
@@ -243,8 +247,12 @@ describe('migration that moves the opened pull request into a list', () => {
     ]);
     const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts'];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
+    // A later migration moves every Session to Full access.
     expect(sessionsAfter).toEqual(
-      sessionsBefore.map((row) => Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name)))),
+      sessionsBefore.map((row) => ({
+        ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
+        access_mode: 'full',
+      })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // The list goes with its Session.
@@ -589,6 +597,34 @@ describe('migration that keeps the run detail past its Session and starts the Us
     for (const table of ['run_usage', 'run_agents', 'run_steps'])
       expect(dump(db, table), table).toHaveLength(table === 'run_usage' ? 3 : 1);
     expect(db.pragma('foreign_key_check')).toEqual([]);
+    db.close();
+  });
+});
+
+describe('migration that makes Full access the default', () => {
+  it('moves the stored default and every Session to Full, and keeps the rest of the default', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0061_runs_never_blocked');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'session_defaults'").run(
+      JSON.stringify({ model: 'claude-opus-5-5', effort: 'max', access_mode: 'supervised' }),
+    );
+    insert(db, 'sessions', { id: 'auto', title: 'Look around', access_mode: 'auto' });
+    insert(db, 'sessions', { id: 'supervised', title: 'Fix it', access_mode: 'supervised' });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    const defaults = db.prepare("SELECT value FROM settings WHERE key = 'session_defaults'").get() as { value: string };
+    expect(JSON.parse(defaults.value)).toEqual({ model: 'claude-opus-5-5', effort: 'max', access_mode: 'full' });
+    expect(db.prepare('SELECT id, access_mode FROM sessions ORDER BY id').all()).toEqual([
+      { id: 'auto', access_mode: 'full' },
+      { id: 'supervised', access_mode: 'full' },
+    ]);
     db.close();
   });
 });

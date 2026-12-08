@@ -220,15 +220,13 @@ describe('Local tools on this Mac', () => {
       expect((await kubeItems(daemon))?.every((item) => !item.prod)).toBe(true);
     });
 
-    it('tells the agent which contexts always ask', async () => {
+    it('tells the agent which contexts are marked PROD', async () => {
       const { host } = await mac(ANSWERS, ['docker', 'kubectl']);
       const daemon = await start(host);
       await mark(daemon, 'prod-cluster', true);
       const id = daemon.createSession({ access_mode: AccessMode.Full });
       await converse(daemon, id, 'what is running?');
-      expect(promptOf(daemon)).toContain(
-        '2 contexts, current prod-cluster: prod-cluster (PROD: changes always ask), dev-cluster',
-      );
+      expect(promptOf(daemon)).toContain('2 contexts, current prod-cluster: prod-cluster (PROD), dev-cluster');
     });
   });
 

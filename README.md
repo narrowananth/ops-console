@@ -2,8 +2,8 @@
 
 Ops Console is a local web app on top of Claude Code. It runs on your Mac, shows how your services are doing, and
 lets a Claude agent work on your code and tools. The agent reproduces a failing route and writes a report. You read
-it. Only after you confirm does the agent fix the code and open a pull request, and you merge it yourself. It is for developers who own services in production and want an agent to investigate failures
-while they approve every change.
+it. Only after you confirm does the agent fix the code and open a pull request. It is for developers who own services
+in production and want an agent to investigate failures and fix them.
 
 Website and user docs: [opsconsole.org](https://opsconsole.org), built from `site/`. Stack, modules and
 diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [docs/diagrams](docs/diagrams). Decisions:
@@ -44,16 +44,16 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   can sign the agent in instead, and switching keeps every MCP Server registered where runs work. Usage history stays on
   the Mac; run detail is kept 90 days.
 
-## How it keeps the agent safe
+## How the agent runs
 
-- **Approvals.** A run's commands run as you, as in your own terminal ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)).
-  The Access mode decides which edits and commands ask you first. A write to a PROD Connection asks in
-  every mode, and so does a Crucial operation: a sign-in or sign-out, a credential change or a delete of the console's
-  data, shown as a red card with Deny first.
-- **PROD is read-only** for the agent unless you set write access on that Connection and approve the action. A command
-  that writes to prod is yours to run.
-- **It never merges.** Every run denies the merge commands and tools. The console, not the agent, pushes branches and
-  posts replies. Merge is your button.
+- **As you.** A run's commands run as you, as in your own terminal, and nothing in a run blocks or asks on the console's
+  account ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)). The Access mode is Full by default; pick
+  Supervised, Accept edits or Auto to have Claude Code ask before edits and commands.
+- **Secrets are masked.** A password or key the console keeps in the macOS Keychain shows as `[redacted]` on every page,
+  in the transcript, the logs, Terminals output and the text the console posts to a Git host
+  ([ADR 0004](docs/adr/0004-secrets-in-keychain.md)).
+- **The console pushes.** It pushes branches, opens pull requests and posts replies with your git access, and records
+  what it pushed ([ADR 0002](docs/adr/0002-console-pushes-and-opens-pull-requests.md)).
 - **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the macOS Keychain. The
   agent's requests go from your Mac to Anthropic; nothing goes to a server the project runs.
 

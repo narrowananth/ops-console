@@ -1072,10 +1072,6 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(await call).toBe('1');
       expect((await state(h, session)).tabs[0]?.agent_active).toBe(false);
     });
-
-    it('describe an evaluate for the Approval', () => {
-      expect(h.tools.describeEvaluate('document.title')).toContain('document.title');
-    });
   });
 });
 

@@ -23,11 +23,18 @@ A user in any timezone should get from install to a first verified alert without
 
 ## Connectors
 
-Shipped: Figma (read only), Notion, Shortcut, Render and Terraform, and the Local tools and programs on this Mac. Next is AWS reads,
+Shipped: Figma, Notion, Shortcut, Render and Terraform, and the Local tools and programs on this Mac. Next is AWS reads,
 then the mobile, operations and product services in the order set by the stack. Plan, official documentation and open checks:
 [connectors-roadmap](connectors-roadmap.md).
 
-## 1. Localization
+## 1. Automation for Trigger skills
+
+Each agent button runs one Trigger skill that carries its old Playbook's steps in one run
+([trigger-skills-replace-playbooks](specs/trigger-skills-replace-playbooks.md)). The next phase automates around it:
+tracking which step a run is on, skipping a step and retrying from one, without the token cost of one turn per step that
+the Playbooks had. No spec yet.
+
+## 2. Localization
 
 Translate the docs site first, then the UI. Do the UI after the screens settle, so strings do not churn. Target languages: Simplified Chinese, Japanese, Spanish, German and Korean. Extracting UI strings into message files is a prerequisite and can land earlier on its own.
 
@@ -35,6 +42,7 @@ Translate the docs site first, then the UI. Do the UI after the screens settle, 
 
 | Step | Work | Needs ADR change |
 | --- | --- | --- |
-| 1 | Localization | No |
+| 1 | Automation for Trigger skills | No |
+| 2 | Localization | No |
 
 On hold, outside the order: Linux and Windows, signing and Google verification, the sample repo and the video that waits for it, and the webhook receiver.

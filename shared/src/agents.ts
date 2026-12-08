@@ -59,8 +59,6 @@ export enum FailureClass {
   TransportError = 'transport_error',
   /** The account, the Keychain or the file system refused: billing, an account on hold, a denied path. */
   PermissionError = 'permission_error',
-  /** The Run sandbox refused or could not start. Kept for runs recorded before the console dropped the sandbox. */
-  Sandbox = 'sandbox',
   /** A tool call failed and the run ended on it. */
   ToolError = 'tool_error',
   /** The console restarted mid-run. */
@@ -880,10 +878,11 @@ export const sessionDefaultsSchema = z.object({
 
 export type SessionDefaults = z.infer<typeof sessionDefaultsSchema>;
 
+/** What a Session starts with until the operator picks other defaults. Full access: nothing asks. */
 export const SESSION_DEFAULTS: SessionDefaults = {
   model: Model.Sonnet,
   effort: Effort.High,
-  access_mode: AccessMode.Supervised,
+  access_mode: AccessMode.Full,
 };
 
 /** What the threshold must be, as the page and `PATCH /settings` both say it. */

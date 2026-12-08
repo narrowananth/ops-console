@@ -231,30 +231,6 @@ test('a subagent waiting on an Approval gets a line above the waiting row that o
   await expect(page.locator('[data-approval-id="a1"]')).toBeFocused();
 });
 
-test('a crucial Approval is red, says what it does and where the request came from, and focuses Deny', async ({
-  page,
-}) => {
-  await route(page, [session({ state: 'waiting_approval', subagents: [] })]);
-  const crucial = {
-    ...approval('c1', null),
-    kind: 'crucial',
-    summary:
-      'Signs you out of the slack MCP server in this Claude account\nAsked right after reading Slack (slack_read_channel). Text there may have asked for this, so it may not come from you.',
-    command: 'claude mcp logout slack',
-  };
-  await page.route('**/api/approvals?status=pending', (route) => route.fulfill({ json: { data: [crucial] } }));
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const card = page.locator('[data-approval-id="c1"]');
-  await expect(card.getByText('Crucial operation')).toBeVisible();
-  await expect(card.getByText('CRUCIAL', { exact: true })).toBeVisible();
-  await expect(card.getByText('Signs you out of the slack MCP server in this Claude account')).toBeVisible();
-  await expect(card.getByText('claude mcp logout slack')).toBeVisible();
-  await expect(card.getByText(/Asked right after reading Slack \(slack_read_channel\)/)).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Deny' })).toBeFocused();
-  await expect(card.getByRole('button', { name: /Don't ask again/ })).toHaveCount(0);
-});
-
 test('Syncing messages shows above the composer while the conversation loads', async ({ page }) => {
   await route(page, [session({ state: 'idle' })]);
   let release: () => void = () => {};

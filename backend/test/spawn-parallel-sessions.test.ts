@@ -3,7 +3,7 @@ import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, Model, SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runSpawnSessions, SPAWN_SESSIONS_TOOL } from '../src/agent/pull-request-tool';
+import { runSpawnSessions, SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -25,8 +25,6 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, stdio: 'pipe' })
     .toString()
     .trim();
-
-type Wait = { id: string; summary: string };
 
 /** A daemon with three imported Repos, `orders-api`, `web` and `billing`, each on `main`. */
 async function start() {
@@ -55,7 +53,6 @@ async function start() {
   const repos = { orders: await repo('orders-api'), web: await repo('web'), billing: await repo('billing') };
   const anonymous = async (access_mode = AccessMode.Supervised) =>
     (await http.post('/sessions', { kind: 'anonymous', access_mode })).body.data.id as string;
-  const pending = async () => (await http.get('/approvals?status=pending')).body.data as Wait[];
   const session = async (id: string) => (await http.get(`/sessions/${id}`)).body.data;
   const idle = (id: string) =>
     until(
@@ -63,13 +60,13 @@ async function start() {
       (state) => state === 'idle',
       'the run to end',
     );
-  /** The agent calls `spawn_sessions` in `id`; the call waits on the Approval. */
-  const ask = async (id: string, input: unknown, hold = gate()) => {
+  /** The agent calls `spawn_sessions` in `id`; the call stays open until the test opens `hold`. */
+  const call = async (id: string, input: unknown, hold = gate()) => {
     daemon.sdk.script({ tool: SPAWN_SESSIONS_TOOL, input: input as Record<string, unknown>, hold: hold.promise });
     await http.post(`/sessions/${id}/messages`, { text: 'split this across the Repos' });
     return hold;
   };
-  return { daemon, http, repos, anonymous, pending, session, idle, ask, spawner: daemon.app.get(SessionSpawnService) };
+  return { daemon, http, repos, anonymous, session, idle, call, spawner: daemon.app.get(SessionSpawnService) };
 }
 
 const batch = (ctx: Awaited<ReturnType<typeof start>>) => ({
@@ -101,70 +98,52 @@ describe('spawn parallel Sessions', () => {
     expect(ctx.daemon.sdk.calls.slice(before).every((call) => call.options.mcpServers === undefined)).toBe(true);
   });
 
-  it('refuses the whole list before it asks when an entry is unknown, repeated, blank or the Session own Repo (3)', async () => {
+  it('refuses the whole list, and starts nothing, when an entry is unknown, repeated, blank or the Session own Repo (3)', async () => {
     const ctx = await start();
     const parent = ctx.daemon.createSession({ repoId: ctx.repos.orders.id, branch: 'main' });
     const refused = (sessions: { repo: string; task: string }[], why: RegExp) =>
-      expect(() => ctx.spawner.describe(parent, { sessions })).toThrow(why);
-    refused(
+      expect(ctx.spawner.spawn(parent, { sessions }, 'call-1')).rejects.toThrow(why);
+    await refused(
       [
         { repo: 'web', task: 'a' },
         { repo: 'shipping', task: 'b' },
       ],
       /no imported Repo matches "shipping"/,
     );
-    refused(
+    await refused(
       [
         { repo: 'web', task: 'a' },
         { repo: 'acme/web', task: 'b' },
       ],
       /web is listed twice/,
     );
-    refused([{ repo: 'orders-api', task: 'a' }], /orders-api is this Session's own Repo/);
+    await refused([{ repo: 'orders-api', task: 'a' }], /orders-api is this Session's own Repo/);
 
-    // An empty list and a blank task never reach the Approval.
-    ctx.daemon.sdk.script({ tool: SPAWN_SESSIONS_TOOL, input: { sessions: [] } });
-    await ctx.http.post(`/sessions/${parent}/messages`, { text: 'go' });
-    await ctx.idle(parent);
-    ctx.daemon.sdk.script({ tool: SPAWN_SESSIONS_TOOL, input: { sessions: [{ repo: 'web', task: '  ' }] } });
-    await ctx.http.post(`/sessions/${parent}/messages`, { text: 'go again' });
-    await ctx.idle(parent);
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
+    // An empty list and a blank task fail the tool's input, so the tool never runs.
+    for (const sessions of [[], [{ repo: 'web', task: '  ' }]])
+      expect(spawnSessionsInputSchema.safeParse({ sessions }).success).toBe(false);
     expect((await ctx.http.get('/sessions')).body.data).toHaveLength(1);
   });
 
-  it('lets the call through with no Approval in full access', async () => {
-    const ctx = await start();
-    const parent = await ctx.anonymous(AccessMode.Full);
-    const hold = await ctx.ask(parent, batch(ctx));
-    hold.open();
-    await ctx.idle(parent);
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([SPAWN_SESSIONS_TOOL]);
-  });
-
-  it('asks once for the whole list in every Access mode but full, and a yes starts a Session per Repo at once (4, 6, 7)', async () => {
-    for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
+  it('starts a Session per Repo at once in every Access mode, with no Approval (4, 6, 7)', async () => {
+    for (const mode of Object.values(AccessMode)) {
       const ctx = await start();
       const parent = await ctx.anonymous(mode);
       await ctx.http.patch(`/sessions/${parent}`, { model: Model.Haiku, effort: Effort.Low });
-      const hold = await ctx.ask(parent, batch(ctx));
-      const [approval, ...others] = await until(ctx.pending, (list) => list.length >= 1, `an Approval in ${mode}`);
-      expect(others).toEqual([]);
-      expect(approval?.summary).toContain('Start 2 Sessions');
-      expect(approval?.summary).toContain(`web (${ctx.repos.web.dir}): Fix the cart total. … [35 characters]`);
-      expect(approval?.summary).toContain(
-        `billing (${ctx.repos.billing.dir}): Round invoices to two places. [29 characters]`,
+      const hold = await ctx.call(parent, batch(ctx));
+      await until(
+        () => ctx.daemon.sdk.calls.length,
+        (count) => count === 1,
+        `the run in ${mode}`,
       );
-      expect((await ctx.http.get('/sessions')).body.data).toHaveLength(1);
-
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved' });
       // The fake SDK does not run the tool, so the test calls it as the tool would.
       const answer = await runSpawnSessions(ctx.spawner, parent, batch(ctx), 'call-1');
       expect(answer.isError).toBeUndefined();
       expect(answer.content[0]?.text).toMatch(/^started web as Session .+\nstarted billing as Session /);
       hold.open();
+      await ctx.idle(parent);
+      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+      expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([SPAWN_SESSIONS_TOOL]);
 
       // The parent's run and both children start with no waiting for one another.
       await until(
@@ -197,30 +176,6 @@ describe('spawn parallel Sessions', () => {
         });
       }
     }
-  });
-
-  it('starts nothing when the operator says no, and tells the agent to stop asking (5)', async () => {
-    const ctx = await start();
-    const parent = await ctx.anonymous();
-    await ctx.ask(parent, batch(ctx));
-    const [approval] = await until(ctx.pending, (list) => list.length === 1, 'the Approval');
-    await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
-    await ctx.idle(parent);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
-    expect(ctx.daemon.sdk.calls).toHaveLength(1);
-    expect((await ctx.session(parent)).spawned).toEqual([]);
-    expect((await ctx.http.get('/sessions')).body.data).toHaveLength(1);
-  });
-
-  it('stopping the parent while the Approval waits denies the batch (12)', async () => {
-    const ctx = await start();
-    const parent = await ctx.anonymous();
-    await ctx.ask(parent, batch(ctx));
-    await until(ctx.pending, (list) => list.length === 1, 'the Approval');
-    await ctx.http.post(`/sessions/${parent}/stop`);
-    await ctx.idle(parent);
-    expect((await ctx.http.get('/sessions')).body.data).toHaveLength(1);
-    expect(ctx.daemon.sdk.calls).toHaveLength(1);
   });
 
   it('keeps the Session whose Repo folder is gone, failed with the reason, and the others run (8)', async () => {
@@ -287,9 +242,7 @@ describe('spawn parallel Sessions', () => {
   it('puts the call in the transcript, so the card survives a reload (9)', async () => {
     const ctx = await start();
     const parent = await ctx.anonymous();
-    const hold = await ctx.ask(parent, batch(ctx));
-    const [approval] = await until(ctx.pending, (list) => list.length === 1, 'the Approval');
-    await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved' });
+    const hold = await ctx.call(parent, batch(ctx));
     hold.open();
     await ctx.idle(parent);
     const messages = (await ctx.http.get(`/sessions/${parent}/messages`)).body.data as {
@@ -306,9 +259,9 @@ describe('spawn parallel Sessions', () => {
     await runSpawnSessions(ctx.spawner, parent, { sessions: [{ repo: 'web', task: 'one' }] }, 'call-a');
     const [child] = (await ctx.session(parent)).spawned as { id: string }[];
     expect(ctx.spawner.offers(child?.id ?? '')).toBe(false);
-    expect(() => ctx.spawner.describe(child?.id ?? '', { sessions: [{ repo: 'billing', task: 'x' }] })).toThrow(
-      /cannot start other Sessions/,
-    );
+    await expect(
+      ctx.spawner.spawn(child?.id ?? '', { sessions: [{ repo: 'billing', task: 'x' }] }, 'call-b'),
+    ).rejects.toThrow(/cannot start other Sessions/);
     expect(ctx.spawner.offers(parent)).toBe(true);
   });
 });

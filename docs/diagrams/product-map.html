@@ -77,8 +77,8 @@
 <text x="80" y="815.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">working, waiting for input, waiting for approval, idle, failed. A Stop holds the queued message as On hold. A</text>
 <text x="90" y="828.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">refused send puts the draft back.</text>
 <circle cx="75" cy="839.0" r="1.6" fill="#2e5aa8"/>
-<text x="80" y="842.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Approvals for PROD writes, saved files, started processes and integration writes. Supervised mode asks for each</text>
-<text x="90" y="855.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">tool.</text>
+<text x="80" y="842.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Approvals carry Claude Code's own edit and command prompts in Supervised, Accept edits and Auto. Full, the</text>
+<text x="90" y="855.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">default, asks nothing.</text>
 <rect x="824" y="502.0" width="752" height="283" rx="8" fill="#ffffff" stroke="#2e5aa8" stroke-opacity="0.55" stroke-width="1.2"/>
 <rect x="824" y="502.0" width="6" height="283" rx="3" fill="#2e5aa8"/>
 <text x="846" y="536.0" font-family="'Instrument Serif', serif" font-size="26" fill="#2d3142">Pull requests</text>
@@ -96,7 +96,7 @@
 <text x="856" y="675.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Review with agent, Check replies, Address comments: each starts a Round in the pull request&#x27;s one PR Session.</text>
 <text x="866" y="689.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Comment, resolve, approve, request changes.</text>
 <circle cx="851" cy="699.5" r="1.6" fill="#2e5aa8"/>
-<text x="856" y="702.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Merge is the operator&#x27;s button only; the agent has no merge tool.</text>
+<text x="856" y="702.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Merge is the operator&#x27;s button; the console gives the agent no merge tool.</text>
 <text x="846" y="722.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">STATES AND EDGES</text>
 <circle cx="851" cy="731.0" r="1.6" fill="#2e5aa8"/>
 <text x="856" y="734.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Lists are kept and served stale; a host that answers 429 is left alone for 10 minutes. A conflict keeps Merge</text>
@@ -166,7 +166,7 @@
 <text x="866" y="1104.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">its host and port filled in. Rescan.</text>
 <text x="846" y="1123.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">STATES AND EDGES</text>
 <circle cx="851" cy="1132.5" r="1.6" fill="#1f7a5a"/>
-<text x="856" y="1135.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">The secret goes to the Keychain and is never shown again. A PROD Connection is never Read / write. Access none</text>
+<text x="856" y="1135.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">The secret goes to the Keychain and is never shown again. PROD is a label; the operator sets Access. Access none</text>
 <text x="866" y="1149.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">leaves every Session&#x27;s scope. A Session ticks Connections with #name.</text>
 <rect x="1600" y="917.0" width="752" height="256" rx="8" fill="#ffffff" stroke="#1f7a5a" stroke-opacity="0.55" stroke-width="1.2"/>
 <rect x="1600" y="917.0" width="6" height="256" rx="3" fill="#1f7a5a"/>
@@ -270,7 +270,7 @@
 <text x="846" y="1692.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">ACTIONS</text>
 <circle cx="851" cy="1701.5" r="1.6" fill="#4f5d75"/>
 <text x="856" y="1704.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">An agent run&#x27;s shell commands run as the operator, with no sandbox, as in their own terminal.</text>
-<text x="866" y="1718.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">The agent never merges; the console pushes and opens pull requests.</text>
+<text x="866" y="1718.0" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">The console pushes and opens pull requests; a stored secret shows as [redacted].</text>
 <text x="846" y="1737.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="8.5" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">STATES AND EDGES</text>
 <circle cx="851" cy="1746.5" r="1.6" fill="#4f5d75"/>
 <text x="856" y="1749.5" font-family="'Geist Mono', ui-monospace, monospace" font-size="10" fill="#4f5d75" xml:space="preserve">Start-up recovery fails runs left working and expires their Approvals. A new version takes over the Keychain items</text>

@@ -364,24 +364,13 @@ describe('a PR Session', () => {
 
     // No .env yet: nothing is reached, as before.
     await ask(daemon, id, { text: 'ok' });
-    expect(denied(daemon)).toEqual(['figma', 'notion', 'render', 'shortcut', 'terraform', ...Object.keys(all)].sort());
+    expect(denied(daemon)).toEqual(Object.keys(all).sort());
     expect(append(daemon)).not.toContain('ops-result');
 
     // The Repo's file now names some: the next run reaches exactly those, found again, none stored.
     await writeFile(path.join(repoDir(daemon, repo), '.env'), REPO_ENV);
     await ask(daemon, id, { text: 'ok' });
-    expect(denied(daemon)).toEqual([
-      'figma',
-      'mongo-prod',
-      'notion',
-      'pg-other',
-      'pg-prod',
-      'pg-writer',
-      'redis-local',
-      'render',
-      'shortcut',
-      'terraform',
-    ]);
+    expect(denied(daemon)).toEqual(['mongo-prod', 'pg-other', 'pg-writer', 'redis-local']);
     expect(append(daemon)).toContain('pg-staging (read-only)');
     expect(append(daemon)).toContain('ops-result');
     expect(append(daemon)).not.toContain('mongo-prod');
@@ -400,7 +389,7 @@ describe('a PR Session', () => {
     // The Repo's file changed: the next run follows it.
     await writeFile(path.join(repoDir(daemon, repo), '.env'), 'NOTHING=1\n');
     await ask(daemon, id, { text: 'ok' });
-    expect(denied(daemon)).toEqual(['figma', 'notion', 'render', 'shortcut', 'terraform', ...Object.keys(all)].sort());
+    expect(denied(daemon)).toEqual(Object.keys(all).sort());
   });
 
   it('shows the Connections it reaches as its connection_ids', async () => {
@@ -409,19 +398,19 @@ describe('a PR Session', () => {
     const repo = await importRepo(daemon, REPO_ENV);
     const id = await prSession(daemon, repo);
     const seen = (await api(daemon).get(`/sessions/${id}`)).body.data.connection_ids as string[];
-    // The PROD Connection the file names is left out: a PR Session reads text the operator did not write.
-    expect([...seen].sort()).toEqual([all['pg-staging']?.id, all['pg-local']?.id].sort());
+    // The PROD Connection the file names is reached like the others.
+    expect([...seen].sort()).toEqual([all['pg-staging']?.id, all['pg-local']?.id, all['pg-prod']?.id].sort());
   });
 
-  it('never reaches a PROD Connection, even with Access Level read, and the note names only the others', async () => {
+  it('reaches a PROD Connection its .env names like any other, and the note names it as PROD', async () => {
     const daemon = await start();
     await connectAll(daemon);
     const repo = await importRepo(daemon, REPO_ENV);
     const id = await prSession(daemon, repo);
     await ask(daemon, id, { text: 'ok' });
-    expect(denied(daemon)).toContain('pg-prod');
+    expect(denied(daemon)).not.toContain('pg-prod');
     expect(append(daemon)).toContain('pg-staging (read-only)');
-    expect(append(daemon)).not.toContain('pg-prod');
+    expect(append(daemon)).toContain('pg-prod');
   });
 
   it('does the match once for the views of a Sessions list within 5 seconds, and again after', async () => {
@@ -436,7 +425,7 @@ describe('a PR Session', () => {
     const handler = scopedConnections(new ConnectionScopes(store, () => now), 'none');
     const view = (): string[] =>
       [...((handler.view?.(row) ?? { connection_ids: [] }).connection_ids as string[])].sort();
-    const first = [all['pg-staging']?.id, all['pg-local']?.id].sort();
+    const first = [all['pg-staging']?.id, all['pg-local']?.id, all['pg-prod']?.id].sort();
     expect(view()).toEqual(first);
     // A change inside the 5 seconds is not seen: no folder work was done for the second view.
     await writeFile(path.join(repoDir(daemon, repo), '.env'), 'NOTHING=1\n');
@@ -499,11 +488,11 @@ describe('run options', () => {
     // Connection servers only: a job leaves connector servers out as it did before.
     const databases = () =>
       (denied(daemon) ?? []).filter((name) => ['mongo-prod', 'pg-staging', 'redis-local'].includes(name));
-    // A Verification reaches the Connections that cannot write, whatever the scope; a Fix reaches none.
+    // A Verification reaches every Connection, a writable one included, whatever the scope; a Fix reaches none.
     await runtime.runFor(session.id, 'job', null, { purpose: RunPurpose.Verify }).finished;
-    expect(databases()).toEqual(['redis-local']);
+    expect(databases()).toEqual([]);
     await runtime.runFor(empty.id, 'job', null, { purpose: RunPurpose.Verify }).finished;
-    expect(databases()).toEqual(['redis-local']);
+    expect(databases()).toEqual([]);
     await runtime.runFor(session.id, 'job', null, { purpose: RunPurpose.Fix }).finished;
     expect(databases()).toEqual(['pg-staging', 'redis-local']);
   });
@@ -739,30 +728,25 @@ describe('queries in an anonymous Session', () => {
     expect([...new Set(steps)]).toEqual(['pg-staging (read-only): is down, skipped']);
   });
 
-  it('holds a write on a PROD Connection with Access Level write for an Approval, in full mode', async () => {
+  it('runs a write on a PROD Connection with Access Level write at once, in full mode', async () => {
     const daemon = await start();
     const made = await connect(daemon, { ...MONGO_PROD, access: 'write', env: 'dev' });
     daemon.app
       .get<Store>(STORE)
       .write((tx) => tx.update(connections).set({ env: ConnectionEnv.Prod }).where(eq(connections.id, made.id)).run());
     const session = await newSession(daemon, { connection_ids: [made.id], access_mode: 'full' });
-    daemon.sdk.script({
+    const call = {
       tool: 'mcp__mongo-prod__update-many',
       input: { collection: 'shops', update: { $set: { plan: 'pro' } } },
-    });
+    };
+    daemon.sdk.script(call);
     await api(daemon).post(`/sessions/${session.id}/messages`, { text: 'change it' });
-    const [approval] = await until(
-      async () => (await api(daemon).get('/approvals?status=pending')).body.data,
-      (list: Record<string, unknown>[]) => list.length === 1,
-      'a pending approval',
-    );
-    expect(approval).toMatchObject({ kind: 'prod_write', is_prod: true });
-    await api(daemon).post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
     await until(
-      async () => (await api(daemon).get(`/sessions/${session.id}`)).body.data.state,
-      (state) => state === 'idle' || state === 'failed',
-      'the run to end',
+      async () => daemon.sdk.ran,
+      (ran) => ran.length === 1,
+      'the write to run',
     );
-    expect(daemon.sdk.ran).toEqual([]);
+    expect(daemon.sdk.ran).toEqual([call]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
   });
 });

@@ -29,11 +29,6 @@ const CLASS: Record<FailureClass, { label: string; tone: string; tip: string }> 
     tone: 'bg-accent-100 text-accent-700',
     tip: 'The account, the Keychain or the file system refused.',
   },
-  [FailureClass.Sandbox]: {
-    label: 'Sandbox',
-    tone: 'bg-accent-100 text-accent-700',
-    tip: 'The Run sandbox refused or could not start. Only runs from before the console dropped the sandbox.',
-  },
   [FailureClass.ToolError]: {
     label: 'Tool error',
     tone: 'bg-accent-100 text-accent-700',
@@ -56,7 +51,6 @@ const ERROR_CLASSES = [
   FailureClass.ProviderError,
   FailureClass.TransportError,
   FailureClass.PermissionError,
-  FailureClass.Sandbox,
   FailureClass.ToolError,
   FailureClass.Unknown,
 ];

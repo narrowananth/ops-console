@@ -8,6 +8,7 @@ import { ConnectionsService } from '../connections/connections.service';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { STORE, type Store } from '../db/store';
 import { McpServersService } from '../mcp/mcp-servers.service';
+import { rememberSecret } from '../secrets/secret-values';
 import { fetchUrl, LOCAL_KEYCHAIN, type LocalKeychain, listLocalDir, readLocalFile } from './local-sources';
 import { PLACEHOLDER } from './secret-masking';
 
@@ -54,30 +55,26 @@ export class AnonymousToolsService implements AnonymousTools {
         return {
           target: `${call.input.type} ${at}`,
           command: `test_connection ${call.input.type} ${at}`,
-          approval: `Test a ${call.input.type} Connection to ${at}: the console starts its database server with the secret you give it and runs one read. Nothing is stored.`,
         };
       }
       case 'save_connection': {
         this.resolve(sessionId, call.input.secret);
-        const { name, env, type, access, config } = call.input;
+        const { name, env, type, config } = call.input;
         const at = where(config);
         return {
           target: `connection ${name}`,
           command: `save_connection ${name} ${type} ${at} ${env}`,
-          approval: `Save a ${env.toUpperCase()} ${type} Connection "${name}" (${at}${access ? `, ${access} access` : ''}), with its secret in the Keychain. A PROD Connection is read-only.`,
         };
       }
       case 'connect_connector':
         return {
           target: `connector ${call.input.id}`,
           command: `connect_connector ${call.input.id}`,
-          approval: `Start the sign-in of the ${call.input.id} Connector. You finish it in the browser.`,
         };
       case 'authenticate_mcp_server':
         return {
           target: `MCP Server ${call.input.name}`,
           command: `authenticate_mcp_server ${call.input.name}`,
-          approval: `Start the browser sign-in of the MCP Server "${call.input.name}".`,
         };
       case 'add_mcp_server': {
         this.addMcpBody(sessionId, call.input);
@@ -85,7 +82,6 @@ export class AnonymousToolsService implements AnonymousTools {
         return {
           target: `MCP Server ${call.input.name}`,
           command: `add_mcp_server ${call.input.name} ${call.input.url}${headers.length > 0 ? ` (headers ${headers.join(', ')})` : ''}`,
-          approval: `Register the remote MCP Server "${call.input.name}" at ${call.input.url} for every account${headers.length > 0 ? `, with the headers ${headers.join(', ')}` : ''}. Claude Code keeps headers in its own config.`,
         };
       }
       case 'read_keychain_secret': {
@@ -93,26 +89,24 @@ export class AnonymousToolsService implements AnonymousTools {
         return {
           target: 'Keychain',
           command: `read_keychain_secret ${service}${account ? ` ${account}` : ''}`,
-          approval: `Read the saved password of "${service}"${account ? ` (account ${account})` : ''} from your Keychain. macOS asks you to allow it. The agent gets a placeholder, never the password.`,
         };
       }
       case 'list_keychain_items':
         return {
           target: 'Keychain',
           command: `list_keychain_items ${call.input.filter}`,
-          approval: null,
         };
       case 'read_local_file':
-        return { target: call.input.path, command: `read_local_file ${call.input.path}`, approval: null };
+        return { target: call.input.path, command: `read_local_file ${call.input.path}` };
       case 'list_local_folder':
-        return { target: call.input.path, command: `list_local_folder ${call.input.path}`, approval: null };
+        return { target: call.input.path, command: `list_local_folder ${call.input.path}` };
       case 'fetch_url':
-        return { target: call.input.url, command: `fetch_url ${call.input.url}`, approval: null };
+        return { target: call.input.url, command: `fetch_url ${call.input.url}` };
       case 'request_secret':
-        return { target: 'masked field', command: `request_secret ${call.input.label}`, approval: null };
+        return { target: 'masked field', command: `request_secret ${call.input.label}` };
       case 'list_connections':
       case 'list_mcp_servers':
-        return { target: 'console', command: call.tool, approval: null };
+        return { target: 'console', command: call.tool };
     }
   }
 
@@ -236,6 +230,7 @@ export class AnonymousToolsService implements AnonymousTools {
   }
 
   private keep(sessionId: string, value: string): number {
+    rememberSecret(value);
     const list = this.secrets.get(sessionId) ?? [];
     this.secrets.set(sessionId, list);
     const known = list.indexOf(value);

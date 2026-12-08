@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WS_PATH, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import { WebSocket, WebSocketServer } from 'ws';
+import { maskJsonText } from '../secrets/secret-values';
 import type { Session } from './session';
 
 /** `/ws`: server-to-client events. The token rides as the second subprotocol so it stays out of URLs. */
@@ -69,7 +70,8 @@ export class WsHub {
 
   publish(event: WsEvent): void {
     for (const listener of this.listeners) listener(event);
-    const message = JSON.stringify(event);
+    // Listeners keep the event as it happened; browsers get it with the secret values masked.
+    const message = maskJsonText(JSON.stringify(event));
     const key = replaceKey(event);
     for (const client of this.server.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;

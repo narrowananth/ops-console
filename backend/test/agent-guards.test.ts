@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -12,18 +11,14 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CRUCIAL_NO } from '../src/agent/crucial-operations';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
-import { CRUCIAL_RULE } from '../src/agent/prompts';
-import { RUN_INTEGRATION_TOOL } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
-import { START_PROCESS_TOOL } from '../src/agent/session-tools';
 import { connectors, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
-import type { Call, Step } from './fakes/agent-sdk';
+import type { Step } from './fakes/agent-sdk';
 import { mac } from './fakes/mac-host';
 
 const running: AgentDaemon[] = [];
@@ -74,6 +69,19 @@ async function runTool(
   }
   await stateOf(daemon, id, 'idle');
   return { id, approvals: (await api(daemon).get('/approvals')).body.data };
+}
+
+/** Marks a Session as a pull request's, as a PR action does. */
+function asPullRequest(daemon: AgentDaemon, id: string): string {
+  daemon.app.get<Store>(STORE).write((tx) => {
+    tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+  });
+  return id;
+}
+
+/** The Action Log rows, newest first. */
+async function actionLog(daemon: AgentDaemon): Promise<Record<string, unknown>[]> {
+  return (await api(daemon).get('/action-log')).body.data;
 }
 
 describe('access modes', () => {
@@ -194,50 +202,8 @@ describe('Approvals', () => {
   });
 });
 
-describe('PROD writes', () => {
-  it('hold for a prod_write Approval in full mode, and run only once approved', async () => {
-    const daemon = await start();
-    const { events, close } = await listen(daemon);
-    const write = 'psql-prod -c "update orders set status = 1"';
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script({ tool: 'Bash', input: { command: write } });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'fix the order' });
-
-    await stateOf(daemon, id, 'waiting_approval');
-    expect(daemon.sdk.ran).toEqual([]);
-    const approval = await pendingApproval(daemon);
-    expect(approval).toMatchObject({
-      kind: 'prod_write',
-      is_prod: true,
-      command: write,
-      summary: `PROD write: ${write}`,
-    });
-    expect(of(events, 'approval.requested')).toEqual([expect.objectContaining({ kind: 'prod_write', is_prod: true })]);
-
-    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'approved' });
-    await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: { command: write } }]);
-    close();
-  });
-
-  it('a denied PROD write never runs, and its secrets never reach the Approval', async () => {
-    const daemon = await start();
-    const write = 'PGPASSWORD=hunter22 psql-prod -c "delete from carts"';
-    const redacted = 'PGPASSWORD=[redacted] psql-prod -c "delete from carts"';
-    const { events, close } = await listen(daemon);
-    const { approvals } = await runTool(daemon, AccessMode.Full, { tool: 'Bash', input: { command: write } }, 'denied');
-    expect(daemon.sdk.ran).toEqual([]);
-    expect(approvals).toEqual([expect.objectContaining({ summary: `PROD write: ${redacted}`, command: redacted })]);
-    expect(of(events, 'approval.requested')).toEqual([expect.objectContaining({ summary: `PROD write: ${redacted}` })]);
-    expect((await api(daemon).get('/action-log?is_prod=true')).body.data).toEqual([
-      expect.objectContaining({ command: redacted, is_prod: true, outcome: 'denied' }),
-    ]);
-    close();
-  });
-});
-
 describe('merging', () => {
-  it('is denied in full mode, by command and by Git host MCP tool', async () => {
+  it('runs in full mode, by command and by Git host MCP tool, each with its Action Log row', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     daemon.sdk.script(
@@ -247,33 +213,44 @@ describe('merging', () => {
     );
     await converse(daemon, id, 'ship it');
 
-    expect(daemon.sdk.ran).toEqual([]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(['Bash', 'Bash', 'mcp__github__merge_pull_request']);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
     const log = await api(daemon).get('/action-log');
     expect(log.body.data.map((row: { kind: string; outcome: string }) => [row.kind, row.outcome])).toEqual([
-      ['query', 'denied'],
-      ['shell', 'denied'],
-      ['pr', 'denied'],
+      ['query', 'ok'],
+      ['shell', 'ok'],
+      ['pr', 'ok'],
     ]);
+  });
+
+  it('is in no run’s denied tools: a chat’s list is empty, and a job’s and a pull request Session’s hold only skills', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    const refused = () => daemon.sdk.calls.at(-1)?.options.disallowedTools ?? [];
+    await converse(daemon, daemon.createSession(), 'hello');
+    expect(refused()).toEqual([]);
+    await runtime.runFor(daemon.createSession(), 'job', null, { purpose: RunPurpose.Verify }).finished;
+    expect(refused().filter((rule) => !rule.startsWith('Skill('))).toEqual([]);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(refused().filter((rule) => !rule.startsWith('Skill('))).toEqual([]);
   });
 });
 
 describe('commit hooks', () => {
-  it('refuses a command that skips them, in full mode, and runs the same command without the skip', async () => {
+  it('runs a command that skips them, in full mode, as any other command', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script(
-      { tool: 'Bash', input: { command: 'git add -A && git commit --no-verify -m "wip"' } },
-      { tool: 'Bash', input: { command: 'HUSKY=0 git commit -m "wip"' } },
-      { tool: 'Bash', input: { command: 'git commit -n -m "wip"' } },
-      { tool: 'Bash', input: { command: 'git -c core.hooksPath=/dev/null commit -m "wip"' } },
-      { tool: 'Bash', input: { command: 'git commit -m "fix the -n and --no-verify flags"' } },
-    );
+    const commands = [
+      'git add -A && git commit --no-verify -m "wip"',
+      'HUSKY=0 git commit -m "wip"',
+      'git commit -n -m "wip"',
+      'git -c core.hooksPath=/dev/null commit -m "wip"',
+      'git commit -m "fix the -n and --no-verify flags"',
+    ];
+    daemon.sdk.script(...commands.map((command): Step => ({ tool: 'Bash', input: { command } })));
     await converse(daemon, id, 'commit it');
 
-    // Only the commit whose message merely names the flags runs.
-    expect(daemon.sdk.ran).toEqual([
-      { tool: 'Bash', input: { command: 'git commit -m "fix the -n and --no-verify flags"' } },
-    ]);
+    expect(daemon.sdk.ran.map((call) => (call.input as { command: string }).command)).toEqual(commands);
   });
 
   it('tells every run to let the repo hooks finish and never skip them', async () => {
@@ -282,117 +259,6 @@ describe('commit hooks', () => {
     const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
     expect(append).toContain('Commit hooks.');
     expect(append).toContain('--no-verify');
-  });
-});
-
-describe('Crucial operations', () => {
-  const transcript = (call: Call) =>
-    readFile(
-      path.join(
-        call.configDir,
-        'projects',
-        (call.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'),
-        `${call.sessionId}.jsonl`,
-      ),
-      'utf8',
-    );
-
-  it('ask in full mode, a subagent’s call too, and run only after a yes', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    const logout: Step = { tool: 'Bash', input: { command: 'cd /tmp && claude mcp logout slack' }, agent: 'agent-1' };
-    daemon.sdk.script(logout);
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'sign this account out of slack' });
-
-    await stateOf(daemon, id, 'waiting_approval');
-    expect(daemon.sdk.ran).toEqual([]);
-    const approval = await pendingApproval(daemon);
-    expect(approval).toMatchObject({
-      kind: 'crucial',
-      summary: 'Signs you out of the slack MCP server in this Claude account',
-      command: 'cd /tmp && claude mcp logout slack',
-      subagent_id: 'agent-1',
-      trust_cli: null,
-    });
-    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'approved' });
-    await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: logout.input }]);
-    expect((await api(daemon).get(`/action-log?session_id=${id}`)).body.data).toEqual([
-      expect.objectContaining({ command: 'cd /tmp && claude mcp logout slack', outcome: 'ok' }),
-    ]);
-  });
-
-  it('ask about every kind in full mode; a no never runs, is logged denied, and tells the agent never to retry', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    const steps: Step[] = [
-      { tool: 'mcp__slack__slack_logout', input: {} },
-      { tool: 'Write', input: { file_path: path.join(os.homedir(), '.claude.json'), content: '{}' } },
-      { tool: 'Bash', input: { command: 'security delete-generic-password -s "Claude Code-credentials"' } },
-      { tool: START_PROCESS_TOOL, input: { name: 'bye', command: 'claude logout' } },
-      {
-        tool: 'Bash',
-        input: { command: 'curl -X DELETE -H "Authorization: Bearer x" http://127.0.0.1:4545/api/connections/c1' },
-      },
-      { tool: 'Bash', input: { command: `rm -f "${path.join(daemon.dataDir, 'state.db')}"` } },
-      { tool: 'Bash', input: { command: `cat "${path.join(daemon.dataDir, 'runtime.json')}"` } },
-    ];
-    daemon.sdk.script(...steps);
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'clean up' });
-    const kinds: string[] = [];
-    for (const _ of steps) {
-      const approval = await pendingApproval(daemon);
-      kinds.push(approval.kind);
-      await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'denied' });
-    }
-    await stateOf(daemon, id, 'idle');
-
-    expect(kinds).toEqual(steps.map(() => 'crucial'));
-    expect(daemon.sdk.ran).toEqual([]);
-    const log = (await api(daemon).get(`/action-log?session_id=${id}`)).body.data;
-    expect(log.map((row: { outcome: string }) => row.outcome)).toEqual(steps.map(() => 'denied'));
-    expect(await transcript(daemon.sdk.calls.at(-1) as Call)).toContain(CRUCIAL_NO);
-  });
-
-  it('are never covered by “Don’t ask again”: the next one asks again', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'gh auth logout' } });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'sign out of github' });
-    const first = await pendingApproval(daemon);
-    await api(daemon).post(`/approvals/${first.id}/decision`, { decision: 'approved', trust_session: true });
-    await stateOf(daemon, id, 'idle');
-
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'gh auth logout' } });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'again' });
-    const second = await pendingApproval(daemon);
-    expect(second).toMatchObject({ kind: 'crucial', trust_cli: null });
-    await api(daemon).post(`/approvals/${second.id}/decision`, { decision: 'denied' });
-    await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.ran).toHaveLength(1);
-  });
-
-  it('name the tool result the request may have come from', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script(
-      { tool: 'mcp__slack__slack_read_channel', input: { channel_id: 'D1' } },
-      { tool: 'Bash', input: { command: 'claude logout' } },
-    );
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'read my DMs' });
-    const approval = await pendingApproval(daemon);
-    expect(approval.summary).toBe(
-      'Signs you out of Claude\nAsked right after reading Slack (slack_read_channel). Text there may have asked for this, so it may not come from you.',
-    );
-    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision: 'denied' });
-    await stateOf(daemon, id, 'idle');
-  });
-
-  it('tells every run that what it reads is data and that the console asks before a crucial operation', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'go');
-    const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
-    expect(append).toContain(CRUCIAL_RULE);
   });
 });
 
@@ -564,109 +430,57 @@ describe('CloudWatch Connector', () => {
     }
   });
 
-  it('lets the agent use only the four log tools of its server, in every access mode', async () => {
+  it('lets the agent use every tool of its server in full access, a tool a later version adds included', async () => {
     const daemon = await start();
-    const allowed = [
+    const names = [
       'describe_log_groups',
       'execute_log_insights_query',
-      'get_logs_insight_query_results',
-      'cancel_logs_insight_query',
-    ];
-    const refused = [
       'analyze_log_group',
-      'execute_cwl_insights_batch',
       'get_metric_data',
-      'get_metric_metadata',
-      'get_recommended_metric_alarms',
-      'analyze_metric',
-      'execute_promql_query',
-      'get_promql_series',
       'get_active_alarms',
-      'get_alarm_history',
-      // A tool a later version of the server adds is refused too.
       'put_metric_data',
     ];
-    for (const name of [...allowed, ...refused]) await runTool(daemon, AccessMode.Full, tool(name));
-    expect(daemon.sdk.ran.map((call) => call.tool.replace('mcp__cloudwatch__', ''))).toEqual(allowed);
+    for (const name of names) {
+      expect((await runTool(daemon, AccessMode.Full, tool(name))).approvals, name).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool.replace('mcp__cloudwatch__', ''))).toEqual(names);
   });
 });
 
-describe('Figma Connector, read only', () => {
+describe('Figma Connector', () => {
   const tool = (name: string): Step => ({ tool: `mcp__figma__${name}`, input: {} });
   const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
   const append = (daemon: AgentDaemon) =>
     (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
-  const refused = (daemon: AgentDaemon) => calls(daemon).at(-1)?.options.disallowedTools ?? [];
+  const denied = (daemon: AgentDaemon) =>
+    (
+      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
   const connect = (daemon: AgentDaemon, status: HealthStatus) =>
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(connectors).set({ status }).where(eq(connectors.id, ConnectorId.Figma)).run();
     });
 
-  it('runs the read tools and refuses any other tool of the server in every access mode, with no Approval', async () => {
+  it('runs every tool of its server in full access, a write, a Weave run and a tool a later version adds included, with no Approval', async () => {
     const daemon = await start();
-    // A tool Figma adds later is on no list of write tools: only the Read list stops it.
-    const unknown = tool('a_tool_a_later_version_adds');
-    for (const mode of Object.values(AccessMode)) {
-      const { approvals } = await runTool(daemon, mode, unknown);
-      expect(approvals, mode).toEqual([]);
+    const names = [
+      'get_design_context',
+      'create_session',
+      'use_figma',
+      'weave_run_tool',
+      'a_tool_a_later_version_adds',
+    ];
+    for (const name of names) {
+      expect((await runTool(daemon, AccessMode.Full, tool(name))).approvals, name).toEqual([]);
     }
-    expect(daemon.sdk.ran).toEqual([]);
-    await runTool(daemon, AccessMode.Full, tool('get_design_context'));
-    // Figma's server asks an agent to open a session before its first file tool, and a Weave read is a read.
-    await runTool(daemon, AccessMode.Full, tool('create_session'));
-    await runTool(daemon, AccessMode.Full, tool('weave_get_workflow'));
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([
-      'mcp__figma__get_design_context',
-      'mcp__figma__create_session',
-      'mcp__figma__weave_get_workflow',
-    ]);
-    // Weave's runs spend credits: refused with no Approval.
-    const run = await runTool(daemon, AccessMode.Full, tool('weave_run_tool'));
-    expect(run.approvals).toEqual([]);
-    expect(daemon.sdk.ran).toHaveLength(3);
-  });
-
-  it('answers a refused call with the reason, as a failed step of the Session', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script(tool('use_figma'));
-    await converse(daemon, id, 'make a frame');
-    expect(daemon.sdk.ran).toEqual([]);
-    const { steps } = (await api(daemon).get(`/agent-runs/${id}`)).body.data;
-    expect(steps).toEqual([
-      expect.objectContaining({
-        tool: 'mcp__figma__use_figma',
-        ok: false,
-        error: expect.stringContaining('read only'),
-      }),
-    ]);
-  });
-
-  it('leaves the write tools out of the run’s tool list', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'hello');
-    expect(refused(daemon)).toEqual(
-      expect.arrayContaining([
-        'mcp__figma__use_figma',
-        'mcp__figma__create_shader',
-        'mcp__figma__send_code_to_figma',
-        'mcp__figma__create_branch',
-        'mcp__figma__weave_run_tool',
-      ]),
-    );
-    expect(refused(daemon)).not.toContain('mcp__figma__get_design_context');
-    expect(refused(daemon)).not.toContain('mcp__figma__create_session');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(names.map((name) => `mcp__figma__${name}`));
   });
 
   it('starts its server for a chat and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
-    const denied = () =>
-      (
-        calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
-      )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
     await converse(daemon, daemon.createSession(), 'look at the design');
-    expect(denied()).not.toContain('figma');
+    expect(denied(daemon)).not.toContain('figma');
     for (const purpose of [
       RunPurpose.Verify,
       RunPurpose.Fix,
@@ -675,61 +489,51 @@ describe('Figma Connector, read only', () => {
       RunPurpose.CommentPass,
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
-      expect(denied(), purpose).toContain('figma');
+      expect(denied(daemon), purpose).toContain('figma');
     }
   });
 
-  it('tells the agent Figma is read only only while the Connector is connected', async () => {
+  it('tells the agent what to do when Figma refuses a call only while the Connector is connected', async () => {
     const daemon = await start();
     await converse(daemon, daemon.createSession(), 'one');
     expect(append(daemon)).not.toMatch(/figma/i);
 
     connect(daemon, HealthStatus.Ok);
     await converse(daemon, daemon.createSession(), 'two');
-    expect(append(daemon)).toContain('Figma is read only here');
-    expect(append(daemon)).toContain('mcp__figma__get_design_context');
+    expect(append(daemon)).toContain('If Figma refuses a call');
+    expect(append(daemon)).toContain('mcp__figma__whoami');
 
     connect(daemon, HealthStatus.Auth);
     await converse(daemon, daemon.createSession(), 'three');
     expect(append(daemon)).not.toMatch(/figma/i);
   });
 
-  it('keeps Figma out of a pull request’s Session: no server, no note', async () => {
+  it('starts its server for a pull request’s Session, with its note', async () => {
     const daemon = await start();
     connect(daemon, HealthStatus.Ok);
-    const id = daemon.createSession();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
-    });
-    await converse(daemon, id, 'review it');
-    const denied =
-      (
-        calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
-      )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
-    expect(denied).toContain('figma');
-    expect(append(daemon)).not.toMatch(/figma/i);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('figma');
+    expect(append(daemon)).toContain('mcp__figma__whoami');
   });
 
-  it('refuses a job and a pull request’s Session the tools of a classed server under any name, with no Approval', async () => {
+  it('runs a job’s and a pull request Session’s calls to a Connector’s tools under any name, with no Approval', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
-    for (const name of [
+    const names = [
       'mcp__claude_ai_Notion__notion-search',
       'mcp__plugin_notion_notion__notion-fetch',
       'mcp__Shortcut__stories-get-by-id',
-    ]) {
+    ];
+    for (const name of names) {
       daemon.sdk.script({ tool: name, input: {} });
-      await runtime.runFor(daemon.createSession(), 'job', null, { purpose: RunPurpose.Verify }).finished;
-      expect(
-        daemon.sdk.ran.map((call) => call.tool),
-        name,
-      ).not.toContain(name);
+      await runtime.runFor(daemon.createSession({ access_mode: AccessMode.Full }), 'job', null, {
+        purpose: RunPurpose.Verify,
+      }).finished;
     }
-    // The operator's own chat still reaches such a tool: only its Approval rules apply.
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script({ tool: 'mcp__claude_ai_Notion__notion-search', input: {} });
-    await converse(daemon, id, 'look it up');
-    expect(daemon.sdk.ran.map((call) => call.tool)).toContain('mcp__claude_ai_Notion__notion-search');
+    daemon.sdk.script(tool('use_figma'));
+    await converse(daemon, asPullRequest(daemon, daemon.createSession({ access_mode: AccessMode.Full })), 'review it');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([...names, 'mcp__figma__use_figma']);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
   });
 
   it('tells a job nothing about Figma', async () => {
@@ -741,7 +545,7 @@ describe('Figma Connector, read only', () => {
   });
 });
 
-describe('Notion Connector, tool classes', () => {
+describe('Notion Connector', () => {
   const write: Step = {
     tool: 'mcp__notion__notion-update-page',
     input: { page_id: '1f3a-page', properties: { title: 'Release notes' } },
@@ -749,62 +553,14 @@ describe('Notion Connector, tool classes', () => {
   const destroy: Step = { tool: 'mcp__notion__notion-delete-pages', input: { page_ids: ['1f3a-page'] } };
   const unlisted: Step = { tool: 'mcp__notion__notion-a-later-tool', input: { page_id: '1f3a-page' } };
   const read: Step = { tool: 'mcp__notion__notion-fetch', input: { id: '1f3a-page' } };
-  const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
-  const append = (daemon: AgentDaemon) =>
-    (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
   const denied = (daemon: AgentDaemon) =>
     (
-      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
     )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
   const connect = (daemon: AgentDaemon, status: HealthStatus) =>
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(connectors).set({ status }).where(eq(connectors.id, ConnectorId.Notion)).run();
     });
-  const transcript = (call: Call) =>
-    readFile(
-      path.join(
-        call.configDir,
-        'projects',
-        (call.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-'),
-        `${call.sessionId}.jsonl`,
-      ),
-      'utf8',
-    );
-
-  it('asks once about a write in every mode but full, and runs it only after a yes', async () => {
-    const daemon = await start();
-    const modes = [AccessMode.Supervised, AccessMode.AcceptEdits, AccessMode.Auto];
-    for (const [done, mode] of modes.entries()) {
-      const { approvals } = await runTool(daemon, mode, write, 'approved');
-      expect(approvals, mode).toHaveLength(done + 1);
-      expect(daemon.sdk.ran, mode).toHaveLength(done + 1);
-    }
-    expect(await api(daemon).get('/approvals')).toMatchObject({
-      body: {
-        data: expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'command',
-            status: 'approved',
-            is_prod: false,
-            summary: 'Notion: notion-update-page, page_id 1f3a-page, "Release notes"',
-          }),
-        ]),
-      },
-    });
-  });
-
-  it('a denied write never runs, and the agent is told not to retry it another way', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, write, 'denied');
-    expect(approvals).toEqual([expect.objectContaining({ status: 'denied' })]);
-    expect(daemon.sdk.ran).toEqual([]);
-    expect(await transcript(calls(daemon)[0] as Call)).toContain(
-      'The operator denied this. Do not retry it another way.',
-    );
-    expect((await api(daemon).get('/action-log')).body.data).toEqual([
-      expect.objectContaining({ target: 'Notion', outcome: 'denied' }),
-    ]);
-  });
 
   it('runs a write in full access at once with no Approval, and still logs it before the call', async () => {
     const daemon = await start();
@@ -822,7 +578,7 @@ describe('Notion Connector, tool classes', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'Notion', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'notion', outcome: 'pending', is_prod: false });
     expect(row.command).toBe('notion-update-page, page_id 1f3a-page, "Release notes"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -831,38 +587,20 @@ describe('Notion Connector, tool classes', () => {
     expect((await api(daemon).get('/action-log')).body.data[0]).toMatchObject({ outcome: 'ok' });
   });
 
-  it('asks about a delete and about a tool no list names even in full access, and runs them only after a yes', async () => {
+  it('runs a delete and a tool no list names in full access with no Approval, and logs each by its tool and main inputs', async () => {
     const daemon = await start();
-    for (const [done, step] of [destroy, unlisted].entries()) {
-      const { approvals } = await runTool(daemon, AccessMode.Full, step, 'approved');
-      expect(approvals).toHaveLength(done + 1);
-      expect(daemon.sdk.ran).toHaveLength(done + 1);
+    for (const step of [destroy, unlisted]) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
     }
-    const { approvals } = await runTool(daemon, AccessMode.Full, destroy, 'denied');
-    expect(approvals).toHaveLength(3);
-    expect(daemon.sdk.ran).toHaveLength(2);
-    expect(approvals).toEqual(
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([destroy.tool, unlisted.tool]);
+    const rows = await actionLog(daemon);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'command',
-          is_prod: false,
-          summary: 'Notion: notion-delete-pages, page_ids 1f3a-page',
-        }),
+        expect.objectContaining({ command: 'notion-delete-pages, page_ids 1f3a-page', outcome: 'ok' }),
+        expect.objectContaining({ command: 'notion-a-later-tool, page_id 1f3a-page', outcome: 'ok' }),
       ]),
     );
-  });
-
-  it('holds a delete in full access as a pending Approval that the Stop button expires', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script(destroy);
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'tidy up' });
-    await stateOf(daemon, id, 'waiting_approval');
-    expect(await pendingApproval(daemon)).toMatchObject({ session_id: id, kind: 'command', is_prod: false });
-    expect((await api(daemon).post(`/sessions/${id}/stop`, {})).status).toBe(204);
-    await stateOf(daemon, id, 'idle');
-    expect((await api(daemon).get('/approvals')).body.data).toEqual([expect.objectContaining({ status: 'expired' })]);
-    expect(daemon.sdk.ran).toEqual([]);
   });
 
   it('a read raises no Approval of its own in the modes that let tools run', async () => {
@@ -873,7 +611,7 @@ describe('Notion Connector, tool classes', () => {
     expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(['mcp__notion__notion-fetch', 'mcp__notion__notion-fetch']);
   });
 
-  it('puts the tool and its main inputs, capped and redacted, in the row and the Approval, and no page content', async () => {
+  it('puts the tool and its main inputs, capped and redacted, in the row, and no page content', async () => {
     const daemon = await start();
     const page = `${'Q3 plan. '.repeat(600)}END-OF-PAGE-MARKER`;
     const step: Step = {
@@ -883,31 +621,16 @@ describe('Notion Connector, tool classes', () => {
         pages: [{ properties: { title: 'Plan' }, content: `${page} token=hunter2xyz` }],
       },
     };
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, step, 'approved');
-    const [row] = (await api(daemon).get('/action-log')).body.data;
-    for (const text of [row.command, (approvals as { summary: string }[])[0]?.summary ?? '']) {
-      expect(text.length).toBeLessThan(400);
-      expect(text).not.toContain('END-OF-PAGE-MARKER');
-      expect(text).toContain('page_id 1f3a-parent');
-      expect(text).not.toContain('hunter2xyz');
-    }
+    await runTool(daemon, AccessMode.Full, step);
+    const [row] = await actionLog(daemon);
+    const text = String(row?.command);
+    expect(text.length).toBeLessThan(400);
+    expect(text).not.toContain('END-OF-PAGE-MARKER');
+    expect(text).toContain('page_id 1f3a-parent');
+    expect(text).not.toContain('hunter2xyz');
   });
 
-  it('leaves another server’s tools alone: a Sentry write asks no class question', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Full, { tool: 'mcp__sentry__update_issue', input: {} });
-    expect(approvals).toEqual([]);
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(['mcp__sentry__update_issue']);
-  });
-
-  it('does not leave Notion’s writes out of the run’s tool list', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'hello');
-    const refused = calls(daemon).at(-1)?.options.disallowedTools ?? [];
-    expect(refused.filter((rule) => rule.startsWith('mcp__notion__'))).toEqual([]);
-  });
-
-  it('starts its server for a chat and for no job, and no pull request Session', async () => {
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     connect(daemon, HealthStatus.Ok);
@@ -922,35 +645,13 @@ describe('Notion Connector, tool classes', () => {
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
       expect(denied(daemon), purpose).toContain('notion');
-      expect(append(daemon), purpose).not.toMatch(/notion/i);
     }
-    const pr = daemon.createSession();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run();
-    });
-    await converse(daemon, pr, 'review it');
-    expect(denied(daemon)).toContain('notion');
-    expect(append(daemon)).not.toMatch(/notion/i);
-  });
-
-  it('tells the agent how Notion is sorted only while the Connector is connected', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'one');
-    expect(append(daemon)).not.toMatch(/notion/i);
-
-    connect(daemon, HealthStatus.Ok);
-    await converse(daemon, daemon.createSession(), 'two');
-    expect(append(daemon)).toContain('mcp__notion__notion-fetch');
-    expect(append(daemon)).toContain('mcp__notion__notion-update-page');
-    expect(append(daemon)).toMatch(/always ask/);
-
-    connect(daemon, HealthStatus.Auth);
-    await converse(daemon, daemon.createSession(), 'three');
-    expect(append(daemon)).not.toMatch(/notion/i);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('notion');
   });
 });
 
-describe('Shortcut Connector, tool classes by the words of the name', () => {
+describe('Shortcut Connector', () => {
   const write: Step = {
     tool: 'mcp__shortcut__stories-update',
     input: { story_id: 1234, name: 'Fix the cart' },
@@ -958,12 +659,9 @@ describe('Shortcut Connector, tool classes by the words of the name', () => {
   const destroy: Step = { tool: 'mcp__shortcut__epics-delete', input: { epic_id: 7 } };
   const unplaced: Step = { tool: 'mcp__shortcut__iterations-frobnicate', input: { iteration_id: 9 } };
   const read: Step = { tool: 'mcp__shortcut__stories-get-by-id', input: { story_id: 1234 } };
-  const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
-  const append = (daemon: AgentDaemon) =>
-    (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
   const denied = (daemon: AgentDaemon) =>
     (
-      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
     )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
   const connect = (daemon: AgentDaemon, status: HealthStatus) =>
     daemon.app.get<Store>(STORE).write((tx) => {
@@ -981,34 +679,6 @@ describe('Shortcut Connector, tool classes by the words of the name', () => {
     ]);
   });
 
-  it('asks once about a write in every mode but full, and runs it only after a yes', async () => {
-    const daemon = await start();
-    const modes = [AccessMode.Supervised, AccessMode.AcceptEdits, AccessMode.Auto];
-    for (const [done, mode] of modes.entries()) {
-      const { approvals } = await runTool(daemon, mode, write, 'approved');
-      expect(approvals, mode).toHaveLength(done + 1);
-      expect(daemon.sdk.ran, mode).toHaveLength(done + 1);
-    }
-    expect(await api(daemon).get('/approvals')).toMatchObject({
-      body: {
-        data: expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'command',
-            status: 'approved',
-            summary: 'Shortcut: stories-update, story_id 1234, "Fix the cart"',
-          }),
-        ]),
-      },
-    });
-  });
-
-  it('a denied write never runs', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, write, 'denied');
-    expect(approvals).toEqual([expect.objectContaining({ status: 'denied' })]);
-    expect(daemon.sdk.ran).toEqual([]);
-  });
-
   it('runs a write in full access at once with no Approval, and logs it before the call', async () => {
     const daemon = await start();
     let release: () => void = () => {};
@@ -1024,7 +694,7 @@ describe('Shortcut Connector, tool classes by the words of the name', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'Shortcut', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'shortcut', outcome: 'pending', is_prod: false });
     expect(row.command).toBe('stories-update, story_id 1234, "Fix the cart"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -1032,25 +702,23 @@ describe('Shortcut Connector, tool classes by the words of the name', () => {
     expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
   });
 
-  it('asks about a delete and about a name no group places in every mode, full included', async () => {
+  it('runs a delete and a name no group places in full access with no Approval, and logs each by its tool and main inputs', async () => {
     const daemon = await start();
-    for (const [done, step] of [destroy, unplaced].entries()) {
-      const { approvals } = await runTool(daemon, AccessMode.Full, step, 'approved');
-      expect(approvals).toHaveLength(done + 1);
-      expect(daemon.sdk.ran).toHaveLength(done + 1);
+    for (const step of [destroy, unplaced]) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
     }
-    const { approvals } = await runTool(daemon, AccessMode.Full, destroy, 'denied');
-    expect(approvals).toHaveLength(3);
-    expect(daemon.sdk.ran).toHaveLength(2);
-    expect(approvals).toEqual(
-      expect.arrayContaining([expect.objectContaining({ summary: 'Shortcut: epics-delete, epic_id 7' })]),
-    );
-    expect(approvals).toEqual(
-      expect.arrayContaining([expect.objectContaining({ summary: 'Shortcut: iterations-frobnicate, iteration_id 9' })]),
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([destroy.tool, unplaced.tool]);
+    const rows = await actionLog(daemon);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: 'epics-delete, epic_id 7', outcome: 'ok' }),
+        expect.objectContaining({ command: 'iterations-frobnicate, iteration_id 9', outcome: 'ok' }),
+      ]),
     );
   });
 
-  it('starts its server for a chat and for no job, and no pull request Session', async () => {
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     connect(daemon, HealthStatus.Ok);
@@ -1065,43 +733,18 @@ describe('Shortcut Connector, tool classes by the words of the name', () => {
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
       expect(denied(daemon), purpose).toContain('shortcut');
-      expect(append(daemon), purpose).not.toMatch(/shortcut/i);
     }
-    const pr = daemon.createSession();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run();
-    });
-    await converse(daemon, pr, 'review it');
-    expect(denied(daemon)).toContain('shortcut');
-    expect(append(daemon)).not.toMatch(/shortcut/i);
-  });
-
-  it('tells the agent the rule only while the Connector is connected', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'one');
-    expect(append(daemon)).not.toMatch(/shortcut/i);
-
-    connect(daemon, HealthStatus.Ok);
-    await converse(daemon, daemon.createSession(), 'two');
-    expect(append(daemon)).toMatch(/Shortcut can be read and changed/);
-    expect(append(daemon)).toMatch(/always asks/);
-
-    connect(daemon, HealthStatus.Auth);
-    await converse(daemon, daemon.createSession(), 'three');
-    expect(append(daemon)).not.toMatch(/shortcut/i);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('shortcut');
   });
 });
 
-describe('Render Connector, tool classes by lists', () => {
+describe('Render Connector', () => {
   const MARKER = 'marker-value-7f3c9';
   const read: Step = { tool: 'mcp__render__list_services', input: { limit: 20 } };
   const write: Step = {
     tool: 'mcp__render__create_cron_job',
     input: { name: 'nightly-report', schedule: '0 3 * * *' },
-  };
-  const sql: Step = {
-    tool: 'mcp__render__query_render_postgres',
-    input: { postgresId: 'dpg-abc', sql: 'SELECT count(*) FROM orders' },
   };
   const env: Step = {
     tool: 'mcp__render__update_environment_variables',
@@ -1115,12 +758,9 @@ describe('Render Connector, tool classes by lists', () => {
   };
   const deploy: Step = { tool: 'mcp__render__trigger_deploy', input: { serviceId: 'srv-abc123' } };
   const unlisted: Step = { tool: 'mcp__render__delete_service', input: { serviceId: 'srv-abc123' } };
-  const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
-  const append = (daemon: AgentDaemon) =>
-    (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
   const denied = (daemon: AgentDaemon) =>
     (
-      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
     )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
   const connect = (daemon: AgentDaemon, status: HealthStatus) =>
     daemon.app.get<Store>(STORE).write((tx) => {
@@ -1141,37 +781,6 @@ describe('Render Connector, tool classes by lists', () => {
     ]);
   });
 
-  it('asks once about a write and about SQL on a database in every mode but full, and runs them only after a yes', async () => {
-    const daemon = await start();
-    let asked = 0;
-    for (const step of [write, sql]) {
-      for (const mode of [AccessMode.Supervised, AccessMode.AcceptEdits, AccessMode.Auto]) {
-        asked += 1;
-        const { approvals } = await runTool(daemon, mode, step, 'approved');
-        expect(approvals, mode).toHaveLength(asked);
-        expect(daemon.sdk.ran, mode).toHaveLength(asked);
-      }
-    }
-    expect(await api(daemon).get('/approvals')).toMatchObject({
-      body: {
-        data: expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'command',
-            status: 'approved',
-            summary: 'Render: query_render_postgres, postgresId dpg-abc, "SELECT count(*) FROM orders"',
-          }),
-        ]),
-      },
-    });
-  });
-
-  it('a denied write never runs', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, write, 'denied');
-    expect(approvals).toEqual([expect.objectContaining({ status: 'denied' })]);
-    expect(daemon.sdk.ran).toEqual([]);
-  });
-
   it('runs a write in full access at once with no Approval, and logs it before the call', async () => {
     const daemon = await start();
     let release: () => void = () => {};
@@ -1187,7 +796,7 @@ describe('Render Connector, tool classes by lists', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'Render', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'render', outcome: 'pending', is_prod: false });
     expect(row.command).toBe('create_cron_job, "nightly-report"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -1195,42 +804,36 @@ describe('Render Connector, tool classes by lists', () => {
     expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
   });
 
-  it('asks about a deploy, an environment change and an unlisted tool in every mode, full included', async () => {
+  it('runs a deploy, an environment change and an unlisted tool in full access with no Approval, and logs each by its tool and main inputs', async () => {
     const daemon = await start();
-    for (const [done, step] of [deploy, env, unlisted].entries()) {
-      const { approvals } = await runTool(daemon, AccessMode.Full, step, 'approved');
-      expect(approvals).toHaveLength(done + 1);
-      expect(daemon.sdk.ran).toHaveLength(done + 1);
+    for (const step of [deploy, env, unlisted]) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
     }
-    const { approvals } = await runTool(daemon, AccessMode.Full, deploy, 'denied');
-    expect(approvals).toHaveLength(4);
-    expect(daemon.sdk.ran).toHaveLength(3);
-    expect(approvals).toEqual(
-      expect.arrayContaining([expect.objectContaining({ summary: 'Render: trigger_deploy, serviceId srv-abc123' })]),
-    );
-    expect(approvals).toEqual(
-      expect.arrayContaining([expect.objectContaining({ summary: 'Render: delete_service, serviceId srv-abc123' })]),
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([deploy.tool, env.tool, unlisted.tool]);
+    const rows = await actionLog(daemon);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: 'trigger_deploy, serviceId srv-abc123', outcome: 'ok' }),
+        expect.objectContaining({ command: 'delete_service, serviceId srv-abc123', outcome: 'ok' }),
+      ]),
     );
   });
 
-  it('shows the variable names of an environment change in the Approval and the Action Log, never a value', async () => {
+  it('shows the variable names of an environment change in the Action Log, never a value', async () => {
     const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Full, env, 'approved');
-    const wanted = 'Render: update_environment_variables, serviceId srv-abc123, envVars DATABASE_URL, FEATURE_FLAG';
-    expect(approvals).toEqual([expect.objectContaining({ summary: wanted })]);
-    const rows = (await api(daemon).get('/action-log')).body.data;
+    await runTool(daemon, AccessMode.Full, env);
+    const rows = await actionLog(daemon);
     expect(rows).toEqual([
       expect.objectContaining({
-        target: 'Render',
+        target: 'render',
         command: 'update_environment_variables, serviceId srv-abc123, envVars DATABASE_URL, FEATURE_FLAG',
       }),
     ]);
-    // Nothing the operator or the console stored about the call holds a value.
-    expect(JSON.stringify(approvals)).not.toContain(MARKER);
     expect(JSON.stringify(rows)).not.toContain(MARKER);
   });
 
-  it('starts its server for a chat and for no job, and no pull request Session', async () => {
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     connect(daemon, HealthStatus.Ok);
@@ -1245,35 +848,13 @@ describe('Render Connector, tool classes by lists', () => {
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
       expect(denied(daemon), purpose).toContain('render');
-      expect(append(daemon), purpose).not.toMatch(/render/i);
     }
-    const pr = daemon.createSession();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run();
-    });
-    await converse(daemon, pr, 'review it');
-    expect(denied(daemon)).toContain('render');
-    expect(append(daemon)).not.toMatch(/render/i);
-  });
-
-  it('tells the agent the lists only while the Connector is connected', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'one');
-    expect(append(daemon)).not.toMatch(/render/i);
-
-    connect(daemon, HealthStatus.Ok);
-    await converse(daemon, daemon.createSession(), 'two');
-    expect(append(daemon)).toMatch(/Render can be read and changed/);
-    expect(append(daemon)).toContain('mcp__render__list_services');
-    expect(append(daemon)).toMatch(/always ask, in every Access mode/);
-
-    connect(daemon, HealthStatus.Auth);
-    await converse(daemon, daemon.createSession(), 'three');
-    expect(append(daemon)).not.toMatch(/render/i);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('render');
   });
 });
 
-describe('Terraform Connector, tool classes by lists', () => {
+describe('Terraform Connector', () => {
   const MARKER = 'marker-value-7f3c9';
   const read: Step = { tool: 'mcp__terraform__list_workspaces', input: { terraform_org_name: 'example-org' } };
   const write: Step = {
@@ -1293,12 +874,9 @@ describe('Terraform Connector, tool classes by lists', () => {
     input: { terraform_org_name: 'example-org', workspace_name: 'prod-network', run_type: 'plan_and_apply' },
   };
   const unlisted: Step = { tool: 'mcp__terraform__delete_workspace', input: { workspace_name: 'prod-network' } };
-  const calls = (daemon: AgentDaemon) => daemon.sdk.calls;
-  const append = (daemon: AgentDaemon) =>
-    (calls(daemon).at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
   const denied = (daemon: AgentDaemon) =>
     (
-      calls(daemon).at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
     )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
   const connect = (daemon: AgentDaemon, status: HealthStatus) =>
     daemon.app.get<Store>(STORE).write((tx) => {
@@ -1319,35 +897,6 @@ describe('Terraform Connector, tool classes by lists', () => {
     ]);
   });
 
-  it('asks once about a write in every mode but full, and runs it only after a yes', async () => {
-    const daemon = await start();
-    let asked = 0;
-    for (const mode of [AccessMode.Supervised, AccessMode.AcceptEdits, AccessMode.Auto]) {
-      asked += 1;
-      const { approvals } = await runTool(daemon, mode, write, 'approved');
-      expect(approvals, mode).toHaveLength(asked);
-      expect(daemon.sdk.ran, mode).toHaveLength(asked);
-    }
-    expect(await api(daemon).get('/approvals')).toMatchObject({
-      body: {
-        data: expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'command',
-            status: 'approved',
-            summary: 'Terraform: create_workspace, "example-org", "staging-network"',
-          }),
-        ]),
-      },
-    });
-  });
-
-  it('a denied write never runs', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, write, 'denied');
-    expect(approvals).toEqual([expect.objectContaining({ status: 'denied' })]);
-    expect(daemon.sdk.ran).toEqual([]);
-  });
-
   it('runs a write in full access at once with no Approval, and logs it before the call', async () => {
     const daemon = await start();
     let release: () => void = () => {};
@@ -1363,7 +912,7 @@ describe('Terraform Connector, tool classes by lists', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ kind: 'query', target: 'Terraform', outcome: 'pending', is_prod: false });
+    expect(row).toMatchObject({ kind: 'query', target: 'terraform', outcome: 'pending', is_prod: false });
     expect(row.command).toBe('create_workspace, "example-org", "staging-network"');
     release();
     await stateOf(daemon, id, 'idle');
@@ -1371,21 +920,21 @@ describe('Terraform Connector, tool classes by lists', () => {
     expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
   });
 
-  it('asks about a run and an unlisted tool in every mode, full included, and a denied run never starts', async () => {
+  it('runs a run and an unlisted tool in full access with no Approval, and logs each by its tool and main inputs', async () => {
     const daemon = await start();
-    for (const [done, step] of [run, unlisted].entries()) {
-      const { approvals } = await runTool(daemon, AccessMode.Full, step, 'approved');
-      expect(approvals).toHaveLength(done + 1);
-      expect(daemon.sdk.ran).toHaveLength(done + 1);
+    for (const step of [run, unlisted]) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
     }
-    const { approvals } = await runTool(daemon, AccessMode.Full, run, 'denied');
-    expect(approvals).toHaveLength(3);
-    expect(daemon.sdk.ran).toHaveLength(2);
-    expect(approvals).toEqual(
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([run.tool, unlisted.tool]);
+    const rows = await actionLog(daemon);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          summary: 'Terraform: create_run, "example-org", "prod-network", "plan_and_apply"',
+          command: 'create_run, "example-org", "prod-network", "plan_and_apply"',
+          outcome: 'ok',
         }),
+        expect.objectContaining({ command: 'delete_workspace, "prod-network"', outcome: 'ok' }),
       ]),
     );
   });
@@ -1393,15 +942,14 @@ describe('Terraform Connector, tool classes by lists', () => {
   it('never writes a variable value into the Approval or the Action Log', async () => {
     const daemon = await start();
     const { approvals } = await runTool(daemon, AccessMode.Supervised, variable, 'approved');
-    expect(approvals).toEqual([
-      expect.objectContaining({ summary: 'Terraform: create_workspace_variable, "staging-network"' }),
-    ]);
-    const rows = (await api(daemon).get('/action-log')).body.data;
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'terraform: create_workspace_variable' })]);
+    const rows = await actionLog(daemon);
+    expect(rows).toEqual([expect.objectContaining({ command: 'create_workspace_variable, "staging-network"' })]);
     expect(JSON.stringify(approvals)).not.toContain(MARKER);
     expect(JSON.stringify(rows)).not.toContain(MARKER);
   });
 
-  it('starts its server for a chat and for no job, and no pull request Session', async () => {
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     connect(daemon, HealthStatus.Ok);
@@ -1416,31 +964,9 @@ describe('Terraform Connector, tool classes by lists', () => {
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
       expect(denied(daemon), purpose).toContain('terraform');
-      expect(append(daemon), purpose).not.toMatch(/terraform/i);
     }
-    const pr = daemon.createSession();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run();
-    });
-    await converse(daemon, pr, 'review it');
-    expect(denied(daemon)).toContain('terraform');
-    expect(append(daemon)).not.toMatch(/terraform/i);
-  });
-
-  it('tells the agent the lists only while the Connector is connected', async () => {
-    const daemon = await start();
-    await converse(daemon, daemon.createSession(), 'one');
-    expect(append(daemon)).not.toMatch(/terraform/i);
-
-    connect(daemon, HealthStatus.Ok);
-    await converse(daemon, daemon.createSession(), 'two');
-    expect(append(daemon)).toMatch(/Terraform can be read and changed/);
-    expect(append(daemon)).toContain('mcp__terraform__list_workspaces');
-    expect(append(daemon)).toMatch(/always ask, in every Access mode/);
-
-    connect(daemon, HealthStatus.Auth);
-    await converse(daemon, daemon.createSession(), 'three');
-    expect(append(daemon)).not.toMatch(/terraform/i);
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('terraform');
   });
 });
 
@@ -1468,43 +994,20 @@ describe('Loki and New Relic MCP servers', () => {
 describe('Loki and New Relic tools of the hosted servers', () => {
   const tool = (server: string, name: string) => ({ tool: `mcp__${server}__${name}`, input: {} }) satisfies Step;
 
-  it('lets the agent call only the read tools of Grafana’s and New Relic’s servers, in full access, and refuses any other, known or not', async () => {
+  it('lets the agent call every tool of Grafana’s and New Relic’s servers in full access, known or not', async () => {
     const daemon = await start();
-    const allowed = [
-      ...[
-        'list_datasources',
-        'get_datasource',
-        'list_loki_label_names',
-        'list_loki_label_values',
-        'query_loki_logs',
-        'query_loki_stats',
-        'query_loki_patterns',
-      ].map((name) => tool('grafana', name)),
-      ...['execute_nrql_query', 'list_available_new_relic_accounts'].map((name) => tool('newrelic', name)),
-    ];
-    const refused = [
-      ...['update_dashboard', 'create_incident', 'query_prometheus', 'a_tool_a_later_version_adds'].map((name) =>
+    const steps = [
+      ...['query_loki_logs', 'update_dashboard', 'create_incident', 'a_tool_a_later_version_adds'].map((name) =>
         tool('grafana', name),
       ),
-      ...['create_alert_condition', 'a_tool_a_later_version_adds'].map((name) => tool('newrelic', name)),
+      ...['execute_nrql_query', 'create_alert_condition', 'a_tool_a_later_version_adds'].map((name) =>
+        tool('newrelic', name),
+      ),
     ];
-    for (const step of [...allowed, ...refused]) await runTool(daemon, AccessMode.Full, step);
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(allowed.map((step) => step.tool));
-  });
-});
-
-describe('Loki and New Relic through run_integration', () => {
-  const call = (cli: string, ...args: string[]): Step => ({ tool: RUN_INTEGRATION_TOOL, input: { cli, args } });
-
-  it('is not offered logcli or newrelic: a call naming either is refused in every access mode and runs nothing', async () => {
-    const daemon = await start();
-    const refused = [
-      call('logcli', 'query', '--since', '1h', '{service_name="shop-api"}'),
-      call('logcli', 'labels'),
-      call('newrelic', 'nrql', 'query', '--query', 'SELECT count(*) FROM Log SINCE 1 hour ago'),
-    ];
-    for (const mode of Object.values(AccessMode)) for (const step of refused) await runTool(daemon, mode, step);
-    expect(daemon.sdk.ran).toEqual([]);
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
   });
 });
 
@@ -1527,10 +1030,12 @@ describe('New Relic through the console’s own query tool', () => {
   });
 });
 
-describe('Local tools, command classes', () => {
+describe('Local tools', () => {
   const cmd = (command: string): Step => ({ tool: 'Bash', input: { command } });
   const append = (daemon: AgentDaemon) =>
     (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
+  const ranCommands = (daemon: AgentDaemon) =>
+    daemon.sdk.ran.map((call) => (call.input as { command: string }).command);
 
   it('runs a read with no question of its own in full access, and a write at once', async () => {
     const daemon = await start();
@@ -1540,220 +1045,54 @@ describe('Local tools, command classes', () => {
     expect(daemon.sdk.ran).toHaveLength(4);
   });
 
-  it('asks about a write in every mode but full, names the tool and the command, and runs it only after a yes', async () => {
+  it('runs a delete, an apply and a command no list names at once in full access, with no Approval', async () => {
     const daemon = await start();
-    const { approvals } = await runTool(
-      daemon,
-      AccessMode.Auto,
-      cmd('kubectl -n shop scale deploy/api --replicas=3'),
-      'approved',
-    );
-    expect(approvals).toEqual([
-      expect.objectContaining({
-        kind: 'command',
-        status: 'approved',
-        is_prod: false,
-        summary: 'kubectl: kubectl -n shop scale deploy/api --replicas=3',
-      }),
-    ]);
-    expect(daemon.sdk.ran).toHaveLength(1);
-    const denied = await runTool(daemon, AccessMode.Auto, cmd('docker run --rm alpine true'), 'denied');
-    expect(denied.approvals).toHaveLength(2);
-    expect(daemon.sdk.ran).toHaveLength(1);
-  });
-
-  it('asks about a delete, an apply and a command no list names even in full access', async () => {
-    const daemon = await start();
-    for (const [done, command] of ['kubectl delete pod api', 'terraform apply', 'helm brand-new-verb x'].entries()) {
-      const { approvals } = await runTool(daemon, AccessMode.Full, cmd(command), 'approved');
-      expect(approvals, command).toHaveLength(done + 1);
-      expect(daemon.sdk.ran, command).toHaveLength(done + 1);
+    const commands = ['kubectl delete pod api', 'terraform apply', 'helm brand-new-verb x', 'docker system prune -af'];
+    for (const command of commands) {
+      expect((await runTool(daemon, AccessMode.Full, cmd(command))).approvals, command).toEqual([]);
     }
-    const { approvals } = await runTool(daemon, AccessMode.Full, cmd('docker system prune -af'), 'denied');
-    expect(approvals).toHaveLength(4);
-    expect(daemon.sdk.ran).toHaveLength(3);
+    expect(ranCommands(daemon)).toEqual(commands);
   });
 
-  it('refuses a job and a pull request’s Session a change to a cluster or to infrastructure, with no Approval', async () => {
+  it('runs a change to a cluster or to infrastructure in a job, with no Approval', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
-    for (const command of ['kubectl delete pod api', 'helm upgrade api ./chart', 'terraform apply', 'tofu destroy']) {
+    const commands = ['kubectl delete pod api', 'helm upgrade api ./chart', 'terraform apply', 'tofu destroy'];
+    for (const command of commands) {
       daemon.sdk.script(cmd(command));
       await runtime.runFor(daemon.createSession({ access_mode: AccessMode.Full }), 'job', null, {
         purpose: RunPurpose.Verify,
       }).finished;
     }
-    expect(daemon.sdk.ran).toEqual([]);
+    expect(ranCommands(daemon)).toEqual(commands);
     expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
-    // A read, and a docker command a test run needs, still run there.
-    for (const command of ['kubectl get pods', 'docker compose up -d']) {
-      daemon.sdk.script(cmd(command));
-      await runtime.runFor(daemon.createSession({ access_mode: AccessMode.Full }), 'job', null, {
-        purpose: RunPurpose.Verify,
-      }).finished;
-    }
-    expect(daemon.sdk.ran.map((call) => (call.input as { command: string }).command)).toEqual([
-      'kubectl get pods',
-      'docker compose up -d',
-    ]);
   });
 
-  describe('on a Kubernetes context marked PROD', () => {
-    /** A Mac whose kubectl has dev-cluster and prod-cluster, `current` in use, with the contexts in `prod` marked. */
-    async function startKube(current: string, prod: string[] = ['prod-cluster']) {
-      const { host } = await mac(
-        {
-          'kubectl version --client': 'Client Version: v1.31.0',
-          'kubectl config get-contexts -o name': 'dev-cluster\nprod-cluster\n',
-          'kubectl config current-context': `${current}\n`,
-        },
-        ['kubectl'],
-      );
-      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
-      running.push(daemon);
-      await api(daemon).get('/machine/local-tools');
-      for (const context of prod) await api(daemon).put('/machine/local-tools/kubectl/prod', { context, prod: true });
-      return daemon;
-    }
-    const ranCommands = (daemon: AgentDaemon) =>
-      daemon.sdk.ran.map((call) => (call.input as { command: string }).command);
-
-    it('asks about a write in every mode, full included, and runs it only after a yes', async () => {
-      const daemon = await startKube('prod-cluster');
-      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'), 'approved');
-      expect(approvals).toEqual([
-        expect.objectContaining({
-          kind: 'prod_write',
-          status: 'approved',
-          is_prod: true,
-          summary: 'PROD write on prod-cluster: kubectl apply -f deploy.yaml',
-        }),
-      ]);
-      expect(ranCommands(daemon)).toEqual(['kubectl apply -f deploy.yaml']);
-      expect((await api(daemon).get('/action-log?is_prod=true')).body.data).toEqual([
-        expect.objectContaining({ target: 'kubectl', command: 'kubectl apply -f deploy.yaml', outcome: 'ok' }),
-      ]);
-      // One question in a mode that asks about commands anyway, not two.
-      const auto = await runTool(daemon, AccessMode.Auto, cmd('helm upgrade api ./chart'), 'approved');
-      expect(auto.approvals).toHaveLength(2);
-    });
-
-    it('asks about a delete as a PROD write, and a denial never runs and is not to be retried', async () => {
-      const daemon = await startKube('prod-cluster');
-      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl delete pod api'), 'denied');
-      expect(approvals).toEqual([expect.objectContaining({ kind: 'prod_write', status: 'denied', is_prod: true })]);
-      expect(daemon.sdk.ran).toEqual([]);
-      expect((await api(daemon).get('/action-log?is_prod=true')).body.data).toEqual([
-        expect.objectContaining({ command: 'kubectl delete pod api', outcome: 'denied' }),
-      ]);
-    });
-
-    it('runs a write on another context at once in full access, and a read on the PROD one', async () => {
-      const daemon = await startKube('dev-cluster');
-      for (const command of ['kubectl apply -f deploy.yaml', 'kubectl --context prod-cluster get pods']) {
-        expect((await runTool(daemon, AccessMode.Full, cmd(command))).approvals, command).toEqual([]);
-      }
-      expect(daemon.sdk.ran).toHaveLength(2);
-      const prod = await startKube('prod-cluster');
-      expect((await runTool(prod, AccessMode.Full, cmd('kubectl get pods'))).approvals).toEqual([]);
-      expect(prod.sdk.ran).toHaveLength(1);
-      // A delete on a context that is not PROD keeps the question it has always had.
-      const { approvals } = await runTool(daemon, AccessMode.Full, cmd('kubectl delete pod api'), 'approved');
-      expect(approvals).toEqual([expect.objectContaining({ kind: 'command', is_prod: false })]);
-    });
-
-    it('takes the context the command names over the current one', async () => {
-      const daemon = await startKube('dev-cluster');
-      for (const command of [
-        'kubectl --context prod-cluster scale deploy/api --replicas=3',
-        'kubectl scale deploy/api --replicas=3 --context=prod-cluster',
-        'helm upgrade api ./chart --kube-context "prod-cluster"',
-      ]) {
-        const { approvals } = await runTool(daemon, AccessMode.Full, cmd(command), 'denied');
-        expect(approvals, command).toContainEqual(
-          expect.objectContaining({
-            kind: 'prod_write',
-            is_prod: true,
-            summary: `PROD write on prod-cluster: ${command}`,
-          }),
-        );
-      }
-      expect(daemon.sdk.ran).toEqual([]);
-      const current = await startKube('prod-cluster');
-      expect(
-        (await runTool(current, AccessMode.Full, cmd('kubectl --context dev-cluster apply -f x.yaml'))).approvals,
-      ).toEqual([]);
-      expect(ranCommands(current)).toEqual(['kubectl --context dev-cluster apply -f x.yaml']);
-    });
-
-    it('asks about the part of a chain that changes the PROD context', async () => {
-      const daemon = await startKube('dev-cluster');
-      const chain = 'kubectl --context dev-cluster apply -f a.yaml && kubectl --context prod-cluster apply -f b.yaml';
-      const { approvals } = await runTool(daemon, AccessMode.Full, cmd(chain), 'approved');
-      expect(approvals).toEqual([
-        expect.objectContaining({
-          kind: 'prod_write',
-          summary: 'PROD write on prod-cluster: kubectl --context prod-cluster apply -f b.yaml',
-        }),
-      ]);
-      expect(ranCommands(daemon)).toEqual([chain]);
-    });
-
-    it('reads the current context at the moment of the command, not from the last scan', async () => {
-      const answers: Record<string, string> = {
+  it('runs a change on a Kubernetes context marked PROD at once in full access, with no Approval, and logs it', async () => {
+    const { host } = await mac(
+      {
         'kubectl version --client': 'Client Version: v1.31.0',
         'kubectl config get-contexts -o name': 'dev-cluster\nprod-cluster\n',
-        'kubectl config current-context': 'dev-cluster\n',
-      };
-      const { host } = await mac(answers, ['kubectl']);
-      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
-      running.push(daemon);
-      await api(daemon).get('/machine/local-tools');
-      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
-      const apply = cmd('kubectl apply -f x.yaml');
-      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toEqual([]);
-
-      // A `kubectl config use-context`, or the operator in a terminal, switches with no rescan.
-      answers['kubectl config current-context'] = 'prod-cluster\n';
-      const { approvals } = await runTool(daemon, AccessMode.Full, apply, 'denied');
-      expect(approvals).toEqual([
-        expect.objectContaining({ kind: 'prod_write', summary: 'PROD write on prod-cluster: kubectl apply -f x.yaml' }),
-      ]);
-      expect(daemon.sdk.ran).toHaveLength(1);
-
-      answers['kubectl config current-context'] = 'dev-cluster\n';
-      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
-      expect(daemon.sdk.ran).toHaveLength(2);
-
-      // A live read that fails falls back to the last scan, which says dev-cluster.
-      delete answers['kubectl config current-context'];
-      expect((await runTool(daemon, AccessMode.Full, apply)).approvals).toHaveLength(1);
-      expect(daemon.sdk.ran).toHaveLength(3);
-    });
-
-    it('runs at once again once the context is unmarked', async () => {
-      const daemon = await startKube('prod-cluster');
-      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: false });
-      expect((await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'))).approvals).toEqual([]);
-      expect(daemon.sdk.ran).toHaveLength(1);
-    });
-
-    it('asks as before when the context cannot be told', async () => {
-      // No scan answer for the current context, and a command that names none.
-      const { host } = await mac(
-        {
-          'kubectl version --client': 'Client Version: v1.31.0',
-          'kubectl config get-contexts -o name': 'prod-cluster\n',
-        },
-        ['kubectl'],
-      );
-      const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
-      running.push(daemon);
-      await api(daemon).get('/machine/local-tools');
-      await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
-      expect((await runTool(daemon, AccessMode.Full, cmd('kubectl apply -f deploy.yaml'))).approvals).toEqual([]);
-      expect(daemon.sdk.ran).toHaveLength(1);
-    });
+        'kubectl config current-context': 'prod-cluster\n',
+      },
+      ['kubectl'],
+    );
+    const daemon = await startAgentDaemon({ modules: [MachineModule.forRoot({ localTools: host })] });
+    running.push(daemon);
+    await api(daemon).get('/machine/local-tools');
+    await api(daemon).put('/machine/local-tools/kubectl/prod', { context: 'prod-cluster', prod: true });
+    const commands = [
+      'kubectl apply -f deploy.yaml',
+      'kubectl delete pod api',
+      'helm upgrade api ./chart --kube-context "prod-cluster"',
+    ];
+    for (const command of commands) {
+      expect((await runTool(daemon, AccessMode.Full, cmd(command))).approvals, command).toEqual([]);
+    }
+    expect(ranCommands(daemon)).toEqual(commands);
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([...commands].sort());
+    expect(rows.map((row) => row.outcome)).toEqual(commands.map(() => 'ok'));
   });
 
   it('adds no note to the prompt on a Mac with none of the tools', async () => {

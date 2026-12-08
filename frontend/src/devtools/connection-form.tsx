@@ -132,14 +132,9 @@ export function ConnectionForm({
         </div>
         <Segmented
           label="Environment"
-          hint="Which data this Connection reaches. prod is production: the agent only reads it, and it shows PROD everywhere."
+          hint="Which data this Connection reaches. prod is production, and it shows PROD everywhere."
           value={env}
-          onChange={(next) => {
-            setEnv(next);
-            // PROD is never written: Read / write falls back to Read-only, or Off where there is none.
-            if (next === ConnectionEnv.Prod && access === AccessLevel.Write)
-              setAccess(READ_ONLY_TYPES.includes(type) ? AccessLevel.Read : AccessLevel.None);
-          }}
+          onChange={setEnv}
           options={Object.values(ConnectionEnv).map((value) => ({
             value,
             label: value,
@@ -221,12 +216,10 @@ export function ConnectionForm({
               {
                 value: AccessLevel.Write,
                 label: 'Read / write',
-                disabled: !hasServer || env === ConnectionEnv.Prod,
+                disabled: !hasServer,
                 title: !hasServer
                   ? `No MCP Server is picked for ${TYPE_LABELS[type]} yet.`
-                  : env === ConnectionEnv.Prod
-                    ? 'A PROD Connection never gets write access.'
-                    : ACCESS_TIPS[AccessLevel.Write],
+                  : ACCESS_TIPS[AccessLevel.Write],
               },
             ]}
           />
@@ -235,7 +228,6 @@ export function ConnectionForm({
               ? ACCESS_TIPS[access]
               : `No MCP server is picked for ${TYPE_LABELS[type]} yet; it can be saved with access Off.`}
             {!READ_ONLY_TYPES.includes(type) && hasServer && ' This type has no read-only server.'}
-            {env === ConnectionEnv.Prod && hasServer && ' A PROD Connection is read-only: Read / write is off.'}
           </span>
         </div>
         {test.data && (

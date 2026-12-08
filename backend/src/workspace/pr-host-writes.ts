@@ -5,6 +5,7 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { agentComments, type repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
+import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts, type HostComment } from './git-host';
 
 type RepoRow = typeof repos.$inferSelect;
@@ -28,7 +29,7 @@ export const fileLine = (comment: { file_path: string | null; line: number | nul
 
 /**
  * What a PR action Session's tool call writes to the Git host on the agent's behalf: replies, resolves and the push.
- * Each is an Action Log row, made before it runs.
+ * Each is an Action Log row, made before it runs. A reply and a commit message go out with the secret values masked.
  */
 @Injectable()
 export class PrHostWrites {
@@ -52,7 +53,7 @@ export class PrHostWrites {
     try {
       const posted = await this.hosts
         .for(repo.host)
-        .postComment(slug, number, { body, head_sha: '', parent_id: rootId });
+        .postComment(slug, number, { body: maskSecrets(body), head_sha: '', parent_id: rootId });
       this.store.write((tx, emit) => {
         tx.insert(agentComments)
           .values({ repoId: repo.id, prNumber: number, commentId: posted.id, agentReviewId: null })
@@ -77,7 +78,7 @@ export class PrHostWrites {
       isProd: false,
     });
     try {
-      const commit = await this.git.commitAll(dir, message);
+      const commit = await this.git.commitAll(dir, maskSecrets(message));
       this.actionLog.finish(row, ActionOutcome.Ok);
       return commit;
     } catch (error) {

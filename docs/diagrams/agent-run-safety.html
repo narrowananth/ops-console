@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Agent run safety: what runs where, and who approves</title>
+<title>Agent run safety: what runs where, and what holds</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -19,11 +19,11 @@
 <body>
 <div class="frame">
   <p class="eyebrow">Architecture · trust boundaries · notes numbered below</p>
-  <h1>Agent run safety: what runs where, and who approves</h1>
+  <h1>Agent run safety: what runs where, and what holds</h1>
   <div class="diagram-container">
 <svg viewBox="0 64 1220 1020" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agent-run-safety-title agent-run-safety-desc">
-<title id="agent-run-safety-title">Agent run safety: what runs where, and who approves</title>
-<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands and file tools run as the operator with no sandbox, open to any host and any folder the operator can reach, the Keychain folder and runtime.json included, while the daemon, MCP servers and the console tools run in their own processes. A Crucial operation and a PROD write ask in every Access mode, other Approvals cover the console tools that act as the operator, and open_pull_request pushes and opens a pull request with none.</desc>
+<title id="agent-run-safety-title">Agent run safety: what runs where, and what holds</title>
+<desc id="agent-run-safety-desc">Trust boundaries of an agent run: shell commands and file tools run as the operator with no sandbox, open to any host and any folder the operator can reach, the Keychain folder and runtime.json included, while the daemon, MCP servers and the console tools run in their own processes. Nothing blocks a call or asks on the console's account. In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals; Full, the default, asks nothing. The console pushes and opens pull requests with its own tool, a Session reaches only its ticked Connections, a Trigger run gets only its skills, and a secret the console keeps in the Keychain shows as [redacted] wherever it would reach the operator.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -60,7 +60,7 @@
 <path d="M 826,380 L 826,408" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M 900,440 L 992,440" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
 <path d="M 602,304 L 602,564" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-<path d="M 452,596 L 528,596" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M 528,596 L 452,596" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M 676,596 L 752,596" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
 <path d="M 900,596 L 992,596" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
 <rect x="348.5" y="146" width="51" height="12" rx="2" fill="#f5f5f5"/>
@@ -73,14 +73,14 @@
 <text x="960" y="155" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TURNS</text>
 <rect x="929" y="226" width="62" height="12" rx="2" fill="#f5f5f5"/>
 <text x="960" y="235" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP CALLS</text>
-<rect x="467.5" y="226" width="45" height="12" rx="2" fill="#f5f5f5"/>
-<text x="490" y="235" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DENIES</text>
+<rect x="470" y="226" width="40" height="12" rx="2" fill="#f5f5f5"/>
+<text x="490" y="235" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOLDS</text>
 <rect x="388" y="388" width="28" height="12" rx="2" fill="#f5f5f5"/>
 <text x="402" y="397" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ASK</text>
 <rect x="625" y="420" width="34" height="12" rx="2" fill="#f5f5f5"/>
 <text x="642" y="429" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">BASH</text>
-<rect x="462" y="578" width="56" height="12" rx="2" fill="#f5f5f5"/>
-<text x="490" y="587" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHECKS</text>
+<rect x="464" y="578" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="490" y="587" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">COMMIT</text>
 <rect x="697" y="578" width="34" height="12" rx="2" fill="#f5f5f5"/>
 <text x="714" y="587" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HTTP</text>
 <rect x="926" y="422" width="40" height="12" rx="2" fill="#f5f5f5"/>
@@ -94,13 +94,16 @@
 <text x="138" y="305" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Operator</text>
 <text x="138" y="318" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Sessions · Monitor</text>
 <text x="138" y="329" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Approval card · Stop</text>
+<text x="138" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">secrets as [redacted]</text>
+<circle cx="208" cy="136" r="8" fill="#2d3142"/>
+<text x="208" y="139.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">10</text>
 <rect x="304" y="212" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="304" y="212" width="148" height="64" rx="6" fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
 <rect x="312" y="218" width="31" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-opacity="0.45" stroke-width="0.8"/>
-<text x="327.5" y="227" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DENY</text>
-<text x="378" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Always denied</text>
-<text x="378" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">merge, in every run</text>
-<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">push in PR and Verify</text>
+<text x="327.5" y="227" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">KEPT</text>
+<text x="378" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">What holds</text>
+<text x="378" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">console pushes, opens PRs</text>
+<text x="378" y="271" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ticked Connections only</text>
 <circle cx="448" cy="216" r="8" fill="#2d3142"/>
 <text x="448" y="219.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">7</text>
 <rect x="304" y="316" width="148" height="64" rx="6" fill="#f5f5f5"/>
@@ -108,17 +111,17 @@
 <rect x="312" y="322" width="26" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
 <text x="325" y="331" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ASK</text>
 <text x="378" y="351" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Approvals</text>
-<text x="378" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">operator yes or no</text>
-<text x="378" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PROD, Crucial: every mode</text>
+<text x="378" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Claude Code's prompts</text>
+<text x="378" y="375" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">none in Full, the default</text>
 <circle cx="448" cy="320" r="8" fill="#2d3142"/>
 <text x="448" y="323.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">6</text>
 <rect x="304" y="408" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="304" y="408" width="148" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
 <rect x="312" y="414" width="31" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
 <text x="327.5" y="423" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
-<text x="378" y="443" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Permission gate</text>
-<text x="378" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PreToolUse · canUseTool</text>
-<text x="378" y="467" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Action Log row first</text>
+<text x="378" y="443" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Tool hooks</text>
+<text x="378" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Action Log row first</text>
+<text x="378" y="467" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">masks · holds nothing</text>
 <circle cx="448" cy="412" r="8" fill="#2d3142"/>
 <text x="448" y="415.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">3</text>
 <rect x="528" y="132" width="148" height="172" rx="6" fill="#f5f5f5"/>
@@ -127,7 +130,7 @@
 <text x="554" y="147" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
 <text x="602" y="221" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent runtime</text>
 <text x="602" y="234" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">SDK query() per run</text>
-<text x="602" y="245" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access mode · Playbook</text>
+<text x="602" y="245" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access mode: Full default</text>
 <rect x="752" y="308" width="148" height="72" rx="6" fill="#f5f5f5"/>
 <rect x="752" y="308" width="148" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
 <rect x="760" y="314" width="31" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
@@ -177,8 +180,8 @@
 <rect x="312" y="570" width="31" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-opacity="0.45" stroke-width="0.8"/>
 <text x="327.5" y="579" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
 <text x="378" y="599" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Commit hooks</text>
-<text x="378" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run, never skipped</text>
-<text x="378" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">--no-verify refused</text>
+<text x="378" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run as you</text>
+<text x="378" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agent told not to skip</text>
 <rect x="528" y="564" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="528" y="564" width="148" height="64" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
 <rect x="536" y="570" width="21" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>
@@ -205,32 +208,35 @@
 <text x="1074" y="612" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">registries · APIs</text>
 <text x="1074" y="623" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">localhost · Docker</text>
 <text x="78" y="788" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">No sandbox: shell commands run as the operator, as in a terminal. They read the Keychain folder, ~/.ops-console and runtime.json, and write git hooks and config.</text>
-<text x="78" y="810" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Commands write anywhere and reach any host, localhost and any Unix socket. File tools reach the same paths. A read-only run has no file-editing tools.</text>
-<text x="78" y="832" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">A Crucial operation (sign-in or out, credential change, delete of console data or a repo, state.db write, session token) asks first, red, in every mode; a no means never retry. So does a PROD write.</text>
-<text x="78" y="854" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">join_repo, save_file, spawn_sessions (one yes for its list), start_process and browser_evaluate ask in every mode but full. run_integration: a read runs, a chat run's write asks.</text>
-<text x="78" y="876" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">open_pull_request needs no Approval. Never forces: a branch that moved is rebased first, and a conflict pushes nothing. Host not connected: refused before the push.</text>
-<text x="78" y="898" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Stop, or a daemon restart, expires pending Approvals. A restart marks the run interrupted; it carries on by itself while Auto-switch or Smart usage is on. Log row before any Bash or MCP call.</text>
-<text x="78" y="920" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">A PR action Session, a Verification and a Reply in thread also deny git push and the host CLIs' comment, review and api. Merge is a button.</text>
-<text x="78" y="942" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run as the operator. Access Level and the PROD tag decide what the agent may call. A command that names runtime.json asks as a Crucial operation.</text>
-<text x="78" y="964" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The Console relay listens on 127.0.0.1 and takes a per-run key, refused once the run ends; CLIProxy must be loopback. A Keychain call over 60 s fails keychain_timeout.</text>
+<text x="78" y="808" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Commands write anywhere and reach any host, localhost and any Unix socket. File tools reach the same paths, in every kind of run.</text>
+<text x="78" y="828" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Nothing blocks a call or asks on the console's account, in any Access mode. The PreToolUse hook writes the Action Log row before each Bash and MCP call, and masks.</text>
+<text x="78" y="848" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">join_repo, save_file, spawn_sessions, start_process, browser_evaluate and run_integration run at once in every Access mode, as the operator, each with an Action Log row.</text>
+<text x="78" y="868" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">open_pull_request needs no Approval. Never forces: a branch that moved is rebased first, and a conflict pushes nothing. Host not connected: refused before the push.</text>
+<text x="78" y="888" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Supervised, Accept edits and Auto pass Claude Code's own edit and command prompts on as Approvals; Full, the default, asks nothing. Stop or a restart expires a pending one.</text>
+<text x="78" y="908" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The console pushes and opens pull requests with its own tool, and the agent is told to use it. A Session reaches only its ticked Connections; a Trigger run gets only its skills.</text>
+<text x="78" y="928" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">MCP servers run as the operator. A Connection's Access Level is the operator's setting and holds when its server launches; PROD is a label.</text>
+<text x="78" y="948" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The Console relay listens on 127.0.0.1 and takes a per-run key, refused once the run ends; CLIProxy must be loopback. A Keychain call over 60 s fails keychain_timeout.</text>
+<text x="78" y="968" fill="#4f5d75" font-size="9" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Keychain secrets show as [redacted] in pages, transcript, tool output, Action Log, Terminals, logs and Git host posts; not in Browser screenshots, binary files or data at rest.</text>
 <circle cx="60" cy="785" r="8" fill="#2d3142"/>
 <text x="60" y="788.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">1</text>
-<circle cx="60" cy="807" r="8" fill="#2d3142"/>
-<text x="60" y="810.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">2</text>
-<circle cx="60" cy="829" r="8" fill="#2d3142"/>
-<text x="60" y="832.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">3</text>
-<circle cx="60" cy="851" r="8" fill="#2d3142"/>
-<text x="60" y="854.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">4</text>
-<circle cx="60" cy="873" r="8" fill="#2d3142"/>
-<text x="60" y="876.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">5</text>
-<circle cx="60" cy="895" r="8" fill="#2d3142"/>
-<text x="60" y="898.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">6</text>
-<circle cx="60" cy="917" r="8" fill="#2d3142"/>
-<text x="60" y="920.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">7</text>
-<circle cx="60" cy="939" r="8" fill="#2d3142"/>
-<text x="60" y="942.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">8</text>
-<circle cx="60" cy="961" r="8" fill="#2d3142"/>
-<text x="60" y="964.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">9</text>
+<circle cx="60" cy="805" r="8" fill="#2d3142"/>
+<text x="60" y="808.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">2</text>
+<circle cx="60" cy="825" r="8" fill="#2d3142"/>
+<text x="60" y="828.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">3</text>
+<circle cx="60" cy="845" r="8" fill="#2d3142"/>
+<text x="60" y="848.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">4</text>
+<circle cx="60" cy="865" r="8" fill="#2d3142"/>
+<text x="60" y="868.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">5</text>
+<circle cx="60" cy="885" r="8" fill="#2d3142"/>
+<text x="60" y="888.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">6</text>
+<circle cx="60" cy="905" r="8" fill="#2d3142"/>
+<text x="60" y="908.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">7</text>
+<circle cx="60" cy="925" r="8" fill="#2d3142"/>
+<text x="60" y="928.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">8</text>
+<circle cx="60" cy="945" r="8" fill="#2d3142"/>
+<text x="60" y="948.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">9</text>
+<circle cx="60" cy="965" r="8" fill="#2d3142"/>
+<text x="60" y="968.2" fill="#ffffff" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">10</text>
 <line x1="40" y1="1016" x2="1180" y2="1016" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
 <text x="40" y="1032" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
 <rect x="40" y="1044" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
@@ -240,7 +246,7 @@
 <rect x="284" y="1044" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
 <text x="304" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Operator</text>
 <rect x="370" y="1044" width="14" height="10" rx="2" fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
-<text x="390" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Rule or denial</text>
+<text x="390" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Kept rule</text>
 <rect x="487" y="1044" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
 <text x="507" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Allowed</text>
 <rect x="568" y="1044" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
@@ -250,7 +256,7 @@
 <line x1="792" y1="1049" x2="820" y2="1049" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
 <text x="828" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Shell command</text>
 <line x1="925" y1="1049" x2="953" y2="1049" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
-<text x="961" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Back or denied</text>
+<text x="961" y="1052" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Back or holds</text>
 </svg>
   </div>
 </div>

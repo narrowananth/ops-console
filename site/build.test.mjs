@@ -258,7 +258,7 @@ test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs
   assert.match(loki, /<pre><code>[\s\S]*&quot;status&quot;:502[\s\S]*<\/code><\/pre>/, 'the section shows a log line');
   assert.match(loki, /Keychain/);
   assert.match(loki, /5,000/);
-  assert.match(loki, /only the server's read tools/);
+  assert.match(loki, /your Grafana sign-in decides what they can reach/);
   assert.doesNotMatch(loki, /brew install logcli/);
   assert.match(table, /<td>New Relic logs<\/td>/);
   const [newRelic] = page.match(/<h2 id="new-relic-logs">New Relic logs<\/h2>[\s\S]*?(?=<h2 )/) ?? [];
@@ -274,7 +274,7 @@ test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs
     'the section shows a log event',
   );
   assert.match(newRelic, /5,000/);
-  assert.match(newRelic, /only the server's read tools/);
+  assert.match(newRelic, /your New Relic sign-in decides what they can reach/);
   assert.doesNotMatch(newRelic, /brew install newrelic-cli/);
   assert.match(newRelic, /Use a User API key instead/, 'the section documents the key route');
   assert.match(newRelic, /<code>query_new_relic<\/code>/, 'and the agent tool that keeps the key in the daemon');
@@ -412,7 +412,7 @@ test('the docs home lists every page under its sidebar group, and each page mark
   }
 });
 
-test('the docs name the Console relay as the default hub, run recovery, and Crucial operations in every mode', async () => {
+test('the docs name the Console relay as the default hub, run recovery, Full as the default Access mode, and masked secrets', async () => {
   await build();
   const accounts = await readFile(path.join(dist, 'docs', 'claude-accounts', 'index.html'), 'utf8');
   assert.match(
@@ -423,11 +423,13 @@ test('the docs name the Console relay as the default hub, run recovery, and Cruc
   const sessions = await readFile(path.join(dist, 'docs', 'sessions', 'index.html'), 'utf8');
   assert.match(sessions, /<h2 id="when-a-run-is-cut-off">/);
   assert.match(sessions, /5 seconds, 30 seconds, then 2 minutes/);
+  assert.match(sessions, /<td>Full<\/td><td>bypassPermissions<\/td><td>The default\./, 'Full is the default mode');
   const safety = await readFile(path.join(dist, 'docs', 'safety', 'index.html'), 'utf8');
-  const [crucial] = safety.match(/<h2 id="crucial-operations-always-ask">[\s\S]*?(?=<h2 )/) ?? [];
-  assert.ok(crucial, 'Safety has a Crucial operations section');
-  assert.match(crucial, /Full included/);
-  assert.match(safety, /<code>runtime\.json<\/code>/, 'and says the session token is closed to runs');
+  const [secrets] = safety.match(/<h2 id="secrets">[\s\S]*?(?=<h2 )/) ?? [];
+  assert.ok(secrets, 'Safety has a Secrets section');
+  assert.match(secrets, /<code>\[redacted\]<\/code>/, 'that says stored secrets read [redacted]');
+  assert.match(secrets, /Masking never stops a run/);
+  assert.match(safety, /<code>runtime\.json<\/code>/, 'and says a run can read the session token');
   const monitor = await readFile(path.join(dist, 'docs', 'monitor', 'index.html'), 'utf8');
   assert.match(monitor, /<strong>Insights<\/strong>/);
   assert.match(monitor, /<strong>Failures<\/strong>/);

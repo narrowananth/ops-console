@@ -5,7 +5,6 @@ import { ConnectionEnv, ConnectionType } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connections } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
-import { ProcessesService } from '../src/processes/processes.service';
 import { connectionsNamedIn, prodConnectionsNamedIn } from '../src/processes/prod-env';
 import { type AgentDaemon, WORKING_DIR } from './agent-fixtures';
 import { tempDir } from './helpers';
@@ -75,12 +74,6 @@ describe('PROD Connections a folder names in its .env', () => {
     await writeFile(path.join(WORKING_DIR, '.env'), 'DB=db.orders.example.com\nDEV=db.dev.example.com\n');
     const started = await startProcess(daemon, sessionId, { name: 'api', command: node(server) });
     expect(started.prod_connections).toEqual(['orders-prod']);
-
-    const described = await daemon.app
-      .get(ProcessesService)
-      .describeStart(sessionId, { name: 'api', command: 'pnpm dev' });
-    expect(described.prod).toEqual(['orders-prod']);
-    expect(described.summary).toContain("This folder's .env names the PROD Connection orders-prod");
   });
 });
 

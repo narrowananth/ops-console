@@ -51,7 +51,7 @@ function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disable
   );
 }
 
-const PROD_CONTEXT_TIP = 'A PROD context: a kubectl or helm command that changes it always asks, even in full access.';
+const PROD_CONTEXT_TIP = 'A PROD context: it reaches production. The tag is a label only.';
 
 /** A kube context's PROD switch: the red tag when on, a faint one to turn it on when off. */
 function ProdToggle({

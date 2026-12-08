@@ -1,4 +1,6 @@
-const R = '[redacted]';
+/** What the operator sees in place of a secret. */
+export const REDACTED = '[redacted]';
+const R = REDACTED;
 
 const SECRET_KEY = String.raw`[\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|authorization)[\w.-]*`;
 

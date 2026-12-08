@@ -6,7 +6,6 @@ import request from 'supertest';
 import WebSocket from 'ws';
 import type { RelayConfig } from '../src/accounts/console-relay';
 import { AgentModule } from '../src/agent/agent.module';
-import { ProdWriteRule } from '../src/agent/prod-write-rule';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { type NewSession, SessionsService } from '../src/agent/sessions.service';
 import { repos } from '../src/db/schema';
@@ -21,20 +20,12 @@ import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
 /** Every agent test daemon runs its Sessions here. */
 export let WORKING_DIR = '';
 
-/**
- * Registers the kinds the way `07-workspace` does, and a PROD-write rule the way `05-settings-dev-tools` will:
- * a Bash command that writes through `psql-prod`.
- */
+/** Registers the kinds the way `07-workspace` does. */
 @Injectable()
 class KindsFixture {
-  constructor(@Inject(SessionKinds) kinds: SessionKinds, @Inject(ProdWriteRule) rule: ProdWriteRule) {
+  constructor(@Inject(SessionKinds) kinds: SessionKinds) {
     kinds.register(SessionKind.Repo, { workingDir: () => WORKING_DIR, acceptsMessages: true });
     kinds.register(SessionKind.PrReview, { workingDir: () => WORKING_DIR, acceptsMessages: false });
-    rule.use(({ toolName, input }) =>
-      toolName === 'Bash' && /psql-prod .*\b(update|insert|delete)\b/i.test(String(input.command))
-        ? { summary: `PROD write: ${String(input.command)}` }
-        : null,
-    );
   }
 }
 

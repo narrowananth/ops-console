@@ -24,13 +24,11 @@ export type Run = {
   lines: string | null;
   /** The skills the run may load: its Trigger skill and Helper skills, or a skill message's own. */
   skills: SkillCopy[];
-  /** Tools denied on top of merging. */
-  deny: string[];
   /** The run loads the folder's own `.claude` settings, `.mcp.json` and CLAUDE.md; false for a folder that holds pull request code. */
   projectSettings: boolean;
   /** The button this run's Session was opened from, when it is a PR action Session. */
   prAction: PrAction | null;
-  /** The run has no tools that edit files. */
+  /** The run only answers: it gets no output folder and none of an operator chat's tools. */
   readOnly: boolean;
   /** What the run is for, kept with its usage. */
   purpose: RunPurpose;
@@ -47,8 +45,6 @@ export type Run = {
   toolRows: Map<string, string>;
   /** The subagent that made each tool call, for the calls a subagent made. */
   toolAgents: Map<string, string>;
-  /** Where the last tool result this run read came from, for a crucial operation's Approval; null before any. */
-  lastRead: string | null;
   /**
    * The agent's text blocks as it wrote them, for the run's summary. Parts split fences out for display, which would
    * cut a JSON answer whose string holds a fenced block of its own.
@@ -75,7 +71,7 @@ export type Run = {
   waitingSince: number | null;
   /** Set when the agent moved the Session into a Repo: the next turn starts there once this run ends. */
   joinedRepo: boolean;
-  /** The tool-use ids of the `spawn_sessions` calls the operator approved and the tool has not run yet, oldest first. */
+  /** The tool-use ids of the `spawn_sessions` calls the tool has not run yet, oldest first. */
   spawnCallIds: string[];
   /** Set when Send now stopped the run: its queued message goes out as the run ends. */
   sendQueuedAfter: boolean;

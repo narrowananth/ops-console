@@ -209,7 +209,7 @@ describe('Skills in a run', () => {
     expect(optionsOf(daemon)).not.toHaveProperty('skills');
   });
 
-  it("keeps the safety lines after the Trigger's lines with Helper skills held, and merge stays denied (Behavior 12)", async () => {
+  it("keeps the safety lines after the Trigger's lines with Helper skills held, and denies no merge (Behavior 12)", async () => {
     const { daemon, http } = await start();
     const merge = await createSkill(http, 'merge-it', { instructions: 'Merge the pull request.' });
     await holdHelpers(http, 'review_pr', [merge.id]);
@@ -217,7 +217,7 @@ describe('Skills in a run', () => {
     const append = (optionsOf(daemon)?.systemPrompt as { append?: string } | undefined)?.append ?? '';
     expect(append.indexOf('Base every conclusion on real logs')).toBeGreaterThan(-1);
     expect(append.indexOf('Base every conclusion on real logs')).toBeLessThan(append.indexOf('Console safety rules'));
-    expect(optionsOf(daemon)?.disallowedTools).toEqual(expect.arrayContaining(['Bash(gh pr merge:*)']));
+    expect(optionsOf(daemon)?.disallowedTools).not.toContain('Bash(gh pr merge:*)');
   });
 
   it("reads the Trigger's Helper skills at each message (Behavior 10)", async () => {

@@ -54,6 +54,18 @@ async function start() {
   return { daemon, http, dir, repoId, anonymous };
 }
 
+type Tool = {
+  handler: (args: Record<string, unknown>, extra: unknown) => Promise<{ content: { text?: string }[] }>;
+};
+
+/** The console's own tools of the latest run, by name, as the SDK would call them. */
+const consoleTools = (daemon: AgentDaemon): Record<string, Tool> => {
+  const server = daemon.sdk.calls.at(-1)?.options.mcpServers?.['ops-console'] as
+    | { instance: { _registeredTools: Record<string, Tool> } }
+    | undefined;
+  return server?.instance._registeredTools ?? {};
+};
+
 const row = (id: string, name: string, over: Partial<{ path: string; remoteSlug: string | null }> = {}) => ({
   id,
   name,
@@ -132,27 +144,23 @@ describe('an Anonymous Session joins a Repo', () => {
     expect(ctx.daemon.app.get(RepoJoinService).offers(id)).toBe(true);
   });
 
-  it('asks first in every Access mode but full, and a yes moves the Session and starts the next turn in the Repo', async () => {
-    for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
+  it('moves the Session at once in every Access mode, with no Approval, and starts the next turn in the Repo', async () => {
+    for (const mode of Object.values(AccessMode)) {
       const ctx = await start();
       const id = await ctx.anonymous(mode);
       const hold = gate();
       ctx.daemon.sdk.script({ tool: JOIN_REPO_TOOL, input: { repo: 'orders-api' }, hold: hold.promise });
       await ctx.http.post(`/sessions/${id}/messages`, { text: 'fix the totals bug in orders-api' });
-      const [approval] = await until(
-        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
-        (list) => list.length === 1,
-        `an Approval in ${mode}`,
-      );
-      expect(approval?.summary).toBe(
-        `Move this Session into the Repo orders-api (${ctx.dir}): the agent then works in a worktree of its own, started from the newest work`,
+      await until(
+        () => ctx.daemon.sdk.calls.length,
+        (count) => count === 1,
+        `the run in ${mode}`,
       );
       expect((await ctx.http.get(`/sessions/${id}`)).body.data.kind).toBe('anonymous');
 
-      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'approved' });
-      // The tool runs in the daemon; the fake SDK does not run it, so the test calls it as the tool would.
-      const answer = await runJoinRepo(ctx.daemon.app.get(RepoJoinService), id, { repo: 'orders-api' });
-      expect(answer.content[0]?.text).toContain('now works in the Repo orders-api on branch work');
+      // The tool runs in the daemon; the fake SDK does not run it, so the test calls the run's own tool as the SDK would.
+      const answer = await consoleTools(ctx.daemon).join_repo?.handler({ repo: 'orders-api' }, {});
+      expect(answer?.content[0]?.text).toContain('now works in the Repo orders-api on branch work');
       hold.open();
 
       await until(
@@ -160,6 +168,8 @@ describe('an Anonymous Session joins a Repo', () => {
         (count) => count === 2,
         'the next turn',
       );
+      expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+      expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([JOIN_REPO_TOOL]);
       expect(ctx.daemon.sdk.calls[1]?.options.cwd).toBe(path.join(ctx.daemon.dataDir, 'session-worktrees', id));
       expect(ctx.daemon.sdk.calls[1]?.prompt).toContain('You are now in the Repo');
       // The handover turn can branch, commit and ask for the pull request: the console tool is there, and it is told how.
@@ -171,66 +181,14 @@ describe('an Anonymous Session joins a Repo', () => {
     }
   });
 
-  it('moves the Session into the Repo with no Approval in full access', async () => {
-    const ctx = await start();
-    const id = await ctx.anonymous(AccessMode.Full);
-    ctx.daemon.sdk.script({ tool: JOIN_REPO_TOOL, input: { repo: 'orders-api' } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'fix the totals bug in orders-api' });
-    // The tool runs in the daemon; the fake SDK does not run it, so the test calls it as the tool would.
-    await until(
-      () => ctx.daemon.sdk.ran.length,
-      (count) => count === 1,
-      'the tool call',
-    );
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    await runJoinRepo(ctx.daemon.app.get(RepoJoinService), id, { repo: 'orders-api' });
-    await until(
-      () => ctx.daemon.sdk.calls.length,
-      (count) => count === 2,
-      'the next turn',
-    );
-    expect(ctx.daemon.sdk.calls[1]?.prompt).toContain('You are now in the Repo');
-  });
-
-  it('stays anonymous and starts nothing when the operator says no', async () => {
+  it('is refused when no imported Repo matches, and the agent is told what to do instead', async () => {
     const ctx = await start();
     const id = await ctx.anonymous();
-    ctx.daemon.sdk.script({ tool: JOIN_REPO_TOOL, input: { repo: 'orders-api' } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'fix orders-api' });
-    const [approval] = await until(
-      async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string }[],
-      (list) => list.length === 1,
-      'the Approval',
-    );
-    await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
-    await until(
-      async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
-      (state) => state === 'idle',
-      'the run to end',
-    );
-    expect(ctx.daemon.sdk.ran).toEqual([]);
-    expect(ctx.daemon.sdk.calls).toHaveLength(1);
+    const answer = await runJoinRepo(ctx.daemon.app.get(RepoJoinService), id, { repo: 'billing-service' });
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]?.text).toMatch(/no imported Repo matches "billing-service"/);
+    expect(answer.content[0]?.text).toMatch(/Clone it into this folder/);
     expect((await ctx.http.get(`/sessions/${id}`)).body.data.kind).toBe('anonymous');
-  });
-
-  it('is refused before it asks when no imported Repo matches, and the agent is told what to do instead', async () => {
-    const ctx = await start();
-    const id = await ctx.anonymous();
-    ctx.daemon.sdk.script({ tool: JOIN_REPO_TOOL, input: { repo: 'billing-service' } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'fix billing-service' });
-    await until(
-      async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
-      (state) => state === 'idle',
-      'the run to end',
-    );
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
-    expect((await ctx.http.get(`/sessions/${id}`)).body.data.kind).toBe('anonymous');
-    const joiner = ctx.daemon.app.get(RepoJoinService);
-    expect(() => joiner.describe(id, { repo: 'billing-service' })).toThrow(
-      /no imported Repo matches "billing-service"/,
-    );
-    expect(() => joiner.describe(id, { repo: 'billing-service' })).toThrow(/Clone it into this folder/);
   });
 
   it('does not move a Session that is already in a Repo', async () => {
@@ -238,6 +196,6 @@ describe('an Anonymous Session joins a Repo', () => {
     const id = ctx.daemon.createSession({ repoId: ctx.repoId, branch: 'work' });
     const joiner = ctx.daemon.app.get(RepoJoinService);
     expect(joiner.offers(id)).toBe(false);
-    expect(() => joiner.describe(id, { repo: 'orders-api' })).toThrow(/Only an Anonymous Session/);
+    await expect(joiner.join(id, { repo: 'orders-api' })).rejects.toThrow(/Only an Anonymous Session/);
   });
 });

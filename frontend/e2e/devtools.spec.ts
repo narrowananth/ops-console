@@ -177,7 +177,7 @@ test('a Result per Connection and the Comparison are drawn in the Session, diffe
   await expect(page.getByText('2 rows across 2 of 2 Connections. The plan differs.')).toBeVisible();
 });
 
-test('a PROD Connection can only be read: Read / write greys out, and picking PROD drops it to Read-only', async ({
+test('a PROD Connection keeps the Claude access picked: Read / write stays on when PROD is picked', async ({
   page,
 }) => {
   await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
@@ -189,9 +189,9 @@ test('a PROD Connection can only be read: Read / write greys out, and picking PR
   await access.getByText('Read / write').click();
   await expect(access.getByRole('radio', { name: 'Read / write' })).toBeChecked();
   await page.getByRole('group', { name: 'Environment' }).getByText('prod').click();
-  await expect(access.getByRole('radio', { name: 'Read-only' })).toBeChecked();
-  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeDisabled();
-  await expect(page.getByText('A PROD Connection is read-only: Read / write is off.')).toBeVisible();
+  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeChecked();
+  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeEnabled();
+  await expect(page.getByText('A PROD Connection is read-only')).toHaveCount(0);
 
   // Firebase has a read-only server now.
   await page.getByRole('button', { name: '← Back' }).click();

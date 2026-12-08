@@ -1047,7 +1047,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
   await parts.getByRole('button', { name: 'Error 1' }).click();
   await expect(filterButton(page, 'Class')).toHaveText('Any error');
   expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
-    ['permission_error', 'provider_error', 'sandbox', 'tool_error', 'transport_error', 'unknown'].sort(),
+    ['permission_error', 'provider_error', 'tool_error', 'transport_error', 'unknown'].sort(),
   );
   await expect(page.getByTestId('failure-row')).toHaveCount(2);
 });
@@ -1113,7 +1113,7 @@ test('the failures table links each row to its Session, filters, pages, and show
   ).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Escape');
 
-  await pickFilter(page, 'Class', 'Sandbox');
+  await pickFilter(page, 'Class', 'Tool error');
   await expect(page.getByText(/No failures match these filters in the last 7 days/)).toBeVisible();
   await pickFilter(page, 'Class', 'All classes');
   await expect(filterButton(page, 'Account')).toHaveText('All accounts');

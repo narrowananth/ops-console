@@ -42,7 +42,7 @@ const NAMED_TTL_MS = 5000;
 const MAX_NAMED = 64;
 
 /** A Connection the Repo's `.env` names. */
-type Named = { id: string; prod: boolean };
+type Named = { id: string };
 
 /** The Connections a Session's runs may reach, kept in `session_connections`. */
 @Injectable()
@@ -93,10 +93,7 @@ export class ConnectionScopes {
     const now = this.clock();
     const known = reuse ? this.recent.get(key) : undefined;
     if (known && known.until > now) return known.named;
-    const named = connectionsNamedIn(repo.path, rows).map((row) => ({
-      id: row.id,
-      prod: row.env === ConnectionEnv.Prod,
-    }));
+    const named = connectionsNamedIn(repo.path, rows).map((row) => ({ id: row.id }));
     this.recent.delete(key);
     this.recent.set(key, { until: now + NAMED_TTL_MS, named });
     if (this.recent.size > MAX_NAMED) this.recent.delete(this.recent.keys().next().value ?? '');
@@ -110,14 +107,12 @@ export class ConnectionScopes {
 
   /**
    * The Connections the Session's next run may reach: its scope, or, for a PR Session, which has no scope to edit, the
-   * non-PROD ones its Repo's `.env` names, found now and stored nowhere. A PR Session reads text the operator did not
-   * write, so it never gets a PROD Connection by itself. `reuse` is for a list's views, not for a run.
+   * ones its Repo's `.env` names, PROD included, found now and stored nowhere. `reuse` is for a list's views, not for a
+   * run.
    */
   reach(session: SessionRow, reuse = false): string[] {
     if (session.prAction === null) return this.ids(session.id);
-    return this.match(session.repoId, reuse)
-      .filter((row) => !row.prod)
-      .map((row) => row.id);
+    return this.match(session.repoId, reuse).map((row) => row.id);
   }
 
   /** Throws `not_found` for an id no Connection has and `connection_no_access` for one with Access Level none. */

@@ -38,7 +38,7 @@ describe('Session creation', () => {
       state: 'idle',
       model: 'claude-sonnet-5-5',
       effort: 'high',
-      access_mode: AccessMode.Supervised,
+      access_mode: AccessMode.Full,
       account_id: null,
     });
 
@@ -778,7 +778,8 @@ describe('stopping a run', () => {
     expect((await api(daemon).post(`/sessions/${asking}/stop`, {})).status).toBe(204);
     await stateOf(daemon, asking, 'idle');
 
-    const approving = daemon.createSession();
+    // Only a mode short of Full asks: Claude Code's own prompt.
+    const approving = daemon.createSession({ access_mode: AccessMode.Supervised });
     daemon.sdk.script({ tool: 'Bash', input: { command: 'rm -rf build' } });
     await api(daemon).post(`/sessions/${approving}/messages`, { text: 'clean' });
     await stateOf(daemon, approving, 'waiting_approval');
@@ -1100,7 +1101,7 @@ describe('daemon restart', () => {
   it('fails Sessions left waiting and expires their Approvals', async () => {
     const dataDir = (await start()).dataDir;
     const daemon = running[0] as AgentDaemon;
-    const id = daemon.createSession();
+    const id = daemon.createSession({ access_mode: AccessMode.Supervised });
     daemon.sdk.script({ tool: 'Bash', input: { command: 'rm -rf build' } });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'clean' });
     await until(
@@ -1172,7 +1173,7 @@ describe('the Agent runs page', () => {
 
   it('says a run waits on the operator, and for what', async () => {
     const daemon = await start();
-    const id = daemon.createSession();
+    const id = daemon.createSession({ access_mode: AccessMode.Supervised });
     daemon.sdk.script({ tool: 'Bash', input: { command: 'rm -rf build' } });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'clean' });
     const [run] = await until(

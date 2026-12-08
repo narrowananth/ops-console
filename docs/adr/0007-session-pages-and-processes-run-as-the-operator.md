@@ -13,10 +13,10 @@ environment, so PATH, nvm, mise and the like resolve as in the operator's termin
 rc files cost on every start. Until the first read of a folder has finished, a command runs as `$SHELL -ilc`. A terminal
 the operator types in is always a login shell.
 
-The operator starts a process, or approves the agent's `start_process` call, which shows the exact command and says it
-runs as the operator with the Repo's environment, in every Access mode but full. The agent drives the panel in a chat the operator started with the
-`browser_*` tools, with no Approval, but only on loopback pages (`localhost`, `*.localhost`, `127.x.x.x`, `::1`, not the console's own
-ports); it opens no other host and acts on no tab that has left loopback. `browser_evaluate` asks in every Access mode but full. No
+The operator starts a process, or the agent does with `start_process`, which runs at once in every Access mode, as the
+operator with the Repo's environment. The agent drives the panel in a chat the operator started with the `browser_*`
+tools, `browser_evaluate` included, with no Approval, but only on loopback pages (`localhost`, `*.localhost`,
+`127.x.x.x`, `::1`, not the console's own ports); it opens no other host and acts on no tab that has left loopback. No
 job, no PR action Session, no `pr_review` Session and no read-only run has these tools. The operator's own address field opens any `http` or
 `https` page.
 
@@ -42,7 +42,10 @@ A run's commands also run as the operator and reach any host and `localhost`
   must test pages that call real APIs, and may open a staging site as in any browser. Only the agent keeps loopback.
 - **The agent starts servers from its own run's commands**: the servers end with the run, so no project stays up.
 - **An Approval on each browser tool call**: it stops the agent on every click. The reach is a loopback page the operator
-  watches, so only `browser_evaluate` asks.
+  watches.
+- **`start_process` and `browser_evaluate` ask in every Access mode but Full**: the previous design, since a process runs
+  as the operator and a page script can send data out. It lost with the console's other asks: the operator wants runs to
+  be seamless, as on other agent platforms ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
 - **Chrome with `--remote-debugging-port`, DevTools pointed at it**: no relay to write. It lost because any process on the
   Mac, the agent's own commands included, could then drive the Session's Chrome and read its cookies around the mediated
   `browser_*` tools and the token (ADR 0003).
@@ -68,16 +71,17 @@ A page the agent wrote can send what it reads to any host. If text the agent rea
 Repo's files or `.env` values to any host. The operator reads the code in the Session's diff and runs the
 page; the console cannot stop this without blocking the page. A process runs with the Repo's own `.env`, so it may reach
 whatever that file names. A variable that a shell function or a prompt hook exports only after a command runs is not in the
-saved environment. The console shows a PROD Connection whose host that file holds, in the dock and in the agent's
-Approval, but cannot see what the process does with it. A command that writes to PROD is the operator's to run, as the
-Prod rule says.
+saved environment. The console flags a process whose `.env` holds the host of a PROD Connection in the dock, but cannot
+see what the process does with it. A process the agent starts runs at once, so a steered chat can start one that
+reaches PROD with no click.
 
 The Inspector runs on the console's origin, in an iframe or a window, and reads the token from local storage to open its socket, so a flaw in
 DevTools that a hostile page could trigger would reach it. The relay narrows what the window can ask of Chrome; it cannot
 narrow what the operator does in the page's own DevTools, such as running script or reading the cookies of every site the
 Session visited.
 
-A steered chat can read a loopback page and click in it. The pages it reaches are the operator's own dev servers.
+A steered chat can read a loopback page, click in it and run a script in it. The pages it reaches are the operator's own
+dev servers.
 
 Chrome missing leaves the panel with an explanation and the external-browser button; the Terminals dock and the agent's
 process tools still work.

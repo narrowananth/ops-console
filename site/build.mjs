@@ -65,7 +65,7 @@ export const DOCS = [
     slug: 'safety',
     title: 'Safety',
     group: 'Safety and data',
-    blurb: 'The limits that hold in every Access mode, and the approvals nothing turns off.',
+    blurb: 'What a run can reach in each Access mode, and how the console masks your secrets.',
   },
   {
     slug: 'troubleshooting',
@@ -351,7 +351,7 @@ ${body}
   <div class="wrap foot-grid">
     <div class="foot-about">
       <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
-      <p>A local console on top of Claude Code. It runs on your Mac, shows how your services are doing, and lets the agent change code only after you approve.</p>
+      <p>A local console on top of Claude Code. It runs on your Mac, shows how your services are doing, and has the agent fix a failing route's code once you confirm its Report.</p>
     </div>
     ${columns}
   </div>
@@ -431,7 +431,7 @@ export async function build() {
     layout({
       title: 'Ops Console',
       description:
-        'Ops Console is an open-source local console on top of Claude Code. It watches your services, and the agent fixes code and opens pull requests only after you approve. It never merges.',
+        'Ops Console is an open-source local console on top of Claude Code. It watches your services, and once you confirm a Report the agent fixes the code and the console opens the pull request.',
       url: '/',
       body: home,
       bodyClass: 'home',

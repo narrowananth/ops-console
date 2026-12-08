@@ -1,5 +1,4 @@
 import { CONNECTOR_SERVERS, ConnectorId, type LogSource, RunPurpose } from '@ops-console/shared';
-import { CLOUDWATCH_SERVER } from './cloudwatch-tools';
 
 /**
  * Every MCP server a run starts costs start-up time and tool definitions in the prompt: all sixteen of a full setup
@@ -14,6 +13,9 @@ export type McpScope = {
   /** Connector servers, by name, that stay out. */
   withoutConnectors: string[];
 };
+
+/** The MCP server the CloudWatch logs Connector registers. */
+const CLOUDWATCH_SERVER = (CONNECTOR_SERVERS[ConnectorId.CloudWatchLogs] as { name: string }).name;
 
 const connectorServers = (...keep: string[]): string[] =>
   [...new Set(Object.values(CONNECTOR_SERVERS).map((server) => server?.name ?? ''))].filter(

@@ -172,21 +172,16 @@ describe('Access Level', () => {
     expect((await list(ctx))[0]).toMatchObject({ access: 'none' });
   });
 
-  it('makes a PROD Connection read-only and refuses write on it, also when one moves to PROD', async () => {
+  it('gives a PROD Connection the Access Level the operator picks, write included, as any other', async () => {
     const ctx = await start();
     const prod = await api(ctx.daemon).post('/connections', { ...PG, env: 'prod' });
     expect(prod.body.data).toMatchObject({ is_prod: true, access: 'read' });
     const write = await api(ctx.daemon).post('/connections', { ...PG, name: 'pg-2', env: 'prod', access: 'write' });
-    expect(write.status).toBe(400);
-    expect(write.body.error.message).toContain('a PROD Connection is read-only');
+    expect(write.body.data).toMatchObject({ is_prod: true, access: 'write' });
     const dev = await api(ctx.daemon).post('/connections', { ...PG, name: 'pg-3', env: 'dev', access: 'write' });
-    expect(dev.body.data.access).toBe('write');
     const moved = await api(ctx.daemon).patch(`/connections/${dev.body.data.id}`, { env: 'prod' });
-    expect(moved.status).toBe(400);
-    expect((await api(ctx.daemon).patch(`/connections/${prod.body.data.id}`, { access: 'write' })).status).toBe(400);
-    expect(
-      (await api(ctx.daemon).patch(`/connections/${dev.body.data.id}`, { env: 'prod', access: 'read' })).status,
-    ).toBe(200);
+    expect(moved.body.data).toMatchObject({ is_prod: true, access: 'write' });
+    expect((await api(ctx.daemon).patch(`/connections/${prod.body.data.id}`, { access: 'write' })).status).toBe(200);
   });
 
   it('turns write on for ClickHouse through its env and keeps read the default', async () => {
@@ -336,7 +331,7 @@ describe('Firebase', () => {
     });
   });
 
-  it('refuses a secret that is no key, a key for another project, a product it does not know, and write on PROD', async () => {
+  it('refuses a secret that is no key, a key for another project and a product it does not know, and takes write on PROD', async () => {
     const ctx = await start();
     const post = (body: Record<string, unknown>) => api(ctx.daemon).post('/connections', { ...FIREBASE, ...body });
     expect((await post({ secret: 'hunter2' })).body.error.message).toContain('a Firebase service-account key');
@@ -346,7 +341,10 @@ describe('Firebase', () => {
     expect(
       (await post({ secret: key('shop-123'), config: { project_id: 'shop-123', services: ['hosting'] } })).status,
     ).toBe(400);
-    expect((await post({ secret: key('shop-123'), access: 'write' })).status).toBe(400);
+    expect((await post({ secret: key('shop-123'), access: 'write' })).body.data).toMatchObject({
+      is_prod: true,
+      access: 'write',
+    });
     const dev = await post({ name: 'shop-dev', env: 'dev', secret: key('shop-123'), access: 'write' });
     expect(dev.status).toBe(201);
     await settled(ctx);

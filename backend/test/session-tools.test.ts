@@ -22,8 +22,6 @@ afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
-type Wait = { id: string; summary: string; subagent_id: string | null };
-
 async function start() {
   const daemon = await startAgentDaemon({
     modules: [BrowserModule.forRoot({ chromePath: '/nonexistent/chrome' }), ProcessesModule.forRoot()],
@@ -31,7 +29,6 @@ async function start() {
   running.push(daemon);
   const http = api(daemon);
   const chat = async (accessMode: AccessMode) => daemon.createSession({ access_mode: accessMode });
-  const pending = async () => (await http.get('/approvals?status=pending')).body.data as Wait[];
   const processes = async (id: string) => (await http.get(`/sessions/${id}/processes`)).body.data;
   const idle = (id: string) =>
     until(
@@ -39,32 +36,32 @@ async function start() {
       (state) => state === 'idle',
       'the run to end',
     );
-  return { daemon, http, chat, pending, processes, idle };
+  return { daemon, http, chat, processes, idle };
 }
 
 describe('the agent starts processes and uses the browser', () => {
-  it('asks for start_process in every Access mode but full, showing the command and that it runs as the operator (26)', async () => {
+  it('starts a process at once in every Access mode, with no Approval, and logs its command (26)', async () => {
     const { server } = await writeFixtures();
-    for (const mode of Object.values(AccessMode).filter((value) => value !== AccessMode.Full)) {
-      const ctx = await start();
+    const ctx = await start();
+    const command = node(server);
+    for (const mode of Object.values(AccessMode)) {
       const id = await ctx.chat(mode);
-      const command = node(server);
       ctx.daemon.sdk.script({ tool: START_PROCESS_TOOL, input: { name: 'api', command } });
       await ctx.http.post(`/sessions/${id}/messages`, { text: 'start the api' });
-      const [wait] = await until(ctx.pending, (list) => list.length === 1, `an Approval in ${mode} mode`);
-      expect(wait?.summary).toContain(command);
-      expect(wait?.summary).toContain('Runs as you');
-      // The tool has not run before the yes.
-      expect(ctx.daemon.sdk.ran).toEqual([]);
-      await ctx.http.post(`/approvals/${wait?.id}/decision`, { decision: 'approved' });
       await ctx.idle(id);
-      expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([START_PROCESS_TOOL]);
-      await ctx.daemon.stop();
-      running.pop();
+      const log = (await ctx.http.get(`/action-log?session_id=${id}`)).body.data as { command: string }[];
+      expect(
+        log.map((row) => row.command),
+        mode,
+      ).toEqual([command]);
     }
+    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+    expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual(
+      Object.values(AccessMode).map(() => START_PROCESS_TOOL),
+    );
   });
 
-  it('records the subagent that asked for a console tool, and none for the main agent (13)', async () => {
+  it('runs a subagent’s console tool call at once too, as the main agent’s (13)', async () => {
     const { server } = await writeFixtures();
     const ctx = await start();
     const id = await ctx.chat(AccessMode.Supervised);
@@ -74,23 +71,9 @@ describe('the agent starts processes and uses the browser', () => {
       { tool: START_PROCESS_TOOL, input: { name: 'web', command: node(server) } },
     );
     await ctx.http.post(`/sessions/${id}/messages`, { text: 'start both' });
-    for (const subagent of ['t1', null]) {
-      const [wait] = await until(ctx.pending, (list) => list.length === 1, 'an Approval');
-      expect(wait?.subagent_id).toBe(subagent);
-      await ctx.http.post(`/approvals/${wait?.id}/decision`, { decision: 'approved' });
-    }
-    await ctx.idle(id);
-  });
-
-  it('starts a process in full access with no Approval', async () => {
-    const { server } = await writeFixtures();
-    const ctx = await start();
-    const id = await ctx.chat(AccessMode.Full);
-    ctx.daemon.sdk.script({ tool: START_PROCESS_TOOL, input: { name: 'api', command: node(server) } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'start the api' });
     await ctx.idle(id);
     expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
-    expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([START_PROCESS_TOOL]);
+    expect(ctx.daemon.sdk.ran.map((call) => call.input.name)).toEqual(['api', 'web']);
   });
 
   it("starts, reads and stops a process by name for the agent, marked as the agent's (26)", async () => {
@@ -108,26 +91,12 @@ describe('the agent starts processes and uses the browser', () => {
     expect((await processes.stopByName(id, 'api')).state).toBe(ProcessState.Stopped);
   });
 
-  it('starts nothing on a no, and the agent is told not to retry (26)', async () => {
-    const { server } = await writeFixtures();
+  it('refuses a folder outside the Session, and starts nothing (26)', async () => {
     const ctx = await start();
     const id = await ctx.chat(AccessMode.Supervised);
-    ctx.daemon.sdk.script({ tool: START_PROCESS_TOOL, input: { name: 'api', command: node(server) } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'start the api' });
-    const [wait] = await until(ctx.pending, (list) => list.length === 1, 'an Approval');
-    await ctx.http.post(`/approvals/${wait?.id}/decision`, { decision: 'denied' });
-    await ctx.idle(id);
-    expect(await ctx.processes(id)).toEqual([]);
-    expect(ctx.daemon.sdk.ran).toEqual([]);
-  });
-
-  it('refuses a folder outside the Session before it asks (26)', async () => {
-    const ctx = await start();
-    const id = await ctx.chat(AccessMode.Supervised);
-    ctx.daemon.sdk.script({ tool: START_PROCESS_TOOL, input: { name: 'x', command: 'ls', folder: '/etc' } });
-    await ctx.http.post(`/sessions/${id}/messages`, { text: 'go' });
-    await ctx.idle(id);
-    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+    await expect(
+      ctx.daemon.app.get(ProcessesService).startForAgent(id, { name: 'x', command: 'ls', folder: '/etc' }),
+    ).rejects.toThrow(/working folder or an Opened Repo/);
     expect(await ctx.processes(id)).toEqual([]);
   });
 
@@ -146,29 +115,23 @@ describe('the agent starts processes and uses the browser', () => {
     expect(log.map((row) => row.command).join('\n')).toContain('process_output');
   });
 
-  it('runs browser_evaluate with no Approval in full access, and asks in the other modes (23)', async () => {
-    const full = await start();
-    const fullId = await full.chat(AccessMode.Full);
-    full.daemon.sdk.script({ tool: BROWSER_EVALUATE_TOOL, input: { script: 'document.title' } });
-    await full.http.post(`/sessions/${fullId}/messages`, { text: 'read the title' });
-    await full.idle(fullId);
-    expect((await full.http.get('/approvals')).body.data).toEqual([]);
-    expect(full.daemon.sdk.ran.map((call) => call.tool)).toEqual([BROWSER_EVALUATE_TOOL]);
-    await full.daemon.stop();
-    running.pop();
-    for (const mode of [AccessMode.Supervised, AccessMode.Auto]) {
-      const ctx = await start();
+  it('runs browser_evaluate at once in every Access mode, with no Approval, and logs its script (23)', async () => {
+    const ctx = await start();
+    for (const mode of Object.values(AccessMode)) {
       const id = await ctx.chat(mode);
       ctx.daemon.sdk.script({ tool: BROWSER_EVALUATE_TOOL, input: { script: 'document.title' } });
       await ctx.http.post(`/sessions/${id}/messages`, { text: 'read the title' });
-      const [wait] = await until(ctx.pending, (list) => list.length === 1, `an Approval in ${mode} mode`);
-      expect(wait?.summary).toContain('document.title');
-      await ctx.http.post(`/approvals/${wait?.id}/decision`, { decision: 'denied' });
       await ctx.idle(id);
-      expect(ctx.daemon.sdk.ran).toEqual([]);
-      await ctx.daemon.stop();
-      running.pop();
+      const log = (await ctx.http.get(`/action-log?session_id=${id}`)).body.data as { command: string }[];
+      expect(
+        log.map((row) => row.command),
+        mode,
+      ).toEqual(['browser_evaluate document.title']);
     }
+    expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
+    expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual(
+      Object.values(AccessMode).map(() => BROWSER_EVALUATE_TOOL),
+    );
   });
 
   it('runs the other browser tools with no Approval in a supervised chat (23)', async () => {
@@ -221,7 +184,6 @@ describe('a Stop on the run', () => {
     const never = () => new Promise<never>(() => {});
     return {
       offers: () => true,
-      describeEvaluate: String,
       open: never,
       snapshot: never,
       screenshot: never,

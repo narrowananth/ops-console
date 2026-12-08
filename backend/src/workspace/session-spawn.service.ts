@@ -11,17 +11,12 @@ import { matchRepos, type RepoFacts } from './repo-join.service';
 
 /** What each started Session is told after its task: it is one of a batch, and how its work reaches a pull request. */
 const batchNote = (parentTitle: string) =>
-  `You are one of several Sessions the operator approved at once, each in its own Repo, started from the Session "${parentTitle}". Work only in this Repo: the other Repos' tasks belong to other Sessions, so leave them alone. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once, with no Approval. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.`;
-
-const firstLine = (text: string): string => {
-  const line = text.trim().split('\n')[0] ?? '';
-  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
-};
+  `You are one of several Sessions started at once, each in its own Repo, from the Session "${parentTitle}". Work only in this Repo: the other Repos' tasks belong to other Sessions, so leave them alone. Do the work on a new branch, not on the default branch: make one with git switch -c, commit the change (the repo's commit hooks run and must pass), and when the work is done call the open_pull_request tool. The console pushes the branch and opens the pull request at once. If that tool is not in your tool list, the Repo has no Git host the console can open on: say so, and leave the commit on its branch.`;
 
 /**
- * Starts a Session in each of several imported Repos when the agent asks and the operator approves the whole list.
- * Each Session is a `repo` Session like any other: its own worktree, branch and pull request, in the parent's model,
- * effort and Access mode. It cannot spawn in turn.
+ * Starts a Session in each of several imported Repos when the agent asks. Each Session is a `repo` Session like any
+ * other: its own worktree, branch and pull request, in the parent's model, effort and Access mode. It cannot spawn in
+ * turn.
  */
 @Injectable()
 export class SessionSpawnService implements SessionSpawner {
@@ -41,15 +36,6 @@ export class SessionSpawnService implements SessionSpawner {
       session.alertId === null &&
       session.spawnedBySessionId === null
     );
-  }
-
-  describe(sessionId: string, input: SpawnSessionsInput): string {
-    const found = this.resolve(sessionId, input);
-    const lines = found.map(
-      ({ repo, task }) =>
-        `${repo.name} (${repo.path}): ${firstLine(task)}${task.includes('\n') ? ' …' : ''} [${task.length} characters]`,
-    );
-    return `Start ${found.length} Session${found.length === 1 ? '' : 's'}, each in its own worktree, started from the newest ${found.length === 1 ? 'default branch' : 'default branches'}:\n${lines.join('\n')}`;
   }
 
   async spawn(sessionId: string, input: SpawnSessionsInput, callId: string): Promise<SpawnedEntry[]> {

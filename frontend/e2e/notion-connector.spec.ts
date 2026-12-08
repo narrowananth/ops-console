@@ -6,7 +6,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 
 const SIGN_IN_URL = 'https://mcp.notion.com/authorize';
 const NOTE =
-  "Sessions can read your workspace. A change asks you first, a delete always asks, and Full access skips the first. Notion's own limits apply: 180 requests a minute, 600 on Business and Enterprise.";
+  "Sessions can read and change your workspace. Notion's own limits apply: 180 requests a minute, 600 on Business and Enterprise.";
 
 const notion = (extra: Record<string, unknown> = {}) => ({
   id: 'notion',
@@ -36,7 +36,7 @@ async function openPane(page: Page, connector: ReturnType<typeof notion>, action
 
 const connectButton = (pane: Locator) => pane.getByRole('button', { name: /^(Connect|Reconnect)$/ });
 
-test('Notion is not connected at first: one sign-in step with nothing to fill in, and the note on what asks', async ({
+test('Notion is not connected at first: one sign-in step with nothing to fill in, and the note on what Sessions may do', async ({
   page,
 }) => {
   const { main, pane } = await openPane(page, notion(), 'Connect');

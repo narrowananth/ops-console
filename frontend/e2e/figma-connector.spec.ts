@@ -6,7 +6,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 
 const SIGN_IN_URL = 'https://www.figma.com/oauth/mcp';
 const NOTE =
-  "Read only. Sessions can look at your designs and never change them. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.";
+  "Sessions can read your designs and call Figma's other tools. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.";
 
 const figma = (extra: Record<string, unknown> = {}) => ({
   id: 'figma',
@@ -36,9 +36,7 @@ async function openPane(page: Page, connector: ReturnType<typeof figma>, action:
 
 const connectButton = (pane: Locator) => pane.getByRole('button', { name: /^(Connect|Reconnect)$/ });
 
-test('Figma is not connected at first: one sign-in step with nothing to fill in, and the read-only note', async ({
-  page,
-}) => {
+test('Figma is not connected at first: one sign-in step with nothing to fill in, and its note', async ({ page }) => {
   const { main, pane } = await openPane(page, figma(), 'Connect');
   await expect(pane.getByText('Connect Figma to Ops Console')).toBeVisible();
   await expect(pane.getByText('Reached through Figma MCP.')).toBeVisible();

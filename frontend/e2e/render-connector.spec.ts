@@ -7,7 +7,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const KEY = 'rnd_example_key_123';
 const KEY_PAGE = 'https://dashboard.render.com/u/settings?add-api-key';
 const NOTE =
-  'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let approved changes run. A change asks you first, a deploy or an environment change always asks, and Full access skips the first.';
+  'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let them make changes too, deploys and environment changes included.';
 
 const render = (extra: Record<string, unknown> = {}) => ({
   id: 'render',

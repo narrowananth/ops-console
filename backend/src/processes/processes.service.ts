@@ -24,6 +24,7 @@ import { ApiError } from '../common/errors';
 import { loadPty } from '../common/pty';
 import { connections, repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { maskSecrets, SecretStream } from '../secrets/secret-values';
 import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
 import { descendantsOf, familyOf, isAlive, processTable, signal } from './process-tree';
@@ -44,6 +45,8 @@ const LISTEN_WATCH_MS = 30_000;
 const SCAN_CACHE_MS = 1500;
 /** Output that arrives within this window goes out as one message. */
 const FLUSH_MS = 8;
+/** An end of output that could begin a secret waits this long for the rest before it goes out as it is. */
+const HOLD_MS = 25;
 /** A viewer this far behind pauses the process until it catches up. */
 const MAX_BUFFERED = 1_000_000;
 const DRAIN_CHECK_MS = 50;
@@ -65,6 +68,8 @@ type Live = {
   exited: Promise<void>;
   /** Output read from the pty and not yet sent. */
   pending: string;
+  /** Masks the secret values in the output, one piece at a time. */
+  masking: SecretStream;
   flushing: NodeJS.Timeout | undefined;
   /** Set while the pty is paused for a slow viewer. */
   draining: NodeJS.Timeout | undefined;
@@ -247,7 +252,8 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     const live = this.live.get(id);
     if (!live) return;
     this.flush(id, live);
-    if (live.replay) this.sendTo(socket, { type: 'output', data: live.replay });
+    // A secret first masked after the output came is masked here too.
+    if (live.replay) this.sendTo(socket, { type: 'output', data: maskSecrets(live.replay) });
     if (live.state !== ProcessState.Running) this.sendTo(socket, { type: 'exit', code: live.exitCode });
   }
 
@@ -319,26 +325,6 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     return servers.sort((a, b) => a.port - b.port);
   }
 
-  /** The Approval's text for the agent's `start_process`. Throws when the folder is not one the Session may use. */
-  async describeStart(
-    sessionId: string,
-    input: { name: string; command: string; folder?: string },
-  ): Promise<{ summary: string; folder: string; prod: string[] }> {
-    const session = this.supported(sessionId);
-    const folder = this.folderFor(session, this.handler(session).workingDir(session), input.folder);
-    // The Approval waits for the operator: the login environment is ready by the time they say yes.
-    this.loginEnv.warm(this.shell(), folder);
-    const prod = await this.prodIn(folder);
-    const warning = prod.length
-      ? `\nThis folder's .env names the PROD Connection${prod.length > 1 ? 's' : ''} ${prod.join(', ')}. The process can reach ${prod.length > 1 ? 'them' : 'it'}.`
-      : '';
-    return {
-      folder,
-      prod,
-      summary: `Start "${input.name}" in ${folder}:\n${input.command}\nRuns as you, with this Repo's environment.${warning}`,
-    };
-  }
-
   private prodIn(folder: string): Promise<string[]> {
     const prod = this.store.db
       .select({ name: connections.name, config: connections.config })
@@ -356,7 +342,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   outputOf(sessionId: string, name: string, lines: number): string {
     const row = this.byName(sessionId, name);
     const live = this.live.get(row.id);
-    if (live) this.flush(row.id, live);
+    if (live) this.flush(row.id, live, true);
     const text = (live?.replay ?? '').replace(ANSI, '').replaceAll('\r\n', '\n').trimEnd();
     const kept = text.split('\n').map((line) => line.split('\r').pop() ?? '');
     return kept.slice(-Math.min(Math.max(Math.trunc(lines), 1), MAX_OUTPUT_LINES)).join('\n');
@@ -543,6 +529,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
         finished = resolve;
       }),
       pending: '',
+      masking: new SecretStream(),
       flushing: undefined,
       draining: undefined,
     };
@@ -552,7 +539,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       live.flushing ??= setTimeout(() => this.flush(row.id, live), FLUSH_MS);
     });
     pty.onExit(({ exitCode, signal: killedBy }) => {
-      this.flush(row.id, live);
+      this.flush(row.id, live, true);
       clearInterval(live.draining);
       live.state = live.stopRequested ? ProcessState.Stopped : ProcessState.Exited;
       live.exitCode = live.stopRequested ? null : killedBy ? 128 + killedBy : exitCode;
@@ -565,13 +552,17 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Sends what the pty printed since the last send as one message and keeps it for a viewer that opens late. */
-  private flush(id: string, live: Live): void {
+  /**
+   * Sends what the pty printed since the last send as one message, its secret values masked, and keeps it for a viewer
+   * that opens late. `all` sends what masking holds back too: no more output follows, or a reader wants all of it.
+   */
+  private flush(id: string, live: Live, all = false): void {
     clearTimeout(live.flushing);
     live.flushing = undefined;
-    const data = live.pending;
-    if (!data) return;
+    const data = live.masking.push(live.pending) + (all ? live.masking.end() : '');
     live.pending = '';
+    if (live.masking.holding) live.flushing = setTimeout(() => this.flush(id, live, live.pending === ''), HOLD_MS);
+    if (!data) return;
     live.replay += data;
     // Trim in batches: slicing on every chunk copies the whole buffer for a process that prints a lot.
     if (live.replay.length > REPLAY_CHARS * 2) live.replay = live.replay.slice(-REPLAY_CHARS);
