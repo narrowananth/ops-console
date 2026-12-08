@@ -84,7 +84,8 @@ an order they can read, with nothing picked behind their back.
     the PR Session's Round and the Session's transcript, where Source is Ops Console, Repo, Shared, User or Yours. A
     Shared label names its folder on hover. The label stays after a reload and on the Agent runs page.
 20. Two runs at once on one Repo each choose at their own start and each get their own copy. A pin or answer made while
-    a run is going applies from the next run; a running job keeps the skill it started with, and so does its Retry.
+    a run is going applies from the next run; a running job keeps the skill it started with, and so does a retry of one
+    of its Fix stages.
 21. A layer that cannot be read (a Shared skill folder gone or refused, the Repo's git unable to read the production
     branch) is skipped for that run, and the Trigger page shows the reason on that layer. The run still starts.
 
@@ -256,7 +257,7 @@ runs page shows none for runs before this ships.
 | 404 | `folder_not_found` | A folder to add does not exist |
 | 409 | `duplicate` | A folder already in the list |
 | 409 | `invalid_state` | An answer to a question that no longer waits |
-| 422 | `validation_failed` | A path that is not absolute or not a folder, or a `folder` on a source that takes none |
+| 400 | `validation_failed` | A path that is not absolute or not a folder, or a `folder` on a source that takes none |
 
 ### `GET /api/trigger-skills`
 
@@ -318,7 +319,7 @@ a question appears or is answered, or the Shared skill folder list changes (then
   Clear pin, Rescan. States: loading, error with retry, no Repos imported (the chain for a run with no Repo).
 - **Look-alike question**: a card at the top of the Skill section: "`team-review` in User skills looks like it does
   Review PR", its description, a choice per candidate and "None of these". The Alert page beside Verify with agent and
-  the pull request page beside Agent Review show a one-line notice linking to it while it waits.
+  the pull request page beside Review PR show a one-line notice linking to it while it waits.
 - **Skills page, Folders tab**: the Shared skill folders found above each Repo (read-only, with their Repos) and the
   folders added, each with its state, Add folder and Remove.
 - **Run label**: "Skill: `name` · Source" under the title of the Report, the Fix card and the PR Session's Round, and on
@@ -372,7 +373,7 @@ departure from Claude Code's personal over project order is recorded under Rejec
 
 ## Out of scope
 
-- How a Trigger skill is delivered into the run and how its steps are recorded: `trigger-skills-replace-playbooks`.
+- How a Trigger skill is delivered into the run: `trigger-skills-replace-playbooks`.
 - The skills allowlist on every Trigger run: `button-run-skill-allowlist`.
 - Skill pins for a Service with no local Repo, and claude.ai synced skills: a later spec if operators ask.
 - Watching skill folders for changes while the console runs.
