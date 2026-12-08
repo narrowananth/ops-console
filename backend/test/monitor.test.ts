@@ -48,7 +48,6 @@ import { McpServersService } from '../src/mcp/mcp-servers.service';
 import type { CloudWatchOptions } from '../src/monitor/cloudwatch-logs';
 import { searchablePath } from '../src/monitor/code-finder';
 import { fingerprint, maskSignature, normalizePath } from '../src/monitor/fingerprint';
-import { NO_TICKET_SETTING } from '../src/monitor/fixes.service';
 import { MonitorModule } from '../src/monitor/monitor.module';
 import { MonitorRetention } from '../src/monitor/retention';
 import { latestSlot, nextSlot, ScansService } from '../src/monitor/scans.service';
@@ -1119,108 +1118,68 @@ describe('Anonymous Sessions', () => {
 });
 
 describe('Fix', () => {
-  const TICKET = json({ key: 'ORD-7', url: 'https://example.atlassian.net/browse/ORD-7' });
   const OPENED = json({ description: 'Defaults the order total.' });
-  const MOVED = json({ ok: true });
 
   /** Each stage is its own agent run, so each gets its own script. */
   function scriptRuns(ctx: Ctx, ...runs: (Step | Step[])[]) {
     for (const run of runs) ctx.daemon.sdk.script(...(Array.isArray(run) ? run : [run]));
   }
 
-  /** Turns on the Fix Trigger's Jira ticket setting. */
-  async function ticketed(ctx: Ctx): Promise<void> {
-    expect((await ctx.http.patch('/triggers/fix', { jira_ticket: true })).status).toBe(200);
-  }
-
-  it('runs ticket, branch, the Fix Trigger skill and pr, then moves the Alert to pr_open', async () => {
+  it('runs branch, the Fix Trigger skill and pr on fix/<slug> with no Jira ticket, then moves the Alert to pr_open', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
     await verify(ctx, alert.id);
-    await ticketed(ctx);
+    // Jira is connected: a Fix still makes no ticket.
     const before = ctx.daemon.sdk.calls.length;
-    scriptRuns(ctx, TICKET, FIXED, OPENED, MOVED);
+    scriptRuns(ctx, FIXED, OPENED);
     const listener = await listen(ctx.daemon);
     const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
     expect(confirm.body.data).toMatchObject({ decision: 'confirmed', kind: 'bug' });
-    expect(confirm.body.data.fix).toMatchObject({ stage: 'ticket', status: 'running' });
+    expect(confirm.body.data.fix).toMatchObject({ stage: 'branch', status: 'running' });
     await until(
       () => ctx.http.get(`/alerts/${alert.id}`).then((res) => res.body.data.status),
       (status) => status === 'pr_open',
       'pr_open',
     );
-    const fix = (await ctx.http.get(`/fixes/${confirm.body.data.fix.id}`)).body.data;
-    await until(
-      () => ctx.http.get(`/fixes/${fix.id}`).then((res) => res.body.data.status),
-      (status) => status === 'done',
-    );
-    expect((await ctx.http.get(`/fixes/${fix.id}`)).body.data).toMatchObject({
-      jira_key: 'ORD-7',
-      branch: 'ORD-7-null-order-total',
-      pr_number: 41,
-      pr_url: 'https://github.com/acme/orders-api/pull/41',
-      stage: 'pr',
-    });
-    expect(git(worktreeOf(ctx, fix.session_id), 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()).toBe(
-      'ORD-7-null-order-total',
-    );
-    const advanced = listener.events.filter((e: WsEvent) => e.event === 'fix.advanced');
-    expect(advanced.length).toBeGreaterThanOrEqual(5);
-    listener.close();
-    const kinds = (await ctx.http.get(`/alerts/${alert.id}/events`)).body.data.map((e: { kind: string }) => e.kind);
-    expect(kinds).toEqual(expect.arrayContaining(['confirmed', 'ticket_created', 'fix_advanced', 'pr_opened']));
-    const prompts = ctx.daemon.sdk.calls.slice(before).map((call) => call.prompt);
-    expect(prompts).toHaveLength(4);
-    expect(prompts[0]).toContain('Atlassian MCP');
-    expect(prompts[0]).toContain('priority Medium');
-    expect(prompts[1]).toContain(
-      'Follow the ops-console-skills:monitor-log-fix skill: load it with the Skill tool, copy its checklist and work through its steps in order.',
-    );
-    expect(prompts[1]).toContain('Work on branch ORD-7-null-order-total.');
-    expect(prompts[2]).toContain('pull request description rule');
-    expect(prompts[2]).toContain('the testing evidence (what ran, what was mocked, what was not verified)');
-    expect(prompts[2]).toContain('Prod parity');
-    expect(prompts[2]).toContain('Datadog recheck, last hour: still failing');
-    expect(prompts[2]).toContain('commit nothing and answer in plain words with why');
-    expect(prompts[2]).toContain('https://example.atlassian.net/browse/ORD-7');
-    expect(fix).toMatchObject({ skill: { name: 'monitor-log-fix', source: 'builtin' } });
-    // The commit the agent made is the one the console pushed.
-    const pushed = git(ctx.dir, 'ls-remote', 'origin', 'ORD-7-null-order-total').toString().split('\t')[0];
-    expect(pushed).toBe(git(worktreeOf(ctx, fix.session_id), 'rev-parse', 'HEAD').toString().trim());
-  });
-
-  it('makes no Jira ticket with the setting off, Jira connected, and runs the skill on fix/<slug>', async () => {
-    const ctx = await start();
-    const alert = await failing(ctx);
-    await linkRepo(ctx, alert.service.id);
-    await verify(ctx, alert.id);
-    const before = ctx.daemon.sdk.calls.length;
-    scriptRuns(ctx, FIXED, OPENED);
-    const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
     const fix = await until(
       () => ctx.http.get(`/fixes/${confirm.body.data.fix.id}`).then((res) => res.body.data),
-      (found) => found.status !== 'running',
+      (found) => found.status === 'done',
       'the Fix to end',
     );
     expect(fix).toMatchObject({
-      status: 'done',
-      jira_key: null,
       branch: 'fix/null-order-total',
-      ticket_skipped: NO_TICKET_SETTING,
       pr_number: 41,
+      pr_url: 'https://github.com/acme/orders-api/pull/41',
+      stage: 'pr',
       skill: { name: 'monitor-log-fix', source: 'builtin' },
     });
+    expect(fix).not.toHaveProperty('jira_key');
     expect(git(worktreeOf(ctx, fix.session_id), 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()).toBe(
       'fix/null-order-total',
     );
     // The operator's own folder is never checked out onto the Fix's branch.
     expect(git(ctx.dir, 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()).toBe('main');
+    const advanced = listener.events.filter((e: WsEvent) => e.event === 'fix.advanced');
+    expect(advanced.length).toBeGreaterThanOrEqual(4);
+    listener.close();
+    const kinds = (await ctx.http.get(`/alerts/${alert.id}/events`)).body.data.map((e: { kind: string }) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['confirmed', 'fix_advanced', 'pr_opened']));
+    expect(kinds).not.toContain('ticket_created');
     const prompts = ctx.daemon.sdk.calls.slice(before).map((call) => call.prompt);
     expect(prompts).toHaveLength(2);
-    expect(prompts.some((prompt) => prompt.includes('Atlassian'))).toBe(false);
+    expect(prompts.some((prompt) => prompt.includes('Atlassian') || prompt.includes('Jira'))).toBe(false);
+    expect(prompts[0]).toContain(
+      'Follow the ops-console-skills:monitor-log-fix skill: load it with the Skill tool, copy its checklist and work through its steps in order.',
+    );
+    expect(prompts[0]).toContain('Work on branch fix/null-order-total.');
+    expect(prompts[1]).toContain('pull request description rule');
+    expect(prompts[1]).toContain('the testing evidence (what ran, what was mocked, what was not verified)');
+    expect(prompts[1]).toContain('Prod parity');
+    expect(prompts[1]).toContain('Datadog recheck, last hour: still failing');
+    expect(prompts[1]).toContain('commit nothing and answer in plain words with why');
     // The agent only wrote the description. The console pushed the branch and opened the pull request.
-    expect(prompts.at(-1)).toContain('Do not push and do not open a pull request');
+    expect(prompts[1]).toContain('Do not push and do not open a pull request');
     expect(ctx.host.opened).toEqual([
       {
         title: '500 POST /orders failing on orders-api',
@@ -1229,70 +1188,9 @@ describe('Fix', () => {
         base: 'main',
       },
     ]);
-    expect(git(ctx.dir, 'ls-remote', '--heads', 'origin', 'fix/null-order-total').toString()).toContain(
-      'refs/heads/fix/null-order-total',
-    );
-  });
-
-  it('skips the ticket with Jira off and names the branch fix/<slug>', async () => {
-    const ctx = await start();
-    const alert = await failing(ctx);
-    await linkRepo(ctx, alert.service.id);
-    await verify(ctx, alert.id);
-    await ticketed(ctx);
-    setConnector(ctx.store, ConnectorId.Jira, { status: HealthStatus.Off });
-    const callsBefore = ctx.daemon.sdk.calls.length;
-    scriptRuns(ctx, FIXED, OPENED);
-    const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
-    expect(confirm.status).toBe(200);
-    const fix = await until(
-      () => ctx.http.get(`/fixes/${confirm.body.data.fix.id}`).then((res) => res.body.data),
-      (found) => found.status !== 'running',
-      'the Fix to end',
-    );
-    expect(fix).toMatchObject({
-      status: 'done',
-      jira_key: null,
-      branch: 'fix/null-order-total',
-      pr_number: 41,
-      ticket_skipped: null,
-    });
-    expect((await ctx.http.get(`/alerts/${alert.id}`)).body.data.status).toBe('pr_open');
-    expect(git(worktreeOf(ctx, fix.session_id), 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()).toBe(
-      'fix/null-order-total',
-    );
-    const prompts = ctx.daemon.sdk.calls.slice(callsBefore).map((call) => call.prompt);
-    expect(prompts).toHaveLength(2);
-    expect(prompts.some((prompt) => prompt.includes('Atlassian'))).toBe(false);
-  });
-
-  it('goes on without a ticket when Jira fails, names the branch fix/<slug> and keeps why', async () => {
-    const ctx = await start();
-    const alert = await failing(ctx);
-    await linkRepo(ctx, alert.service.id);
-    await verify(ctx, alert.id);
-    await ticketed(ctx);
-    scriptRuns(ctx, { text: 'The Jira MCP server is not reachable.' }, FIXED, OPENED);
-    const callsBefore = ctx.daemon.sdk.calls.length;
-    const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
-    const fix = await until(
-      () => ctx.http.get(`/fixes/${confirm.body.data.fix.id}`).then((res) => res.body.data),
-      (found) => found.status !== 'running',
-      'the Fix to end',
-    );
-    expect(fix).toMatchObject({
-      status: 'done',
-      jira_key: null,
-      branch: 'fix/null-order-total',
-      pr_number: 41,
-      ticket_skipped: 'the agent did not answer as asked',
-    });
-    expect(git(worktreeOf(ctx, fix.session_id), 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()).toBe(
-      'fix/null-order-total',
-    );
-    const prompts = ctx.daemon.sdk.calls.slice(callsBefore).map((call) => call.prompt);
-    expect(prompts).toHaveLength(3);
-    expect(prompts.slice(1).some((prompt) => prompt.includes('Atlassian'))).toBe(false);
+    // The commit the agent made is the one the console pushed.
+    const pushed = git(ctx.dir, 'ls-remote', 'origin', 'fix/null-order-total').toString().split('\t')[0];
+    expect(pushed).toBe(git(worktreeOf(ctx, fix.session_id), 'rev-parse', 'HEAD').toString().trim());
   });
 
   it('cancels a failed Fix: stashes its changes, goes back to the source branch, drops the Fix branch, and the Alert can be fixed again', async () => {
@@ -1414,13 +1312,12 @@ describe('Fix', () => {
     expect(git(ctx.dir, 'rev-parse', 'fix/null-order-total~1').toString().trim()).toBe(newest);
   });
 
-  it('fails at the stage that failed, keeps the Alert in fixing, and a retry runs the skill over without a second ticket', async () => {
+  it('fails at the stage that failed, keeps the Alert in fixing, and a retry runs the skill over', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
     await verify(ctx, alert.id);
-    await ticketed(ctx);
-    scriptRuns(ctx, TICKET, [{ text: 'Running the tests.' }, { crash: 'claude died' }]);
+    scriptRuns(ctx, [{ text: 'Running the tests.' }, { crash: 'claude died' }]);
     const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
     const fixId = confirm.body.data.fix.id;
     const failed = await until(
@@ -1428,12 +1325,12 @@ describe('Fix', () => {
       (fix) => fix.status === 'failed',
       'the Fix to fail',
     );
-    expect(failed).toMatchObject({ stage: 'steps', jira_key: 'ORD-7' });
+    expect(failed).toMatchObject({ stage: 'steps', branch: 'fix/null-order-total' });
     expect(failed.error_message).toBe('the agent run failed');
     expect((await ctx.http.get(`/alerts/${alert.id}`)).body.data.status).toBe('fixing');
     const callsBefore = ctx.daemon.sdk.calls.length;
 
-    scriptRuns(ctx, FIXED, OPENED, MOVED);
+    scriptRuns(ctx, FIXED, OPENED);
     expect((await ctx.http.post(`/fixes/${fixId}/retry`)).status).toBe(202);
     await until(
       () => ctx.http.get(`/fixes/${fixId}`).then((res) => res.body.data.status),
@@ -1442,9 +1339,8 @@ describe('Fix', () => {
     );
     expect((await ctx.http.get(`/alerts/${alert.id}`)).body.data.status).toBe('pr_open');
     const prompts = ctx.daemon.sdk.calls.slice(callsBefore).map((call) => call.prompt);
-    expect(prompts).toHaveLength(3);
+    expect(prompts).toHaveLength(2);
     expect(prompts[0]).toContain('Follow the ops-console-skills:monitor-log-fix skill');
-    expect(prompts.some((prompt) => prompt.includes('Create a Jira issue'))).toBe(false);
     expect((await ctx.http.post(`/fixes/${fixId}/retry`)).body.error.code).toBe('invalid_state');
   });
 
@@ -1484,7 +1380,6 @@ describe('Fix', () => {
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
     await verify(ctx, alert.id);
-    setConnector(ctx.store, ConnectorId.Jira, { status: HealthStatus.Off });
     setConnector(ctx.store, ConnectorId.Github, { status: HealthStatus.Off });
     scriptRuns(ctx, FIXED, OPENED);
     const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
@@ -1507,25 +1402,6 @@ describe('Fix', () => {
     );
     expect(ctx.host.opened).toHaveLength(1);
     expect((await ctx.http.get(`/alerts/${alert.id}`)).body.data.status).toBe('pr_open');
-  });
-
-  it('uses priority High for a high Alert', async () => {
-    const ctx = await start();
-    ctx.datadog.readings = [service('orders-api', [route('POST', '/orders', 400, { peakPer10m: 200 })])];
-    await scan(ctx);
-    const [alert] = await alertList(ctx);
-    await linkRepo(ctx, alert.service.id);
-    await verify(ctx, alert.id);
-    await ticketed(ctx);
-    const before = ctx.daemon.sdk.calls.length;
-    scriptRuns(ctx, TICKET);
-    await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'improvement' });
-    await until(
-      () => ctx.daemon.sdk.calls.length,
-      (count) => count > before,
-    );
-    expect(ctx.daemon.sdk.calls[before]?.prompt).toContain('priority High');
-    expect(ctx.daemon.sdk.calls[before]?.prompt).toContain('issue type "Improvement"');
   });
 
   async function prOpen(ctx: Ctx) {
@@ -1667,24 +1543,10 @@ describe('services', () => {
 });
 
 describe('Trigger skills in Monitor jobs', () => {
-  /** Saves a Trigger's settings, as the Triggers page does. */
-  async function setTrigger(ctx: Ctx, trigger: string, patch: object) {
-    const saved = await ctx.http.patch(`/triggers/${trigger}`, patch);
-    expect(saved.status).toBe(200);
-    return saved.body.data;
-  }
-
-  /** A Custom Skill of the operator's. */
-  async function customSkill(ctx: Ctx, name: string, instructions = 'Look at the staging data shape first.') {
-    const created = await ctx.http.post('/skills', { name, description: `Use it for ${name}.`, instructions });
-    expect(created.status).toBe(201);
-    return created.body.data as { id: string; name: string };
-  }
-
   const appendOf = (call: { options: { systemPrompt?: unknown } } | undefined) =>
     (call?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
 
-  it('reads the code at the newest commit of the first Branch origin has, fetched, and leaves the checkout alone', async () => {
+  it("reads the code at the newest commit of origin's default branch, fetched, and leaves the checkout alone", async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
@@ -1692,27 +1554,27 @@ describe('Trigger skills in Monitor jobs', () => {
     git(path.dirname(bare), 'clone', '-q', '--bare', ctx.dir, bare);
     const other = path.join(await tempDir('ops-console-other-'), 'work');
     git(path.dirname(other), 'clone', '-q', bare, other);
-    git(other, 'checkout', '-q', '-b', 'production');
+    const local = git(ctx.dir, 'rev-parse', 'HEAD').toString().trim();
     await writeFile(path.join(other, 'README.md'), 'released\n');
     git(other, 'commit', '-q', '-am', 'release');
-    git(other, 'push', '-q', 'origin', 'production');
+    git(other, 'push', '-q', 'origin', 'main');
     const released = git(other, 'rev-parse', 'HEAD').toString().trim();
     git(ctx.dir, 'remote', 'set-url', 'origin', bare);
-    await setTrigger(ctx, 'verify', { branches: 'staging, production, main' });
 
     const started = await verify(ctx, alert.id);
     const report = (await ctx.http.get(`/reports/${started.id}`)).body.data;
     expect(report.status).toBe('ready');
     expect(report.steps.map((step: { text: string }) => step.text)).toContain(
-      `Code: origin/production at ${released.slice(0, 7)}, fetched from origin`,
+      `Code: origin/main at ${released.slice(0, 7)}, fetched from origin`,
     );
-    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain(`at origin/production, commit ${released.slice(0, 12)}`);
+    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain(`at origin/main, commit ${released.slice(0, 12)}`);
     expect(ctx.daemon.sdk.calls[0]?.prompt).not.toContain('could not fetch');
     expect(git(ctx.dir, 'branch', '--show-current').toString().trim()).toBe('main');
-    expect(git(ctx.dir, 'rev-parse', 'origin/production').toString().trim()).toBe(released);
+    expect(git(ctx.dir, 'rev-parse', 'HEAD').toString().trim()).toBe(local);
+    expect(git(ctx.dir, 'rev-parse', 'origin/main').toString().trim()).toBe(released);
   });
 
-  it('uses the local branch and says it may be behind when origin cannot be reached, and fails on a Branch nowhere', async () => {
+  it('uses the local branch and says it may be behind when origin cannot be reached', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
@@ -1730,20 +1592,12 @@ describe('Trigger skills in Monitor jobs', () => {
       ),
     );
     expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('could not fetch main from origin');
-
-    await setTrigger(ctx, 'verify', { branches: 'production' });
-    const failed = await verify(ctx, alert.id, [], []);
-    expect((await ctx.http.get(`/reports/${failed.id}`)).body.data.error_message).toMatch(
-      /^Could not make a scratch copy: none of production is on origin or in the Repo/,
-    );
   });
 
   it('runs the Verify Trigger skill once in a scratch copy, then asks for the Report, and leaves the checkout alone', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
-    const helper = await customSkill(ctx, 'staging-shapes');
-    await setTrigger(ctx, 'verify', { helper_ids: [helper.id] });
     git(ctx.dir, 'checkout', '-q', '-b', 'feature');
     await writeFile(path.join(ctx.dir, 'README.md'), 'operator work\n');
     const hold = gate();
@@ -1751,9 +1605,6 @@ describe('Trigger skills in Monitor jobs', () => {
     ctx.daemon.sdk.script(json(REPORT));
     const started = await ctx.http.post(`/alerts/${alert.id}/verifications`);
     expect(started.body.data).toMatchObject({ skill: { name: 'monitor-log-verify', source: 'builtin' } });
-    // A change after the start changes neither the running job nor its record.
-    const mine = await customSkill(ctx, 'checkout-deep-check');
-    await setTrigger(ctx, 'verify', { skill_id: mine.id, helper_ids: [] });
     hold.open();
     await until(
       () => ctx.http.get(`/alerts/${alert.id}`).then((res) => res.body.data.status),
@@ -1777,13 +1628,9 @@ describe('Trigger skills in Monitor jobs', () => {
       'Follow the ops-console-skills:monitor-log-verify skill: load it with the Skill tool, copy its checklist and work through its steps in order. End your turn after its last step: the console then asks for the Report.',
     );
     expect(calls[1]?.prompt).toMatch(/^Write the Report/);
-    // The run may load its Trigger skill, its Helper skills and the Default skills, and no other.
+    // The run may load its Trigger skill and the Default skills, and no other.
     for (const call of calls) {
-      expect(call.options.skills).toEqual([
-        'ops-console-skills:monitor-log-verify',
-        'ops-console-skills:staging-shapes',
-        ...defaultSkillNames(),
-      ]);
+      expect(call.options.skills).toEqual(['ops-console-skills:monitor-log-verify', ...defaultSkillNames()]);
     }
     const append = appendOf(calls[0]);
     expect(append.indexOf('Base every conclusion on real logs')).toBeLessThan(append.indexOf('Console safety rules'));
@@ -1793,12 +1640,6 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(await readFile(path.join(ctx.dir, 'README.md'), 'utf8')).toBe('operator work\n');
     expect(existsSync(scratch)).toBe(false);
     expect(git(ctx.dir, 'worktree', 'list').toString().trim().split('\n')).toHaveLength(1);
-
-    // The next Verification runs the Custom Skill the Verify Trigger picked since.
-    const next = await verify(ctx, alert.id);
-    expect(next.skill).toEqual({ name: 'checkout-deep-check', source: 'custom' });
-    expect(calls.at(-2)?.prompt).toContain('Follow the ops-console-skills:checkout-deep-check skill');
-    expect(calls.at(-2)?.options.skills).toEqual(['ops-console-skills:checkout-deep-check', ...defaultSkillNames()]);
   });
 
   it('drops the scratch copy of a failed Verification, and Verify again makes a new version', async () => {
@@ -1846,19 +1687,16 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(ctx.daemon.sdk.calls).toHaveLength(0);
   });
 
-  it('runs the Fix Trigger skill in the checkout, in a new conversation, with the skills the Fix copied', async () => {
+  it('runs the Fix Trigger skill in the checkout, in a new conversation, with the skill the Fix copied', async () => {
     const ctx = await start();
     const alert = await failing(ctx);
     await linkRepo(ctx, alert.service.id);
     await verify(ctx, alert.id);
-    setConnector(ctx.store, ConnectorId.Jira, { status: HealthStatus.Off });
-    const lasting = await customSkill(ctx, 'lasting-fix', 'Fix the cause, not the symptom.');
-    await setTrigger(ctx, 'fix', { skill_id: lasting.id });
     const before = ctx.daemon.sdk.calls.length;
     ctx.daemon.sdk.script(...FIXED);
     ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
     const confirm = await ctx.http.post(`/alerts/${alert.id}/review`, { decision: 'confirmed', kind: 'bug' });
-    expect(confirm.body.data.fix).toMatchObject({ skill: { name: 'lasting-fix', source: 'custom' } });
+    expect(confirm.body.data.fix).toMatchObject({ skill: { name: 'monitor-log-fix', source: 'builtin' } });
     const fix = await until(
       () => ctx.http.get(`/fixes/${confirm.body.data.fix.id}`).then((res) => res.body.data),
       (found) => found.status !== 'running',
@@ -1872,9 +1710,9 @@ describe('Trigger skills in Monitor jobs', () => {
     expect(calls[0]?.options.resume).toBeUndefined();
     expect(calls[1]?.options.resume).toBeTruthy();
     expect(calls[0]?.prompt).toContain('Root cause: OrderService reads a missing total');
-    expect(calls[0]?.prompt).toContain('Follow the ops-console-skills:lasting-fix skill');
+    expect(calls[0]?.prompt).toContain('Follow the ops-console-skills:monitor-log-fix skill');
     for (const call of calls) {
-      expect(call.options.skills).toEqual(['ops-console-skills:lasting-fix', ...defaultSkillNames()]);
+      expect(call.options.skills).toEqual(['ops-console-skills:monitor-log-fix', ...defaultSkillNames()]);
     }
   });
 
@@ -1988,7 +1826,7 @@ describe('Migrations of Fixes from before the Skill stage', () => {
     expect(stages).toEqual([
       { id: 'at-pr', stage: 'pr' },
       { id: 'at-tests', stage: 'steps' },
-      { id: 'at-ticket', stage: 'ticket' },
+      { id: 'at-ticket', stage: 'branch' },
     ]);
     db.close();
   });

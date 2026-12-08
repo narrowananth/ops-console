@@ -8,8 +8,8 @@ Full access, the default, asks nothing: edits, commands and tools all run. In Su
 
 ## You confirm the Fix
 
-- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the branch the Verify Trigger names. Its working folder is never your checkout.
-- The Fix, which changes your code, files a Ticket and opens the pull request, starts only after you confirm the Report.
+- A Verification works in a scratch copy of your code, a git worktree in the data folder at the newest commit of the Repo's default branch. Its working folder is never your checkout.
+- The Fix, which changes your code and opens the pull request, starts only after you confirm the Report.
 
 ## The console pushes and opens pull requests
 

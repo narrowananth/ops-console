@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
-import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-02T09:00:00.000Z';
@@ -81,7 +80,6 @@ const PR = {
 async function routeWorkspace(page: Page, all: unknown[] = [session('s1')], onBranch = true) {
   const created: unknown[] = [];
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
-  await routeTriggers(page);
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === 'POST') {

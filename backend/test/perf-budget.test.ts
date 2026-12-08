@@ -53,7 +53,6 @@ const LISTS = [
   '/agent-runs',
   '/approvals',
   '/action-log',
-  '/triggers',
   '/skills',
   '/skill-packs',
   '/connectors',

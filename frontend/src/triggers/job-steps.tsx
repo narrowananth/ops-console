@@ -1,6 +1,5 @@
-import type { AlertDetail, JobSkill, Trigger, TriggerView } from '@ops-console/shared';
+import type { AlertDetail, JobSkill } from '@ops-console/shared';
 import { Pathway, PathwayProgress, type PathwayState, type PathwayStep } from '../components/ui/pathway';
-import { useTriggers } from '../lib/queries';
 import { SourceTag } from './source-tag';
 
 /** A Verification or a Fix: the Trigger skill it followed; null on a job from before Trigger skills. */
@@ -10,11 +9,6 @@ export type Job = { skill: JobSkill | null };
 export function lastJob({ latest_report: report, fix }: Pick<AlertDetail, 'latest_report' | 'fix'>): Job | null {
   if (fix && (!report || fix.started_at >= report.started_at)) return fix;
   return report;
-}
-
-/** A Trigger as the Triggers page reads it; undefined until the list is read. */
-export function useTrigger(trigger: Trigger): TriggerView | undefined {
-  return useTriggers().data?.data.find((row) => row.trigger === trigger);
 }
 
 /** "Followed <skill>" with its source tag; nothing for a job from before Trigger skills. */

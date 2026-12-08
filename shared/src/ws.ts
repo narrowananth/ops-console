@@ -198,7 +198,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       alert_id: z.string(),
       stage: z.enum(FixStage),
       status: z.enum(FixStatus),
-      jira_key: z.string().nullable(),
       pr_number: z.number().int().nullable(),
     }),
   ),

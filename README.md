@@ -25,8 +25,8 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 - **Connections in a Session.** Ask a question in plain words and have the agent query your databases. Every Session
   reaches every Connection you added with access, and `#name` names one in a message. Answers come back as
   Results and a Comparison.
-- **Triggers and Skills.** Each agent button runs one skill that holds its steps: the console's own, or one of yours
-  picked on the Triggers page, with up to 8 Helper skills from the built-in packs or your own.
+- **Triggers and Skills.** Each agent button runs the console's own skill for its work, in one run, with nothing to
+  set up. Your own skills and the built-in packs run from a Session message with `$name`.
 - **Integrations, Connections and MCP Servers.** Twenty-one Connectors sign in once, for every Claude account through the Console relay (Datadog,
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
   sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled

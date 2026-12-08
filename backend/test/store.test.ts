@@ -177,12 +177,11 @@ describe('migration that drops the connector CHECK', () => {
         access_mode: 'full',
       }),
     );
-    // The Trigger skills migration drops a Report's Playbook id, keeps its branches as `branches` and adds `skill`.
-    // The Playbook leftovers migration drops the Playbook name, rules and Skills a job kept.
+    // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
+    // migration drops the Playbook name, rules and Skills a job kept.
     rows.reports = (rows.reports as Row[]).map(
       ({ playbook_id, playbook_branches, playbook_name, playbook_rules, playbook_skills, ...rest }) => ({
         ...rest,
-        branches: playbook_branches,
         skill: null,
       }),
     );

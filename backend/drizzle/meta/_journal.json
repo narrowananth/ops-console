@@ -449,6 +449,13 @@
       "when": 1796759791827,
       "tag": "0063_playbook_leftovers",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1796767318565,
+      "tag": "0064_trigger_runs_its_own_skill",
+      "breakpoints": true
     }
   ]
 }

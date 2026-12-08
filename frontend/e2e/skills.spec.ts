@@ -6,7 +6,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-/** Every test starts with no Skill of the operator's and no pack installed; a deleted Skill leaves every Trigger. */
+/** Every test starts with no Skill of the operator's and no pack installed. */
 async function reset(request: APIRequestContext) {
   await request.delete(api('/skill-packs/caveman/install'), { headers: auth });
   await request.delete(api('/skill-packs/ops-console/install'), { headers: auth });
@@ -22,16 +22,6 @@ async function makeSkill(request: APIRequestContext, name: string, description =
   });
   return ((await made.json()) as { data: { id: string } }).data.id;
 }
-
-const setTrigger = (request: APIRequestContext, trigger: string, patch: Record<string, unknown>) =>
-  request.patch(api(`/triggers/${trigger}`), { headers: auth, data: patch });
-
-type Saved = { trigger: string; skill: { id: string | null } | null; helpers: { id: string }[] };
-
-const saved = async (request: APIRequestContext, trigger: string) => {
-  const list = await request.get(api('/triggers'), { headers: auth });
-  return ((await list.json()) as { data: Saved[] }).data.find((row) => row.trigger === trigger);
-};
 
 const openSkills = (page: Page, id?: string) =>
   page.goto(`${daemon.url}/skills?${id ? `skill=${id}` : 'tab=yours'}#token=${daemon.token}`);
@@ -56,27 +46,26 @@ test('with no Skills Yours keeps its tabs; New Skill opens a Skill to fill in', 
   await page.getByRole('button', { name: '+ New Skill' }).click();
   const { list, editor } = regions(page);
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('new-skill');
-  await expect(list.getByRole('button', { name: /new-skill/ })).toContainText('On no Trigger');
+  await expect(list.getByRole('button', { name: /new-skill/ })).toContainText(
+    'Say when the agent should use this Skill.',
+  );
 
   await page.getByRole('button', { name: '+ New Skill' }).click();
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('new-skill-2');
 });
 
-test('the list is A to Z with the Triggers using each; edits show a save bar, Discard restores, Save writes', async ({
+test('the list is A to Z with the description of each; edits show a save bar, Discard restores, Save writes', async ({
   page,
   request,
 }) => {
   const zeta = await makeSkill(request, 'zeta-method');
-  const alpha = await makeSkill(request, 'alpha-method');
-  await setTrigger(request, 'verify', { skill_id: alpha });
-  await setTrigger(request, 'fix', { helper_ids: [alpha] });
-  await setTrigger(request, 'review_pr', { helper_ids: [alpha] });
+  await makeSkill(request, 'alpha-method');
   await openSkills(page, zeta);
   const { list, editor } = regions(page);
 
   await expect(list.getByRole('button')).toHaveText([
-    /^alpha-method\s*Trigger skill of Verify · Helper skill of Fix and Review PR/,
-    /^zeta-method\s*On no Trigger/,
+    /^alpha-method\s*Use alpha-method when it applies\./,
+    /^zeta-method\s*Use zeta-method when it applies\./,
   ]);
   await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('zeta-method');
   await expect(editor).toContainText(
@@ -127,44 +116,22 @@ test('a name another Skill has, or a field over its limit, refuses the save and 
   await expect(editor.getByRole('alert')).toContainText(/description/i);
 });
 
-test('Used by links each Trigger; Delete names the Trigger that runs it, which goes back to its built-in', async ({
-  page,
-  request,
-}) => {
+test('Delete asks first; Cancel keeps the Skill, Delete takes it off the list', async ({ page, request }) => {
   const skill = await makeSkill(request, 'trace-method');
-  const keep = await makeSkill(request, 'zz-other');
-  await setTrigger(request, 'verify', { skill_id: skill });
-  await setTrigger(request, 'fix', { helper_ids: [skill] });
-  await setTrigger(request, 'review_pr', { helper_ids: [skill, keep] });
+  await makeSkill(request, 'zz-other');
   await openSkills(page, skill);
   const { list, editor } = regions(page);
 
-  const used = editor.getByRole('region', { name: 'Used by' });
-  await expect(used.getByRole('link')).toHaveText([
-    'Verify · Trigger skill',
-    'Fix · Helper skill',
-    'Review PR · Helper skill',
-  ]);
-  await expect(used.getByRole('link', { name: 'Verify · Trigger skill' })).toHaveAttribute(
-    'href',
-    '/triggers?trigger=verify',
-  );
-
   await editor.getByRole('button', { name: 'Delete' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete trace-method?' });
-  await expect(dialog).toContainText(
-    'Verify runs it and goes back to its built-in Trigger skill. Fix and Review PR hold it as a Helper skill and will lose it.',
-  );
+  await expect(dialog).toContainText("This can't be undone.");
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(list.getByRole('button', { name: /trace-method/ })).toBeVisible();
 
   await editor.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect(list.getByRole('button', { name: /trace-method/ })).toHaveCount(0);
-  await expect(list.getByRole('button', { name: /zz-other/ })).toContainText('Helper skill of Review PR');
-  expect((await saved(request, 'verify'))?.skill?.id).toBeNull();
-  expect((await saved(request, 'fix'))?.helpers).toEqual([]);
-  expect((await saved(request, 'review_pr'))?.helpers.map((helper) => helper.id)).toEqual([keep]);
+  await expect(list.getByRole('button')).toHaveText([/^zz-other/]);
 });
 
 test('a Skill over the length limit says it runs whole, and Save waits until it is shortened', async ({

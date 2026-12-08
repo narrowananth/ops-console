@@ -11,7 +11,6 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { ApprovalsService } from '../action-log/approvals.service';
 import { SkillPacksController, SkillsController } from '../skills/skills.controller';
 import { SkillsService } from '../skills/skills.service';
-import { TriggersController } from '../triggers/triggers.controller';
 import { TriggersService } from '../triggers/triggers.service';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
@@ -57,7 +56,6 @@ export class AgentModule {
         AccountUsageController,
         CliProxyController,
         RelayController,
-        TriggersController,
         SkillsController,
         SkillPacksController,
         SkillMenuController,

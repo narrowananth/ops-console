@@ -49,9 +49,9 @@ const SUBAGENTS_RULE =
 const OUTPUT_FILES_RULE = `Files for the operator. Write every file meant for the operator (a PDF, a spreadsheet, a chart, an archive) in the output folder listed under Session folders. The console lists each file there in the conversation, and the operator opens or downloads it from the console. The console draws some types: write a table or rows as .csv or .json, a report as .md, a flow or sequence as .mmd, and a graph as .dot. Never run open, xdg-open or start: they would open windows on the operator's Mac. When the operator asks you to put a file in another folder, such as ~/Downloads, call the ${SAVE_FILE_TOOL} tool with the file's name and the folder's absolute path. To put a new folder with files in it somewhere, such as a project folder in ~/Documents, build that folder in the output folder, then call the tool with the folder's name and the destination's absolute path: one call copies the whole folder, and the console makes it. If that tool is not in your tool list, say so.`;
 
 /**
- * Documents and diagrams go through a skill. A Helper skill the run holds or a skill the Repo or folder provides for the
- * kind of output comes first; the console's `docs` and `diagrams` skills (`default-skills.ts`) are the fallback. A
- * Trigger run does not see the Repo's skills, so there a Helper skill or the fallback applies.
+ * Documents and diagrams go through a skill. A skill the run was given or the Repo or folder provides for the kind of
+ * output comes first; the console's `docs` and `diagrams` skills (`default-skills.ts`) are the fallback. A Trigger run
+ * does not see the Repo's skills, so there the fallback applies.
  */
 const DOCUMENT_SKILLS_RULE =
   'Documents and diagrams. Use a skill for them. A skill this run was given for that kind of output, or one this Repo or folder provides, comes first. Otherwise use the Ops Console docs skill for a document and the diagrams skill for a diagram, when they are in your skill list.';

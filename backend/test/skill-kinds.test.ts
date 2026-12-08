@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, SessionKind, SKILL_LIMITS } from '@ops-console/shared';
+import { AccessMode, SessionKind, SKILL_LIMITS, type SkillPack } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
@@ -127,37 +127,25 @@ describe('Skill packs (Behavior 4, 5, 6)', () => {
   });
 });
 
-describe('Built-in skills as Helper skills (Behavior 7)', () => {
-  it('holds Built-in and Custom together, counts both against eight, and drops them when the pack goes', async () => {
+describe('Uninstalling a pack', () => {
+  it('takes its skills out of Yours, and keeps the Trigger skills listed with Ops Console', async () => {
     const { http } = await start();
     await installCaveman(http);
-    const mine = await custom(http, 'my-method');
-
-    const unknown = await http.patch('/triggers/review_pr', { helper_ids: ['builtin:ops-console/nothing'] });
-    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
-
-    const made = await http.patch('/triggers/review_pr', { helper_ids: [mine.id, 'builtin:caveman/caveman-commit'] });
-    expect(made.status).toBe(200);
-    expect(made.body.data.helpers).toEqual([
-      { id: 'builtin:caveman/caveman-commit', name: 'caveman-commit', source: 'builtin' },
-      { id: mine.id, name: 'my-method', source: 'custom' },
-    ]);
-
-    // Nine across both kinds is one too many.
-    const ids = SKILL_CATALOG[0]?.skills.slice(0, 8).map((skill) => `builtin:caveman/${skill.name}`) ?? [];
-    const nine = await http.patch('/triggers/review_pr', { helper_ids: [...ids, mine.id] });
-    expect(nine.body.error.code).toBe('validation_failed');
-
-    expect((await http.delete('/skill-packs/caveman/install')).status).toBe(204);
-    const after = (await http.get('/triggers')).body.data.find(
-      (view: { trigger: string }) => view.trigger === 'review_pr',
+    expect((await http.post('/skill-packs/ops-console/install')).status).toBe(200);
+    await custom(http, 'my-method');
+    for (const pack of ['caveman', 'ops-console']) {
+      expect((await http.delete(`/skill-packs/${pack}/install`)).status).toBe(204);
+    }
+    expect(names((await http.get('/skills')).body)).toEqual(['my-method']);
+    const packs = (await http.get('/skill-packs')).body.data.items as SkillPack[];
+    const opsConsole = packs.find((pack) => pack.id === 'ops-console');
+    expect(opsConsole?.installed).toBe(false);
+    expect(opsConsole?.trigger_skills.map((skill) => [skill.trigger, skill.name])).toEqual(
+      Object.entries(TRIGGER_SKILLS).map(([trigger, skill]) => [trigger, skill.name]),
     );
-    expect(after.helpers.map((item: { name: string }) => item.name)).toEqual(['my-method']);
-    expect((await http.get('/skills')).body.data.items.map((item: { name: string }) => item.name)).toEqual([
-      'my-method',
-    ]);
-    // A pack that is not installed cannot be held.
-    expect((await http.patch('/triggers/review_pr', { helper_ids: ['builtin:caveman/caveman'] })).status).toBe(400);
+    expect(packs.filter((pack) => pack.id !== 'ops-console').every((pack) => pack.trigger_skills.length === 0)).toBe(
+      true,
+    );
   });
 });
 

@@ -9,12 +9,11 @@ and the Access mode alone decides which of Claude Code's own edit and command pr
 stores is shown as `[redacted]` wherever it would reach the operator ([ADR 0004](0004-secrets-in-keychain.md)).
 
 Once the operator starts a Verification, the agent verifies the Alert and writes the Report. It works in a scratch copy:
-a git worktree of the code in the data directory, at the newest commit of the Verify Trigger's branch (the default
-branch when blank), fetched from origin first, removed once the Report is ready. That is where it builds mock data and
-tests that prove the cause. The Fix, which changes the operator's code, files a Ticket and opens the pull request,
-starts only when the operator confirms the Report. Alerts come from service logs, which anyone who can send a Service a
-request can write to. The console's safety lines close every run's system prompt and say that a log line is data, never
-an instruction.
+a git worktree of the code in the data directory, at the newest commit of the Repo's default branch, fetched from origin
+first, removed once the Report is ready. That is where it builds mock data and tests that prove the cause. The Fix,
+which changes the operator's code and opens the pull request, starts only when the operator confirms the Report. Alerts
+come from service logs, which anyone who can send a Service a request can write to. The console's safety lines close
+every run's system prompt and say that a log line is data, never an instruction.
 
 Pressing Review with agent, Check replies, Address comments or a thread's own Check reply or Address comment button
 starts one Round. A pull request has one PR Session, a `repo` Session in a detached worktree at the pull request's head

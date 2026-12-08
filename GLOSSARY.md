@@ -182,22 +182,21 @@ lines themselves show only when the operator opens the row.
 **Trigger**:
 A place in a tab that starts the agent: Verify and Fix in Monitor, Review PR, Check reply, Address comments, Reply in
 thread and Session message on the Sessions and Pull requests pages. Review PR, Check reply and Address comments start a
-Round in the pull request's PR Session. Each of the first five runs a Trigger skill; Reply in thread and Session message
-run none. The Triggers page holds each Trigger's settings: its Trigger skill, its Helper skills, the branches Verify and
-Fix read the code from, and whether a Fix makes a Ticket. Whatever the Trigger, the console fetches origin before every
+Round in the pull request's PR Session. Each of the first five runs its own Trigger skill; Reply in thread and Session
+message run none. A Trigger has no page and no settings. Whatever the Trigger, the console fetches origin before every
 run, and the agent is told to work from the newest production branch.
 _Avoid_: action (the Action Log means each command the agent runs)
 
 **Trigger skill**:
 The one skill a Trigger's run follows, in one run: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check`
-and `pr-comments-address`, the console's own, or a Custom Skill the operator picked for the Trigger. It holds the steps
-of the work in order; the console keeps the brief, the closing turn or submit tool, and every push or post. The console
-records no step, and a failed job starts over.
+or `pr-comments-address`, the console's own, never a Custom Skill. It holds the steps of the work in order; the console
+keeps the brief, the closing turn or submit tool, and every push or post. The console records no step, and a failed job
+starts over. Discover lists the five with the Ops Console pack's skills, each tagged with the button that runs it; they
+belong to no pack and stay when it is uninstalled.
 _Avoid_: Playbook (retired)
 
 **Helper skill**:
-A skill a Trigger's run may load besides its Trigger skill, up to 8, set on the Triggers page: a Custom Skill or a
-Built-in skill of an installed pack. Session message holds none.
+Retired. Besides the Default skills, a Trigger's run loads only its Trigger skill.
 
 **Playbook**:
 Retired. Each Playbook the operator made became a Custom Skill, and each agent button runs a Trigger skill instead.
@@ -208,10 +207,10 @@ Check reply and Address comments start a Round in a PR Session instead; Reply in
 
 **Skill**:
 A named instruction document the console keeps: a name, a description of when to use it, and Markdown instructions. It
-is a Built-in skill or a Custom Skill. A Trigger's run loads its Trigger skill and Helper skills; a Session message may
-load any. The agent sees each skill's name and description and loads the instructions when the work needs them. Text
-only, no scripts or files. Not the skills in `.agents/skills/`, which are for this repo's developers, and not a Project
-skill or a Default skill.
+is a Built-in skill or a Custom Skill. A Trigger's run loads only its Trigger skill; a Session message may load any. The
+agent sees each skill's name and description and loads the instructions when the work needs them. Text only, no scripts
+or files. Not the skills in `.agents/skills/`, which are for this repo's developers, and not a Project skill or a
+Default skill.
 _Avoid_: plugin, add-on, prompt
 
 **Built-in skill**:
@@ -222,16 +221,16 @@ its text. Its badge in the console names its pack.
 A set of Built-in skills installed and uninstalled together. The Skills page lists packs under Discover, where an installed pack's skills are read; Yours holds only Custom Skills. Two ship today: Ops Console, the console's own skills for a change from spec to pull request (spec, ship, review, commit, pull request, refactor, look back), and Caveman, coding methods in a terse voice. A run asked for one skill of a pack also gets the rest of that pack, so its skills can call one another.
 
 **Custom Skill**:
-A Skill the operator wrote. It is available to every Session.
+A Skill the operator wrote. It is available to every Session; no Trigger runs one.
 
 **Project skill**:
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
-reads it and never keeps it, and it is not a Trigger skill or a Helper skill.
+reads it and never keeps it, and it is not a Trigger skill.
 
 **Default skill**:
 A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
 only, with no install: the Skills page and the `$` menu do not list it, and a Trigger can neither add nor drop it. A
-Helper skill, or a skill the Repo or folder provides, for the same output comes first.
+skill the Repo or folder provides for the same output comes first.
 
 **Bundled skill**:
 A skill Claude Code itself ships, such as `verify`, `run`, `code-review`, `ship` and `steward`. Not a Built-in skill, which
@@ -242,9 +241,9 @@ A Session message that starts with `$` (or `/`) and a skill's name, followed by 
 skill for that message only, with the other skills still available.
 
 **Scratch copy**:
-A throwaway copy of a Repo's code, at the newest commit of the Verify Trigger's branch for a Verification, fetched from
-origin, where the agent may write files and run local commands. The steps of `monitor-log-verify` that write carry the
-tag "may write".
+A throwaway copy of a Repo's code for a Verification, at the newest commit of the Repo's default branch on origin (the
+local branch when origin cannot be reached), where the agent may write files and run local commands. The steps of
+`monitor-log-verify` that write carry the tag "may write".
 
 ### Monitor
 
@@ -360,15 +359,14 @@ The operator's decision on a Report: confirm as a bug or improvement, or dismiss
 _Avoid_: approval
 
 **Ticket**:
-The Jira issue the agent creates when the operator confirms a Report, while Jira is connected and the Fix Trigger's Jira
-ticket setting is on (it is off until the operator turns it on). Its key starts the fix branch name. When the ticket cannot be made, the Fix goes
-on without one.
+Retired. A Fix makes no Jira issue. A ticket an earlier Fix made stays in its Alert's history as the Ticket created event.
 
 **Fix**:
-The work that follows a confirmed Review, in stages: ticket (when the Fix Trigger's setting asks and Jira is connected),
-branch, one run of the Fix Trigger's skill (code change, mocked tests, the full suite and a diff review for
-`monitor-log-fix`), the agent's commit and PR description, then the console's push and PR opening, in the Alert's
-Session. A Fix branch with no commit beyond its base opens no PR, and the Fix fails with the agent's reason. A merged PR resolves the Alert; a PR closed unmerged, or the operator's Cancel, abandons the Fix.
+The work that follows a confirmed Review, in the Alert's Session, in three stages: Branch (`fix/<slug>`, from the newest
+commit of the Repo's default branch on origin), Skill (one run of `monitor-log-fix`: code change, mocked tests, the full
+suite and a diff review) and PR (the agent's commit and PR description, then the console's push and PR opening). A Fix
+branch with no commit beyond its base opens no PR, and the Fix fails with the agent's reason. A merged PR resolves the
+Alert; a PR closed unmerged, or the operator's Cancel, abandons the Fix.
 
 ### Sessions and pull requests
 

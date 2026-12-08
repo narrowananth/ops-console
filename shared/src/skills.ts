@@ -91,8 +91,8 @@ export const skillPackSchema = z.object({
   installed: z.boolean(),
   skills: z.array(packSkillSchema),
   /**
-   * The Trigger skills Discover shows under this pack, each with the Trigger it serves. They belong to no pack:
-   * installing or uninstalling it neither adds nor removes them. Empty on every pack but Ops Console.
+   * The Trigger skills Discover lists with this pack's skills, each with the Trigger that runs it. They belong to no
+   * pack: installing or uninstalling it neither adds nor removes them. Empty on every pack but Ops Console.
    */
   trigger_skills: z.array(packSkillSchema.extend({ trigger: z.enum(Trigger) })),
 });

@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
-import { routeTriggers } from './trigger-list';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-01T09:00:00.000Z';
@@ -132,8 +131,6 @@ async function routePullRequest(
   const opened: unknown[] = [];
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: opened } }));
   await page.route('**/api/sessions/*/messages', (route) => route.fulfill({ json: { data: [] } }));
-  // Every Trigger runs its built-in Trigger skill, so no button names a Custom Skill.
-  await routeTriggers(page);
   await page.route('**/api/repos/r1/pull-requests/7', (route) => route.fulfill({ json: { data: detail.current } }));
   await page.route('**/api/repos/r1/pull-requests/7/action-sessions', (route) => {
     const body = route.request().postDataJSON();

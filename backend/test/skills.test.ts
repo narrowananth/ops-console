@@ -36,15 +36,8 @@ async function createSkill(http: Http, name: string, extra: object = {}) {
   return created.body.data as { id: string; name: string };
 }
 
-/** Sets the Helper skills of a Trigger, as the Triggers page does. */
-async function holdHelpers(http: Http, trigger: string, ids: string[]) {
-  const saved = await http.patch(`/triggers/${trigger}`, { helper_ids: ids });
-  expect(saved.status).toBe(200);
-  return saved.body.data as { helpers: { id: string; name: string; source: string }[] };
-}
-
-const triggerOf = async (http: Http, trigger: string) =>
-  (await http.get('/triggers')).body.data.find((view: { trigger: string }) => view.trigger === trigger);
+const listed = async (http: Http) =>
+  (await http.get('/skills')).body.data.items.map((item: { name: string }) => item.name) as string[];
 
 describe('Skills', () => {
   it('lists Skills A to Z (Behavior 1)', async () => {
@@ -84,65 +77,29 @@ describe('Skills', () => {
     expect((await http.post('/skills', skill('pr-review'))).status).toBe(409);
   });
 
-  it('edits a Skill, and renaming shows on every Trigger that holds it (Behavior 5)', async () => {
+  it('edits a Skill (Behavior 5)', async () => {
     const { http } = await start();
     const made = await createSkill(http, 'old-name');
-    await holdHelpers(http, 'verify', [made.id]);
     const patched = await http.patch(`/skills/${made.id}`, { name: 'new-name', instructions: 'Changed.' });
     expect(patched.body.data).toMatchObject({ name: 'new-name', instructions: 'Changed.' });
-    expect((await triggerOf(http, 'verify')).helpers).toEqual([{ id: made.id, name: 'new-name', source: 'custom' }]);
+    expect(await listed(http)).toEqual(['new-name']);
     expect((await http.patch('/skills/nope', { name: 'x' })).status).toBe(404);
   });
 
-  it('deleting a Skill takes it off the Triggers, and a Trigger that ran it goes back to its built-in (Behavior 4)', async () => {
+  it('deletes a Skill (Behavior 4)', async () => {
     const { http } = await start();
     const made = await createSkill(http, 'going');
-    const keep = await createSkill(http, 'staying');
-    await holdHelpers(http, 'fix', [made.id, keep.id]);
-    expect((await http.patch('/triggers/verify', { skill_id: made.id })).status).toBe(200);
+    await createSkill(http, 'staying');
     expect((await http.delete(`/skills/${made.id}`)).status).toBe(204);
     expect((await http.delete(`/skills/${made.id}`)).status).toBe(404);
-    expect((await triggerOf(http, 'fix')).helpers.map((item: { name: string }) => item.name)).toEqual(['staying']);
-    expect((await triggerOf(http, 'verify')).skill).toMatchObject({ id: null, name: 'monitor-log-verify' });
-  });
-});
-
-describe('Helper skills on a Trigger', () => {
-  it('holds up to eight, A to Z, refuses a ninth, a repeat and an unknown Skill (Behavior 6, 7)', async () => {
-    const { http } = await start();
-    const ids: string[] = [];
-    for (const name of ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a', 'i']) ids.push((await createSkill(http, name)).id);
-
-    const nine = await http.patch('/triggers/fix', { helper_ids: ids });
-    expect([nine.status, nine.body.error.code]).toEqual([400, 'validation_failed']);
-    const twice = await http.patch('/triggers/fix', { helper_ids: [ids[0], ids[0]] });
-    expect(twice.status).toBe(400);
-    const unknown = await http.patch('/triggers/fix', { helper_ids: ['nope'] });
-    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
-
-    const eight = await holdHelpers(http, 'fix', ids.slice(0, 8));
-    expect(eight.helpers.map((item) => item.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
-    // Taking a Skill off a Trigger does not delete it.
-    const patched = await holdHelpers(http, 'fix', [ids[0] as string]);
-    expect(patched.helpers.map((item) => item.name)).toEqual(['h']);
-    expect((await http.get('/skills')).body.data.items).toHaveLength(9);
-    // A patch that leaves helper_ids out keeps them.
-    expect((await http.patch('/triggers/fix', { jira_ticket: true })).body.data.helpers).toHaveLength(1);
-  });
-
-  it('lets Reply in thread hold Helper skills, and Session message none: it sees every skill (Behavior 8)', async () => {
-    const { http } = await start();
-    const made = await createSkill(http, 'reader');
-    expect((await holdHelpers(http, 'thread_reply', [made.id])).helpers).toHaveLength(1);
-    const refused = await http.patch('/triggers/session_message', { helper_ids: [made.id] });
-    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+    expect(await listed(http)).toEqual(['staying']);
   });
 });
 
 describe('Skills in a run', () => {
   const optionsOf = (daemon: AgentDaemon) => daemon.sdk.calls.at(-1)?.options;
 
-  /** A PR Session in a Review PR Round: its turns load the Review PR Trigger skill and its Helper skills. */
+  /** A PR Session in a Review PR Round: its turns load the Review PR Trigger skill. */
   function reviewRound(daemon: AgentDaemon): string {
     const id = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
@@ -151,11 +108,10 @@ describe('Skills in a run', () => {
     return id;
   }
 
-  it('hands the run its Trigger skill and Helper skills as a plugin, and removes it when the run ends (Behavior 11, 16)', async () => {
+  it('hands the run its Trigger skill as a plugin, and removes it when the run ends (Behavior 11, 16)', async () => {
     const { daemon, http } = await start();
-    const first = await createSkill(http, 'debugging', { description: 'Use it: "quoted" and\nmultiline.' });
-    const second = await createSkill(http, 'review');
-    await holdHelpers(http, 'review_pr', [second.id, first.id]);
+    // A Custom Skill of the operator's is not the Round's to load.
+    await createSkill(http, 'review');
 
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
@@ -171,24 +127,15 @@ describe('Skills in a run', () => {
     const plugin = options?.plugins?.[0];
     expect(plugin).toMatchObject({ type: 'local' });
     const folder = (plugin as { path: string }).path;
-    expect(options?.skills).toEqual([
-      'ops-console-skills:pr-review',
-      'ops-console-skills:debugging',
-      'ops-console-skills:review',
-    ]);
+    expect(options?.skills).toEqual(['ops-console-skills:pr-review']);
     expect(JSON.parse(await readFile(path.join(folder, '.claude-plugin', 'plugin.json'), 'utf8'))).toMatchObject({
       name: 'ops-console-skills',
     });
     expect(await readFile(path.join(folder, 'skills', 'pr-review', 'SKILL.md'), 'utf8')).toContain(
       '# Review a pull request',
     );
-    const text = await readFile(path.join(folder, 'skills', 'debugging', 'SKILL.md'), 'utf8');
-    expect(text).toContain('Follow the debugging method.');
-    expect(text).toMatch(/^---\nname: "debugging"\ndescription: "Use it: \\"quoted\\" and\\nmultiline\."\n---/);
     // The text reaches the agent through the Skill tool, not the prompt.
-    expect((options?.systemPrompt as { append?: string } | undefined)?.append).not.toContain(
-      'Follow the debugging method.',
-    );
+    expect((options?.systemPrompt as { append?: string } | undefined)?.append).not.toContain('# Review a pull request');
 
     held.open();
     await until(
@@ -197,6 +144,37 @@ describe('Skills in a run', () => {
       'the run to end',
     );
     expect(existsSync(folder)).toBe(false);
+  });
+
+  it("writes a skill's name and description as quoted frontmatter (Behavior 11)", async () => {
+    const { daemon } = await start();
+    const held = gate();
+    daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
+    const run = daemon.app.get(AgentRuntime).runFor(daemon.createSession(), 'go', null, {
+      skills: [
+        {
+          id: 'debugging',
+          name: 'debugging',
+          description: 'Use it: "quoted" and\nmultiline.',
+          instructions: 'Follow the debugging method.',
+        },
+      ],
+    });
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 1,
+      'the run to start',
+    );
+    const plugin = optionsOf(daemon)?.plugins?.[0];
+    expect(plugin).toMatchObject({ type: 'local' });
+    const text = await readFile(
+      path.join((plugin as { path: string }).path, 'skills', 'debugging', 'SKILL.md'),
+      'utf8',
+    );
+    expect(text).toContain('Follow the debugging method.');
+    expect(text).toMatch(/^---\nname: "debugging"\ndescription: "Use it: \\"quoted\\" and\\nmultiline\."\n---/);
+    held.open();
+    expect(await run.finished).toMatchObject({ ok: true });
   });
 
   it('runs a Session message with no skills of its own as before (Behavior 13)', async () => {
@@ -209,10 +187,8 @@ describe('Skills in a run', () => {
     expect(optionsOf(daemon)).not.toHaveProperty('skills');
   });
 
-  it("keeps the safety lines after the Trigger's lines with Helper skills held, and denies no merge (Behavior 12)", async () => {
-    const { daemon, http } = await start();
-    const merge = await createSkill(http, 'merge-it', { instructions: 'Merge the pull request.' });
-    await holdHelpers(http, 'review_pr', [merge.id]);
+  it("keeps the safety lines after the Trigger's lines, and denies no merge (Behavior 12)", async () => {
+    const { daemon } = await start();
     await converse(daemon, reviewRound(daemon), 'go');
     const append = (optionsOf(daemon)?.systemPrompt as { append?: string } | undefined)?.append ?? '';
     expect(append.indexOf('Base every conclusion on real logs')).toBeGreaterThan(-1);
@@ -220,19 +196,14 @@ describe('Skills in a run', () => {
     expect(optionsOf(daemon)?.disallowedTools).not.toContain('Bash(gh pr merge:*)');
   });
 
-  it("reads the Trigger's Helper skills at each message (Behavior 10)", async () => {
+  it("loads the Round's Trigger skill alone at each message (Behavior 10)", async () => {
     const { daemon, http } = await start();
-    const made = await createSkill(http, 'first-skill');
-    await holdHelpers(http, 'review_pr', [made.id]);
+    await createSkill(http, 'first-skill');
     const session = reviewRound(daemon);
-    await converse(daemon, session, 'one');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:first-skill']);
-    await http.patch(`/skills/${made.id}`, { name: 'renamed-skill' });
-    await converse(daemon, session, 'two');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review', 'ops-console-skills:renamed-skill']);
-    await http.delete(`/skills/${made.id}`);
-    await converse(daemon, session, 'three');
-    expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review']);
+    for (const text of ['one', 'two']) {
+      await converse(daemon, session, text);
+      expect(optionsOf(daemon)?.skills).toEqual(['ops-console-skills:pr-review']);
+    }
   });
 
   it('fails the run with the reason when the Skills cannot be handed over, and never runs without them (Behavior 15)', async () => {
