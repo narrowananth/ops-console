@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   check:
-    # macOS, as the app is: the sandbox, Keychain and launchd tests need it.
+    # macOS, as the app is: the Keychain and launchd tests need it.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6

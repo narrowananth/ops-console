@@ -113,8 +113,10 @@ catch every spelling, a script in another language is not read, and the check do
 It can write the hooks and config of its worktree's Repo and of opened Repos, so a hook it writes runs at the operator's
 next commit there; the daemon's own `git` runs none. It can reach a database tunnel to PROD on `localhost` with a
 credential it can read, start a server others on the network may reach, and write into the package caches, so it could
-poison a cached package for a later build. The setup tools' file reads still refuse the Keychain folder and
-`~/.ops-console`, which a run's own commands can read.
+poison a cached package for a later build. A read-only run, such as the answer to a reply in a pull request thread,
+has no file-editing tools, but its shell commands can still change the checkout it runs in, which for a reply is the
+Repo's own folder. The setup tools' file reads still refuse the Keychain folder and `~/.ops-console`, which a run's own
+commands can read.
 
 The guards that stay are the merge denials, the console's pushing and opening of pull requests, the Git host write
 denials in a PR action Session and a Verification, the Crucial operation and PROD write Approvals, the `run_integration`

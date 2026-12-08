@@ -87,7 +87,6 @@ import { Attachments } from './attachments';
 import { cloudWatchDenial } from './cloudwatch-tools';
 import { ConnectionLookup } from './connection-lookup';
 import { CRUCIAL_NO, CRUCIAL_YES, crucialOperation, sourceOf } from './crucial-operations';
-import { editRoots } from './edit-scope';
 import { HOOK_BYPASS_REASON, skipsCommitHooks } from './hook-bypass';
 import { hostedLogDenial } from './hosted-log-tools';
 import { classifyCli, type IntegrationInput, integrationInputSchema, runCli } from './integration-cli';
@@ -307,7 +306,7 @@ export type RunOptions = {
   deny?: string[];
   /** False for a folder that holds pull request code: no `.claude` settings, `.mcp.json` or CLAUDE.md from it. */
   projectSettings?: boolean;
-  /** The run may not change its working folder. */
+  /** The run has no tools that edit files. */
   readOnly?: boolean;
   /** What the run is for; a chat message when absent. */
   purpose?: RunPurpose;
@@ -1022,7 +1021,6 @@ export class AgentRuntime implements OnModuleDestroy {
       prAction: session.prAction,
       readOnly: options.readOnly ?? false,
       purpose: options.purpose ?? RunPurpose.Chat,
-      editRoots: [],
       failure: null,
       autoTitle: null,
       fetching: null,
@@ -1641,7 +1639,6 @@ export class AgentRuntime implements OnModuleDestroy {
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
-    run.editRoots = editRoots({ workingDir: run.workingDir, outputFolder, repoFolders, configDir });
     const logSource = this.logSourceOf(session.alertId);
     const lokiDirect =
       (logSource === null || logSource === ConnectorId.LokiLogs) &&
@@ -2704,6 +2701,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const { cli, args } = parsed.data;
     const verdict = classifyCli(cli, args);
     if (verdict.kind === 'deny') return refuse(verdict.reason);
+    // The CLI runs in the output folder: make sure it is still there.
+    this.outputs.ensure(run.sessionId);
     // A PR action Session writes to the Git host only through its tool call, so its host CLIs read only.
     if (
       verdict.kind === 'write' &&

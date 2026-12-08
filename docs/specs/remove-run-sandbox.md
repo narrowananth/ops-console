@@ -68,7 +68,9 @@ Wider than before. A run's commands and file tools read and write what the opera
 `~/.ops-console`, `runtime.json`, `~/.ssh`, the cloud credentials, and git hooks and config. A run steered by text it
 read can read the session token and call the console's API as the operator. A command that names the token's file, or
 calls the API with a sign-in header, asks as a Crucial operation, but the deny list cannot catch every spelling and does
-not cover the agent's `Read` tool. A hook a run writes runs at the operator's next commit in that repository. The guards
+not cover the agent's `Read` tool. A hook a run writes runs at the operator's next commit in that repository. A
+read-only run has no file-editing tools, but its shell commands can change the checkout it runs in; the answer to a
+reply in a pull request thread runs in the Repo's own folder. The guards
 that stay are the merge denials, the console's pushing, the Git host write denials in a PR action Session and a
 Verification, the Crucial operation and PROD write Approvals, `run_integration`'s lists and Approvals, and read-only runs
 without editing tools ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).

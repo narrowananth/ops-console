@@ -75,6 +75,11 @@ describe('what the daemon needs from this Mac', () => {
     expect(after.body.data).toEqual({ on: true, dev_build: false });
   });
 
+  it('no longer serves a Run sandbox check', async () => {
+    const daemon = await start();
+    expect((await api(daemon).get('/terminals/run-sandbox')).status).toBe(404);
+  });
+
   it('serves the Keychain wait and handover with no other module loaded', async () => {
     const daemon = await start();
     expect((await api(daemon).get('/terminals/keychain-wait')).body.data).toEqual({

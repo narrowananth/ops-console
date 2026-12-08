@@ -35,6 +35,9 @@ test('Accounts & Privacy shows a refused Keychain handover with its reason, read
   await expect(row).toContainText(REASON);
   await expect(row.getByRole('button')).toHaveCount(0);
   await expect(row.getByRole('switch')).toHaveCount(0);
+  // On this machine has no Run sandbox row: agent runs are not sandboxed.
+  await expect(page.getByRole('main').getByRole('listitem', { name: 'Keychain' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('listitem', { name: 'Run sandbox' })).toHaveCount(0);
 
   await page.reload();
   await expect(row).toContainText(REFUSED);

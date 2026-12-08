@@ -1,9 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, CONNECTOR_SERVERS, ConnectorId, GitHost, PrAction, RunPurpose } from '@ops-console/shared';
+import {
+  AccessMode,
+  CONNECTOR_SERVERS,
+  ConnectorId,
+  FailureClass,
+  GitHost,
+  PrAction,
+  RunPurpose,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { classOf } from '../src/agent/run-failure';
 import { AgentRuntime, HOST_WRITE_DENIALS } from '../src/agent/runtime';
 import { repos, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -106,6 +115,18 @@ describe('Agent run options', () => {
     expect(alone.body.data.extra_repo_ids).toEqual([]);
     const cleared = await api(daemon).patch(`/sessions/${id}`, { extra_repo_ids: [] });
     expect(cleared.body.data.extra_repo_ids).toEqual([]);
+  });
+
+  it('reads a failure that mentions a sandbox as any other failure', async () => {
+    expect(classOf({ message: 'sandbox unavailable: sandbox-exec failed', code: null })).toBeNull();
+    expect(classOf({ message: 'sandbox: Operation not permitted', code: null })?.failureClass).toBe(
+      FailureClass.PermissionError,
+    );
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ executionError: 'sandbox unavailable: sandbox-exec is not permitted' });
+    await converse(daemon, id, 'go');
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.last_error).toBeNull();
   });
 
   it('lets the run go on when a command fails', async () => {

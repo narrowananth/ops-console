@@ -29,7 +29,7 @@ function localPath(given: string): string {
   return path.resolve(home, given);
 }
 
-/** The login Keychain folder and the installed app: closed to a run's reads (ADR 0006), so closed here too. */
+/** The login Keychain folder and the installed app: the setup tools never read them (ADR 0006). */
 const closedFolders = () => {
   const home = os.homedir();
   return [path.join(home, 'Library', 'Keychains'), path.join(home, '.ops-console')];

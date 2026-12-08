@@ -378,7 +378,7 @@ describe('Pull request opening', () => {
     // Every run is told to work from the newest production branch, whichever skill it follows.
     expect(append).toContain('Latest code first');
     expect(append).toContain('Never push yourself');
-    expect(append).not.toContain('Never run git fetch');
+    expect(append).not.toMatch(/never run git fetch/i);
   });
 
   it('gives the console tool to a Session in its Repo folder and to no other run (1)', async () => {
