@@ -7,15 +7,15 @@ class OpsConsole < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.88/ops-console-darwin-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.89/ops-console-darwin-arm64.tar.gz",
           using: :nounzip
-      sha256 "4fc777f70741a2043bc11a50b846221800d7e1d8d3b6ec8a53d7ecac1ed80088"
+      sha256 "6c4b853703c88f842c2acbfb9badc73fa309d5e8183079e7bd007df308ebf5a1"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.88/ops-console-darwin-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v0.1.89/ops-console-darwin-x64.tar.gz",
           using: :nounzip
-      sha256 "e8a6938848752dbab2bae250d12540b22362198bc1e1e0b4a01b51ae82085811"
+      sha256 "cddfe9ae009658398ace060d2662babc8cb8cb19df88742a892e35afe206b8da"
     end
   end
 
