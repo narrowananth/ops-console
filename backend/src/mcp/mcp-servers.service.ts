@@ -55,6 +55,7 @@ import {
   writeEntries,
   writeEntry,
 } from './claude-config';
+import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
@@ -105,16 +106,6 @@ type Read = 'fresh' | 'lazy' | 'kept';
 /** `servers` is `null` when Claude Code did not answer. */
 /** `asked` holds the names the config registered when the Probe ran, so a name Claude Code leaves out is not asked about again. */
 type Probed = { servers: Map<string, ProbedServer> | null; at: number; asked: Set<string>; stale?: boolean };
-
-/** Words back into one line, quoting those `splitCommand` would split. */
-function joinCommand(words: string[]): string {
-  return words.map((word) => (/[\s"']/.test(word) ? `"${word}"` : word)).join(' ');
-}
-
-/** `a "b c" d` into words. */
-export function splitCommand(text: string): string[] {
-  return [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3] ?? '');
-}
 
 @Injectable()
 export class McpServersService implements OnApplicationBootstrap, OnModuleDestroy, SignInChecks {

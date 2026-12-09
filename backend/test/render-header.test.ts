@@ -8,8 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CONNECTOR_SERVERS, ConnectorId } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { splitCommand } from '../src/mcp/command-line';
 import { launcherArgv, unwrapLauncher } from '../src/mcp/launcher';
-import { splitCommand } from '../src/mcp/mcp-servers.service';
 import { tempDir } from './helpers';
 
 const run = promisify(execFile);

@@ -10,10 +10,18 @@ on:
 permissions:
   contents: read
 
+# macOS runners are scarce: a new push to a pull request cancels its older run, so a stale run holds no runner. Runs on
+# main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     # macOS, as the app is: the Keychain and launchd tests need it.
     runs-on: macos-latest
+    # A full run takes about 35 minutes; past an hour something hangs.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:

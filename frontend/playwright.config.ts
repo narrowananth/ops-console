@@ -12,7 +12,8 @@ export default defineConfig({
   workers: 1,
   // A slow runner fails one test once; a second attempt tells that from a real failure. The list reporter marks a test that passed on retry as flaky.
   retries: process.env.CI ? 1 : 0,
-  reporter: [['list']],
+  // On CI each failed test is also an annotation on the run and the pull request.
+  reporter: process.env.CI ? [['list'], ['github']] : [['list']],
   // Pages open at Large (100%), the size the specs measure at; the display-size spec sets its own.
   use: { trace: 'retain-on-failure', storageState: process.env.OC_E2E_STORAGE_FILE },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
