@@ -19,8 +19,9 @@ a second row.
 4. Menus, tooltips, hover cards, drag handles, the run timeline, image pan and zoom, and the Terminals dock follow the
    pointer at every size. A terminal is drawn at the size's font and its clicks and selections land on the cell under
    the pointer.
-5. The Claude accounts popover is 740 pixels wide at Large, and its header holds the title, the count, what the last
-   usage read did, Refresh all and the link to Accounts & Privacy on one line.
+5. The Claude accounts popover is 512 pixels wide at Large, as wide as an account's rows need: each percent and its
+   reset sit on one line right after the bar, with no blank space before the buttons. Its header holds the title, the
+   count, what the last usage read did, Refresh all and the link to Accounts & Privacy on one line.
 
 ## Settled
 
