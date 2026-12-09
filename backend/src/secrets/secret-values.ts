@@ -1,3 +1,4 @@
+import { AccessLevel, ConnectionType, ConnectorId, HealthStatus } from '@ops-console/shared';
 import { REDACTED } from '../action-log/redact';
 
 /** A shorter value would hit ordinary words. */
@@ -5,6 +6,28 @@ const MIN_LENGTH = 6;
 
 /** A JSON field that holds a secret: `access_token`, `refresh_token`, `client_secret`, `password`, `private_key`. */
 const SECRET_FIELD = /(?:token|secret|password|passwd|private_key|api_?key)$/i;
+
+/**
+ * Fields that hold one of the console's own fixed words: a Connection's type, Access Level and status, and a
+ * Connector's id. Such a word is never a secret, though a stored secret may be the same word, as `postgres` often is for
+ * a local Postgres; the field keeps it, and the secret is masked everywhere else.
+ */
+const FIXED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['type', new Set<string>(Object.values(ConnectionType))],
+  ['access', new Set<string>(Object.values(AccessLevel))],
+  ['status', new Set<string>(Object.values(HealthStatus))],
+  ['id', new Set<string>(Object.values(ConnectorId))],
+  ['connector', new Set<string>(Object.values(ConnectorId))],
+]);
+
+/**
+ * A field name such as `secret_stored`: the console's or a tool's own word, never a secret, so it is never masked, as a
+ * stored secret such as `secret` would otherwise turn it into `[redacted]_stored`.
+ */
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const isFixed = (key: string, value: unknown): boolean =>
+  typeof value === 'string' && (FIXED_FIELDS.get(key)?.has(value) ?? false);
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -142,7 +165,12 @@ function maskStrings(value: unknown): unknown {
   if (typeof value === 'string') return secrets.mask(value);
   if (Array.isArray(value)) return value.map(maskStrings);
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [secrets.mask(key), maskStrings(inner)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [
+        FIELD_NAME.test(key) ? key : secrets.mask(key),
+        isFixed(key, inner) ? inner : maskStrings(inner),
+      ]),
+    );
   }
   return value;
 }

@@ -4,7 +4,7 @@ A Session is one conversation between you and the agent. It is named for its fir
 
 ## Where a Session runs
 
-Each Session works in its own git worktree under the data folder, so Sessions on different branches never share a checkout, and your own folder is never switched. When you start one, pick a Repo and a branch, or No Repo. A Session with no Repo is an Anonymous Session. It works in a folder of its own, and the agent can clone a repository into it. When you name an imported Repo, the agent joins it, and the Session becomes a Session in that Repo, on a worktree of its own. An Anonymous Session can also test and save a Connection, connect a Connector and add an MCP Server, each at once, and ask for a secret in a masked field that goes to the Keychain and never to the agent. A Dev tools Session from an earlier version stays and works as it did, but a new one cannot be made.
+Each Session works in its own git worktree under the data folder, so Sessions on different branches never share a checkout, and your own folder is never switched. When you start one, pick a Repo and a branch, or No Repo. A Session with no Repo is an Anonymous Session. It works in a folder of its own, and the agent can clone a repository into it. When you name an imported Repo, the agent joins it, and the Session becomes a Session in that Repo, on a worktree of its own. A Dev tools Session from an earlier version stays and works as it did, but a new one cannot be made.
 
 The Sessions page lists your Sessions as Needs you, Running and Idle. The Pull requests page lists the pull requests, grouped by what you do next. Each page has the Session or the pull request open beside its list.
 
@@ -21,7 +21,7 @@ The Access mode is what the agent may do in a Session without asking. There are 
 | Accept edits | acceptEdits | File edits go through without asking |
 | Auto | auto | Claude Code decides what needs a yes |
 
-In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach you as Approvals to accept or refuse. The console adds no question of its own in any mode. Its own tools (`run_integration`, `join_repo`, `save_file`, `spawn_sessions`, `start_process` and `browser_evaluate`) run at once, and a write to a Connection runs when its Access Level allows it, PROD included. The agent's questions wait for you in every mode. Choose the mode to suit the data and services the Session can reach. What the console still holds to is on the [Safety](/docs/safety/) page.
+In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts reach you as Approvals to accept or refuse. The console adds no question of its own in any mode. Its own tools (`run_integration`, `join_repo`, `save_file`, `spawn_sessions`, `start_process`, `browser_evaluate` and the [setup tools](#connections)) run at once, and a write to a Connection runs when its Access Level allows it. The agent's questions wait for you in every mode. Choose the mode to suit the data and services the Session can reach. What the console still holds to is on the [Safety](/docs/safety/) page.
 
 ## What a Session can use
 
@@ -30,9 +30,24 @@ In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts
 - **Output files** are files the agent writes for you, kept in a folder per Session and listed in the Session panel. A click opens a viewer that draws Markdown, JSON, CSV, Mermaid and Graphviz files, with a Source toggle, Copy and Download. To put a file in another folder, such as Downloads, the agent calls `save_file`, and the console copies it there at once.
 - **Pull requests** open through the console. You press the button, or the agent calls `open_pull_request`, and the console pushes the branch with your git access and never forces it.
 - Repos you tag with `&name` become part of the Session from its next run. Type `&` for a menu of your other Repos. The agent writes in them as it does in its own folder, and `open_pull_request` opens a pull request for the Session's own branch only. The Session panel lists the open Repos, and each has a button that closes it.
-- Every Session reaches every Connection whose Access Level is not none: there is nothing to tick. Type `#` for a menu of the Connections, to name one in your message.
-- **Mentions** work anywhere in a message. Type `$` for a skill, `@` for a file, `/` for a command, `#` for a Connection or `&` for a Repo, and the menu opens for that word. A skill, file, Connection or Repo you pick shows as a chip with its name; the agent reads `$name`, the file's path, `#name` or `&name`.
+- Every Session reaches every Connection whose Access Level is not none: there is nothing to tick or name. Ask in plain words and the agent picks the Connection your question needs.
+- **Mentions** work anywhere in a message. Type `$` for a skill, `@` for a file, `/` for a command or `&` for a Repo, and the menu opens for that word. A skill, file or Repo you pick shows as a chip with its name; the agent reads `$name`, the file's path or `&name`.
 - **Attached files** can be pictures, video, audio, PDFs, Office files, text, archives or anything else. Attach them, drop them on the message box or paste them. Each shows as a chip above the text. The agent reads them from the Session's attachments folder, and is told each file's type and size.
+
+## Connections
+
+There is no Connections page. To add a database, change one or remove it, ask the agent in any Session, in your own words: "add the orders Postgres on localhost:5432, read only", "the orders password changed", "let it write to orders", "remove orders". The agent:
+
+- lists your Connections first. When one already reaches the same database or has the name you used, it changes that one, so you get no duplicate. For a change or a removal it picks the Connection by the name, host or database you gave, and asks only when two match.
+- asks for a password in a masked field in the Session. What you type goes to the Keychain and never to the agent, which gets a placeholder. It can also take a login from a file, such as `~/.pgpass` or a project's `.env`, or from another app's Keychain item, and gets a placeholder for that too.
+- checks the login with one real read before it saves, and saves nothing when the check fails. It tells you why.
+- finds the databases already running on your Mac, in Docker or installed, and sets one up when you ask.
+
+A Connection the agent saved is in reach from your next message. Ask which Connections you have for a list with each one's type, Access Level and status. The same Session can add an MCP Server by its URL or connect a Connector; you finish any sign-in in your browser.
+
+When a call to a Connection fails, the console checks the Connection again. A Session whose runs used a Connection that now fails shows a notice with its name and the reason, and goes on as usual: ask the agent to fix it, or tell it what changed.
+
+These setup tools come with the messages you send, in any Session. Each runs at once with no Approval, in every Access mode, and writes an Action Log row. A Verification, a Fix and a pull request Round do not get them.
 
 ## When a run is cut off
 

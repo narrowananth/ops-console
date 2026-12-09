@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { useLiveEvent } from '../lib/live';
 import { useAgentRuns } from '../lib/queries';
 import { readStored, useStored } from '../lib/remember';
-import { connectionPath, connectorPath, mcpServerPath, sessionPath } from '../workspace/links';
+import { connectorPath, mcpServerPath, sessionPath } from '../workspace/links';
 import { HEALTH } from './run-look';
 
 export const ALERT_NEEDS_KEY = 'agent-runs.alert-needs-you';
@@ -193,9 +193,9 @@ export function useAlertsStatus(): AlertsStatus {
   return allowed && (needs || ends || health) ? 'on' : 'off';
 }
 
-/** The page a health alert opens. An MCP server's id is its name. */
+/** The page a health alert opens. An MCP server's id is its name. A Connection opens Sessions: the agent fixes it. */
 const HEALTH_PATH: Record<CheckTarget, (id: string) => string> = {
-  [CheckTarget.Connection]: connectionPath,
+  [CheckTarget.Connection]: () => '/sessions',
   [CheckTarget.Connector]: connectorPath,
   [CheckTarget.McpServer]: mcpServerPath,
 };

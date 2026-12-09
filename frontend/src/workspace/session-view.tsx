@@ -65,6 +65,7 @@ const TerminalsDock = lazy(async () => ({ default: (await import('../browser/ter
 const SESSION_PANEL = { key: 'workspace.session-card-width', initial: 380, narrowest: 300, keep: 480 };
 
 const NO_FILES: OutputFile[] = [];
+const NO_MESSAGES: Message[] = [];
 /** The newest messages that always draw in full; older ones are drawn when they near the screen. */
 const KEEP_DRAWN = 8;
 
@@ -422,7 +423,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
               <SessionComposer
                 session={session}
                 repos={repos.data?.data ?? []}
-                lastMessage={messages.data?.at(-1)}
+                messages={messages.data ?? NO_MESSAGES}
                 commands={commands}
                 reverted={reverted}
                 takesPicks={!editOpen}

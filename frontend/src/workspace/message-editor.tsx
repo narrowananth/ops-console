@@ -7,7 +7,6 @@ import {
   CHIP_CLASS,
   CUBE_PATH,
   chipsIn,
-  DATABASE_PATH,
   describeMention,
   FOLDER_PATH,
   type KnownNames,
@@ -272,15 +271,10 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             event.preventDefault();
             return;
           }
-          // A finished `#name` of a Connection or `&name` of a Repo becomes its chip as the space is typed, as a pick does.
+          // A finished `&name` of a Repo becomes its chip as the space is typed, as a pick does.
           if (event.key === ' ' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey) {
             const found = known && tokenAtCaret(event.currentTarget);
-            const trigger = found?.token.trigger;
-            if (
-              found &&
-              ((trigger === '#' && known?.connections?.has(found.token.query)) ||
-                (trigger === '&' && known?.repos?.has(found.token.query)))
-            ) {
+            if (found?.token.trigger === '&' && known?.repos?.has(found.token.query)) {
               event.preventDefault();
               replaceTokenIn(event.currentTarget, found.token.text);
               return;
@@ -389,14 +383,14 @@ function chip(raw: string): HTMLElement {
   element.setAttribute('role', 'img');
   element.setAttribute(
     'aria-label',
-    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'connection' ? 'Connection' : kind === 'repo' ? 'Repo' : 'File'} ${label}`,
+    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'repo' ? 'Repo' : 'File'} ${label}`,
   );
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
   // A group, not a button: the × inside it is a button of its own.
   if (kind === 'attachment') element.setAttribute('role', 'group');
-  if (kind === 'skill' || kind === 'connection' || kind === 'repo') {
+  if (kind === 'skill' || kind === 'repo') {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', '14');
@@ -408,7 +402,7 @@ function chip(raw: string): HTMLElement {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('class', 'flex-none');
     const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : kind === 'repo' ? FOLDER_PATH : DATABASE_PATH);
+    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : FOLDER_PATH);
     svg.append(path);
     element.append(svg, name);
   } else {
@@ -440,9 +434,9 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const end = selection.anchorOffset;
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
-  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '#' && trigger !== '&') return null;
-  // A Connection's or Repo's name has no other characters: `##`, `#(` or `&&` is not one being typed.
-  if ((trigger === '#' || trigger === '&') && !/^[#&][A-Za-z0-9_.-]*$/.test(word)) return null;
+  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&') return null;
+  // A Repo's name has no other characters: `&&` or `&(` is not one being typed.
+  if (trigger === '&' && !/^&[A-Za-z0-9_.-]*$/.test(word)) return null;
   const start = end - word.length;
   // Where the word starts in the message, so the same word in another place is another menu.
   const before = document.createRange();

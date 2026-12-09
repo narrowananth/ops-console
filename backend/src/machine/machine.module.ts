@@ -17,6 +17,8 @@ export class MachineModule {
     const localTools = options.localTools ?? new MacHost();
     return {
       module: MachineModule,
+      // The Setup tools find local databases through it.
+      global: true,
       controllers: [MachineController, LocalToolsController, LocalDatabasesController],
       providers: [
         { provide: DISK_ACCESS, useValue: options.diskAccess ?? new MacDiskAccess() },
@@ -26,6 +28,7 @@ export class MachineModule {
         { provide: LOCAL_DATABASES_ENV, useValue: new LocalDatabasesScanner(localTools) },
         LocalDatabasesService,
       ],
+      exports: [LocalDatabasesService],
     };
   }
 }

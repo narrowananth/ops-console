@@ -3,6 +3,7 @@ import { type EditedMessage, type Message, type Session, SessionState, type Skil
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
+import { ConnectionTrouble } from '../agents/connection-trouble';
 import { PlayRun } from '../agents/play-run';
 import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
@@ -31,13 +32,14 @@ const inField = (element: Element | null) =>
 export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'revert_error'>; deleted: boolean };
 
 /**
- * Everything below the conversation: the Approval prompts, the question panel, the queued message and the message box.
- * The draft lives here, so a key redraws this and not the conversation above it.
+ * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
+ * the question panel, the queued message and the message box. The draft lives here, so a key redraws this and not the
+ * conversation above it.
  */
 export function SessionComposer({
   session,
   repos,
-  lastMessage,
+  messages,
   commands,
   reverted,
   takesPicks,
@@ -46,8 +48,8 @@ export function SessionComposer({
 }: {
   session: Session;
   repos: Repo[];
-  /** The conversation's last message: a question the agent ended on is answered here. */
-  lastMessage: Message | undefined;
+  /** The conversation: a question the agent ended on is answered here, and the Connections it called are watched. */
+  messages: Message[];
   /** What the `/` menu lists besides `skills` and `files`: the actions of the Session's view. */
   commands: ComposerCommand[];
   reverted: Reverted | null;
@@ -79,6 +81,7 @@ export function SessionComposer({
   const busy = running || session.state === SessionState.WaitingInput;
   const message = outgoing(draft);
   const { empty, uploading } = message;
+  const lastMessage = messages.at(-1);
   const questions =
     session.state === SessionState.WaitingInput && lastMessage?.role === 'agent'
       ? trailingQuestions(lastMessage.parts)
@@ -117,6 +120,7 @@ export function SessionComposer({
     <div className="flex flex-col gap-2 px-6 pb-4">
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
+      <ConnectionTrouble messages={messages} />
       {questions.length > 0 && (
         <QuestionPanel
           // A new question set starts at its first question.
@@ -166,7 +170,7 @@ export function SessionComposer({
           placeholder={
             running
               ? 'The agent is working. Type the next message: it sends when the run ends.'
-              : 'Ask anything. @ files, $ skills, / commands, # connections, & repos'
+              : 'Ask anything. @ files, $ skills, / commands, & repos'
           }
           // The first key is the operator's turn to speak: the agent can start up meanwhile.
           onFirstKey={() => warmSession(id)}

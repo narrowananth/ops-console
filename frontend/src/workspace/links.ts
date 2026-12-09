@@ -12,10 +12,6 @@ export const pullRequestPath = (repoId: string, number: number) =>
 /** The Monitor address of an Alert. */
 export const alertPath = (alertId: string) => `/monitor?${new URLSearchParams({ alert: alertId })}`;
 
-/** A Connection's own page: its form on the Connections page. */
-export const connectionPath = (connectionId: string) =>
-  `/connections?${new URLSearchParams({ connection: connectionId })}`;
-
 /** A Connector open beside the Integrations list. */
 export const connectorPath = (connectorId: string) =>
   `/integrations?${new URLSearchParams({ open: `connector:${connectorId}` })}`;

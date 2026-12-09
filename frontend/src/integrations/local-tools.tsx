@@ -1,5 +1,4 @@
 import { FoundSource, type LocalTool, type LocalToolId } from '@ops-console/shared';
-import { Link } from 'react-router-dom';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
@@ -120,7 +119,7 @@ function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; o
   );
 }
 
-/** Under the tiles: Docker runs and its containers hold databases the Connections page offers to add. */
+/** Under the tiles: Docker runs and its containers hold databases the agent can set up as Connections. */
 function DockerFound({ tools }: { tools: LocalTool[] }) {
   const found = useFoundDatabases();
   const docker = tools.find((tool) => tool.id === 'docker');
@@ -129,10 +128,8 @@ function DockerFound({ tools }: { tools: LocalTool[] }) {
   return (
     <p className="m-0 mt-2.5 rounded-lg bg-neutral-200/60 px-3 py-2 text-xs text-neutral-700">
       Docker is running and <strong className="text-text">{count}</strong> database{count === 1 ? ' was' : 's were'}{' '}
-      found in its containers.{' '}
-      <Link to="/connections" className="font-semibold text-accent-700">
-        Review {count === 1 ? 'it' : 'them'} in Connections
-      </Link>
+      found in its containers. Ask the agent in any Session to set{' '}
+      {count === 1 ? 'it up as a Connection' : 'them up as Connections'}.
     </p>
   );
 }

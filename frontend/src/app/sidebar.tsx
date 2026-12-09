@@ -4,7 +4,6 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   useAgentRuns,
   useAlertSummary,
-  useConnections,
   useConnectors,
   useHealthWatch,
   useMcpServers,
@@ -54,7 +53,6 @@ const ICONS = {
     </>,
   ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
-  connections: icon(<path d="M4 7h16M4 12h16M4 17h10" />),
   repos: icon(
     <>
       <circle cx="6" cy="6" r="2" />
@@ -79,7 +77,6 @@ const PAGES = [
   { group: 'Operate', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
   { group: 'Operate', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
   { group: 'Connect', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
-  { group: 'Connect', path: '/connections', label: 'Connections', icon: ICONS.connections },
   { group: 'Connect', path: '/repos', label: 'Repos', icon: ICONS.repos },
   { group: 'Claude', path: '/agents', label: 'Accounts & Privacy', icon: ICONS.agents },
   { group: 'Claude', path: '/agent-runs', label: 'Agent runs', icon: ICONS.runs },
@@ -92,12 +89,11 @@ const NEEDS_ATTENTION: HealthStatus[] = [HealthStatus.Auth, HealthStatus.Fail];
 function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' | 'attention' | 'count' } | undefined> {
   const connectors = useConnectors().data?.data ?? [];
   const servers = useMcpServers().data?.data ?? [];
-  const connections = useConnections().data?.data;
   const repos = useRepos().data?.data;
   const watched = useHealthWatch().data?.items ?? [];
-  const failingIn = (area: HealthArea) => watched.filter((item) => item.area === area && isFailing(item.status)).length;
-  const brokenConnections = failingIn(HealthArea.Connections);
-  const brokenIntegrations = failingIn(HealthArea.Integrations);
+  const brokenIntegrations = watched.filter(
+    (item) => item.area === HealthArea.Integrations && isFailing(item.status),
+  ).length;
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
@@ -126,16 +122,6 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
           }
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
-          : undefined,
-    '/connections':
-      brokenConnections > 0
-        ? {
-            text: String(brokenConnections),
-            tip: `${brokenConnections} Connections failing their automatic check`,
-            tone: 'alert',
-          }
-        : connections?.length
-          ? { text: String(connections.length), tip: `${connections.length} Connections`, tone: 'count' }
           : undefined,
     '/agent-runs':
       waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'attention' } : undefined,

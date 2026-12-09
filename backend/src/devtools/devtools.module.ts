@@ -1,15 +1,14 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { ConnectionGuard } from './connection-guard';
 import { DevtoolsSessionsService } from './devtools-sessions.service';
 
-/** Dev tools: earlier `devtools` Sessions, and the lookup of the Connection behind an MCP server. */
+/** Dev tools: earlier `devtools` Sessions. */
 @Module({})
 export class DevtoolsModule {
   static forRoot(): DynamicModule {
     return {
       module: DevtoolsModule,
       global: true,
-      providers: [ConnectionGuard, DevtoolsSessionsService],
+      providers: [DevtoolsSessionsService],
       exports: [DevtoolsSessionsService],
     };
   }

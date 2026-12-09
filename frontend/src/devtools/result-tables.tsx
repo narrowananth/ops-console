@@ -1,6 +1,14 @@
-import type { Cell, Connection, Part } from '@ops-console/shared';
+import { type Cell, type Connection, ConnectionType, type Part } from '@ops-console/shared';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
-import { TYPE_LABELS } from './fields';
+
+const TYPE_LABELS: Record<ConnectionType, string> = {
+  [ConnectionType.Postgres]: 'Postgres',
+  [ConnectionType.Mongodb]: 'MongoDB',
+  [ConnectionType.Redis]: 'Redis',
+  [ConnectionType.Clickhouse]: 'ClickHouse',
+  [ConnectionType.Firebase]: 'Firebase',
+  [ConnectionType.Kafka]: 'Kafka',
+};
 
 type ResultPart = Extract<Part, { kind: 'result' }>;
 type ComparisonPart = Extract<Part, { kind: 'comparison' }>;

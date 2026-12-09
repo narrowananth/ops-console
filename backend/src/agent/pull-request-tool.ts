@@ -2,11 +2,11 @@ import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@
 import { FindingSeverity, PrAction, ReplyVerdict, ReviewVerdict, ThreadOutcome } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { type AnonymousTools, anonymousSessionTools } from './anonymous-tools';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
+import { type SetupTools, setupSessionTools } from './setup-tools';
 
 export { CONSOLE_TOOLS_SERVER };
 export const OPEN_PULL_REQUEST_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__open_pull_request`;
@@ -230,8 +230,8 @@ export function consoleToolsServer(
     newRelic?: NewRelicQuery | null;
     browser?: BrowserTools | null;
     processes?: ProcessTools | null;
-    /** The setup tools of an Anonymous Session the operator started. */
-    anonymous?: AnonymousTools | null;
+    /** The Setup tools of the operator's chat. */
+    setup?: SetupTools | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -248,7 +248,7 @@ export function consoleToolsServer(
     newRelic = null,
     browser = null,
     processes = null,
-    anonymous = null,
+    setup = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -318,7 +318,7 @@ export function consoleToolsServer(
             ),
           ]
         : []),
-      ...(anonymous ? anonymousSessionTools(anonymous, sessionId, signal) : []),
+      ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
       ...sessionTools(browser, processes, sessionId, signal),
     ],
   });

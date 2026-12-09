@@ -444,9 +444,9 @@ own browser, opened by Inspect. It reads and edits the tab's page through the da
 and refuses the rest.
 
 **Found database**:
-A database the console found on this Mac, in a Docker container or installed on the Mac itself, that is not a Connection yet.
-The operator sets it up as a Connection, which asks for its login, or ignores it. It shows beside the local Connections on the
-Connections page.
+A database on this Mac, in a Docker container or installed on the Mac itself, that is not a Connection yet. No page lists
+them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and sets one up when
+the operator asks, asking for its login.
 
 **Local tool**:
 A command line tool the Mac already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
@@ -501,8 +501,8 @@ _Avoid_: child agent, worker
 
 **Session panel**:
 The right-hand panel that gathers a Session's surfaces (Browser and Terminals), its branch, pull requests and Changes,
-which opens the Session diff, its servers, Connections, opened Repos and Output files, and its lineage: the Session that
-started it, the Sessions it started and its subagents.
+which opens the Session diff, its servers, opened Repos and Output files, and its lineage: the Session that started it,
+the Sessions it started and its subagents.
 
 **Batch card**:
 What the starting Session's transcript shows for a `spawn_sessions` call: each Spawned Session with its state, branch and
@@ -554,25 +554,34 @@ conversation and followed as the agent moves to another branch. It shows only on
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a
 repository into it. When the operator names an imported Repo, the agent joins it with `join_repo`, and the Session
-becomes a Session in that Repo. In a chat the operator started, the agent also sets up Connections, remote MCP
-Servers and Connectors, reads files, folders, pages and other apps' Keychain items with secrets swapped for Secret
-placeholders, and asks for a secret in a Masked field. Each of these runs at once, with no Approval. A Verification or
-Fix for a Service with no local Repo runs in one that holds a clone of the Service's Git URL.
+becomes a Session in that Repo. A Verification or Fix for a Service with no local Repo runs in one that holds a clone of
+the Service's Git URL.
+
+**Setup tools**:
+The console tools a Session message gets in any Session but a PR Session to set things up: add, edit, check, list and delete
+Connections, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
+and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
+Each runs at once, with no Approval. A save, or an edit of the config or secret, checks the credentials with one real
+read first and changes nothing when it fails, unless the agent turns `check` off or the type has no server to check
+with. Jobs, PR Sessions and Reply in thread do not get them.
+_Avoid_: anonymous tools
 
 **Masking**:
 The one rule the console holds over a run: a password or credential the console stores in the Keychain is never shown in
 plain text. Wherever it would reach the operator (a page, the transcript, tool output, the Action Log, the Terminals
-dock's output, a log, or text the console posts to a Git host) it reads `[redacted]`. Masking never blocks a call.
+dock's output, a log, or text the console posts to a Git host) it reads `[redacted]`. A field that holds one of the
+console's own fixed words keeps it: a Connection's type, Access Level and status, and a Connector's id. Masking never
+blocks a call.
 Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts,
 `state.db`) are not masked.
 _Avoid_: redaction (a Sample's values are redacted by pattern), censoring
 
 **Masked field**:
-The password input an Anonymous Session shows when its agent needs a secret the operator has to type. The value goes to
+The password input a Session shows when its agent needs a secret the operator has to type. The value goes to
 the daemon, never to the agent, the transcript or the logs, and the agent gets a Secret placeholder.
 
 **Secret placeholder**:
-The `{{secret:<n>}}` token an Anonymous Session's agent gets in place of a secret: one the operator typed in a Masked field,
+The `{{secret:<n>}}` token a Session's agent gets in place of a secret: one the operator typed in a Masked field,
 or one the console swapped out of a file, page or Keychain item it read. The daemon keeps the value in memory for that
 Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
 the operator sees; a Secret placeholder covers what the agent gets.
@@ -600,14 +609,15 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Access Level. Every Session and every run reaches every Connection whose
-Access Level is not none. It is On this Mac when its host is local
+A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one by asking the
+agent in any Session, which uses the Setup tools; there is no Connections page. Every Session and every run reaches
+every Connection whose Access Level is not none. It is On this Mac when its host is local
 (`localhost`, `127.0.0.1`, a Docker address) and External otherwise; the host decides, nothing is stored.
 _Avoid_: datasource, DB
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it, and the Connection's server
-launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+What the agent may do on a Connection: none, read, or read and write. The operator sets it by asking the agent in any
+Session, and the Connection's server launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:
@@ -680,7 +690,8 @@ _Avoid_: upgrade
 A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
 ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
 Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
-Session, the Connection, the integration, the pull request or the Monitor page.
+Session, the integration, the pull request or the Monitor page. One about a Connection opens Sessions, where the operator
+asks the agent to fix it.
 _Avoid_: notification, push
 
 **Remembered view**:

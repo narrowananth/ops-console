@@ -20,10 +20,7 @@ import {
   type CliProxySetting,
   type CompactMonitor,
   type ConnectBody,
-  type ConnectionTestResult,
-  type ConnectionType,
   ConnectorId,
-  type CreateConnection,
   type CreateProcessBody,
   type CreateScan,
   type CreateSkill,
@@ -34,10 +31,7 @@ import {
   cliProxySchema,
   committedSessionSchema,
   compactedMonitorSchema,
-  connectionCheckSchema,
   connectionListSchema,
-  connectionSchema,
-  connectionTestResultSchema,
   connectorListSchema,
   connectorSchema,
   consoleRelaySchema,
@@ -129,7 +123,6 @@ import {
   storageReportSchema,
   type Tab,
   tabSchema,
-  type UpdateConnection,
   type UpdateMcpServer,
   type UpdateWhen,
   updateStateSchema,
@@ -775,46 +768,6 @@ export function useConnections() {
   return useQuery({ queryKey: queryKeys.connections, queryFn: () => apiGet('/connections', connectionListSchema) });
 }
 
-function useConnectionMutation<V, R = unknown>(send: (variables: V) => Promise<R>) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: send,
-    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.connections }),
-  });
-}
-
-export function useCreateConnection() {
-  return useConnectionMutation((body: CreateConnection) =>
-    apiSend('POST', '/connections', body, z.object({ data: connectionSchema })),
-  );
-}
-
-export function useUpdateConnection() {
-  return useConnectionMutation(({ id, body }: { id: string; body: UpdateConnection }) =>
-    apiSend('PATCH', `/connections/${id}`, body, z.object({ data: connectionSchema })),
-  );
-}
-
-export function useDeleteConnection() {
-  return useConnectionMutation((id: string) => apiSend('DELETE', `/connections/${id}`, undefined, z.undefined()));
-}
-
-export function useCheckConnection() {
-  return useConnectionMutation((id: string) =>
-    apiSend('POST', `/connections/${id}/checks`, undefined, z.object({ data: connectionCheckSchema })),
-  );
-}
-
-/** Tests an unsaved Connection; nothing is stored. */
-export function useTestConnection() {
-  return useMutation({
-    mutationFn: (body: { type: ConnectionType; config: Record<string, unknown>; secret?: string }) =>
-      apiSend('POST', '/connections/tests', body, z.object({ data: connectionTestResultSchema })).then(
-        (response): ConnectionTestResult => response.data,
-      ),
-  });
-}
-
 /** Checked again whenever the window comes back into focus, as it does on the way back from System Settings. */
 export function useDiskAccess() {
   return useQuery({
@@ -874,39 +827,13 @@ export function useInstallLocalTools() {
   });
 }
 
-/** The databases found on this Mac that are not Connections yet, ignored ones included (each says so). Read once, then on Rescan. */
+/** The databases found on this Mac that are not Connections yet, ignored ones included (each says so). Read once. */
 export function useFoundDatabases() {
   return useQuery({
     queryKey: queryKeys.foundDatabases,
     queryFn: () => apiGet('/machine/local-databases', foundDatabaseListSchema),
     staleTime: Number.POSITIVE_INFINITY,
   });
-}
-
-/** Rescan: looks at Docker and the Mac again and keeps the answer as the list. */
-export function useScanFoundDatabases() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiSend('POST', '/machine/local-databases/scan', undefined, foundDatabaseListSchema),
-    onSuccess: (list) => client.setQueryData(queryKeys.foundDatabases, list),
-  });
-}
-
-/** Ignore hides one found database for good; Stop ignoring shows it again. The list is read again after either. */
-export function useIgnoreFound() {
-  const client = useQueryClient();
-  const refresh = () => void client.invalidateQueries({ queryKey: queryKeys.foundDatabases });
-  return {
-    ignore: useMutation({
-      mutationFn: (key: string) => apiSend('POST', '/machine/local-databases/ignore', { key }, z.undefined()),
-      onSuccess: refresh,
-    }),
-    unignore: useMutation({
-      mutationFn: (key: string) =>
-        apiSend('DELETE', `/machine/local-databases/ignore/${encodeURIComponent(key)}`, undefined, z.undefined()),
-      onSuccess: refresh,
-    }),
-  };
 }
 
 /** Pending Keychain calls past 10 seconds; `/ws` sends `keychain.wait_changed` on each change. */

@@ -70,12 +70,6 @@ import { SIGN_IN_CHECKS, type SignInChecks } from '../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../monitor/log-source-config';
 import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
-import {
-  ANONYMOUS_SETUP_INSTRUCTIONS,
-  type AnonymousTools,
-  anonymousToolOf,
-  parseAnonymousCall,
-} from './anonymous-tools';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { type IntegrationInput, integrationInputSchema, runCli } from './integration-cli';
@@ -131,6 +125,7 @@ import {
   SessionsService,
   subagentsOf,
 } from './sessions.service';
+import { parseSetupCall, SETUP_INSTRUCTIONS, type SetupTools, setupToolOf } from './setup-tools';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import {
   bundledSkillDenials,
@@ -447,10 +442,10 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** Who runs the setup tools of an Anonymous Session. Set once by the Anonymous tools module. */
-  private anonymousTools: AnonymousTools | null = null;
+  private setupTools: SetupTools | null = null;
 
-  setAnonymousTools(tools: AnonymousTools): void {
-    this.anonymousTools = tools;
+  setSetupTools(tools: SetupTools): void {
+    this.setupTools = tools;
   }
 
   /** Who runs the process tools. Set once by the Processes module. */
@@ -1504,10 +1499,10 @@ export class AgentRuntime implements OnModuleDestroy {
       // Claude Code finds a conversation by its folder: one begun in a scratch copy moves to this run's folder.
       else await this.transcripts.place(resume, configDir, run.workingDir);
     }
-    // The setup tools: an Anonymous Session's operator chat, never a job.
-    const anonymous = isOperatorChat(run) && this.anonymousTools?.offers(run.sessionId) ? this.anonymousTools : null;
+    // The Setup tools: the operator's chat in any Session, never a job or a pull request Round.
+    const setup = isOperatorChat(run) && this.setupTools?.offers(run.sessionId) ? this.setupTools : null;
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, anonymous ? ANONYMOUS_SETUP_INSTRUCTIONS : undefined]
+    const instructions = [kind?.instructions, connectionsNote, setup ? SETUP_INSTRUCTIONS : undefined]
       .filter((part) => part !== undefined)
       .join('\n\n');
 
@@ -1640,7 +1635,7 @@ export class AgentRuntime implements OnModuleDestroy {
             newRelic,
             browser,
             processes,
-            anonymous,
+            setup,
           })
             .filter(([, offered]) => offered)
             .map(([name]) => name),
@@ -1654,7 +1649,7 @@ export class AgentRuntime implements OnModuleDestroy {
           newRelic ||
           browser ||
           processes ||
-          anonymous
+          setup
           ? {
               mcpServers: {
                 [CONSOLE_TOOLS_SERVER]: consoleToolsServer(
@@ -1669,7 +1664,7 @@ export class AgentRuntime implements OnModuleDestroy {
                     newRelic,
                     browser,
                     processes,
-                    anonymous,
+                    setup,
                     signal: run.abort.signal,
                   },
                   run.sessionId,
@@ -2205,12 +2200,12 @@ export class AgentRuntime implements OnModuleDestroy {
         command: `submit the results of ${round.replace('_', ' ')}`,
       };
     }
-    const anonymousTool = anonymousToolOf(toolName);
-    if (anonymousTool) {
-      const parsed = parseAnonymousCall(anonymousTool, toolInput);
-      if ('error' in parsed || !this.anonymousTools) return null;
+    const setupTool = setupToolOf(toolName);
+    if (setupTool) {
+      const parsed = parseSetupCall(setupTool, toolInput);
+      if ('error' in parsed || !this.setupTools) return null;
       try {
-        const { target, command } = this.anonymousTools.plan(run.sessionId, parsed.call);
+        const { target, command } = this.setupTools.plan(run.sessionId, parsed.call);
         return { kind: ActionKind.Query, target, command };
       } catch {
         // The call cannot run: the tool answers why, and nothing leaves the console.
@@ -2265,6 +2260,12 @@ export class AgentRuntime implements OnModuleDestroy {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
       if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
+      // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.
+      if (input.hook_event_name === 'PostToolUseFailure') {
+        const mcp = mcpTool(input.tool_name);
+        const connection = mcp ? this.connections.find(mcp.server) : null;
+        if (connection) this.connections.failed(connection.id);
+      }
       const row = run.toolRows.get(input.tool_use_id);
       if (!row) return {};
       if (input.hook_event_name === 'PostToolUse') this.actionLog.finish(row, ActionOutcome.Ok);

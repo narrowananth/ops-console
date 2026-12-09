@@ -28,16 +28,21 @@ export function UsageBar({
   pct,
   resetsAt,
   accentAt,
+  compact = false,
 }: {
   label: string;
   tip: string;
   pct: number | null;
   resetsAt: string | null;
   accentAt: number;
+  /** In the sidebar's accounts popover: the bar stops at 15rem instead of filling the row. */
+  compact?: boolean;
 }) {
   const hot = pct !== null && pct >= accentAt;
   return (
-    <div className="grid grid-cols-[48px_minmax(0,1fr)_160px] items-center gap-2.5">
+    <div
+      className={`grid ${compact ? 'grid-cols-[48px_minmax(0,15rem)_160px]' : 'grid-cols-[48px_minmax(0,1fr)_160px]'} items-center gap-2.5`}
+    >
       <span title={tip} className="text-xs text-neutral-700">
         {label}
       </span>

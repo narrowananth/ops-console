@@ -139,7 +139,7 @@ export function EditPrompt({
         label="Edit message"
         handle={editor}
         takesPicks
-        placeholder="Edit the message. @ files, $ skills, / commands, # connections, & repos"
+        placeholder="Edit the message. @ files, $ skills, / commands, & repos"
         onSubmit={rerun}
         toolbar={
           <>

@@ -161,25 +161,3 @@ test('a Result per Connection and the Comparison are drawn in the Session, diffe
   await expect(compared).toContainText('1 of 2 fields differ.');
   await expect(page.getByText('2 rows across 2 of 2 Connections. The plan differs.')).toBeVisible();
 });
-
-test('a Connection has no Environment, and Read / write is offered for any database', async ({ page }) => {
-  await page.route('**/api/connections', (route) => route.fulfill({ json: { data: [], meta: { next_cursor: null } } }));
-  await page.goto(`${daemon.url}/connections#token=${daemon.token}`);
-  await page.getByRole('button', { name: '+ Add connection' }).click();
-  await page.getByRole('button', { name: /^Postgres/ }).click();
-
-  const access = page.getByRole('group', { name: 'Claude access' });
-  await access.getByText('Read / write').click();
-  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeChecked();
-  await expect(page.getByRole('group', { name: 'Environment' })).toHaveCount(0);
-  await expect(access.getByRole('radio', { name: 'Read / write' })).toBeEnabled();
-
-  // Firebase has a read-only server now.
-  await page.getByRole('button', { name: '← Back' }).click();
-  await page.getByRole('button', { name: '+ Add connection' }).click();
-  await page.getByRole('button', { name: /^Firebase/ }).click();
-  await expect(
-    page.getByRole('group', { name: 'Claude access' }).getByRole('radio', { name: 'Read-only' }),
-  ).toBeChecked();
-  await expect(page.getByLabel('Service account key (JSON or base64)')).toBeVisible();
-});
