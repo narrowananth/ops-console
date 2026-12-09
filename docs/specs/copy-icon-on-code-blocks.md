@@ -1,7 +1,6 @@
 # Copy icon on code blocks
 
 **Status:** shipped
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent's terminal.
 **Design:** none. The icon follows the console's own Copy button on a step's raw output.
 
 ## Problem
@@ -34,7 +33,7 @@ other.
    close or toggle what sits around it.
 9. One block's state is its own: copying one never shows a check on another.
 10. A block of a streaming message copies the text received so far. The icon stays while text arrives.
-11. A terminal pane gets no icon: the Terminals dock and the Setup agent's terminal are live shells, and the Dev tools terminals draw their transcript as terminal lines. Their text is the operator's to select.
+11. A terminal pane gets no icon: the Terminals dock's panes are live shells. Their text is the operator's to select.
 
 ## Settled
 
@@ -56,7 +55,7 @@ No change. The copy runs in the browser on text already shown; it reads nothing 
 
 Every screen that draws a block gets the icon: the Session transcript, a Report, a pull request thread and review, the
 Alert drawer and its Sample dialog, the Agent runs page detail, Approvals and the attachment viewer. States: idle, hover or focus, copied,
-not copied. No loading or empty state; PROD changes nothing. The Running tray has no block.
+not copied. No loading or empty state. The Running tray has no block.
 
 ## Rejected
 

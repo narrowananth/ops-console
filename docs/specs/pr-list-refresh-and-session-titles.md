@@ -1,7 +1,7 @@
 # Pull request list refresh, Session titles and the Approval card
 
 **Status:** shipped
-**Design:** Workspace Pull requests tab and Session header; Approval card (`design/ops-console.html`, `.approval`).
+**Design:** Pull requests page and Session header; Approval card (`design/ops-console.html`, `.approval`).
 
 ## Problem
 
@@ -28,8 +28,8 @@ flat pink box.
    meanwhile keeps their name, and later runs never rename it. With no `ai-title` within a few seconds the first
    sentence stays.
 6. The Session title is the same size as the Repo name before it.
-7. An Approval shows as a card: kind icon, "Approval needed", the kind, a PROD badge, the summary, the command in a
-   mono block, then Approve and Deny. An integration CLI write adds "Don't ask again this Session for <cli>" between them.
+7. An Approval, one of Claude Code's own edit or command prompts, shows as a card: kind icon, "Approval needed", the
+   kind (File edit or Action), the summary, the command in a mono block, then Approve and Deny.
 
 ## Not required
 

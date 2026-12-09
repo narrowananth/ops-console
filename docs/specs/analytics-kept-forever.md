@@ -5,7 +5,7 @@
 
 ## Problem
 
-Deleting a Session deleted every step, subagent and cost line of its runs, and retention dropped all of them after 90 days, so the Usage tab could never show more than 90 days and lost runs whenever the operator cleaned up. The operator wants deleting to take Sessions, their files and big storage only, never usage or run history. They also could not see why a run failed: the console kept the error text only for a sandbox refusal and forgot it at the next restart.
+Deleting a Session deleted every step, subagent and cost line of its runs, and retention dropped all of them after 90 days, so the Usage tab could never show more than 90 days and lost runs whenever the operator cleaned up. The operator wants deleting to take Sessions, their files and big storage only, never usage or run history. They also could not see why a run failed: the console kept the error text of one kind of refusal only and forgot it at the next restart.
 
 ## Behavior
 
@@ -18,13 +18,13 @@ Deleting a Session deleted every step, subagent and cost line of its runs, and r
 7. The Usage tab has All time, from the first day of the Usage history. The four figures, cost per day and By account come from the Usage history for every range. By work, By subagent type and Top spenders come from the run detail. All time hides them: one note says they cover the last 90 days, and its 90 days button switches the range. All time also says the Usage history is kept on this Mac for as long as Ops Console runs here, since its first day, and that deleting Sessions never removes it.
 8. Every failed run keeps its exact error, redacted and cut to 500 characters, in its Run outcome: the SDK's result text, the words of an API error with its code, or what was thrown. A run retried on another account keeps the error and code of the attempt that ended it. A failed subagent keeps the SDK's summary; one the run's end cut off, with no error of its own, is not counted as failed in the Usage history.
 9. The failure class is read from the outcome first (usage limit, signed out, interrupted), then the error code, then the error's words, then the last failed step (tool error). It says whether a Retry may work, and for a usage limit when it resets.
-10. `GET /agent-runs/failures` lists failed runs and failed subagents, newest first, a page at a time, filtered by range, account and failure class. A row stays after its Session is deleted, with the title copied when the run ended and `session_exists` false.
+10. `GET /agent-runs/failures` lists failed runs and failed subagents, newest first, a page at a time, filtered by range, account, one or several failure classes, a subagent type, and runs or subagents only. A row stays after its Session is deleted, with the title copied when the run ended and `session_exists` false.
 11. Privacy says under its delete actions: "Usage history is never deleted here. Run details are kept 90 days, then cleared automatically."
 
 ## Settled
 
 - **Two tiers**: the Usage history is kept forever; the run detail and Run outcomes 90 days. Neither is tied to a Session.
-- **Written at the run's end**: from the run's final usage row, so a run that moved accounts after a limit counts whole for the second one, as before.
+- **Written at the run's end**: from the run's final usage row, so a run that moved accounts after a limit counts whole for the second one.
 - **Price version**: `PRICE_VERSION` in the price table goes up with every price change; history keeps the cost it was written with.
 - **Dismiss**: unchanged; it clears the tray's outcome on the Session and leaves the Run outcome.
 - **Backfill**: the migration fills the Usage history from the run usage still kept, at most 90 days, priced at version 1. Older history was already pruned and is gone. Runs counted by the backfill have the outcome `''`; zero-token runs from before have no row and do not count. A run still going when the daemon stopped for the upgrade is left out of the backfill and counted once at the next start.
@@ -95,9 +95,9 @@ CREATE TABLE run_daily (
 
 `range` also takes `all`. For `all`, `from` is the first day of the Usage history and `work`, `subagent_types` and `runs` are empty: the run detail is not read.
 
-### `GET /agent-runs/failures?range=today|7d|30d|90d&account=<id>&class=<FailureClass>&limit=&cursor=`
+### `GET /agent-runs/failures?range=today|7d|30d|90d&account=<id>&class=<FailureClass>[,…]&agent_type=&source=run|subagent&limit=&cursor=`
 
-`range` defaults to `7d`; `all` is refused with `validation_failed`. `account` is an id, `cliproxy`, or `none`. `limit` 1 to 200, default 50. Returns `{ data: RunFailure[], meta: { next_cursor } }`:
+`range` defaults to `7d`; `all` is refused with `validation_failed`. `account` is an id, `cliproxy`, or `none`. `class` takes one or several Failure classes, comma separated. `agent_type` keeps failures of a subagent of that type, or of a run whose last failed step ran in one. `limit` 1 to 200, default 50. Returns `{ data: RunFailure[], meta: { next_cursor } }`:
 
 ```json
 {
@@ -105,7 +105,7 @@ CREATE TABLE run_daily (
   "session_id": "…", "session_title": "Fix cart", "session_exists": true,
   "run_started_at": "…", "at": "…",
   "account_id": "a1|cliproxy|null", "purpose": "chat|null", "outcome": "failed|rate_limited|signed_out|interrupted|null",
-  "failure_class": "usage_limit|signed_out|provider_error|transport_error|permission_error|sandbox|tool_error|interrupted|unknown",
+  "failure_class": "usage_limit|signed_out|provider_error|transport_error|permission_error|tool_error|interrupted|unknown",
   "message": "…|null", "code": "overloaded|null", "retryable": true, "resets_at": "…|null",
   "failed_tool": "Bash|null", "agent_id": "t1|null", "agent_type": "Explore|null"
 }
@@ -113,7 +113,7 @@ CREATE TABLE run_daily (
 
 ## UI
 
-Usage: All time in the range control. On All time a quiet line under the picker reads "Usage history is kept on this Mac for as long as Ops Console runs here, since Tue 1 Dec. Deleting Sessions never removes it.", and one note card stands in for By work, By subagent type and Top spenders: "By work, By subagent type and Top spenders cover the last 90 days. Pick 90 days or less to see them.", with 90 days a button. Ranges of 90 days or less are as before. A range over 120 days labels bars by date. Privacy: under the delete actions, "Usage history is never deleted here. Run details are kept 90 days, then cleared automatically."
+Usage: All time in the range control. On All time a quiet line under the picker reads "Usage history is kept on this Mac for as long as Ops Console runs here, since Tue 1 Dec. Deleting Sessions never removes it.", and one note card stands in for By work, By subagent type and Top spenders: "By work, By subagent type and Top spenders cover the last 90 days. Pick 90 days or less to see them.", with 90 days a button. Ranges of 90 days or less show those three sections. A range over 120 days labels bars by date. Privacy: under the delete actions, "Usage history is never deleted here. Run details are kept 90 days, then cleared automatically."
 
 ## Glossary
 
@@ -128,4 +128,4 @@ Usage: All time in the range control. On All time a quiet line under the picker 
 
 ## Out of scope
 
-- The failures table on the Agent runs page, built on this API by its own change.
+- The Failures table on the Agent runs page, which reads this API.

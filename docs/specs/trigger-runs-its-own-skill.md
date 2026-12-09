@@ -18,10 +18,11 @@ pack split its skills into two lists, the pack's and the Trigger skills, which r
 1. Verify, Fix, Review PR, Check reply and Address comments each run the Trigger skill that ships with the console:
    `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address`. The operator cannot
    pick another skill for a Trigger.
-2. A Trigger's run loads its Trigger skill and no other skill. Reply in thread loads none. A Session message is
-   unchanged: it sees every skill, and `$name` runs the one it names.
-3. A job or Round copies its Trigger skill when it starts, as before. A job that started before this version keeps the
-   skill it copied; any Helper skills it copied are no longer loaded on a retry.
+2. A Trigger's run loads its Trigger skill and, outside a pull request's Round, the Default skills, and no other
+   skill. Reply in thread loads only the Default skills. A Session message sees every skill, and `$name` runs the one
+   it names.
+3. A Verification or a Fix copies its Trigger skill when it starts, and a Fix stage's retry runs that copy. A Round's
+   turns, and the operator's messages between Rounds, load the Trigger skill of the Round's button.
 4. A button names only what it does ("Verify with agent", "Fix with agent", "Review PR"); it never names a skill.
 
 ### Verify and Fix read the production branch
@@ -33,8 +34,8 @@ pack split its skills into two lists, the pack's and the Trigger skills, which r
 
 6. A Fix runs Branch, Skill and PR. Its branch is `fix/<slug>`. It makes no Jira issue, writes no Jira key into the
    commit or pull request title, and moves no issue to In Review.
-7. A Fix that stopped at the Ticket stage before this version resumes at Branch.
-8. A Jira ticket an earlier Fix made stays in its Alert's history as the Ticket created event.
+7. A Fix stopped at a Ticket stage resumes at Branch.
+8. A Jira ticket a Fix made stays in its Alert's history as the Ticket created event.
 9. Jira stays an Integration for Sessions. Its config holds the site only.
 
 ### Pages
@@ -43,24 +44,24 @@ pack split its skills into two lists, the pack's and the Trigger skills, which r
     address does.
 11. The Ops Console pack in Discover lists all its skills in one list, by name: the pack's skills and the five Trigger
     skills. Each Trigger skill carries a tag naming the button that runs it. The pack's count includes them.
-12. Install and Uninstall add and remove the pack's own skills in the `/` menu. The Trigger skills stay whatever the
-    pack's state.
+12. Install and Uninstall add and remove the pack's own skills in the `$` menu. The Trigger skills stay whatever the
+    pack's state, and the `$` menu never lists them.
 13. A Custom Skill shows no "Used by" and no Trigger it runs on. Deleting or renaming one touches no Trigger.
 
 ## Settled
 
-- **No settings**: the Trigger skill, Helper skills, Branch and Jira ticket settings go with the page; each now behaves
-  as its old default (built-in skill, none, the default branch, no ticket).
+- **No settings**: a Trigger has no skill pick, no Helper skills, no Branch and no Jira ticket setting. It runs the
+  console's Trigger skill, loads no Helper skill, reads the default branch and makes no ticket.
 - **Migration**: drops the Trigger settings and Helper skill tables, the Branch copies on Reports and Fixes and the
   Fix's Jira columns; a Fix at `ticket` moves to `branch`; the Jira config loses everything but `site`.
 
 ## Not required
 
-- **A Helper skill on an old job's retry**: the retry loads only its Trigger skill.
-- **The Jira key of an old Fix on its retry**: a Fix with a ticket that fails at PR and is retried commits and titles
+- **A Helper skill on an older job's retry**: the retry loads only the job's Trigger skill.
+- **The Jira key of an older Fix on its retry**: a Fix with a ticket that fails at PR and is retried commits and titles
   without the key, and moves no issue.
-- **The Branch of an old Fix on its retry**: a Fix started on another Branch before this version and retried after
-  branches from, and opens its pull request against, the Repo's default branch.
+- **The Branch of an older Fix on its retry**: a Fix started on another Branch and retried branches from, and opens its
+  pull request against, the Repo's default branch.
 
 ## Safety
 
@@ -82,19 +83,20 @@ UPDATE connectors SET config = json_remove(config, '$.project_key', '$.issue_typ
 
 ### `GET /triggers`, `PATCH /triggers/:trigger`
 
-Removed.
+Answer 404.
 
 ### `GET /skill-packs`
 
-`trigger_skills` keeps its shape: the Trigger skills shown under Ops Console, each with the Trigger that runs it.
+`trigger_skills` lists the Trigger skills shown under Ops Console, each with the Trigger that runs it; it is empty on
+every other pack.
 
 ### `Fix`
 
-Loses `jira_key`, `jira_url` and `ticket_skipped`. `stage` is `branch`, `steps` or `pr`.
+No `jira_key`, `jira_url` or `ticket_skipped`. `stage` is `branch`, `steps` or `pr`.
 
 ### WebSocket `fix.advanced`
 
-Loses `jira_key`.
+`{ fix_id, alert_id, stage, status, pr_number }`, with no `jira_key`.
 
 ## UI
 

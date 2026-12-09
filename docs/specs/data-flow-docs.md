@@ -13,21 +13,24 @@ An operator deciding whether to install Ops Console wants to know where their da
 2. The section names the one request that goes to a host the project controls: the update check, which asks GitHub for the latest release, and the download of an update. It says the app never calls opsconsole.org.
 3. The section links the data-flow docs page by its full `https://opsconsole.org/docs/data-flow/` address, so the link works on GitHub and on the site.
 4. `/privacy/` shows the same section, built from `PRIVACY.md`. The repo and the site hold one text.
-5. `/docs/data-flow/` exists. The docs sidebar lists it after "Claude accounts and CLIProxy" and before "Safety".
-6. The page draws the line by who calls the service. The console's own fixed calls (Scan, Health check, pull request list, Recheck, Pull request opening) go from the daemon to the service with no model turn, and their results stay on the Mac. A call the agent makes (an MCP Server tool, `run_integration` output, a file it reads) sends its result on to Anthropic's API as part of the run. A command a run executes goes from the Mac to the host it names, since the Run sandbox does not limit hosts, and its output goes to the agent and on to Anthropic's API. A page in a Session's Chrome and a Terminals process call what they call as the operator's own browser and shell do, with no model in between.
+5. `/docs/data-flow/` exists. The docs sidebar lists it under Safety and data, after "Claude accounts" and before "Safety".
+6. The page draws the line by who calls the service. The console's own fixed calls (Scan, Health check, pull request list, Recheck, Pull request opening) go from the daemon to the service with no model turn, and their results stay on the Mac. A call the agent makes (an MCP Server tool, `run_integration` output, a file it reads) sends its result on to Anthropic's API as part of the run. A command a run executes goes from the Mac to the host it names, since nothing limits the hosts a run's commands reach, and its output goes to the agent and on to Anthropic's API. A page in a Session's Chrome and a Terminals process call what they call as the operator's own browser and shell do, with no model in between.
 7. The page says stored Samples and Reports reach Anthropic only when a Verification or Fix puts them in a prompt, and that this holds for the records of a Log folder too.
 8. The page groups Connectors by route and says for each group who calls the service and where the result goes:
    - CLI Connectors the daemon calls: Datadog, GitHub, GitLab, Bitbucket and slashdocs.
    - Hosted MCP servers: Loki logs through Grafana Cloud with the console's own sign-in, and New Relic logs with the sign-in Claude Code stored or, on the key route, New Relic's API called with a key in the Keychain and a console tool for the agent.
-   - MCP Connectors Claude Code calls: Jira, Slack, Sentry, Shopify, GitHub, Datadog and Bitbucket through Atlassian.
+   - Loki's own address: Loki logs on a self-hosted Grafana or a Direct Loki, read by the daemon with the token in the Keychain.
+   - MCP Connectors Claude Code calls: Jira, Slack, Sentry, Shopify, GitHub, Datadog, Figma, Notion, Shortcut and Bitbucket through Atlassian.
+   - MCP servers with a key: Render and Terraform, started through `npx mcp-remote` with the key from the Keychain.
+   - Programs on the Mac: the Local tools the agent runs as the operator would, and the console's own check of which exist.
    - The Log folder (OpenTelemetry logs): read on the Mac, no service called.
    - The AWS CLI and CloudWatch MCP server (CloudWatch logs).
    - The Google bridge: Google Docs, Sheets and Drive. The agent never sees the refresh token.
 9. With CLIProxy as the Claude account hub, the page says prompts go to a CLIProxy server on the Mac and from there to the providers the operator configured. Without it, they go to Anthropic's API under the active Claude account.
 10. The page says Claude Code, which the console runs, has its own traffic to Anthropic and its own settings under Anthropic's terms. The console sets no opt-out for it and makes no promise about it.
-11. The page says rows read from a PROD Connection are part of what goes to Anthropic's API, and points to Access Level as the control.
+11. The page says rows the agent reads from a Connection to production data are part of what goes to Anthropic's API, and points to Access Level as the control.
 12. The Safety page and the home page each link to the data-flow page once.
-13. `PRIVACY.md` keeps `What leaves your Mac`, `Google data` and `Your control` as they are. The effective date moves to the day this ships.
+13. `PRIVACY.md` has `What leaves your Mac`, `Google data` and `Your control` after the section, and its effective date at the top.
 14. The site build still passes: every page builds, every internal link has a page, no page loads anything from a third party, and `/privacy/` does not show the text `PRIVACY.md`.
 
 ## Settled
@@ -36,7 +39,7 @@ An operator deciding whether to install Ops Console wants to know where their da
 - **Form**: tables and short prose. No picture, no text diagram, no change to the Markdown converter.
 - **Grouping**: by route, not one row per Connector, so adding a Connector does not need an edit unless it opens a new route.
 - **Anthropic**: named for the console's own Claude accounts. For CLIProxy the text says "the providers you configured", as the policy does today.
-- **Glossary**: no new term. The text uses Connector, Claude account hub, Scan, Health check, Recheck, Verification, Fix, Sample, Report, Access Level and PROD as defined.
+- **Glossary**: no new term. The text uses Connector, Claude account hub, Scan, Health check, Recheck, Verification, Fix, Sample, Report and Access Level as defined.
 - **Link from `PRIVACY.md`**: a full URL, because a site-relative path breaks on GitHub.
 
 ## Not required
@@ -61,6 +64,5 @@ No change.
 
 ## Out of scope
 
-- Google OAuth verification and release signing. Both are on hold in `docs/roadmap.md`.
+- Google OAuth verification and release signing.
 - Opt-outs for Claude Code's own traffic.
-- The roadmap's numbered steps.

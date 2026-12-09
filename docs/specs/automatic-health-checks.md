@@ -1,7 +1,7 @@
 # Automatic health checks
 
 **Status:** shipped
-**Design:** Connections and Integrations in `design/ops-console.html`. The check strip, the problem banner and the history stripe depart from it: the design has none of them.
+**Design:** Integrations in `design/ops-console.html`. The check strip, the problem chip and the history stripe depart from it: the design has none of them.
 
 ## Problem
 
@@ -9,21 +9,21 @@ A Connection that loses its password, a Connector that signs out or an MCP serve
 
 ## Behavior
 
-1. Connections and Integrations each check themselves on a schedule: every 30 minutes, 1 hour, 2 hours, 6 hours, 12 hours, 24 hours, or off. Defaults are 2 hours for Connections and 1 hour for Integrations. The daemon runs the checks, so they happen with no browser open. The interval is the setting `health_checks`, and each page keeps its own.
-2. A run of Connections checks every Connection whose Access Level is not `none`, two at a time, each through the kept server of that Connection when one runs. A run of Integrations checks every Connector that is not `off`, and every registered, enabled MCP server no server-only Connector stands for, two at a time; each server is read alone in the active account. A check waits while one the operator started runs. Checks are the ones the pages already use, and send no write.
+1. Connections and Integrations are two areas, each checked on a schedule: every 30 minutes, 1 hour, 2 hours, 6 hours, 12 hours, 24 hours, or off. Defaults are 2 hours for Connections and 1 hour for Integrations. The daemon runs the checks, so they happen with no browser open. The interval is the setting `health_checks`, one per area. Integrations sets its own on its page; the Connections interval is set through the API.
+2. A run of Connections checks every Connection whose Access Level is not `none`, two at a time, each through the kept server of that Connection when one runs. A run of Integrations checks every Connector that is not `off`, and every registered, enabled MCP server no server-only Connector stands for, two at a time; each server is read alone in the active account. A check waits while one the operator started runs. Checks are the ones the console already makes, and send no write.
 3. The first run starts about 20 seconds after the daemon starts, then each area runs when its interval has passed since its last run. Turning an interval off stops that area. Only one run of an area goes at a time.
-4. Check now starts a run of the area at once and answers at once. The page shows "Checking… N of M done" while it goes.
+4. Check now on Integrations, or `POST /health-watch/:area/checks` for either area, starts a run at once and answers at once. The page shows "Checking… N of M done" while it goes.
 5. Every check is kept: its status, detail, latency and time. Two checks of the same item with the same status and detail within 30 seconds are kept once. The history stripe shows the last 24 checks, oldest first. The console keeps 90 days of checks, pruned like the rest of the run history.
 6. Failing means status `fail` or `auth`. An item that is failing shows "Failing 14 min" from the first check of its current run of failures, and its detail. An item that answers again after failing reads Recovered for an hour, with when it was down.
-7. A problem banner on each page names what is failing in that area. Up to three failing items are listed, each with its detail and since when. More than three fold into reasons: the two biggest groups of identical detail show with their item names and since when, and a Show all button opens the full list. When every item in the area answered at its last check, the page shows "Everything answers" and how many items were checked.
-8. The sidebar shows a red count on Connections and on Integrations while that area has failing items.
+7. One row at the top of Integrations holds the check strip ("Auto-check every" the interval, when it last checked and checks next, and Check now) and, at its right, what is failing: a chip, "<name> needs attention" or "N integrations need attention", that opens a list of every failing item with its detail, since when and its own action. When every item answered at its last check, it reads "Everything answers." and how many integrations were checked.
+8. The sidebar shows a red count on Integrations while that area has failing items. A failing Connection has no page: a Session whose runs used it shows a notice ([sessions-set-up-connections](sessions-set-up-connections.md) 17), and the desktop alert of Behavior 10 names it.
 9. When a check turns a working item into a failing one, and when it turns a failing one back, the daemon sends `health.changed` once. An item that stays down sends nothing more until it recovers. A Connection that fails at its first check counts as a break. A Connector or MCP server that has never answered is not set up: it reads as off, counts as failing nowhere and sends nothing. A burst of events for one answer is one check.
-10. With "Alert when a connection or integration breaks" on in Notifications, the page shows a desktop alert for each `health.changed`, under the same rules as run alerts: only when the console is open in a tab that is not in front and the browser allowed alerts. Clicking it brings the console's tab to the front and opens the Connection or the integration it names.
+10. With "Alert when a connection or integration breaks" on in Notifications, the page shows a desktop alert for each `health.changed`, under the same rules as run alerts: only when the console is open in a tab that is not in front and the browser allowed alerts. Clicking it brings the console's tab to the front and opens the integration it names, or the Sessions page for a Connection ([alert-click-through-and-themed-favicon](alert-click-through-and-themed-favicon.md)).
 11. An MCP server that a Connection registers for itself is not an Integration: its checks count under the Connection.
 12. An MCP server a Connector stands for is not an item of its own, as Integrations gives it no row. A server-only
     Connector already reads as its server. A server that fails while its Connector's own check passes (a CLI, a Google
     sign-in) fails that Connector's item with "MCP Server <name>: <reason>", and the Connector's pane names it too. The
-    banner, the sidebar count and Needs attention then count the same items.
+    chip, the sidebar count and Needs attention then count the same items.
 
 ## Settled
 
@@ -38,7 +38,7 @@ A Connection that loses its password, a Connector that signs out or an MCP serve
 
 ## Safety
 
-No change. The checks are the reads the pages already make: a Connection's check starts its read-only server and runs one read, a Connector's reads its CLI, an MCP server's reads its tools. Nothing writes, and PROD Connections stay read-only.
+No change. The checks are the reads the console already makes: a Connection's check starts its read-only server and runs one read, a Connector's reads its CLI, an MCP server's reads its tools. Nothing writes.
 
 ## Database
 
@@ -60,7 +60,7 @@ CREATE INDEX health_checks_checked_idx ON health_checks (checked_at);
 
 ### `GET /health-watch`
 
-Returns `{ data: HealthOverview }`: `areas.connections` and `areas.integrations` each with `interval`, `last_checked_at`, `next_check_at` (null when off) and `checking` (`{ done, total }` while a run goes, else null), and `items`, each with `area`, `target`, `id`, `name`, `kind`, `is_prod`, `status`, `detail`, `latency_ms`, `last_checked_at`, `failing_since`, `recovered_at` and `history` (up to 24 `{ status, at }`).
+Returns `{ data: HealthOverview }`: `areas.connections` and `areas.integrations` each with `interval`, `last_checked_at`, `next_check_at` (null when off) and `checking` (`{ done, total }` while a run goes, else null), and `items`, each with `area`, `target`, `id`, `name`, `kind`, `status`, `detail`, `latency_ms`, `last_checked_at`, `failing_since`, `recovered_at` and `history` (up to 24 `{ status, at }`).
 
 ### `POST /health-watch/:area/checks`
 
@@ -76,12 +76,12 @@ Server to client when an item breaks or recovers: `area`, `target`, `id`, `name`
 
 ## UI
 
-The check strip and problem banner at the top of Connections and Integrations, the history stripe, the failing and Recovered pills on each row, the red sidebar count, and the third alert switch in Notifications on Accounts & Privacy.
+The check strip and problem chip at the top of Integrations, the history stripe, the failing and Recovered pills on each row, the red sidebar count on Integrations, and the third alert switch in Notifications on Accounts & Privacy.
 
 ## Rejected
 
 - **Checking from the page**: nothing would run with the tab closed.
-- **One interval for both pages**: Connections start a database server per check, Integrations read CLIs; they cost differently.
+- **One interval for both areas**: Connections start a database server per check, Integrations read CLIs; they cost differently.
 
 ## Glossary
 

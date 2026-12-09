@@ -12,11 +12,11 @@ them by hand after every run.
 
 ## Behavior
 
-1. A process the operator started opens its page in the Browser panel when it begins listening, as before
+1. A process the operator started opens its page in the Browser panel when it begins listening
    ([session-browser](session-browser.md) 11a).
 2. A process the agent started opens no page by itself. The agent opens the page it wants the operator to see with its
    browser tool, which names the address it opens.
-3. The agent's servers still show in the Local servers list and the Session panel, and a click on a row opens one.
+3. The agent's servers show in the Local servers list and the Session panel, and a click on a row opens one.
 4. What must not regress: a process a reload finds already listening opens nothing, each port opens once, and a tab
    already on the site reloads instead of a new one opening.
 

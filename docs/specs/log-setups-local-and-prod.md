@@ -1,8 +1,7 @@
 # Loki and OpenTelemetry logs: a Local setup and a Prod setup
 
-**Status:** draft
+**Status:** shipped
 **Design:** the Loki logs and OpenTelemetry logs Connector panes in Integrations (`frontend/src/integrations/loki-logs.tsx`, `log-folder.tsx`): a Local / Prod switch at the top of each pane.
-**Open:** nothing was run against a real Loki, Grafana Cloud or Collector. Unverified: how Loki's HTTP API answers for the operator's version; the first start of a Local Loki with a tenant.
 
 ## Problem
 
@@ -18,14 +17,14 @@ setup, which then has to be typed again.
 1. Loki logs and OpenTelemetry logs each keep two setups, **Local** and **Prod**. The operator configures either one at any
    time, whichever is active, and each shows its own status. One is **active**, which the operator chooses with the switch
    "The Monitor reads this setup": the Monitor, its schedule, its Scans and the agent's Verify and Fix read the active one only. Datadog,
-   CloudWatch and New Relic are unchanged.
-2. A new Connector starts with Prod active. A Connector configured before this change keeps what it had as the Prod setup,
-   active, and its Local setup starts empty. Nothing moves and no migration runs: the new fields have defaults.
+   CloudWatch and New Relic have no setups.
+2. A new Connector starts with Prod active. A Connector config saved without the setup fields reads as the Prod setup,
+   active: the fields have defaults, so no migration runs.
 3. The active setup is kept in the Connector's own fields (`folder`; `route`, `datasource_uid`, `url`, `org_id`), which the
    readers and the health check already use. `active_setup` names it, and `parked` holds the other setup's values.
 3a. Configuring a setup that is not active (Connect with `setup`, or editing its fields) saves it as the parked setup and
     checks it with its own reads, which sets its own status. It never touches the active setup, its status, its secrets or the
-    Monitor. Configuring the active setup works as before. Each setup keeps its own status and last check in its fields, so
+    Monitor. Configuring the active setup is configuring the Connector. Each setup keeps its own status and last check in its fields, so
     both show their state in the pane while only one is read.
 4. `POST /connectors/:id/setup` with `{ setup: 'local' | 'prod' }` (`switchSetupSchema`) makes that setup active: the active
    values go into `parked`, the parked ones become the Connector's own, and `active_setup` changes. This is what the switch
@@ -34,7 +33,7 @@ setup, which then has to be typed again.
    It deletes no Service, Alert, Scan or secret. It is refused with `invalid_state` while a Scan of that source runs.
 5. After a switch the Connector's status is checked again for the new setup (a Local Loki that is not running reads `fail`
    with the reason; an empty setup reads `off` and asks to be set up). The schedule and every Scan read the new setup from
-   then on. A Scan's notes say which setup it read ("Reading the Local setup").
+   then on. A Scan of the Local setup says so in its notes ("Reading the Local setup"); a Scan of Prod adds no note.
 6. Switching back brings the other setup's fields back as they were, a token or sign-in included.
 
 ### Loki
@@ -53,19 +52,18 @@ setup, which then has to be typed again.
 10. The direct reader asks Loki's own API: `GET /loki/api/v1/query` for counts and `GET /loki/api/v1/query_range` for lines,
     with the same LogQL the MCP route sends, and gives the Scan the same Services, status codes, Alerts and filters. Labels are
     the same: `service_name` and `deployment_environment_name`.
-11. The agent: a Loki Alert read through the `direct` route has no Grafana MCP server for the agent, as an Alert from the Log
-    folder has none. Its brief says so and holds the Samples and the filter. A Grafana Cloud Alert keeps the Grafana tools.
+11. The agent: a Loki Alert read through `grafana_url` or `direct` has no Grafana MCP server for the agent, as an Alert from
+    the Log folder has none. Its brief says so and holds the Samples and the filter. Only `grafana_cloud` keeps the Grafana
+    tools.
 12. The `grafana_url` route lists the Grafana's data sources with `GET <url>/api/datasources` (type `loki`) for the picker, and
     reads Loki through `/api/datasources/proxy/uid/<uid>/loki/api/v1/...` (the same Loki calls as `direct`), with
     `Authorization: Bearer <service account token>`. The token is required, kept in the Keychain per setup, and needs the
     `Viewer` role. Reasons read plainly: "Could not reach Grafana at ...", "Grafana refused the token", "that address is not a
     Grafana", "that Grafana has no Loki data source".
-12a. The agent: a Loki Alert read through `grafana_url` or `direct` has no Grafana MCP server for the agent (its brief says
-     so and holds the Samples and the filter); only `grafana_cloud` keeps the Grafana tools.
 
 ### OpenTelemetry
 
-13. Each setup holds one `folder`, an absolute path on this Mac. The operator chooses it with the folder dialog as before.
+13. Each setup holds one `folder`, an absolute path on this Mac. The operator chooses it with the folder dialog.
     A Prod folder is whatever folder the production Collector's files reach: a mounted share or a copy. The console only reads
     this Mac's folders.
 
@@ -80,12 +78,12 @@ setup, which then has to be typed again.
     source; Loki URL, Tenant and Token); for OpenTelemetry the folder. The Integrations card says which setup is active and
     that one's status (`Local · http://localhost:3100`, `Prod · Grafana Cloud`, `Local · ~/otel`).
 15. A note under the switch says what the setup does: Local reads this Mac's Loki or folder; Prod reads production. Services
-    carry their env as before, so Local and Prod logs read as different Services when their env values differ.
+    carry their env, so Local and Prod logs read as different Services when their env values differ.
 
-### What must not regress
+### Disconnect
 
-16. Datadog, CloudWatch and New Relic; a Loki or OpenTelemetry Connector configured before this change reads as before; the
-    Monitor's Alerts, Verify and Fix; Disconnect, which removes the active setup's secrets and leaves `parked` and the Alerts.
+16. Disconnect removes the active setup's secret (the Grafana Cloud sign-in, or that setup's token) and, when the active
+    setup uses Grafana Cloud, Grafana's MCP server. It leaves `parked`, the other setup's token and the Alerts.
 
 ## Settled
 
@@ -147,7 +145,7 @@ self-hosted Grafana).
 ## Seams
 
 - **Config, parked setups and the switch** (backend + SQLite, over HTTP): 1 to 6, 3a, 13, 16.
-- **Direct and self-hosted Grafana Loki readers** (backend, a fake Loki and a fake Grafana HTTP server): 7 to 12a.
+- **Direct and self-hosted Grafana Loki readers** (backend, a fake Loki and a fake Grafana HTTP server): 7 to 12.
 - **Panes** (frontend e2e, API mocked): 14, 15.
 - **A real Loki, Grafana Cloud and Collector** (by hand): 7 to 10, 13.
 

@@ -1,7 +1,7 @@
 # Anonymous Session joins a Repo
 
 **Status:** shipped
-**Design:** none, no screen changes. The approval shows in the Session's existing Approval panel.
+**Design:** none, no screen changes.
 
 ## Problem
 
@@ -16,19 +16,18 @@ The agent could only clone a copy that never reached the Repo's branches and pul
 2. `join_repo` takes the Repo's name, its path or its Git URL (`https://`, `git@host:` or `owner/name`). A path, or a
    folder inside it, beats a Git URL, and a Git URL beats a name. A name that two imported Repos share is refused,
    naming both, and the agent asks which one.
-3. A call that matches no imported Repo is refused before it asks. The agent is told to clone the repository into its
+3. A call that matches no imported Repo is refused. The agent is told to clone the repository into its
    folder when it is on a Git host, and to tell the operator to import the Repo for branches and pull requests.
-4. A match asks the operator in every Access mode but `full`, which moves at once: "Move this Session into the Repo <name> (<path>): the agent then works in a worktree of its own, started from the newest <default branch>".
-   A no leaves the Session anonymous and the agent is told not to ask again.
-5. A yes turns the Session into a `repo` Session on that Repo, on its default branch. The run
+4. A match moves the Session at once, in every Access mode, with no Approval. The call is an Action Log row.
+5. The move turns the Session into a `repo` Session on that Repo, on its default branch. The run
    in progress ends with the agent's one line, and the console starts the next turn at once in the Session's own
    worktree of the Repo (`session-worktrees`), with the conversation so far. That turn tells the agent to work on a new branch (`git switch -c`), commit (the repo's hooks
    run and must pass) and call `open_pull_request` when done; the console pushes the branch and
    opens the pull request at once, with no Approval (ADR 0002). A Repo with no Git host the console can open on has
    no such tool; the agent says so and leaves the commit on its branch. From then on the Session has a branch, the Changes panel, commit hooks and the pull request
-   button like any `repo` Session, and it shows its Repo, not "No Repo", in the Workspace list.
-6. The tool is offered only in a run the operator started, in an Anonymous Session no Alert made. A Playbook step, a
-   Verification and a Fix keep working in their own clone.
+   button like any `repo` Session, and it shows its Repo, not "No Repo", in the Sessions list.
+6. The tool is offered only in a run the operator started, in an Anonymous Session no Alert made. A Verification and a
+   Fix keep working in their own clone.
 7. A Session that already has a Repo cannot call it again.
 
 ## Not required
@@ -40,9 +39,8 @@ The agent could only clone a copy that never reached the Repo's branches and pul
 
 ## Safety
 
-Joining changes the Session's working folder, and only after the operator approves, so the Session's later work is the
-same as a `repo` Session's, under its Access mode, Approvals and the Run sandbox (ADR 0006). Joining writes no file and
-runs no command.
+Joining changes the Session's working folder, so the Session's later work is the same as a `repo` Session's, under its
+Access mode ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)). Joining writes no file and runs no command.
 
 ## Seams
 

@@ -5,7 +5,7 @@
 
 ## Problem
 
-Seen in daily use after the console UI batch:
+Seen in daily use:
 
 - On Accounts & Privacy, "On this machine" sits flush against the Notifications card; every other section has a gap.
 - In Files changed, the three-dot Delete menu on a comment does not open, though it does on Overview.
@@ -38,7 +38,7 @@ Seen in daily use after the console UI batch:
 
 ### What must not regress
 
-11. The Connectors' other servers, Sessions, the Pull requests page's Overview and the sidebar's collapse behave as before.
+11. The Connectors' other servers, Sessions, the Pull requests page's Overview and the sidebar's collapse keep working.
 
 ## Settled
 

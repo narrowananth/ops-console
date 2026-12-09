@@ -15,7 +15,7 @@ Repos could only be imported from a folder already on the Mac. To work on a repo
 1. The clone folder is the `clone_folder` of the `repos` setting: an absolute path, or null until the operator chooses one. It is stored in the settings table like every setting, so it stays across restarts and updates; a state from before this change has no row and reads as null. Nothing is created or moved by an update.
 2. The Git URL tile shows it as `Clones into ~/Code / orders`. Before one is chosen it shows **Choose a clone folder…** and **Clone & import** is off. Clicking the folder opens the Finder's dialog for one folder, asking "Choose the folder to clone into"; the choice is saved at once, whether or not a clone follows.
 3. Changing it affects the next clones only. The page says so: "Saved. New clones go to ~/Work; repos already cloned stay where they are."
-4. `POST /repos/pick-folder` takes an optional body `{ multiple, prompt }`; with none it is the dialog for one or more repositories, as before.
+4. `POST /repos/pick-folder` takes an optional body `{ multiple, prompt }`; with none it is the dialog for one or more repositories.
 
 ### Clone
 
@@ -29,7 +29,7 @@ Repos could only be imported from a folder already on the Mac. To work on a repo
 
 10. The Git URL tile reads the address as it is typed: the host (GitHub, GitLab, Bitbucket, or the hostname of any other host) and `ssh` or `https`, and "read as" when `host/owner/name` was completed. An address that cannot be cloned says why under the box.
 11. While a clone runs the box and folder are off, the button is **Cancel**, and the time it has taken shows. A refused clone shows git's line in a box with what to do for the common causes: no saved https login, an ssh key that is not allowed, a clone folder that cannot be reached, a repository that is not found.
-12. The imported repos are cards, three across when the page is wide, two when medium and one when narrow, with every repo shown. A card has the host icon, name, host, folder, branch, **uncommitted changes** or **folder missing**, the Sessions it has, and **Remove**, which appears on hover and asks first as before. A filter box matches words in the name, folder or branch; **All** and **Needs attention** (changes not committed, or a missing folder) switch the list.
+12. The imported repos are cards, three across when the page is wide, two when medium and one when narrow, with every repo shown. A card has the host icon, name, host, folder, branch, **uncommitted changes** or **folder missing**, the Sessions it has, and **Remove**, which appears on hover and asks first. A filter box matches words in the name, folder or branch; **All** and **Needs attention** (changes not committed, or a missing folder) switch the list.
 
 ## Settled
 
@@ -46,7 +46,7 @@ Repos could only be imported from a folder already on the Mac. To work on a repo
 
 ## Safety
 
-The clone runs in the daemon as the operator, outside the Run sandbox, as the console's other git work does (ADR 0006). The agent has no new tool and cannot call the endpoint.
+The clone runs in the daemon as the operator, as the console's other git work does (ADR 0006). The agent has no new tool and cannot call the endpoint.
 
 ## Database
 

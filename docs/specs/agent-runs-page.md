@@ -18,8 +18,8 @@ one browser tab, so no other view can show it.
    estimated cost, and a card for slow runs and one for failed runs, each with the button that deals with it.
 3. Each run is a card, ordered needs you, slow, failed, on track, stopped. It shows title, Repo and branch, subagents,
    one line on why the run has its health, a strip of where its time went, the time elapsed, and Pause, Stop, Play,
-   Retry or Dismiss. The title opens the Session, or the pull request for a review. Tabs filter by health or ended.
-   A pull request review (a thread answer) takes no messages, so it cannot pause, queue or retry. Retry all on the
+   Retry or Dismiss. The title opens the Session, or the pull request for an answer in one of its threads. Tabs filter by health or
+   ended. A thread answer takes no messages, so it cannot pause, queue or retry. Retry all on the
    failed card starts every failed run that can retry, and says how many started and why one did not.
 4. Health is read by the daemon from what it saw. **Needs you**: an Approval or a question waits. **Slow**: a step has
    gone past three times the middle time of that command's earlier runs (at least two minutes), or past five minutes
@@ -42,8 +42,8 @@ one browser tab, so no other view can show it.
    network blocked, write blocked, usage limit, signed out, commit hook failed, console restarted, unknown. Unknown
    says the console has no more than the error. A commit hook failure tells the operator to fix what the hook reports;
    it never offers to skip the hook. A network error says the command could not reach a host and offers Retry; it
-   names no host. A write error says the Run sandbox closes the Keychain folder and the git control files, and a
-   read-only run cannot change its working folder. A usage limit or a signed-out run offers Switch account and Retry
+   names no host. A write error says the file or folder is not writable for the operator and tells them to have the
+   agent leave that path alone. A usage limit or a signed-out run offers Switch account and Retry
    and a link to Accounts & Privacy.
 9. The time split gives every millisecond of the main agent's run to one phase: thinking (the gaps between calls),
    reading, editing, commands and tools, subagents (the main agent is blocked on a subagent call), waiting on the
@@ -52,8 +52,8 @@ one browser tab, so no other view can show it.
    headline names the largest phase, one command over half the run, or "62% waiting on 12 subagents". A table lists each
    subagent by duration with its own split, tokens and cost; a row filters the steps. The timeline is drawn as
    `agent-runs-insights` describes (17 and 18). Time accounting lives in `shared/src/run-time.ts`.
-10. Every tool call of a run is kept with its time, outcome and error for 90 days. A run that ended before this
-    shipped has none, and its detail says so.
+10. Every tool call of a run is kept with its time, outcome and error for 90 days. A run kept with no calls says so in
+    its detail.
 11. A run's tokens are kept as raw counts per agent and model (input, output, cache read, cache write), each message
     once. The cost is those counts times one price table (`backend/src/agent/pricing.ts`); the SDK's own figure is kept
     beside it to compare. The run's total is the main agent plus every subagent. The day's total uses the same path. A
@@ -90,7 +90,7 @@ one browser tab, so no other view can show it.
 ## Safety
 
 The page changes no file and runs no command itself. Stop, Pause and Dismiss end or hide a run. Play, Retry and Send
-now send a message in the Session, under its access mode, Approvals and Run sandbox. Raw errors and step summaries are
+now send a message in the Session, under its access mode. Raw errors and step summaries are
 redacted before they are kept.
 
 ## UI

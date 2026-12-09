@@ -20,11 +20,11 @@ and a queued message cannot be sent before the run ends.
    by a restart. Its chip says which, and the failure reason shows under it when the console has one.
 5. A paused or stopped run has Play, which sends the agent "Carry on from where you stopped." A failed, limit-reached,
    signed-out or interrupted run has Retry, which asks the agent to try again. Both name the subagents the run cut off,
-   for the agent to resume (`runs-survive-limits`). A pull request run takes no message, so its
-   Retry runs the job that failed last on that pull request again, from its failed step.
+   for the agent to resume (`runs-survive-limits`). An answer in a pull request thread takes no message, so it cannot
+   pause, play or retry.
 6. Dismiss takes an ended run out of the tray. A finished run leaves by itself. A new run in the Session replaces
    its entry.
-7. An entry's link opens where the run shows: the Session, or the pull request for a pull request run.
+7. An entry's link opens where the run shows: the Session, or the pull request for an answer in one of its threads.
 8. Stop in a Session ends the run and holds the queued message. The note reads "On hold" until the operator clicks
    Send now. While the run goes, Send now stops it and sends the message. The daemon keeps the queued message
    (`agent-runs-page` Behavior 13).
@@ -42,7 +42,7 @@ and a queued message cannot be sent before the run ends.
 ## Safety
 
 Stop, Pause and Dismiss change no file and run no command. Play and Retry send a message in the Session, so they run
-under the Session's access mode, Approvals and Run sandbox like any message.
+under the Session's access mode like any message.
 
 ## UI
 

@@ -1,7 +1,6 @@
 # Base layer: daemon, install and setup
 
 **Status:** shipped
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent from the sidebar and the Permissions entry with it; `/setup` and `/permissions` open Sessions. Full Disk Access, Start at login and the Run sandbox status are on Accounts & Privacy.
 **Design:** none for the install and CLI. The app shell follows `design/ops-console-sidebar.html`: a left sidebar with every page.
 
 ## Problem
@@ -41,7 +40,7 @@ Updates
 
 Daemon
 
-13. The daemon listens on `127.0.0.1:4545` only. `/api/*` is REST (other specs write paths without the `/api` prefix), `/ws` is the WebSocket, `/terminals/<id>`, `/browser/<id>` (and `/browser/<id>/devtools`) and `/processes/<id>` are the WebSockets of a terminal, a browser tab and a Session process, and every other path serves the built UI, with unknown client routes falling back to `index.html`. Each WebSocket path needs the token (Behavior 22).
+13. The daemon listens on `127.0.0.1:4545` only. `/api/*` is REST (other specs write paths without the `/api` prefix), `/ws` is the WebSocket, `/browser/<id>` (and `/browser/<id>/devtools`) and `/processes/<id>` are the WebSockets of a browser tab and a Session process, and every other path serves the built UI, with unknown client routes falling back to `index.html`. Each WebSocket path needs the token (Behavior 22).
 14. If the port is taken, the daemon exits with a log line naming the port, and `start` reports it (Behavior 5).
 15. On start the daemon writes the runtime file in the data folder with `pid`, `port`, `version`, `started_at` and a new session token, with mode `0600` so only the operator can read it. A clean stop removes it.
 16. A daemon started on a data folder whose lock file another running daemon holds exits before it opens `state.db`, with a log line naming the folder and the other daemon's pid. A lock file left by a daemon that no longer runs is taken over. A clean stop removes the lock file.
@@ -57,16 +56,24 @@ Daemon
 25. A WebSocket event goes out after its transaction commits. A change that rolls back sends no event.
 26. The daemon log holds start, stop, migration and error lines. The session token and any value read from the Keychain adapter never appear in it.
 
+Keychain
+
+26a. Each Keychain `get`, `set` and `delete` waits at most 60 seconds, then fails with `keychain_timeout`. An answer that comes later is thrown away. A late `set` may still store its value in the Keychain; the console does not use the result.
+26b. The daemon keeps every value it read or wrote in memory until it deletes or replaces it, and has at most two Keychain calls out to the Mac at a time. A call that starts while a Keychain wait already shows fails at once with `keychain_timeout`. The daemon starts with 16 libuv threads, so waiting calls cannot hold every thread its file and network work needs.
+26c. A run that hits `keychain_timeout`, such as one that needs the CLIProxy key before it starts, ends failed with "Keychain is waiting for the Mac's password prompt". Its Session shows that message above the message box until its next run or a restart. The operator answers the prompt, then retries.
+26d. A Keychain call pending past 10 seconds shows a banner above every page, "Keychain is waiting for the Mac's password prompt" with "Answer it on the Mac." under it, and the Keychain row on Accounts & Privacy reads waiting since the oldest pending call began. Both clear when every pending call has ended or timed out. A call that ends in under 10 seconds shows nothing. Every open browser shows the wait, a reload mid-wait shows it again, and a daemon restart clears it.
+26e. No secret reaches the error text, the banner or a WebSocket payload. `pnpm dev`'s daemon keeps its items under the service `ops-console-dev`, apart from the installed app's.
+
 App shell
 
 27. Opening the URL from `ops-console open` stores the token in the browser's local storage and removes it from the address bar, so closing the tab and opening the console again stays signed in while the daemon runs. A token the daemon refuses, such as after a restart issued a new one, is cleared (`persist-selections-and-runs`). The shell shows the left sidebar with every page. A Session's browser tab opened in its own window at `/browser-window/<session>/<tab>` shows that tab without the sidebar (`session-browser`).
 28. Without a token, or with a token the daemon refuses, the shell shows "Run `ops-console open` to sign in." A daemon that does not answer shows "The console daemon is not running. Run `ops-console start`."
-28a. Each sidebar link of Monitor, Workspace, Dev tools, Integrations, Connections, Repos, Setup agent, Accounts & Privacy, Playbooks and Skills opens its page at the address it had when the operator last left it, picks in the address included. Opening `/`, or any path that is no page, goes to the last page visited among those, or Monitor the first time. The browser keeps both in local storage. Permissions and Agent runs always open at their own path.
-28b. A sidebar item shows what waits there: Monitor the count of Alerts it lists that are not resolved or dismissed; Integrations the count of Integrations failing their automatic check ([automatic-health-checks](automatic-health-checks.md)), or when none fails, the count of Connectors and of MCP Servers with no Connector that read `auth` or `fail`; Connections the count failing their automatic check, or when none fails, how many there are; Agent runs the count of runs that wait on the operator; Repos how many there are. A count of 0 shows no badge, and a collapsed sidebar shows none.
-28c. The sidebar foot shows the Claude accounts button: the active Claude account, or the first signed-in one, with its 5-hour and weekly usage, opening every account's usage in a popover beside the sidebar; a collapsed sidebar shows it as a gauge ([accounts-refresh-and-sidebar-usage](accounts-refresh-and-sidebar-usage.md)). With CLIProxy on, it shows CLIProxy and whether it is connected instead. With no signed-in account and no hub it shows nothing.
+28a. Each sidebar link of Sessions, Pull requests, Monitor, Integrations, Repos, Accounts & Privacy and Skills opens its page at the address it had when the operator last left it, picks in the address included. Opening `/`, or any path that is no page, goes to the last page visited among those, or Monitor the first time. The browser keeps both in local storage. Agent runs always opens at its own path. The old addresses `/devtools`, `/setup` and `/permissions` open Sessions, and `/workspace` opens Sessions or Pull requests by its `tab`.
+28b. A sidebar item shows what waits there: Sessions the count of Sessions that wait on the operator; Monitor the count of Alerts it lists that are not resolved or dismissed; Integrations the count of Integrations failing their automatic check ([automatic-health-checks](automatic-health-checks.md)), or when none fails, the count of Connectors and of MCP Servers with no Connector that read `auth` or `fail` or still need a sign-in for a Claude account; Agent runs the count of runs that wait on the operator; Repos how many there are. A count of 0 shows no badge, and a collapsed sidebar shows none.
+28c. The sidebar foot shows the Claude accounts card: the active Claude account's initial and name, how many accounts there are, and its 5-hour and weekly windows as labelled bars. A window past its mark turns its bar, its percent and the initial to the accent colour. The card opens a popover beside the sidebar, 512 px wide, with every account's usage and its actions ([accounts-refresh-and-sidebar-usage](accounts-refresh-and-sidebar-usage.md)); a collapsed sidebar shows the card as a gauge. With CLIProxy on, CLIProxy and whether it is connected stand in for the bars. With no Claude account and CLIProxy off it shows nothing.
 28d. The theme switch moves between light and dark, and Collapse leaves icons only, each naming its page on hover. The browser keeps both. The first theme follows the system's. The tab's favicon follows the theme.
 28e. A page scrolls inside its own body, never past the app: an absolutely placed element inside a scroll box, such as a label only screen readers read, stays within that box.
-28f. Running, above the account in the sidebar foot, counts the Sessions of every kind whose run goes, `waiting_input` and `waiting_approval` included, and how many ended runs wait to be dismissed; it is tinted while any run waits on the operator. Collapsed, it shows the count of runs going. It opens the run tray of [agent-runs-page](agent-runs-page.md): runs that need the operator first, then those going, then those ended, with the tabs All, Going, Needs you and Ended. A run shows its title (a `pr_review` run reads "Pull request #N"), its Repo ("No Repo", "Dev tools"), its state and time, and Pause, Stop, Play, Retry or Dismiss. A run opens in place to its facts, links and subagents. A title opens where the work shows: the Session in Workspace, the pull request for a `pr_review`, Dev tools for a `devtools`. Moving to another page, Escape or a click outside closes the tray. With no run it says so and the label reads "No agent running".
+28f. Running, above the Claude accounts card in the sidebar foot, is a card with a pulse tile that pings while a run goes, "N running" for the Sessions of every kind whose run goes, `waiting_input` and `waiting_approval` included, and under it how many wait on the operator or ended. It is tinted while any run waits on the operator. Collapsed, it shows the count of runs going. It opens the run tray of [agent-runs-page](agent-runs-page.md) beside the sidebar: runs that need the operator first, then those going, then those ended, with the tabs All, Going, Needs you and Ended. A run shows its title (a `pr_review` run reads "Pull request #N"), its Repo ("No Repo" for an Anonymous Session, "Dev tools" for an older dev-tools Session), its state and time, and Pause, Stop, Play, Retry or Dismiss. A run opens in place to its facts, links and subagents. A title opens where the work shows: the pull request for a `pr_review`, the Session for any other. Moving to another page, Escape or a click outside closes the tray. With no run it says so and the label reads "No agent running".
 28g. Each control, status, badge and count whose meaning its words leave open explains itself in a tip: what it means, what pressing it makes the agent do, or why it is off and what turns it on. A label with no control beside it gets a "?" that shows its tip. The tip shows after a short rest of the pointer or at once on keyboard focus, sits inside the window, and closes on leaving, a click, a scroll or Escape. Screen readers read it as the element's description.
 
 Release and checks
@@ -79,7 +86,7 @@ Release and checks
 - **Layout**: pnpm workspace with `frontend/`, `backend/` and `shared/`, plus `cli/` for the `ops-console` command and `install.sh` at the repo root. This spec creates the backend's `common`, `db`, `auth`, `settings`, `scheduler`, `keychain` and `claude-cli` modules, and the MCP client (`mcp-exec`); feature modules arrive with their specs.
 - **Stack**: NestJS on Node 24, React 18 with Vite, Drizzle with `better-sqlite3`, Zod at every boundary, Vitest, Biome. Coding rules stay in `CODING_STANDARDS.md`.
 - **Port**: `127.0.0.1:4545` serves UI and API, or the port in `OPS_CONSOLE_PORT`. In development (`pnpm dev`) the backend runs on `4556` and Vite on `4555` proxies `/api`, `/ws`, `/terminals`, `/browser` and `/processes` to it, so the installed app keeps `4545`.
-- **Install folder**: `~/.ops-console`, holding `versions/<version>` and `current`. The tarball holds a Node 24 runtime, the built backend and frontend, production `node_modules` with native modules (`better-sqlite3`, `node-pty`, `@napi-rs/keyring`) built for that platform, the Agent SDK with its platform binary, `bin/ops-console`, a launcher that runs the bundled Node, and `Ops Console.app`, that Node in an app bundle with the Ops Console name and logo, which launchd runs as the daemon (`05-settings-dev-tools` Behavior 19). `node/bin/node` links to the bundle's binary. The system Node is never used.
+- **Install folder**: `~/.ops-console`, holding `versions/<version>` and `current`. The tarball holds a Node 24 runtime, the built backend and frontend, production `node_modules` with native modules (`better-sqlite3`, `node-pty`, `@napi-rs/keyring`) built for that platform, the Agent SDK with its platform binary, `bin/ops-console`, a launcher that runs the bundled Node, and `Ops Console.app`, that Node in an app bundle with the Ops Console name and logo, which launchd runs as the daemon, so macOS lists it as Ops Console when the operator grants it access. `node/bin/node` links to the bundle's binary. The system Node is never used.
 - **Install URL**: `install.sh` is served from `raw.githubusercontent.com` until there is a domain. `OPS_CONSOLE_RELEASE_URL` points it at another release folder, which the release job and tests use.
 - **launchd**: label `dev.ops-console`, stdout and stderr to the daemon log.
 - **Data folder**: `~/Library/Application Support/ops-console`, or `OPS_CONSOLE_DATA_DIR` when set. It holds `state.db`, the runtime file, the lock file and the files the other specs name. Tests point it at a temporary folder. Updating and uninstalling leave it in place.
@@ -95,10 +102,10 @@ Release and checks
 - **Start-up queue**: a service adds a named task on start; the daemon opens the queue 3 seconds after the port opens, with two tasks at a time and a 1-second rest after each. Tests open it at once with no rest.
 - **Settings**: a key, a Zod schema and a default, registered by the spec that owns the key. A row exists only once the operator changes a value.
 - **Token**: 32 random bytes, base64url, new on every start (ADR 0003). REST sends `Authorization: Bearer <token>`. The WebSocket sends it as the second subprotocol, `["ops-console", "<token>"]`, so it stays out of URLs.
-- **Keychain adapter** (ADR 0004): `set`, `get` and `delete` by key in the login Keychain under service `ops-console`, through `@napi-rs/keyring`. A call the Mac does not answer within 60 seconds fails with `keychain_timeout` (503). Tests use a fake.
+- **Keychain adapter** (ADR 0004): `set`, `get` and `delete` by key in the login Keychain under service `ops-console`, through `@napi-rs/keyring`. A call the Mac does not answer within 60 seconds fails with `keychain_timeout` (503), and the wait shows after 10 seconds (Behaviors 26a to 26e). The timers sit in the daemon around each call, since the native call cannot be cancelled; the oldest pending call sets the wait's start, and two pending calls make one banner. Tests use a fake.
 - **Claude CLI wrapper**: runs `claude` with an argument array, never a shell string, and parses each output with Zod. It covers `claude mcp add`, `remove`, `list` and `get`. Tests use a fake.
 - **MCP client**: connects to a server registered with Claude Code, using the config `claude mcp get` returns, to call a tool directly for a fixed read with no model turn. Tests use a fake MCP server.
-- **Integration layer** (ADR 0005): every outside system the console reaches is an MCP server or a CLI that Claude Code also uses. A form collects config, the secret goes to the Keychain adapter, and the console registers the server with `claude mcp add`. Fixed reads (PR lists, Scan counts, health checks) go through the MCP client or the CLI. Judgment work (Verification, Fix, Agent Review, the Setup agent, dev-tools queries) runs as an agent session; see `02-settings-agents`.
+- **Integration layer** (ADR 0005): every outside system the console reaches is an MCP server or a CLI that Claude Code also uses. A form collects config, the secret goes to the Keychain adapter, and the console registers the server with `claude mcp add`. Fixed reads (PR lists, Scan counts, health checks) go through the MCP client or the CLI. Judgment work (Verification, Fix, Agent Review, a Session message) runs as an agent session; see `02-settings-agents`.
 - **Docs**: `/ship` rewrites ADR 0001, adds ADR 0005, and updates `docs/architecture.md` (SQLite, one port, the integration layer), `README.md` and `AGENTS.md` (install, `ops-console` commands, development, `pnpm check`), `CODING_STANDARDS.md` (tests use a temporary SQLite file; lists return `{ data, meta }`), and the `backend/` and `frontend/` READMEs (ports, test folder).
 
 ## Not required
@@ -164,6 +171,7 @@ Errors:
 | 409 | `invalid_state` | The row's status or state does not allow this action |
 | 409 | `duplicate` | A unique value already exists |
 | 429 | `rate_limited` | An outside system rate limited the call; `message` names which |
+| 503 | `keychain_timeout` | A Keychain call passed its limit (Behavior 26a) |
 | 502 | `upstream_failed` | An outside system or the `claude` CLI failed |
 | 500 | `internal` | The daemon hit an error it did not expect; the daemon log has it |
 
@@ -224,11 +232,33 @@ Server to client, after a `PATCH /api/settings` commits.
 { "keys": ["string"] }
 ```
 
+### `GET /api/terminals/keychain-wait`
+
+Answers from daemon memory:
+
+```json
+{ "data": { "waiting": false, "since": "ISO 8601 | null", "pending": 0 } }
+```
+
+- `waiting`: true once a call has been pending past 10 seconds.
+- `since`: when the oldest pending call began.
+- `pending`: calls still pending.
+
+### WebSocket `keychain.wait_changed`
+
+Server to client. Fires when the first call passes 10 seconds, when `pending` changes while `waiting` is true, and
+once with `waiting` false when the last pending call ends or times out.
+
+```json
+{ "waiting": true, "since": "ISO 8601 | null", "pending": 1 }
+```
+
 ## UI
 
-- **Shell**: a left sidebar, as in `design/ops-console-sidebar.html`. Operate: Monitor, Workspace, Dev tools. Connect: Integrations, Connections, Repos, Setup agent, Permissions. Claude: Accounts & Privacy, Agent runs, Playbooks, Skills. Each item is a route (`/monitor`, `/workspace`, `/devtools`, `/integrations`, `/connections`, `/repos`, `/setup`, `/permissions`, `/agents`, `/agent-runs`, `/playbooks`, `/skills`) with a slim top bar only where the page has main actions (Integrations "Add with Setup agent →", Connections "Import with Setup agent →", Agent runs, Playbooks and Skills their own): the title small on the left, its one line as the tooltip, the actions on the right. A page with no actions has no bar and a hidden h1; the Workspace's Session header is its top bar. The active item is bold with its icon in the accent colour. Badges follow Behavior 28b. The foot holds Running, the Update card when one is due, the active Claude account's 5-hour and weekly usage, Dark or Light and Collapse, and the installed version; collapsed, the foot keeps Running's count, the two buttons and the version. Buttons, fields, cards, badges and switches are rounded.
+- **Shell**: a left sidebar, as in `design/ops-console-sidebar.html`. Operate: Sessions, Pull requests, Monitor. Connect: Integrations, Repos. Claude: Accounts & Privacy, Agent runs, Skills. Each item is a route (`/sessions`, `/pull-requests`, `/monitor`, `/integrations`, `/repos`, `/agents`, `/agent-runs`, `/skills`) with a slim top bar only where the page has main actions (Agent runs and Skills): the title small on the left, its one line as the tooltip, the actions on the right. A page with no actions has no bar and a hidden h1. The active item is bold with its icon in the accent colour. Badges follow Behavior 28b. The foot holds Running, the Update card when one is due, the Claude accounts card, Dark or Light and Collapse, and the installed version; collapsed, the foot keeps Running's count, the accounts gauge, the two buttons and the version. Buttons, fields, cards, badges and switches are rounded.
 - **No token**: one panel with "Run `ops-console open` to sign in."
 - **Daemon down**: one panel with "The console daemon is not running. Run `ops-console start`."
+- **Keychain wait banner**: above the page on every page while `waiting` is true, with "Keychain is waiting for the Mac's password prompt" and "Answer it on the Mac." under it. It has no close button. Accounts & Privacy's Keychain row, under On this machine, reads "asks each time" when idle and "waiting since" the time of the oldest call during a wait, with no control.
 - Theme tokens are ported from the design, so every screen uses them (`CODING_STANDARDS.md`, Frontend).
 
 ## Rejected
@@ -252,6 +282,7 @@ Server to client, after a `PATCH /api/settings` commits.
 - **Backend + SQLite, over HTTP** (Supertest, a temporary data folder per test, fakes for the Keychain adapter, the `claude` CLI and an MCP server; start-up cases close the app and open it again on the same folder): 13, 15 to 19, 21 to 24, 26. Updates: `backend/test/updates.test.ts` with a fake release source and installer.
 - **Backend + SQLite, over WebSocket**: 22, 25.
 - **Unit**: 19a, the start-up queue; 20, the scheduler with a fake clock.
+- **Keychain** (unit with fake timers and a fake native call, `backend/test/keychain-timeouts.test.ts`; backend + SQLite, `backend/test/keychain-wait.test.ts`; browser, `frontend/e2e/keychain-wait.spec.ts`): 26a to 26e.
 - **Browser** (Playwright against the built daemon): 27, 28, 28a, Collapse in 28d, the Updates section (`updates.spec.ts`), the tip of 28g and the Running tray of 28f (`agent-runs.spec.ts`). 28c, 28e and the theme have no test.
 - **Release job on macOS runners**: 29, with real `launchctl`. It also runs the CLI checks for 5 to 8 once per tag.
 - **CI**: 30, `pnpm check` on a runner.
@@ -259,7 +290,8 @@ Server to client, after a `PATCH /api/settings` commits.
 ## Out of scope
 
 - Agent runtime, Sessions, session defaults, Accounts & Privacy, Action Log and Approvals: `02-settings-agents`.
-- Integrations: MCP Servers in `03-settings-mcp-servers`, Connectors in `04-settings-connectors`. Connections and the Setup agent: `05-settings-dev-tools`. Repos: `06-settings-repos`.
-- Workspace, Git host adapter and pull requests: `07-workspace`. Monitor: `08-monitor-dashboard`. Dev tools: `09-dev-tools-agent`.
+- Integrations: MCP Servers in `03-settings-mcp-servers`, Connectors in `04-settings-connectors`. Connections: `sessions-set-up-connections`. Repos: `06-settings-repos`.
+- Sessions, Git host adapter and pull requests: `07-workspace`. Monitor: `08-monitor-dashboard`.
+- The Keychain handover to a new version and its check: `verify-keychain-handover-source`.
 - A Linux `systemd --user` unit, a custom domain for `install.sh`, and a Tauri or Electron window around the daemon: later specs. The Homebrew tap is [homebrew-tap](homebrew-tap.md).
 - `GLOSSARY.md`: this spec adds no terms.

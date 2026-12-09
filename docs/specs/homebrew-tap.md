@@ -149,7 +149,7 @@ No change. The in-app update card installs through the install script.
 
 ## Out of scope
 
-- **Signed and notarized builds**: [sign-and-notarize-release](sign-and-notarize-release.md), on hold.
+- **Signed and notarized builds.**
 - **Linux package managers**: with Linux support, in their own spec.
 - **Winget and npm**: with Windows and Linux.
 - **Listing in Homebrew's core repository**: after the tap has users.

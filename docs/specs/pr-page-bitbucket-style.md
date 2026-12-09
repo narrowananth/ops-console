@@ -15,8 +15,8 @@ Activity lists comments flat, so the operator cannot tell which line a comment i
 2. A thread on a line or a file is one card: a header with the state (`open` or `resolved`), the file and line; the code the comment is on, which is the diff hunk with the line marked; then the comments, then the actions. A general comment has no file and no code. A thread whose line the newest commit moved says `Outdated`.
 3. A resolved thread folds to its header and opens on click. Open threads start open. The fold is remembered per thread in this browser.
 4. A filter on the Activity header, the console's own dropdown: All activity, Open threads, Resolved threads, Agent only. It opens on Open threads, marked `default` in the list, and is not kept across pages.
-5. The actions on an open thread are Resolve, Reply, Check reply and Address comment. On a resolved thread: Unresolve and Reply. Each comment of the operator's has a three-dot button whose menu has Delete; it asks to confirm, then deletes that comment. Others' comments have no button. Check reply shows when the thread has a reply and its last comment is not the agent's. Address comment shows on an open thread. Both send the one thread to the PR Session (see one-session-per-pull-request). While the PR Session is working, they are disabled with "The Session is working on this pull request".
-6. The rail's Address comments and Check replies stay.
+5. The actions on an open thread are Resolve, Reply, Check reply and Address comment. On a resolved thread: Unresolve and Reply. Each comment of the operator's has a three-dot button whose menu has Delete; it asks to confirm, then deletes that comment. Others' comments have no button. Check reply shows when the thread has a reply and its last comment is not the agent's. Address comment shows on an open thread. Both start a Round for that one thread in the PR Session ([pr-one-session-per-pull-request](pr-one-session-per-pull-request.md)). While the PR Session is working, they are disabled with "The Session is working on this pull request".
+6. The rail's Address comments and Check replies cover many threads at once.
 
 ### Files changed
 
@@ -41,7 +41,7 @@ Activity lists comments flat, so the operator cannot tell which line a comment i
 
 ## Safety
 
-No change. The thread buttons start a Round exactly as the rail's buttons do, and the console posts as before.
+No change. The thread buttons start a Round as the rail's buttons do, and the console posts what the Round submits.
 
 ## API
 

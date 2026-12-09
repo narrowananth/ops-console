@@ -12,7 +12,7 @@ the page was never recorded. Files that came in with a copied message could shar
 deleting one chip did nothing, and chips in the text had no × of their own.
 
 Editing a sent prompt gave a plain text box holding the raw message: `[📎 Screenshot … .png]` tokens and the
-"Attached files" list of paths. None of the composer worked there: no files, no paste, no `$` `@` `/` `#` `&` menus.
+"Attached files" list of paths. None of the composer worked there: no files, no paste, no `$` `@` `/` `&` menus.
 Typing an edit, going to another page and coming back lost it. After Revert and rerun the box stayed open and the
 edited prompt did not show until the daemon answered, and if a run had started meanwhile the button did nothing.
 
@@ -34,7 +34,7 @@ A stopped prompt could not be deleted.
    where each file sat, every file it listed (loose ones in the row), its skill and its carried elements. The "Attached
    files" list is never shown as text; Revert and rerun builds it again from the files.
 7. The edit box has everything the composer has: Attach, drop, paste of files and screenshots, the `$` skills, `@`
-   files, `/` commands, `#` Connections and `&` Repos menus, file and mention chips, and the elements picked in the
+   files, `/` commands and `&` Repos menus, file and mention chips, and the elements picked in the
    Browser panel, which go to the edit box while it is open. The menus of the edit box and of the composer always show
    whole, over the conversation: above the box when there is room, else below it, no taller than the room, scrolling
    inside.
@@ -65,14 +65,14 @@ A stopped prompt could not be deleted.
 ## Settled
 
 - **Edit draft is not a Draft**: it marks no row of the Sessions inbox and lives under keys of its own.
-- **Edit and Delete only on the last prompt**: as before, so file rewinds stay a single step back.
+- **Edit and Delete only on the last prompt**: so file rewinds stay a single step back.
 - **Delete cuts the transcript**: the Session points at a new SDK session id holding the lines before the prompt on its
   chain of parents, as Fork from this response makes one. The old file stays where it is.
 - **Copies over shared files**: two chips of one file made removal ambiguous; a copy costs one upload.
 
 ## Not required
 
-- **Uploads across a reload**: a file still uploading when the page reloads is lost, as before; its chip shows no file.
+- **Uploads across a reload**: a file still uploading when the page reloads is lost; its chip shows no file.
 - **Old edit drafts**: an edit left open on a prompt that is no longer the last stays in local storage, unseen.
 
 ## Safety
@@ -114,7 +114,7 @@ prompt, the delete question, and the note of what was put back.
 
 ## Glossary
 
-- **Draft**: now covers the files and elements as well as the text, and excludes an Edit draft.
+- **Draft**: covers the files and elements as well as the text, and excludes an Edit draft.
 - **Edit draft**: the edit of the last prompt, kept by Session and message until Cancel or a rerun.
 - **Delete prompt**: the action that removes the last prompt and its reply and puts the files back.
 

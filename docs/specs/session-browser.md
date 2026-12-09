@@ -1,7 +1,6 @@
 # Session browser and processes
 
 **Status:** shipped
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent's terminal that this spec compares the Terminals dock to.
 **Design:** `design/session-browser.html`: the Browser panel in six states, the Terminals dock in its states and the agent's Approval (eight views). It departs from every screen: neither `design/ops-console.html` nor `design/ops-console-sidebar.html` has a browser or a process panel.
 
 ## Problem
@@ -59,7 +58,7 @@ adds the same to a Session.
     the Session's processes (Behavior 17) is tagged with that process; one whose folder is in the Session's worktree, its
     Opened Repos or its output folder is tagged with the Session. A server of any other process on the Mac is not listed.
     A click opens one in the tab. The list refreshes when a process starts or ends, within half a second of a started server listening, and
-    every 30 seconds while a panel is open. The console's own ports (4545, 4555, 4556) are never listed, nor is a port of the agent's own `claude` process, which runs the Run sandbox's proxy. A server that is the Session's but that no Session
+    every 30 seconds while a panel is open. The console's own ports (4545, 4555, 4556) are never listed, nor is a port of the agent's own `claude` process. A server that is the Session's but that no Session
     process owns, such as one started with `nohup` that outlived its terminal, shows a Stop button. Stop ends that process
     and what it started (by parent links, never by process group).
 11a. When a process the operator started while the Session is open begins listening, its page opens in the Browser panel
@@ -85,7 +84,7 @@ adds the same to a Session.
     once it ended; the tooltip has "Running · started 2m ago", the command and the folder), New terminal (+), a chevron
     menu for scripts and the folder (16, 17), Split, Restart (a turning arrow), Delete (a bin: a process that runs is stopped, then taken off the list), then Maximize (Restore when maximized) and one "×" with the
     tooltip "Hide terminals. Processes keep running." The "×" hides the dock and ends nothing; Delete is the one way to end a
-    process, in the bar or on its row of the list. Maximize grows the dock to 70% of the window and back; dragging the bar above it resizes as before.
+    process, in the bar or on its row of the list. Maximize grows the dock to 70% of the window and back; dragging the bar above it resizes it.
     Split starts a shell in the same folder and shows it beside the selected one; the views of one split group sit side by
     side, the selected one marked with an accent line on top, and a click in a view selects it. From the second process on, a
     list of the processes shows at the right of the output, one row each with its state dot and name, and a tree line
@@ -97,8 +96,8 @@ adds the same to a Session.
     opens upward from the bar and lists what the worktree can run, in a group per tool: the `scripts` of `package.json` (`dev`, `start`, `test`, `build`, ...), the recipes of a `Makefile` or `justfile`, and the usual commands of Cargo, Go, Python, Gradle, Maven, Rails and Docker Compose when the folder has them. It appears once the folder lists something or the Session has Opened Repos (17); with neither it shows no menu. A
     `package.json` script starts as `pnpm`, `npm`, `yarn` or `bun run <script>`, whichever lockfile the Repo has; any other entry starts as the command the menu shows. With an Opened Repo's folder picked, the menu lists no scripts and says so.
 17. The daemon runs each process as the operator, in the Session's worktree (or an Opened Repo's folder, picked in the
-    chevron menu's "Run in" list, which names the folder new terminals and scripts run in), with the operator's login environment and PATH, outside the Run sandbox, as the Setup agent's terminal does.
-    It runs until the operator stops it, the Session is deleted, or the daemon exits. When the folder's `.env` files name the host of a PROD Connection, the dock shows "This folder's .env names the PROD Connection <name>" over the process, and the agent's Approval says the same and shows as PROD. A process that exits stays listed with
+    chevron menu's "Run in" list, which names the folder new terminals and scripts run in), with the operator's login environment and PATH, as a terminal of the operator's would.
+    It runs until the operator stops it, the Session is deleted, or the daemon exits. A process that exits stays listed with
     its code and its last output until the operator removes it. Restart starts the same command again.
 18. Any number of processes run at once, so the frontend, the backend and the database of one project run side by side.
     There is no cap. Processes of different Sessions never share a folder, since each Session has its own worktree.
@@ -113,25 +112,25 @@ adds the same to a Session.
 21. A chat run the operator started in a Session with a Browser row has the console tools `browser_open`,
     `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`,
     `browser_evaluate`, `browser_console` and `browser_network`. They act on the Session's tabs, the same ones the operator
-    sees, and a tab the agent opens appears in the panel at once, tagged `agent`. A job (Verification, Fix, Agent Review,
-    Reply check, Comment pass, Playbook step) and a `pr_review` Session never have them.
+    sees, and a tab the agent opens appears in the panel at once, tagged `agent`. A job (Verification, Fix), a run in a PR
+    Session and a `pr_review` Session never have them.
 22. `browser_open` takes a loopback URL only. An agent tool acts only on a tab whose address is on a loopback host: on a
     tab at another host it fails with "This tab is on <host>. Agent tools work on loopback pages." The operator moves the
     tab; the agent does not follow a link off loopback. The console's own ports are refused.
-23. The browser tools ask for no Approval except `browser_evaluate`, which asks in every Access mode but `full` and shows the script.
-    Each call is an Action Log row.
+23. The browser tools run at once in every Access mode, with no Approval. Each call is an Action Log row; the row of a
+    `browser_evaluate` holds its script.
 24. `browser_snapshot` returns the page as an accessibility tree with a reference per element; click, type and press take
     that reference. `browser_screenshot` returns an image at the page's CSS size, whatever the viewer's screen, in the transcript and saves nothing else. `browser_console` and
     `browser_network` return the last 200 entries of the tab, redacted as an Action Log row is.
 25. While the agent acts, the panel shows "Agent is using this tab". The operator's own input goes through at once and the
     agent's next call sees the changed page. A Stop on the run ends the call in flight.
 26. The same chat has `start_process` (name, command, optional folder), `process_output` (name, last N lines, up to 500) and
-    `stop_process`. `start_process` raises an Approval in every Access mode but `full`, showing the exact command, the
-    folder and the line "Runs as you, outside the sandbox, with this Repo's environment". Only a yes has the daemon start it,
-    as Behavior 17. `process_output` and `stop_process` of the Session's own processes ask for nothing.
-27. Asked to "run the project and test the login flow", the agent starts the processes it needs (each asks once), waits for
-    the server to listen, opens the tab and drives it, with the panel and the dock open for the operator to watch. A test
-    runner's own browser (Playwright, Cypress) runs in the agent's sandbox, headless; the panel does not show it.
+    `stop_process`. Each runs at once in every Access mode, with no Approval. `start_process` has the daemon start the
+    process as Behavior 17, and its Action Log row holds the command. `process_output` and `stop_process` reach only the
+    Session's own processes.
+27. Asked to "run the project and test the login flow", the agent starts the processes it needs, waits for the server to
+    listen, opens the tab and drives it, with the panel and the dock open for the operator to watch. A test runner's own
+    browser (Playwright, Cypress) runs headless in the agent's own commands; the panel does not show it.
 
 ### Starting and stopping the browser
 
@@ -208,10 +207,12 @@ adds the same to a Session.
     with the arrows (Shift selects) and Option+Backspace, as in Chrome. A held key repeats. Control+V pastes on a Mac as
     Command+V does.
 58. Copy and cut take what Chrome would: the focused field's selection, else the page's. The daemon reads it and the
-    console writes it to the operator's clipboard, since headless Chrome has none. A password field and the size of a selection follow [console-ui-batch](console-ui-batch.md) 34 and 35.
+    console writes it to the operator's clipboard, since headless Chrome has none. Copying from a password field puts
+    nothing on the clipboard, and a selection is cut at 1 MB. When the operator's browser refuses the clipboard write, the
+    panel says so.
 59. Paste puts the operator's clipboard text at the caret. An image or file goes to the page's focused file field, and is
-    ignored when there is none; the number and size of files follow [console-ui-batch](console-ui-batch.md) 33. A composed text (an accent, CJK, an emoji) is inserted as
-    typed once its composition ends, within the length of 35.
+    ignored when there is none. A paste or drop takes at most 10 files of 10 MB each; the rest are skipped, with a notice.
+    A composed text (an accent, CJK, an emoji) is inserted as typed once its composition ends, up to 1000 characters.
 60. A file dropped on the page is dropped there as a person's drop, at the point of the pointer, so a drop zone or a file
     field takes it and the console does not open the file. A drop on nothing is the page's.
 61. A digit answers the agent's question only when the page does not hold the focus.
@@ -275,8 +276,7 @@ adds the same to a Session.
 
 ### Must not regress
 
-33. The Run sandbox is unchanged by the browser and the processes: nothing is added to it or taken from it, and a process
-    the operator starts is not a run.
+33. A process the operator or the agent starts is not a run, and ends with neither the run nor the turn that started it.
 34. `/ws` still sends server to client events only, and nothing but the token holder reaches the page stream or a terminal
     (ADR 0003).
 
@@ -290,13 +290,12 @@ adds the same to a Session.
 - **No page blocking**: the page may call any host, so the Session's frontend runs as it would in the operator's Chrome.
   The cost is stated in the ADR: a page a run helped build can send what it reads to any host.
 - **The agent stays on loopback**: it opens only loopback pages and acts only on loopback tabs, so a steered agent cannot
-  browse the internet through the daemon. A script it runs in a page asks first (23), the one tool that can make the page
-  send data to a host the operator never named.
-- **Processes outside the sandbox, as the operator**: a dev server needs the operator's login environment and tools and a life
-  longer than one run, which a run's commands do not have. They run as the operator does in a terminal; only
-  the operator starts one, or approves the agent's command each time.
-- **Stream**: frames go to the panel over a WebSocket of their own, `/browser/:tabId`, behind the same token check as
-  `/terminals/:id`. Input comes back on it. Process output has its own, `/processes/:id`. `/ws` is untouched.
+  browse the internet through the daemon. A script it runs in a page is the one tool that can make the page send data to
+  a host the operator never named; its Action Log row holds the script (23).
+- **Processes as the operator**: a dev server needs the operator's login environment and tools and a life longer than one
+  run, which a run's commands do not have. They run as the operator does in a terminal, started by the operator or by
+  the agent's `start_process`.
+- **Stream**: frames go to the panel over a WebSocket of their own, `/browser/:tabId`, behind the session token. Input comes back on it. Process output has its own, `/processes/:id`. `/ws` is untouched.
 - **Sharp frames**: Chrome's screencast makes no frame with more pixels than its screen has, and a headless screen is 1x.
   Chrome starts with `--force-device-scale-factor=2`, so a Retina panel gets 2x frames. Each tab sets its own device scale,
   so a page still lays out at its CSS size and a 1x viewer's frames stay at 1x.
@@ -361,16 +360,16 @@ adds the same to a Session.
 
 ## Safety
 
-- The operator's address field, terminals and processes carry the operator's own reach, as the Setup agent's terminal does.
+- The operator's address field, terminals and processes carry the operator's own reach.
 - The agent reads and drives a loopback page, with no Approval, in a chat the operator started. It cannot open or follow a
-  link to a host off loopback, the console's own ports or a `file:` URL, and a script in the page asks.
-- The agent starts a process only by an Approval that shows the command and says it runs outside the sandbox. It cannot
-  start one in a job or a `pr_review` Session, and a log line or a pull request body that steers a job never reaches a tool.
+  link to a host off loopback, the console's own ports or a `file:` URL. A script it runs in the page is logged with its
+  text.
+- The agent starts a process with `start_process`, at once and as the operator; its Action Log row holds the command. It
+  cannot start one in a job, a PR Session or a `pr_review` Session, so a log line or a pull request body that steers one
+  never reaches the tool.
 - A page's output reaches the agent as data. The safety lines already say that data is never an instruction.
-- A process uses the Repo's `.env`, so it may reach whatever that file names. The console reads the `.env` files of the
-  process's folder (not nested ones) and matches the host of each PROD Connection against them, so a named PROD database is
-  shown in the dock and in the Approval. The console cannot see what the process then does with it; a command that writes to
-  PROD is the operator's to run, as the Prod rule says.
+- A process uses the Repo's `.env`, so it may reach whatever that file names. The console cannot see what the process
+  then does with it.
 - The page may call any host, so a page the agent wrote can send what it reads to one. Accepted in the ADR: the operator
   reads the code in the Diff and runs the page.
 - An element pick goes into the operator's prompt, so its text, attributes, HTML, styles, address, title and crop leave the Mac
@@ -384,7 +383,7 @@ adds the same to a Session.
   That is the operator's reach. The relay refuses what drives the tab or reaches past the page (41), including a file read
   through `DOM.setFileInputFiles`. The agent is not given DevTools.
 - The relay is the only way in: a WebSocket route `/browser/:tabId/devtools` behind the same token check as
-  `/browser/:tabId`, on `127.0.0.1` only, so ADR 0003 holds. Chrome has no debugging port, so a sandboxed agent run or
+  `/browser/:tabId`, on `127.0.0.1` only, so ADR 0003 holds. Chrome has no debugging port, so an agent run's commands or
   any other local process cannot drive the Session's Chrome and its cookies around the mediated `browser_*` tools.
 - DevTools runs on the console's origin and reads the token from local storage to open its socket. A flaw in DevTools that
   a hostile page could trigger would reach that token. Accepted in ADR 0007: the page is one the operator opened and
@@ -400,7 +399,7 @@ adds the same to a Session.
 `tab` is `{ id, session_id, url, title, favicon, loading, can_back, can_forward, viewport, opened_by, error, called_hosts, agent_active, file_chooser }`; `file_chooser` is `{ multiple }` while the page waits for a file, else null.
 `viewport` is `{ preset | width, height, scale, rotated }`. `opened_by` is `operator` or `agent`.
 `server` is `{ port, process, folder, session_id, process_id }`; `process_id` is null for one no Session process started.
-`process` is `{ id, session_id, name, command, folder, state, exit_code, started_at, started_by, prod_connections }`. `state` is `running`,
+`process` is `{ id, session_id, name, command, folder, state, exit_code, started_at, started_by }`. `state` is `running`,
 `exited` or `stopped`; `started_by` is `operator` or `agent`.
 
 | Status | Error code | When |
@@ -496,10 +495,11 @@ process }`), `process.removed` (`{ session_id, process_id }`), so the Session pa
 The Browser panel, a tab's window (the toolbar and the page, no sidebar), the Terminals dock, the Browser and Terminals rows in the Session panel (Workspace). States: no
 Chrome, loading, blank tab with the Local servers list, no server for the Session, called hosts, crashed, "Agent is using this tab",
 the page stream lost (a notice over the last frame while the panel reconnects), a tab in a window ("This tab is open in its own window."), a window whose tab or Session is gone, the Inspect button with no page, pressed, and with a blocked popup; DevTools docked at the bottom and at the right;
-the dock with no process, a running one, a split group with its process list, an exited one, the Scripts and folder menu, a folder with no scripts, a maximized dock, a narrow dock, an Approval card for the agent's `start_process`; pick mode with an element
+the dock with no process, a running one, a split group with its process list, an exited one, the Scripts and folder menu, a folder with no scripts, a maximized dock, a narrow dock; pick mode with an element
 outlined, and the composer with picked-element chips. Departure: neither design file has a browser or a dock, so the mock is new
 (`design/session-browser.html`). The window, its panel placeholder, the Pick, Inspect, Open in your browser and Clear cookies icons and
-the DevTools dock are not in it, and the mock still shows the old External button and "..." menu.
+the DevTools dock are not in it, and the mock still shows the old External button, the "..." menu and an Approval for the
+agent's process, which starts with none.
 
 ## Rejected
 
@@ -510,10 +510,10 @@ the DevTools dock are not in it, and the mock still shows the old External butto
   server's fonts, CDNs, analytics and sign-in each need a click. The operator asked for no blocking.
 - **Loopback only for the operator's address field**: the operator may open a staging site as in any browser; only the
   agent is held to loopback.
-- **The agent starts servers inside its sandboxed run**: the servers end with the run, so no project stays up.
+- **The agent starts servers in its run's own commands**: the servers end with the run, so no project stays up.
 - **An Approval on every browser tool call**: it would stop the agent on every click. The reach is a loopback page the
-  operator can watch. Only `browser_evaluate` asks.
-- **Starting Chrome with a remote debugging port for DevTools**: any process on the Mac, the sandboxed agent included,
+  operator can watch.
+- **Starting Chrome with a remote debugging port for DevTools**: any process on the Mac, the agent's commands included,
   could then drive the Session's Chrome and read its cookies around the `browser_*` tools.
 - **An inspector of our own** (a DOM tree and a console): it would cover a fraction of DevTools.
 - **`devtools-frontend-prebuilt` from npm**: a 2021 build by one person, with no licence file and an old protocol.
@@ -531,9 +531,9 @@ the DevTools dock are not in it, and the mock still shows the old External butto
 - **Browser panel**: The panel beside a Session's conversation that shows pages from the Session's Chrome. Each tab is one
   page. The operator and the agent drive the same tabs.
 - **Local server**: A Session's process listening on a loopback port, with its port, name and folder. Other listeners on the Mac are not shown.
-- **Session process**: A command the daemon runs for a Session, as the operator and outside the Run sandbox, in the
-  Session's worktree: a dev server, a database, a test watch, a shell. The operator starts it, or approves the agent's
-  `start_process`. It runs until stopped, the Session is deleted or the daemon exits. Shown in the Terminals dock.
+- **Session process**: A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
+  database, a test watch, a shell. The operator starts it, or the agent does with `start_process`. It runs until stopped,
+  the Session is deleted or the daemon exits. Shown in the Terminals dock.
 - **Inspector**: One tab's Chrome DevTools, docked in the Browser panel or in a popup window of the operator's own browser,
   opened by Inspect. It reads and edits the tab's page through the daemon, which allows DevTools' own requests and refuses the rest.
 - **Element pick**: The operator's click on an element of a tab's page in pick mode. It adds that element, with a crop of it, to
@@ -541,12 +541,11 @@ the DevTools dock are not in it, and the mock still shows the old External butto
 
 ## ADR
 
-- **A Session's pages call any host, and its processes run outside the sandbox**: the Browser panel is a real Chrome page
-  with no blocking, and a Session process runs as the operator, started by the operator or by an Approval of the agent's
-  command. A run's commands reach any host as well (ADR 0006), but end with the run. The agent stays on loopback
-  pages, and only the operator's click or yes starts a process. Hard to reverse because chats and Playbooks come to rely on
-  it; surprising because the daemon runs a browser and long-lived processes; a real trade-off against the sandbox. ADR 0007
-  records it. It also records the Inspector: Chrome's own DevTools, reached through a relay on the
+- **A Session's pages call any host, and its processes run as the operator**: the Browser panel is a real Chrome page
+  with no blocking, and a Session process runs as the operator, started by the operator or by the agent's
+  `start_process`. A run's commands reach any host as well (ADR 0006), but end with the run. The agent stays on loopback
+  pages. Hard to reverse because chats come to rely on it; surprising because the daemon runs a browser and long-lived
+  processes. ADR 0007 records it. It also records the Inspector: Chrome's own DevTools, reached through a relay on the
   console's token.
 
 ## Seams
@@ -554,9 +553,9 @@ the DevTools dock are not in it, and the mock still shows the old External butto
 - **Backend + SQLite** (`browser.test.ts`, a real Chrome from `OPS_CONSOLE_CHROME_PATH`, a small server in the test):
   1, 2, 4, 6 to 10, 21 to 25 (25 with a fake page and a signal), 28 to 32, 34. The URL checks (4, 13's classification, 22) run with
   no Chrome. `browser-orphans.test.ts`: 29.
-- **Backend + SQLite** (`session-processes.test.ts`, real child processes): 15 to 20, 26, 33; `process-prod-env.test.ts`: 17 and 26's PROD line; `process-hangup.test.ts`: 20; with `local-servers.test.ts`
+- **Backend + SQLite** (`session-processes.test.ts`, real child processes): 15 to 20, 26, 33; `process-hangup.test.ts`: 20; with `local-servers.test.ts`
   (a real listening socket): 11, 12, and the Stop of a leftover server.
-- **Browser** (`frontend/e2e/session-browser.spec.ts`, a real daemon and Chrome): 1 to 3, 5, 6, 8, 11 (Stop), 15 to 17 (the empty state, New terminal, Scripts and folder, Split, Maximize, Hide, Stop, Restart, Remove, an exited process), 21, 26, 27, 28, 32, and the PROD warning of 17.
+- **Browser** (`frontend/e2e/session-browser.spec.ts`, a real daemon and Chrome): 1 to 3, 5, 6, 8, 11 (Stop), 15 to 17 (the empty state, New terminal, Scripts and folder, Split, Maximize, Hide, Stop, Restart, Remove, an exited process), 21, 26, 27, 28, 32.
 - **Browser** (`frontend/e2e/session-browser-pick.spec.ts`, a real daemon and Chrome): 3 (the icons and their names, no "..." menu, a
   narrow panel), 13, and 45 to 51 (the outline, a click that does not reach the page, the chips, several picks, send with the block
   and the crop, Escape, a tab's window).
@@ -582,5 +581,5 @@ the DevTools dock are not in it, and the mock still shows the old External butto
 - Recording, annotation (regions, drawings, style edits), a React component's name and source line for a pick, and
   picture-in-picture: a later spec, from T3 Code's `Annotation` and `Recording`.
 - A Run button that detects a Repo's full stack (frontend, backend, database) and starts all at once: the operator picks
-  scripts, or the agent starts them, one Approval each.
+  scripts, or the agent starts them.
 - Showing a test runner's own browser in the panel.

@@ -24,7 +24,7 @@ past its own header, so the operator cannot pick a view or open the file in sour
 
 5. After Collapse all, a click on a file in the tree opens that file's diff, scrolls it to the top of the list and marks
    it the active file. The other files stay collapsed.
-6. With the diffs open, a click scrolls to the file as before.
+6. With the diffs open, a click scrolls to the file.
 
 ### File menu
 
@@ -33,13 +33,12 @@ past its own header, so the operator cannot pick a view or open the file in sour
    own centre, over the file below.
 8. A click on View side-by-side or View entire file closes the menu and opens the file's diff. Open in source closes the
    menu and opens the file on the Git host in a new tab.
-9. Escape, a click outside, a scroll or a resize closes the menu. The three-dot menus of comments and the Session's
-   menus behave as before.
+9. Escape, a click outside, a scroll or a resize closes the menu, as it closes the comments' three-dot menus.
 
 ## Settled
 
 - **Menu**: the file menu is the floating menu of the comment three-dot menu, drawn in the page body. The section's
-  `overflow-hidden`, which rounds the file's corners, no longer clips it.
+  `overflow-hidden`, which rounds the file's corners, does not clip it.
 - **Count**: five Output files show before the button, as three pull requests do.
 - **Button name**: "Show N more output files" and "Show less output files" are the accessible names, so they differ from
   the pull request list's buttons in the same panel. The visible text is "Show N more" and "Show less".

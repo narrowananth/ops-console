@@ -25,7 +25,7 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 6. An HTML file has the zoom bar with `−`, the percent, `+` and Fit, and the same keys. A pinch inside the page zooms it
    too: a trackpad pinch over the page changes the zoom as it does on an image. The page lays out as in a window narrower
    by the zoom, and the whole is scaled to fill the box: it reads larger and reflows. A page's own script, inline or
-   external, and its event handlers never run, as before.
+   external, and its event handlers never run.
 7. A PDF has the zoom bar with `−`, the percent, `+` and Fit, and the same keys. The bar scales the frame as it does an
    HTML page's. The browser's own PDF viewer inside the frame still takes a pinch over the PDF itself.
 8. A diagram has Copy as SVG and Copy as PNG beside the zoom bar. The SVG is the drawing's text. The PNG is the drawing at
@@ -44,7 +44,7 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
     PDF viewer handles it itself.
 13. What must not regress: Rendered and Source, Copy, Download, Close and Escape on every type; a diagram that does not
     parse shows the message and its source with no zoom bar; a file over 2 MB shows its source; the tree, table and
-    Markdown draw as before at 100%; nothing the agent wrote runs script or loads a remote address.
+    Markdown draw at 100% as they do unzoomed; nothing the agent wrote runs script or loads a remote address.
 
 ## Settled
 
@@ -86,12 +86,12 @@ copied out as an image, and a Mermaid block inside a Markdown report cannot be o
 
 ## Safety
 
-The frame's `sandbox` goes from empty to `allow-scripts`, and nothing else is added: never `allow-same-origin`. The page
+The frame's `sandbox` is `allow-scripts` alone: never `allow-same-origin`. The page
 keeps an opaque origin, so no script in it can reach the console's page, the daemon, the token or any storage, and it has
 no form and no top navigation. A script runs only if the frame's CSP admits it, and the CSP admits one: `script-src` is the
 SHA-256 of the forwarder's exact text, with no `unsafe-inline`, no `unsafe-eval` and no host. The page's own inline scripts,
 external scripts and event handlers match no hash and are blocked, as is every request, since `default-src 'none'` and
-the other directives are as they were. The CSP is given twice: as the frame's `csp` attribute, which Chrome and Edge
+the other directives forbid it. The CSP is given twice: as the frame's `csp` attribute, which Chrome and Edge
 enforce, and as a `<meta>` in front of the file's first byte, which every browser enforces; a CSP the file adds can only
 narrow it. The forwarder reads a wheel's or a gesture's numbers and posts them. It takes no input, and a page that cannot
 run script cannot make it say more. The console takes a message only from that frame's window, reads it with a schema, and

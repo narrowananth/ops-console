@@ -27,7 +27,7 @@ with no word about them. The agent starts that work again from scratch.
 6. Use of the Smart pick ends the hold. So does a change to the Smart usage, Auto-switch or threshold setting: turning
    Smart usage on moves to the Smart pick at once.
 7. A run that ends stopped, paused, rate-limited, signed out or failed, or that a restart cut off, marks each subagent
-   still working `interrupted`. A run that finished marks them `done`, as before.
+   still working `interrupted`. A run that finished marks them `done`.
 8. Play and Retry keep the interrupted subagents in the Session's list and send a prompt that, after the usual Play or
    Retry line, names each with its id, type, description and the last step it took. It tells the agent to resume each
    with `SendMessage`, the id as `to`, so it carries on from its own transcript, and to check that a step that changes
@@ -57,7 +57,7 @@ with no word about them. The agent starts that work again from scratch.
 19. A waiting resume survives a daemon restart.
 20. Through CLIProxy no resume is armed, and the tray says the run does not resume on its own.
 21. Resume at reset, and the moves of Behavior 1, work while Auto-switch or Smart usage is on; there is no switch of
-    their own. A `resume_at_reset` setting an earlier version stored is deleted at start.
+    their own. A stored `resume_at_reset` setting is deleted at start.
 22. A usage read whose 5-hour or weekly window has not started (claude.ai's "starts with your first message", as after
     a reset) writes it as 0% with no reset time, clearing a stored limit. A run's rate-limit event, which carries part
     of the picture, leaves the windows it does not name as they were.
@@ -74,7 +74,7 @@ with no word about them. The agent starts that work again from scratch.
     cut short by an error between the console and Claude. Continue where you left off.", its cut subagents named and
     the check before a repeated change. The run reads "Retrying n/3 in Xs" with Stop meanwhile; Stop ends it stopped.
     After the third retry it ends failed with the reason, and Retry is offered. Each retry counts toward the cap of
-    Behavior 12. A failure the console already explained (the Run sandbox, the Session folder, the Skills) is not
+    Behavior 12. A failure the console already explained (the Keychain, the Session folder, the Skills) is not
     retried.
 27. The silence watchdog: a turn that hears nothing from Claude Code for 10 minutes, while no tool call is open and no
     Approval or question waits on the operator, is cut as a transport error, and Behavior 26 carries it on.
@@ -93,7 +93,7 @@ with no word about them. The agent starts that work again from scratch.
 ## Settled
 
 - **What counts as passing**: the run's error classed as a retryable provider or transport error, a process that died
-  with no error the console can name, or the watchdog's cut. Everything else ends the run as before.
+  with no error the console can name, or the watchdog's cut. Everything else ends the run.
 - **The watchdog reads open steps**: a tool call that started and has not ended (a long build, a Bash command) is not
   silence, and neither is a wait on the operator.
 - **Restart carry-ons are counted in settings** (`restart_continuations`), since a daemon that keeps restarting would
@@ -137,8 +137,8 @@ with no word about them. The agent starts that work again from scratch.
 
 ## Safety
 
-No change. A resumed subagent runs under the Session's Access mode, Approvals and Run sandbox. Moving through accounts
-uses only accounts the operator signed in and left enabled.
+No change. A resumed subagent runs under the Session's Access mode. Moving through accounts uses only accounts the
+operator signed in and left enabled.
 
 ## Database
 

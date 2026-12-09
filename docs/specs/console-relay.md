@@ -15,7 +15,8 @@ natively, with no extra program, and runs must never fail because of it.
 ## Behavior
 
 1. The Claude account hub offers three choices on the Accounts page: Console relay (the default), CLIProxy, and
-   Per-account folders. CLIProxy works as before. Per-account folders is the console as it was before the relay.
+   Per-account folders. With CLIProxy, runs go through a CLIProxy server on this Mac. With Per-account folders, each run
+   works in its Claude account's own folder.
 2. With the Console relay every run works in one Claude Code home in the data folder, as with CLIProxy. MCP Servers
    register, read and sign in there, so an integration signed in once, Slack and New Relic included, serves every Claude
    account, one added later and a switch mid-run alike, and stays signed in until the operator disconnects it. Sign in
@@ -77,7 +78,7 @@ natively, with no extra program, and runs must never fail because of it.
 
 ## Safety
 
-The agent's tools, Access modes and approvals are unchanged. The relay key reaches the run's environment, so a run's
+The relay changes nothing in the agent's tools or Access modes. The relay key reaches the run's environment, so a run's
 commands can read it; it reaches only the relay on this Mac and is refused once the run ends. No account's OAuth token
 reaches a run, a log, a response or the browser: the relay reads it from the account's own Claude Code item when it
 sends a request, holds it in memory, and never writes the item. The relay listens on `127.0.0.1` only, compares keys in

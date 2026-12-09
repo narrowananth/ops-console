@@ -1,46 +1,44 @@
 # Remove the Permissions page
 
 **Status:** shipped
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) removes the Setup agent tab that held the two status lines; they are on Accounts & Privacy, in the `On this machine` section.
-**Design:** none. A page goes; two status lines move into the Setup agent tab.
+**Design:** none. No Permissions page; its statuses sit in the On this machine section of Accounts & Privacy.
 
 ## Problem
 
-The Permissions page holds a Full Disk Access row, a Start at login row, a Keychain row and the Run sandbox status, and the operator reaches none of them often. The sidebar item and the page are weight for little use.
+Full Disk Access, Start at login and the Keychain are statuses the operator reaches rarely. A sidebar item and a page of
+their own are weight for little use.
 
 ## Behavior
 
-1. The sidebar has no Permissions item and `/permissions` is not a route. A visit to it opens Setup agent.
-2. Setup agent shows the Full Disk Access status as one line: "Full Disk Access: on" or "off", with Open Settings when off. The hint "Turn on Full Disk Access in Permissions first" says "Turn on Full Disk Access first" and points to that line.
-3. Setup agent shows the Run sandbox status as a second line, on or unavailable with the page's tooltip text. It is read-only, as on the page: no Setting turns the sandbox off.
-4. Start at login and Keychain have no row. Start at login is not shown; the operator changes it under App Background Activity in macOS Login Items.
-5. The statuses still call the endpoints the page called. The backend does not change.
+1. The sidebar has no Permissions item and `/permissions` is not a page. A visit to it opens Sessions.
+2. Accounts & Privacy, on its Accounts tab, ends with an On this machine section, "What macOS lets the console do.", with
+   one row per status: its name, a pill and a line on what it means. A link to `#on-this-machine` lands on it.
+3. **Full Disk Access** reads on or off, or "off · dev build" for `pnpm dev`. Off, it gives the steps to grant it, with
+   Open System Settings and Check again. A row the daemon cannot read is left out.
+4. **Start at login** reads on or off, or "off · dev build" for `pnpm dev`, and says macOS lists the console under App
+   Background Activity. The installed app's row has Open Login Items, and Check again while it is off. A row the daemon
+   cannot read is left out.
+5. **Keychain** says macOS asks before each saved password. While the Mac waits for the login password, the pill reads
+   "waiting since" a time and the line says to answer it on the Mac. A refused Keychain handover shows as an alert under
+   it until the next start.
+6. The rows call `GET /terminals/disk-access` and `GET /terminals/start-at-login`, and the Keychain wait and handover
+   routes.
 
 ## Settled
 
-- **Keychain row**: dropped. It only said that macOS asks each time, and the console cannot change that.
-- **Start at login**: no row after this change. The row's "Open Login Items" button goes with it. The endpoints stay, unused.
-- **Keychain handover refusal**: still shown, as an alert under the two lines, until the next start. It sits on the page that held the Keychain row, and the operator has no other place to see it.
-- **Check again**: gone with the page. The Full Disk Access line reads again when the window regains focus, as on return from System Settings.
-- **Terminal running**: the lines sit beside the Welcome card and go while the terminal runs, as the aside does.
-
-## Not required
-
-- **A control for Start at login in the console**: the operator uses macOS Login Items.
+- **No control for Start at login in the console**: the operator switches it in macOS Login Items; the row opens them.
+- **Keychain row**: it cannot change macOS asking each time. It is the one place the Keychain wait and a refused
+  handover show.
 
 ## Safety
 
-No change. The Run sandbox stays on by default ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)) and the status reads the same endpoint.
+No change. The rows read statuses and open System Settings.
 
 ## UI
 
-Setup agent tab only. The sandbox status shows its loading and error states as the page did.
+Accounts & Privacy, Accounts tab, On this machine. Each row shows its own error under it.
 
 ## Seams
 
-- **Browser** (`frontend/e2e/shell.spec.ts`): 1 to 3.
-- **Frontend component**: 2 and 3.
-
-## Out of scope
-
-- A Start at login control.
+- **Browser** (`frontend/e2e/shell.spec.ts`): 1 to 4.
+- **Browser** (`frontend/e2e/keychain-handover.spec.ts`): 5.

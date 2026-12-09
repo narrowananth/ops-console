@@ -6,10 +6,9 @@
 ## Problem
 
 Three skills the console ships tell the agent to run `git fetch origin` (`code-review`, `refactor`, `ship`), while every
-run is told never to fetch, pull or push: the sandbox has no git keys and the console fetches origin before each run. The
-agent gets two orders, and a fetch it tries fails for lack of keys. `refactor` tells it to
-`git stash` a step, and every Session worktree shares one stash stack, so a later pop can bring back another Session's
-work. `ship` calls its sibling skills by bare name, which in a run can reach the Repo's own skill or a Bundled skill of
+run is told that the console fetches origin before the run and pushes for it. The agent gets two orders. `refactor`
+tells it to `git stash` a step, and every Session worktree shares one stash stack, so a later pop can bring back another
+Session's work. `ship` calls its sibling skills by bare name, which in a run can reach the Repo's own skill or a Bundled skill of
 that name instead of the pack's. Other lines ask for things a run cannot do: an operator answer in a job, a tool-call cost
 the agent cannot see, a skill the pack does not ship. The operator wants every shipped skill to work inside a console run.
 
@@ -58,13 +57,11 @@ the agent cannot see, a skill the pack does not ship. The operator wants every s
 
 - **Splitting `humanizer`**: it is the largest shipped skill, and an invoked skill stays loaded once per run. Split it only
   if its cost shows on the Agent runs page.
-- **Handing a held pack skill its siblings in a Playbook run**: Playbooks are retired by
-  `trigger-skills-replace-playbooks`; a `$skill` message already gets the whole pack.
 
 ## Safety
 
-No change to the agent's reach. The skills stop asking for commands the sandbox refuses (fetch, pull, push) and for the
-shared stash.
+No change to the agent's reach. The skills stop asking for commands the console runs itself (fetch, push, opening a pull
+request) and for the shared stash.
 
 ## Rejected
 

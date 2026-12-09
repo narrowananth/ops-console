@@ -1,7 +1,6 @@
 # Google Workspace Connectors
 
 **Status:** shipped
-**Superseded in part:** [console-ui-batch](console-ui-batch.md) replaces the Setup agent: an Anonymous Session's agent starts a Google Connect, with an Approval.
 **Design:** the Integrations page's Connector pane in `design/ops-console.html`, unchanged: one sign-in step.
 
 ## Problem
@@ -10,18 +9,18 @@ The operator keeps notes, runbooks and figures in Google Docs, Sheets and Drive,
 
 ## Behavior
 
-1. Listing Connectors returns sixteen in the fixed order. `google_docs`, `google_sheets` and `google_drive` come right after slashdocs, and the four log-source Connectors follow them. The migration seeds each with status `off` and the config `{}`.
-2. A Google Connector reaches its product's REST API (Docs, Sheets or Drive) through a small bridge the console ships: a stdio MCP server with tools of the console's own. The console registers the bridge as an MCP Server named `google-docs`, `google-sheets` or `google-drive` in every Claude account's config, signed in or not. The launcher (`mcp-exec`) hands the bridge the Connector's sign-in from the Keychain as environment variables; the bridge mints an access token and makes each tool's calls to Google. No token is written to a Claude config or a transcript.
-3. Connect takes no body and answers 202. The console runs Google's sign-in itself: the authorization code flow with PKCE, a loopback redirect on a port the console picks, Google's account chooser and consent screen in the operator's browser. `sign_in` holds `{ "code": null, "url": <Google's page> }` and each change sends `connection.checked`. When Google returns, the console keeps the refresh token in the Keychain, registers the server in every account, and the Connector reads `ok`. `account_label` shows the Google account's email.
+1. In the fixed order of the Connector list, `google_docs`, `google_sheets` and `google_drive` come right after slashdocs, and the four log-source Connectors follow them. The migration seeds each with status `off` and the config `{}`.
+2. A Google Connector reaches its product's REST API (Docs, Sheets or Drive) through a small bridge the console ships: a stdio MCP server with tools of the console's own. The console registers the bridge as an MCP Server named `google-docs`, `google-sheets` or `google-drive` in the Claude Code home and every Claude account's config, signed in or not. The launcher (`mcp-exec`) hands the bridge the Connector's sign-in from the Keychain as environment variables; the bridge mints an access token and makes each tool's calls to Google. No token is written to a Claude config or a transcript.
+3. Connect takes no body and answers 202. The console runs Google's sign-in itself: the authorization code flow with PKCE, a loopback redirect on a port the console picks, Google's account chooser and consent screen in the operator's browser. `sign_in` holds `{ "code": null, "url": <Google's page> }` and each change sends `connection.checked`. When Google returns, the console keeps the refresh token in the Keychain, registers the server in the Claude Code home and every account, and the Connector reads `ok`. `account_label` shows the Google account's email.
 4. The client the sign-in uses is the one the build ships: its id and secret come from the build, never from git and never typed by the operator. A build with no client ends a Google Connect at `auth`: "Google sign-in is not set up in this build".
 5. Each Connector signs in on its own and may use a different Google account. A Connector's scopes are its product's only (Settled).
 6. A Connect not finished after 5 minutes ends `auth`: "<name> sign-in did not finish within 5 minutes". Cancel stops the wait and keeps the status the Connector had. Google reporting an error (the operator declined) ends `auth` with Google's reason. Connect on a Connector that is already waiting starts its wait again. Several Google Connectors may wait at once.
 7. A check reads the refresh token from that Keychain entry and mints an access token from it. It succeeds: `ok`. Google answers `invalid_grant` (revoked, expired, password changed): `auth`, "<name> needs signing in again". Google does not answer: `fail`. A check does not start the server.
 8. A connected Google Connector is checked again in the background when its last check is older than 10 minutes (`04-settings-connectors` Behavior 12).
 9. Disconnect revokes the token at Google unless another connected Google Connector signed in with the same Google account (Google ties the grant to the account, so revoking would sign that one out too); a failure to reach Google does not stop it. It deletes the Keychain entry, unregisters the server from every account, sets the Connector `off`, clears `status_detail`, and stops a wait. The other Google Connectors are untouched.
-10. The Setup agent can start a Google Connect through the same code as the endpoint. The sign-in page opens for the operator: the agent never sees a code or a token.
-11. A chat Session gets the tools of each connected Google Connector, whichever Claude account the run uses and whether or not CLIProxy is on. A Job (a Verification, Fix, Agent Review, Reply check or Comment pass) gets none of them, whatever the Playbook holds.
-12. In a chat Session, a Google tool call follows the Session's Access mode exactly as a Slack or Atlassian call does. The console adds no read or write rule of its own beyond Behavior 13.
+10. In any Session but a PR Session, the agent's Setup tool `connect_connector` starts a Google Connect at once, through the same code as the endpoint. The sign-in page opens for the operator: the agent never sees a code or a token.
+11. Every Session's runs, a PR Session's Rounds included, get the tools of each connected Google Connector, whichever Claude account the run uses and whether or not CLIProxy is on. A Verification, a Fix and a Reply in thread get none of them.
+12. In a Session, a Google tool call follows the Session's Access mode exactly as a Slack or Atlassian call does. The console adds no read or write rule of its own beyond Behavior 13.
 13. Drive's tools only read: the bridge has no tool that deletes a file, empties the trash or changes who may open one, so no Access mode, `full` included, can do either.
 14. When Google answers a call with `401`, the bridge mints a new access token and sends that call once more. If Google still refuses, the tool gets Google's error as its result. A call Google refuses or a tool given arguments it cannot use ends as a tool error the agent reads, never as a crash of the bridge.
 15. The nine Connectors before the Google ones in the fixed order, Slack's sign-in and their checks, Disconnects and the agent's reach through them are unaffected.
@@ -43,7 +42,7 @@ The operator keeps notes, runbooks and figures in Google Docs, Sheets and Drive,
 - **Keychain** (ADR 0004): the launcher's entry for the server, `mcp:google-docs` and so on, holding the client id, the client secret and the refresh token. Nothing else is stored.
 - **Drive stays read-only**: the bridge does not offer the calls, so there is no rule to pin. A test holds the Drive tool list to the three reads.
 - **Tool annotations**: each tool says whether it only reads (`readOnlyHint`), so Claude Code can tell a read from a write.
-- **Jobs**: the MCP scope of a Job's purpose (`mcp-scope.ts`) leaves the three servers out. A Playbook cannot add them.
+- **Jobs**: the MCP scope of a Verification, a Fix and a Reply in thread (`mcp-scope.ts`) leaves the three servers out. A Trigger skill cannot add them.
 - **Seeded config**: `{}`.
 - **Concurrency**: several Google sign-ins at once; several Sessions may use connected Google servers at once.
 
@@ -52,12 +51,12 @@ The operator keeps notes, runbooks and figures in Google Docs, Sheets and Drive,
 - **Workspace admin approval**: a Google Workspace may block third-party apps until its admin allows the client id. The sign-in then ends `auth` with Google's reason.
 - **Google verification**: the app runs unverified (Settled). A later step may put the client through Google's review to drop the warning and the cap. `drive.readonly` is a restricted scope, so that review is a security assessment.
 - **More tools**: Docs formatting, tables and comments, Sheets formatting and charts, and Drive writes (uploads, moves, sharing). Each is a later change.
-- **Calendar and Gmail**: each is its own Connector on the same bridge, in a later spec.
+- **Calendar and Gmail**: each would be its own Connector on the same bridge.
 - **Google tools in Jobs**: Monitor, Verify and Fix use Datadog, GitHub and the rest, not Google.
 
 ## Safety
 
-The agent gets up to three more tool sets in chat Sessions, and its write rights on them are the Access mode's. It cannot connect a Connector. The refresh token stays in the Keychain, and the bridge, a process Claude Code starts outside the Run sandbox, is the only reader besides the console. The agent never holds a token: the bridge keeps an access token in memory while it runs, for an hour at most. Drive can only be read. Jobs gain nothing. PROD connections are unaffected: the Google servers are not Connections.
+The agent gets up to three more tool sets in Session runs, and its write rights on them are the Access mode's. It can start a Connect with its Setup tool; the operator finishes the sign-in in the browser. The refresh token stays in the Keychain, and the bridge, a process Claude Code starts, is the only reader besides the console. The agent never holds a token: the bridge keeps an access token in memory while it runs, for an hour at most. Drive can only be read. A Verification, a Fix and a Reply in thread gain nothing.
 
 ## Database
 
@@ -73,10 +72,9 @@ No endpoint is added. `POST /connectors/:id/connect`, `POST /connectors/:id/chec
 
 ## UI
 
-Integrations, the three rows follow the others: name, `Connector` label, `via`, status pill and one action. The pane is the one numbered step of `04-settings-connectors`, "1 Sign in to Google Drive" and so on. Its text reads "Opens Google in your browser. Pick the Google account to use; every Claude account uses it." While waiting it shows the "Open Google ↗" link and Cancel. Connected, the row shows the Google email. Disconnect reads "Stops the console using it and takes its access back at Google. Every Claude account loses it." Nothing is entered. `status_detail` shows under the step.
+In Integrations the three are cards under Docs & design, each with its name, `via`, status and one action. The pane is the one numbered step of `04-settings-connectors`, "1 Sign in to Google Drive" and so on. Its text reads "Opens Google in your browser. Pick the Google account to use; every Claude account uses it." While waiting it shows the "Open Google ↗" link and Cancel. Connected, the card shows the Google email. Disconnect reads "Stops the console using it and takes its access back at Google. Every Claude account loses it." Nothing is entered. `status_detail` shows under the step.
 
 - Loading, empty and error follow `04-settings-connectors`.
-- The Connector row never shows PROD.
 
 ## Rejected
 
@@ -108,5 +106,5 @@ Integrations, the three rows follow the others: name, `Connector` label, `via`, 
 ## Out of scope
 
 - Calendar, Gmail and other Workspace products.
-- Google tools in Jobs and Playbooks.
+- Google tools in Jobs.
 - Google's app verification.
