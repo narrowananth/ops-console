@@ -108,14 +108,14 @@
   .up-lvl.hot { background: var(--accent); }
   .up-icon { display: none; position: relative; width: 100%; height: 40px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); color: var(--text); cursor: pointer; }
   .up-icon .up-lvl { position: absolute; top: 6px; right: 10px; box-shadow: 0 0 0 2px var(--card); }
-  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
+  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 512px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
   .up-pop.on { display: flex; }
   .up-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
   .up-h b { font-size: 14px; }
   .up-pb { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); padding: 6px 14px; font: 600 12px var(--sans); text-decoration: none; box-shadow: var(--shadow-sm); cursor: pointer; transition: background-color .15s; }
   .up-pb:hover { background: var(--n200); color: var(--text); }
   .up-pb.icon { width: 30px; height: 30px; justify-content: center; padding: 0; }
-  .up-st { padding: 0 16px 8px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--n700); }
+  .up-st { flex: 4 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; color: var(--n700); }
   .up-st.err { color: var(--accent-700); }
   .up-l { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; }
   .up-r { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-top: 1px solid var(--line); }
@@ -642,7 +642,6 @@
   .approval .a-cmd { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--n200); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; word-break: break-all; }
   .approval .a-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface, var(--n200)) 60%, transparent); }
   .approval .a-foot .hint { margin-left: auto; font-size: 12px; color: var(--n700); }
-  .prod { background: var(--accent); color: var(--bg); padding: 1px 6px; font-size: 10px; font-weight: 800; }
   .tri { font-size: 10px; color: var(--n600); display: inline-block; transition: transform .15s; }
   .tri.open { transform: rotate(90deg); }
   .file { border-radius: var(--r); border: 1px solid var(--divider); background: var(--card); overflow: hidden; }
@@ -685,7 +684,7 @@
   .copy { border: 1px solid #605d5d; background: transparent; color: #bab6b6; border-radius: var(--r-sm); padding: 0 6px; font: 10px var(--mono); }
   .tb .cmp { margin: 4px 0; border-left: 3px solid var(--accent); padding: 4px 0 4px 8px; }
 
-  /* Integrations, Connections, Repos */
+  /* Integrations, Repos */
   .irow { display: grid; grid-template-columns: minmax(0,1fr) auto 96px; align-items: center; gap: 16px; border-radius: var(--r-lg); padding: 10px 14px 10px 12px; cursor: pointer; transition: background .15s; }
   .irow:hover { background: color-mix(in srgb, var(--n200) 70%, transparent); }
   .irow.sel:hover { background: var(--accent-100); }
@@ -700,8 +699,6 @@
   .kv { display: grid; grid-template-columns: 130px minmax(0,1fr); gap: 12px; border-bottom: 1px solid var(--line); padding: 8px 20px; font-size: 13px; }
   .kv span:last-child { font: 12px var(--mono); word-break: break-all; }
   .dsec { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding: 14px 20px; }
-  .crow { display: grid; grid-template-columns: auto minmax(0,1fr) 120px 130px; align-items: center; gap: 12px; border-radius: var(--r-lg); padding: 10px 14px; cursor: pointer; }
-  .crow:hover { background: color-mix(in srgb, var(--n200) 70%, transparent); }
   .tile { display: flex; width: 100%; align-items: center; gap: 14px; border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--bg); padding: 14px 16px; text-align: left; transition: all .15s; }
   .tile:hover { transform: translateY(-1px); border-color: var(--accent-300); background: var(--card); box-shadow: var(--shadow-md); }
   .repo-row { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); padding: 12px 20px; }
@@ -713,7 +710,9 @@
   .sec-h p { margin: 4px 0 0; font-size: 12px; color: var(--n700); }
   .set { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-top: 1px solid var(--line); }
   .set:first-child { border-top: 0; }
-  .ubar { display: grid; grid-template-columns: 48px minmax(0,1fr) 160px; align-items: center; gap: 10px; }
+  .ubar { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; align-items: center; gap: 10px; }
+  /* 24ch holds the longest, "100% · resets in 23h 59m", on one line, so every row's bar ends at the same place. */
+  .ubar > span:last-child { width: 24ch; white-space: nowrap; }
   .ubar i { display: block; height: 6px; border-radius: 999px; background: var(--n200); overflow: hidden; }
   .ubar i b { display: block; height: 6px; border-radius: 999px; background: var(--text); }
   .ubar i b.hot { background: var(--accent); }
@@ -730,178 +729,7 @@
   .perm { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding: 16px 20px; font-size: 12px; }
   .perm:first-child { border-top: 0; }
   .perm .muted { color: var(--n700); }
-  /* Playbooks: a flow canvas. Trigger node → step nodes → the console's own turn. Rules, Skills and Settings are context cards above it. */
-  .pf { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .pf-bar { flex: none; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding: 12px 20px; }
-  .pf-pick { position: relative; }
-  .pf-pick > button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--divider); background: var(--card); box-shadow: var(--shadow-sm); padding: 6px 12px; font-size: 13px; font-weight: 700; }
-  .pf-pick .menu { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: 320px; max-height: 420px; overflow-y: auto; border: 1px solid var(--divider); background: var(--popover); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); padding: 6px; }
-  .pf-pick .menu .cap { padding: 8px 10px 3px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .pf-pick .menu button { display: flex; width: 100%; align-items: center; gap: 8px; border: 0; background: transparent; border-radius: var(--r); padding: 7px 10px; text-align: left; font-size: 13px; }
-  .pf-pick .menu button:hover { background: var(--n200); }
-  .pf-pick .menu button.on { background: var(--accent-100); }
-  .pf-name { width: 260px; border: 1px solid transparent; background: transparent; padding: 5px 8px; font: 800 16px var(--sans); letter-spacing: -.01em; }
-  .pf-name:hover { border-color: var(--divider); }
-  .pf-name:focus { border-color: var(--accent-400); outline: 0; background: var(--card); }
-  .pf-body { flex: 1; min-height: 0; display: flex; }
-  .pf-pal { width: 212px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; border-right: 1px solid var(--line); padding: 14px 12px; }
-  .pf-cap { padding: 0 4px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .blk { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); padding: 7px 8px; font-size: 12px; cursor: grab; box-shadow: var(--shadow-sm); }
-  .blk:hover { border-color: var(--accent-300); }
-  .blk.ro { cursor: default; opacity: .6; }
-  .blk .add { margin-left: auto; width: 22px; height: 22px; flex: none; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font-weight: 800; padding: 0; }
-  .blk .add:hover { background: var(--accent-100); }
-  .blk .add:disabled { opacity: .4; cursor: not-allowed; }
-  .pf-canvas { flex: 1; min-width: 0; position: relative; overflow: auto; background-color: var(--bg); background-image: radial-gradient(circle, color-mix(in srgb, var(--text) 16%, transparent) 1px, transparent 1.2px); background-size: 20px 20px; }
-  .pf-stage { position: relative; min-height: 100%; }
-  .pf-stage svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-  .pf-edge { fill: none; stroke: var(--n500); stroke-width: 1.6; }
-  .pf-edge.ctx { stroke: var(--n400); stroke-dasharray: 5 5; }
-  .pf-stage.dim .pf-edge:not(.ctx) { opacity: .45; }
-  .pf-node { position: absolute; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); padding: 10px 12px; text-align: left; cursor: pointer; transition: border-color .12s, box-shadow .12s; }
-  .pf-node:hover { border-color: var(--accent-300); }
-  .pf-node.sel { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-100), var(--shadow-md); }
-  .pf-node.dragging { opacity: .35; }
-  .pf-node .k { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .pf-node .t { font-size: 13px; font-weight: 800; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .pf-node .d { font-size: 11.5px; color: var(--n700); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .pf-node.trig { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--accent-100); }
-  .pf-node.trig .k { color: var(--accent-700); }
-  .pf-node.term { border-style: dashed; background: transparent; box-shadow: none; }
-  .pf-node.ctx { gap: 3px; padding: 9px 12px; }
-  .pf-node.ctx .k { color: var(--accent-700); }
-  .pf-node .num { width: 20px; height: 20px; font-size: 10.5px; flex: none; }
-  .pf-node .tags { display: flex; flex-wrap: wrap; gap: 4px; }
-  .pf-node .tg { border-radius: 999px; background: var(--accent); color: var(--on-fill); padding: 0 8px; font-size: 10.5px; font-weight: 700; }
-  .pf-node .tg.more { background: transparent; color: var(--accent-700); box-shadow: inset 0 0 0 1px var(--accent-300); }
-  .pf-plus { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--divider); background: var(--card); border-radius: 50%; padding: 0; font-size: 14px; line-height: 1; color: var(--n700); box-shadow: var(--shadow-sm); opacity: .0; transition: opacity .12s; }
-  .pf-stage:hover .pf-plus, .pf-plus.hot, .pf-plus:focus-visible { opacity: 1; }
-  .pf-plus:hover, .pf-plus.hot { background: var(--accent); border-color: var(--accent); color: var(--on-fill); }
-  .pf-menu { position: absolute; z-index: 20; width: 340px; max-height: 340px; overflow-y: auto; border: 1px solid var(--divider); background: var(--popover); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); padding: 6px; }
-  .pf-menu button { display: flex; width: 100%; flex-direction: column; gap: 1px; border: 0; background: transparent; border-radius: var(--r); padding: 6px 10px; text-align: left; }
-  .pf-menu button:hover { background: var(--accent-100); }
-  .pf-menu .h { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
-  .pf-menu .d { font-size: 11.5px; color: var(--n700); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .pf-legend { position: sticky; left: 14px; bottom: 14px; float: left; margin: 0 0 14px 14px; display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); padding: 9px 12px; font-size: 11px; color: var(--n700); }
-  .pf-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--n500); margin-right: 8px; vertical-align: middle; }
-  .pf-legend i.d { border-top: 2px dashed var(--n400); }
-  .pf-note { position: sticky; top: 12px; z-index: 5; display: block; width: max-content; max-width: 70%; margin: 12px auto 0; border-radius: 999px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-sm); padding: 4px 14px; font-size: 12px; color: var(--n700); }
-  .pf-split { width: 6px; flex: none; cursor: col-resize; touch-action: none; border-left: 1px solid var(--line); }
-  .pf-split:hover, .pf-split:focus-visible { background: var(--accent-200); outline: 0; }
-  .pf-insp { width: 336px; flex: none; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; border-left: 1px solid var(--line); background: var(--card); padding: 16px; }
-  .pf-insp h3 { font-size: 14px; }
-  .pf-insp .field { width: 100%; background: var(--bg); font-size: 13px; }
-  .pf-insp textarea { resize: vertical; line-height: 1.5; }
-  .pf-insp .g { margin-top: 2px; font-size: 11px; font-weight: 600; color: var(--n700); }
-  .pf-insp .tc { display: flex; flex-wrap: wrap; gap: 6px; }
-  .tchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--divider); background: var(--bg); border-radius: 999px; padding: 4px 12px; font-size: 12px; color: var(--n800); }
-  .tchip:hover { border-color: var(--accent-300); background: var(--accent-100); }
-  .tchip.on { border-color: var(--accent); background: var(--accent); color: var(--on-fill); font-weight: 700; }
-  .tchip.on:hover { background: var(--accent-600); }
-  .tchip.taken { border-style: dashed; color: var(--n700); }
-  .tchip:disabled { opacity: .5; cursor: default; background: var(--bg); border-color: var(--divider); }
-  .tchip small { font-size: 10.5px; color: var(--n600); }
-  .tchip.on small { color: var(--on-fill); }
-  .pf-sw { display: flex; align-items: flex-start; gap: 12px; }
-  .pf-ro { border-radius: var(--r-lg); background: var(--n200); padding: 8px 12px; font-size: 12px; color: var(--n800); }
-  .pf-skill { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--bg); border-radius: var(--r); padding: 6px 8px 6px 10px; }
-  .pf-confirm { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, #000 35%, transparent); }
-  .pf-confirm > div { width: 380px; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--shadow-lg); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-  .wtag { flex: none; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); color: var(--warn); padding: 0 7px; font-size: 10px; white-space: nowrap; }
-  .grip { flex: none; color: var(--n500); cursor: grab; font-size: 12px; letter-spacing: -2px; line-height: 1.4; user-select: none; }
-  .pf-over { flex: 1; min-height: 0; display: flex; }
-  .pf-over[hidden] { display: none; }
-  .ov { width: 100%; max-width: 980px; margin: 0 auto; padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 26px; }
-  /* Playbooks opening screen: Trigger list left, the selected Trigger's flow right. */
-  .ov2 { flex: 1; min-height: 0; display: flex; }
-  .ov2-list { width: 316px; flex: none; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; border-right: 1px solid var(--line); padding: 16px 12px 24px; }
-  .ov2-cap { margin: 14px 0 4px; padding: 0 10px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .ov2-cap:first-child { margin-top: 0; }
-  .ov2-it { display: flex; width: 100%; align-items: center; gap: 10px; border: 0; background: transparent; border-radius: var(--r); padding: 9px 10px; text-align: left; color: var(--text); }
-  .ov2-it:hover { background: var(--n200); }
-  .ov2-it.on { background: var(--card); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line); }
-  .ov2-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--n400); }
-  .ov2-dot.mine { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-100); }
-  .ov2-it .nm { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; }
-  .ov2-it .rt { max-width: 124px; font-size: 11.5px; color: var(--n600); }
-  .ov2-it .rt.mine { color: var(--accent-700); font-weight: 600; }
-  .ov2-mine { display: flex; width: 100%; flex-direction: column; gap: 4px; border: 0; background: transparent; border-radius: var(--r); padding: 8px 10px; text-align: left; color: var(--text); }
-  .ov2-mine:hover { background: var(--n200); }
-  .ov2-main { flex: 1; min-width: 0; overflow-y: auto; }
-  .ov2-in { width: 100%; max-width: 860px; margin: 0 auto; padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 20px; }
-  .ov2-h { display: flex; align-items: flex-start; gap: 14px; }
-  .ov2-h h2 { font-size: 22px; }
-  .ov2-h p { margin: 4px 0 0; font-size: 13px; color: var(--n700); }
-  .ov2-run { position: relative; display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-xl); box-shadow: var(--shadow-sm); padding: 14px 16px; }
-  .ov2-run.mine { border-color: var(--accent-200); background: color-mix(in srgb, var(--accent-100) 55%, var(--card)); }
-  .ov2-run .ic { display: flex; width: 38px; height: 38px; flex: none; align-items: center; justify-content: center; border-radius: var(--r-lg); background: var(--n200); color: var(--n800); }
-  .ov2-run.mine .ic { background: var(--accent-100); color: var(--accent-700); }
-  .ov2-flow { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 0; border: 1px solid var(--line); border-radius: var(--r-xl); background-color: var(--bg); background-image: radial-gradient(circle, color-mix(in srgb, var(--text) 16%, transparent) 1px, transparent 1.2px); background-size: 20px 20px; padding: 22px 20px; cursor: pointer; }
-  .ov2-flow:hover { border-color: var(--accent-300); }
-  .ov2-flow .nd { display: flex; flex-direction: column; gap: 4px; width: 158px; flex: none; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); padding: 9px 11px; min-height: 66px; }
-  .ov2-flow .nd .k { display: flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .ov2-flow .nd .t { font-size: 12.5px; font-weight: 800; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .ov2-flow .nd.trig { background: var(--accent-100); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
-  .ov2-flow .nd.trig .k { color: var(--accent-700); }
-  .ov2-flow .nd.term { border-style: dashed; background: transparent; box-shadow: none; }
-  .ov2-flow .nd .num { width: 18px; height: 18px; font-size: 10px; }
-  .ov2-flow .ar { width: 26px; flex: none; border-top: 1.6px solid var(--n500); position: relative; }
-  .ov2-flow .ar::after { content: ""; position: absolute; right: -1px; top: -5px; border: 4.5px solid transparent; border-left: 7px solid var(--n500); border-right: 0; }
-  .ov2-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .ov2-fact { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); padding: 11px 13px; }
-  .ov2-fact .k { font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
-  .ov2-fact .v { font-size: 12.5px; color: var(--n800); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .ov2-note { display: flex; gap: 10px; align-items: flex-start; border-radius: var(--r-lg); background: var(--n200); padding: 11px 14px; font-size: 12.5px; color: var(--n800); line-height: 1.5; }
-  /* Controls here follow the rest of the console: .btn (page and section actions), .btn.xs (toolbars and panels), .drop + .menu + .it.sel (dropdowns), .toggle (switches). */
-  .ov2-dd { position: relative; width: 232px; flex: none; }
-  .ov2-dd .menu { top: calc(100% + 6px); right: 0; width: 320px; }
-  .ov2-opt { flex-direction: column; gap: 1px; padding: 8px 12px; font-size: 13px; }
-  .ov2-opt .t { display: flex; align-items: center; gap: 8px; font-weight: 700; }
-  .ov2-opt .t .ck { margin-left: auto; color: var(--accent-700); }
-  .ov2-opt .d { font-size: 11.5px; color: var(--n700); }
-  .ov2-opt:disabled { opacity: .5; cursor: not-allowed; }
-  .pf-dd { position: relative; display: block; margin-top: 10px; }
-  .pf-dd .menu { top: calc(100% + 6px); left: 0; right: 0; max-height: 260px; overflow-y: auto; }
-  .pf-sw { display: flex; align-items: flex-start; gap: 12px; }
-  .pf-sw .toggle { margin-top: 1px; }
-  /* Built-in banner, empty canvas, skills */
-  .pf-ban { flex: none; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 7%, var(--card)); padding: 9px 20px; font-size: 12.5px; }
-  .pf-ban.mine { background: color-mix(in srgb, var(--warn) 9%, var(--card)); }
-  .pf-canvas { display: flex; flex-direction: column; }
-  .pf-stage { flex: none; min-height: 0 !important; }
-  .pf-legend { margin: 0; flex-direction: row; flex-wrap: wrap; gap: 6px 18px; align-items: center; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; background: color-mix(in srgb, var(--card) 70%, transparent); padding: 8px 18px; margin-top: auto; }
-  .pf-node.ro { background: var(--card); }
-  .pf-node.empty { align-items: center; justify-content: center; gap: 4px; border: 1.6px dashed var(--accent-400); background: color-mix(in srgb, var(--accent-100) 55%, transparent); box-shadow: none; text-align: center; color: var(--accent-700); }
-  .pf-node.empty:hover { background: var(--accent-100); }
-  .pf-node.empty .plus { display: flex; width: 30px; height: 30px; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: var(--on-fill); font-size: 20px; line-height: 1; }
-  .pf-node.trig.warn { border: 1.6px dashed var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
-  .pf-node.trig.warn .k { color: var(--warn); }
-  .pf-insp .rotitle { font-size: 15px; font-weight: 800; }
-  .pf-insp .kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 10px; font-size: 12.5px; }
-  .pf-insp .kv dt { color: var(--n700); } .pf-insp .kv dd { margin: 0; font-weight: 600; word-break: break-word; }
-  .pf-insp .pf-ro { white-space: pre-wrap; line-height: 1.55; }
-  .pf-sk { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--line); background: var(--bg); border-radius: var(--r-lg); padding: 9px 10px 9px 12px; }
-  .pf-sk .h { display: flex; align-items: center; gap: 8px; }
-  .pf-sk .d { font-size: 12px; color: var(--n700); line-height: 1.4; }
-  .pf-sk.pick { cursor: pointer; text-align: left; }
-  .pf-sk.pick:hover { border-color: var(--accent-300); background: var(--accent-100); }
-  .pf-meter { border-radius: var(--r-lg); background: var(--n200); padding: 8px 12px; font-size: 12px; line-height: 1.45; color: var(--n800); }
-  .pf-meter b { font-weight: 600; }
-  .pf-meter.warn { background: var(--accent-100); }
-  .pf-explain { border-radius: var(--r-lg); background: var(--n200); padding: 12px; font-size: 12.5px; line-height: 1.5; color: var(--n800); display: flex; flex-direction: column; gap: 8px; }
   .kind { border-radius: 999px; padding: 0 8px; font-size: 10px; font-weight: 700; background: var(--n200); color: var(--n700); white-space: nowrap; }
-  .kind.pack { background: var(--hunk); color: var(--hunk-text); }
-  .pf-confirm label.h { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; }
-  .pf-opt { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--divider); border-radius: var(--r-lg); padding: 10px 12px; cursor: pointer; }
-  .pf-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-100); }
-  .pf-opt input { margin-top: 3px; accent-color: var(--accent); }
-  .jsteps { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-  .jsteps li { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 2px 8px; }
-  .jsteps .st { font-family: var(--mono); text-align: center; }
-  .jsteps .st.done { color: var(--ok); } .jsteps .st.run { color: var(--accent); } .jsteps .st.skip, .jsteps .st.wait { color: var(--n500); } .jsteps .st.fail { color: var(--accent-700); }
-  .jsteps .sum { grid-column: 2; color: var(--n700); }
-  .pblink { border-radius: 999px; border: 1px solid var(--line); background: var(--card); padding: 2px 10px; font-size: 11px; color: var(--text); text-decoration: none; white-space: nowrap; }
-  .pblink:hover { border-color: var(--accent-300); background: var(--accent-100); color: var(--accent-900); }
 </style>
 </head>
 <body>
@@ -932,10 +760,6 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4"/></svg>
         <span class="lbl">Integrations</span><span class="badge attention">3</span>
       </button>
-      <button class="item" data-page="connections" title="Connections">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
-        <span class="lbl">Connections</span><span class="badge count">7</span>
-      </button>
       <button class="item" data-page="repos" title="Repos">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 7"/></svg>
         <span class="lbl">Repos</span><span class="badge count">4</span>
@@ -949,10 +773,6 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
         <span class="lbl">Agent runs</span>
       </button>
-      <button class="item" data-page="playbooks" title="Playbooks">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>
-        <span class="lbl">Playbooks</span>
-      </button>
       <button class="item" data-page="skills" title="Skills">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.4 5.6L20 10l-4.2 3.8L17 20l-5-3-5 3 1.2-6.2L4 10l5.6-1.4z"/></svg>
         <span class="lbl">Skills</span>
@@ -962,7 +782,7 @@
       <div class="up-wrap rt">
         <button class="up-pill you" aria-expanded="false" aria-haspopup="dialog" aria-label="Running agents" title="1 agent run going, 1 waiting on you, 1 ended"><span class="up-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="ping"></span></span><span class="cnt">1</span><span class="bd"><span class="nm"><b>1</b> running</span><span class="sub">1 needs you · 1 ended</span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <div class="up-pop wide" role="dialog" aria-label="Agent runs">
-          <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. A run's Session stays.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+          <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. Each Session stays; an ended run stays here until it is dismissed.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
           <div class="up-tabs" role="tablist" aria-label="Filter runs"><button class="on" role="tab" aria-selected="true">All <span class="mono">3</span></button><button role="tab">Going <span class="mono">2</span></button><button role="tab">Needs you <span class="mono">1</span></button><button role="tab">Ended <span class="mono">1</span></button><span style="flex:1"></span><span class="mono xs muted">48k tokens · $0.42 today</span></div>
           <ul class="up-l" aria-label="Agent runs"><li class="up-sec">Needs you</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Drop the old index</strong></a><span class="pill acc x">needs you</span></div><div class="up-act"><span class="mono xs muted">4m 10s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/drop-old-index · approve the migration</div></li><li class="up-sec">Going</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Add a retry to the invoice job</strong></a><span class="pill ok x">working</span></div><div class="up-act"><span class="mono xs muted">2m 14s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/invoice-retry · 2 subagents (1 working)</div></li><li class="up-sec">Ended · kept until you dismiss</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Pull request #7</strong></a><span class="pill x" style="background:var(--n200);color:var(--n700)">stopped</span></div><div class="up-act"><span class="mono xs muted">took 6m 02s</span><button class="btn icon" aria-label="Play" title="Carry this run on" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg></button><button class="btn icon" aria-label="Dismiss" title="Dismiss this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div><div class="mono xs muted">checkout-api · feat/price-cache</div></li></ul>
         </div>
@@ -972,10 +792,9 @@
         <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><span class="up-av">o</span><span class="bd"><span class="t1"><span class="nm">ops</span><span class="c">6 accounts</span></span><span class="up-m">5-hour<i><b style="width:76%"></b></i><span class="p">76%</span></span><span class="up-m">Weekly<i><b style="width:58%"></b></i><span class="p">58%</span></span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button class="up-icon" id="up-icon" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5.6 18.4A9 9 0 1 1 18.4 18.4"/><path d="m12 12 4-4"/><circle cx="12" cy="12" r="1.2"/></svg><span class="up-lvl"></span></button>
         <div class="up-pop" id="up-pop" role="dialog" aria-label="Claude accounts">
-          <div class="up-h"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><button class="up-pb" title="Read every signed-in account's usage from Anthropic now"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="up-pb icon" href="#agents" data-page="agents" aria-label="Open Accounts &amp; Privacy" title="Open Accounts &amp; Privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
-          <!-- The status line reads "Reading…" while Refresh all goes, then "Read just now", later "Read 2m ago"; before any read it gives when usage was last seen. An error shows here in the accent colour. Before any read and with no usage seen it reads "Not read yet". With CLIProxy on it reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused." -->
-          <div class="up-st" role="status">Read 2m ago</div>
-          <ul class="up-l" aria-label="Claude accounts"><li class="up-r active" aria-label="ops@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span></div><div class="up-act"><span class="pill ok x" title="The agent runs under this account now">ACTIVE</span><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs" style="color:var(--n800)">76% · resets in 1h 12m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs" style="color:var(--n800)">58% · resets in 3d</span></div></div><div class="xs muted">42% weekly left ÷ 2.8d = 15% / day · usage seen 2m ago</div></li><li class="up-r" aria-label="sam@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill acc x" title="Smart usage ranks this account first">PICK</span><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs" style="color:var(--n800)">12% · resets in 3h 40m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div></div><div class="xs muted">16% weekly left ÷ 0.9d = 17.8% / day · usage seen 5m ago</div></li><li class="up-r off" aria-label="dev@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill x" style="background:var(--n200);color:var(--n700)">DISABLED</span><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" disabled style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs" style="color:var(--n800)">30% · resets in 2h 5m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs" style="color:var(--n800)">20% · resets in 4d</span></div></div><div class="xs" style="color:var(--accent-700)">Couldn't read usage: usage request failed (429) · 2m ago</div><div class="xs muted">Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.</div></li><li class="up-r" aria-label="kim@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs" style="color:var(--n800)">41% · resets in 1h 50m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs" style="color:var(--n800)">33% · resets in 5d</span></div></div><div class="xs" style="color:var(--accent-700)"><strong>Sign-in expired.</strong> Re-login in <a href="#agents" data-page="agents">Accounts &amp; Privacy</a> · 4m ago</div><div class="xs muted">67% weekly left ÷ 4.6d = 14.6% / day · usage seen 2h ago</div></li><li class="up-r" aria-label="team@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">team@example.com</strong></div><div class="up-act"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button></div></div><div class="xs muted">Not signed in. <a href="#agents" data-page="agents">Sign in</a></div></li><li class="up-r" aria-label="new account"><div class="up-top"><div class="up-id"><strong class="mono m">new account</strong></div><div class="up-act"></div></div><div class="xs muted">Finish signing in with Anthropic in your browser. <a href="#agents" data-page="agents">Open Accounts</a></div></li></ul>
+          <!-- The status sits in the header, right of the count and before Refresh all. It reads "Reading…" while Refresh all goes, then "Read just now", later "Read 2m ago"; before any read it gives when usage was last seen. An error shows here in the accent colour. Before any read and with no usage seen it reads "Not read yet". With CLIProxy on it reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused." A long status shortens to fit the line; the tip holds all of it. -->
+          <div class="up-h bd"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><span class="up-st" role="status" title="Read 2m ago">Read 2m ago</span><button class="up-pb" title="Read every signed-in account's usage from Anthropic now"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="up-pb icon" href="#agents" data-page="agents" aria-label="Open Accounts &amp; Privacy" title="Open Accounts &amp; Privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+          <ul class="up-l" aria-label="Claude accounts"><li class="up-r active" aria-label="ops@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span></div><div class="up-act"><span class="pill ok x" title="The agent runs under this account now">ACTIVE</span><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs" style="color:var(--n800)">76% · resets in 1h 12m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs" style="color:var(--n800)">58% · resets in 3d</span></div></div><div class="xs muted">42% weekly left ÷ 2.8d = 15% / day · usage seen 2m ago</div></li><li class="up-r" aria-label="sam@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill acc x" title="Smart usage ranks this account first: the most weekly quota left per day until its reset">PICK</span><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs" style="color:var(--n800)">12% · resets in 3h 40m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div></div><div class="xs muted">16% weekly left ÷ 0.9d = 17.8% / day · usage seen 5m ago</div></li><li class="up-r off" aria-label="dev@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill x" style="background:var(--n200);color:var(--n700)" title="Agents never use this account: Use, Smart pick and failover skip it">DISABLED</span><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" disabled style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs" style="color:var(--n800)">30% · resets in 2h 5m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs" style="color:var(--n800)">20% · resets in 4d</span></div></div><div class="xs" style="color:var(--accent-700)">Couldn't read usage: usage request failed (429) · 2m ago</div><div class="xs muted">Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.</div></li><li class="up-r" aria-label="kim@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs" style="color:var(--n800)">41% · resets in 1h 50m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs" style="color:var(--n800)">33% · resets in 5d</span></div></div><div class="xs" style="color:var(--accent-700)"><strong>Sign-in expired.</strong> Re-login in <a href="#agents" data-page="agents">Accounts &amp; Privacy</a> · 4m ago</div><div class="xs muted">67% weekly left ÷ 4.6d = 14.6% / day · usage seen 2h ago</div></li><li class="up-r" aria-label="team@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">team@example.com</strong></div><div class="up-act"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button></div></div><div class="xs muted">Not signed in. <a href="#agents" data-page="agents">Sign in</a></div></li><li class="up-r" aria-label="new account"><div class="up-top"><div class="up-id"><strong class="mono m">new account</strong></div><div class="up-act"></div></div><div class="xs muted">Finish signing in with Anthropic in your browser. <a href="#agents" data-page="agents">Open Accounts</a></div></li></ul>
         </div>
       </div>
       <div class="foot-row">
@@ -1142,7 +961,7 @@
             </section>
             <section aria-label="Review" style="display:flex;flex-direction:column;gap:8px">
               <div class="wrapr"><button class="btn primary">Fix with agent</button><button class="btn">Fix as improvement</button><button class="btn ghost">Dismiss</button></div>
-              <span class="s muted">In a Session on the local Repo: a Jira ticket, then a branch, the code change, tests, a push and a pull request.</span>
+              <span class="s muted">In a Session on the local Repo: a branch, the agent's run of the Fix Trigger skill, a push and a pull request.</span>
             </section>
             <section aria-label="Samples">
               <div class="row" style="padding:6px 0"><strong class="m">Samples (25)</strong><button class="ml" data-json style="border:1px solid var(--divider);background:transparent;padding:2px 8px;font-size:11px">JSON</button></div>
@@ -1406,7 +1225,7 @@
                 <div style="display:flex;flex-direction:column;gap:8px;padding:0 24px 18px">
                   <div class="composer" data-composer>
                 <div class="cm" data-mode="skills" role="listbox" aria-label="Skills" hidden><div class="cm-h">Skills</div><div class="cm-r" role="option" data-name="diagnosing-bugs" data-desc="Find the cause of a hard bug before editing"><span class="nm">$diagnosing-bugs</span><span class="ds">Find the cause of a hard bug before editing</span><span class="tg pack">Ops Console</span></div><div class="cm-r" role="option" data-name="release-notes" data-desc="Draft release notes from merged pull requests"><span class="nm">$release-notes</span><span class="ds">Draft release notes from merged pull requests</span><span class="tg">Custom</span></div><div class="cm-r" role="option" data-name="tax-rounding" data-desc="Check a change against the checkout rounding rules"><span class="nm">$tax-rounding</span><span class="ds">Check a change against the checkout rounding rules</span><span class="tg proj">Project</span></div><p class="none" hidden>No skills match</p><p class="cm-f">Enter picks, Esc closes. What you type after the name is the task.</p></div><div class="cm" data-mode="commands" role="listbox" aria-label="Commands" hidden><div class="cm-h">Commands</div><div class="cm-r" role="option" data-name="diff" data-desc="Show or hide the changed files"><span class="nm">/diff</span><span class="ds">Show or hide the changed files</span></div><div class="cm-r" role="option" data-name="pr" data-desc="Open a pull request for this branch"><span class="nm">/pr</span><span class="ds">Open a pull request for this branch</span></div><div class="cm-r" role="option" data-name="skills" data-desc="Pick a skill to run"><span class="nm">/skills</span><span class="ds">Pick a skill to run</span></div><div class="cm-r" role="option" data-name="files" data-desc="Search files to mention"><span class="nm">/files</span><span class="ds">Search files to mention</span></div><p class="none" hidden>No commands match</p><p class="cm-f">Enter runs it, Esc closes.</p></div><div class="cm" data-mode="files" role="listbox" aria-label="Files" hidden><div class="cm-h">Files</div><div class="cm-r" role="option" data-name="apply.ts" data-path="src/tax/apply.ts"><span class="nm">apply.ts</span><span class="ds mono">src/tax/</span></div><div class="cm-r" role="option" data-name="apply.test.ts" data-path="test/tax/apply.test.ts"><span class="nm">apply.test.ts</span><span class="ds mono">test/tax/</span></div><div class="cm-r" role="option" data-name="rates.ts" data-path="src/tax/rates.ts"><span class="nm">rates.ts</span><span class="ds mono">src/tax/</span></div><div class="cm-r" role="option" data-name="shipping.ts" data-path="src/tax/shipping.ts"><span class="nm">shipping.ts</span><span class="ds mono">src/tax/</span></div><div class="cm-r" role="option" data-name="package.json" data-path="package.json"><span class="nm">package.json</span><span class="ds mono"></span></div><div class="cm-r" role="option" data-name="README.md" data-path="README.md"><span class="nm">README.md</span><span class="ds mono"></span></div><p class="none" hidden>No files match</p><p class="cm-f">Enter inserts the path, Esc closes.</p></div>
-                <textarea aria-label="Message" placeholder="Ask anything. @ files, $ skills, / commands"></textarea>
+                <textarea aria-label="Message" placeholder="Ask anything. @ files, $ skills, / commands, &amp; repos"></textarea>
                 <div class="bar">
                   <div class="l">
                     <button class="attach" aria-label="Attach files" title="Attach files: images, logs, PDFs. They go in the text where the cursor is. You can also drop or paste them."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>
@@ -1739,7 +1558,7 @@
                   <div data-pane="t415:commits" hidden><section class="cmts" aria-label="Commits"><div class="hd">3 commits on perf/tax-rate-cache that main lacks</div><ul><li><span class="avatar sm">PR</span><span class="msg1"><span class="trunc" style="font-size:13px;font-weight:500" title="Add a test that rates are read once per region">Add a test that rates are read once per region</span><span class="xs muted" style="font-size:12px">priya-rao · <span title="Committed">3h</span></span></span><a class="hash" href="https://github.com/acme/checkout-api/commit/9c1e4b7" target="_blank" rel="noreferrer" title="Open 9c1e4b7a on github">9c1e4b7</a></li><li><span class="avatar sm">PR</span><span class="msg1"><span class="trunc" style="font-size:13px;font-weight:500" title="Cache tax rates per region">Cache tax rates per region</span><span class="xs muted" style="font-size:12px">priya-rao · <span title="Committed">5h</span></span></span><a class="hash" href="https://github.com/acme/checkout-api/commit/b71e930" target="_blank" rel="noreferrer" title="Open b71e930c on github">b71e930</a></li><li><span class="avatar sm">PR</span><span class="msg1"><span class="trunc" style="font-size:13px;font-weight:500" title="Read tax rates through one function">Read tax rates through one function</span><span class="xs muted" style="font-size:12px">priya-rao · <span title="Committed">6h</span></span></span><a class="hash" href="https://github.com/acme/checkout-api/commit/2f6c1a8" target="_blank" rel="noreferrer" title="Open 2f6c1a8d on github">2f6c1a8</a></li></ul></section></div>
                 </div>
                 <aside aria-label="Decision" class="prside"><div>
-                <section class="rail" aria-label="Checks" data-fk="checks"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.checks" aria-label="Fold Checks" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">Checks passed</span><span class="tm ok" aria-hidden="true">✓</span></button></h3><div class="fbody"><p class="xs muted" style="margin:0;font-size:12px">Every CI check passed on the newest commit. <a href="https://github.com/acme/checkout-api/pull/415/checks" target="_blank" rel="noreferrer" style="color:var(--text)">See them on github ↗</a></p></div></section><section class="rail" aria-label="Merge readiness" data-fk="merge-checks"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.merge-checks" aria-label="Fold Merge readiness" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm"><span id="mc-count">3 of 5 merge checks passed</span></span><span id="mc-mark"><span class="tm bad" aria-hidden="true">✕</span></span></button></h3><div class="fbody"><ul class="mchecks"><li id="mc-approval"><span class="tm wait" aria-hidden="true">–</span><span><span style="font-weight:500">No approval yet</span><span class="d">Merge unlocks once a reviewer approves</span></span></li><li title=""><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">Checks passed</span></span></li><li title="Whether perf/tax-rate-cache merges into main as they stand on origin, checked with git"><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">No conflicts</span></span></li><li title=""><span class="tm bad" aria-hidden="true">✕</span><span><span style="font-weight:500">2 threads open</span><span class="d">0 resolved</span></span></li><li title=""><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">Agent reviewed this commit</span></span></li></ul></div></section><section class="rail" aria-label="People" data-fk="people"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.people" aria-label="Fold People" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm"><span id="ppl-sum">No approval yet</span></span></button></h3><div class="fbody"><ul class="ppl"><li><span class="avatar sm">PR</span><span class="trunc">priya-rao</span><span class="ml xs muted">author</span></li><li id="ppl-ok" hidden><span class="avatar sm">SL</span><span class="trunc">sam-lee</span><span class="ml xs okc">✓ approved</span></li><li class="xs muted" id="ppl-hint" style="font-size:12px">Merge unlocks once a reviewer approves.</li></ul></div></section><section class="rail" aria-label="Threads" data-fk="threads"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.threads" aria-label="Fold Threads" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">2 threads open · 0 resolved</span><span class="tm bad" aria-hidden="true">✕</span></button></h3><div class="fbody"><div class="btnrow"><button class="btn xs" id="address-start" style="padding:6px 12px" title="Pick open threads, yours or a teammate's. Opens a Session where the agent makes the changes they ask for. The console pushes one commit to this branch, replies in each thread and resolves the ones the agent did.">Address comments</button><button class="btn xs" style="padding:6px 12px" title="Opens a Session where the agent checks every open thread that has a reply against the code at the newest commit. The console posts fixed, partly fixed or not fixed in each, and resolves the fixed ones. Nothing is committed.">Check replies · 1</button></div></div></section><section class="rail" aria-label="Sessions" data-fk="sessions"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.sessions" aria-label="Fold Sessions" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">Sessions on this branch</span></button></h3><div class="fbody"><div style="display:flex;flex-direction:column;gap:8px;font-size:12px"><span class="muted" title="Your Sessions checked out on this pull request's branch">Sessions on perf/tax-rate-cache:</span><div id="pr415-sessions" style="display:contents"><div style="display:flex;min-width:0;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px"><a class="trunc" style="color:var(--text);text-decoration:none" href="#sessions" data-page="sessions" title="Open this Session. The agent works here; the console posts what it submits to the Git host.">Address comments · submitted</a><a class="mono" style="color:var(--text);flex:none" href="https://github.com/acme/checkout-api/commit/b71e930" target="_blank" rel="noreferrer" title="The commit this Session pushed, on the Git host">b71e930</a></div><div style="display:flex;min-width:0;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px"><a class="trunc" style="color:var(--text);text-decoration:none" href="#sessions" data-page="sessions" title="Open this Session. The agent works here; the console posts what it submits to the Git host.">Agent Review · submitted</a></div></div><button class="btn xs" style="justify-content:center;padding:4px 10px" title="Start a Session on this branch and tell the agent what to change. A branch only on origin is fetched first.">New Session</button></div></div></section>
+                <section class="rail" aria-label="Checks" data-fk="checks"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.checks" aria-label="Fold Checks" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">Checks passed</span><span class="tm ok" aria-hidden="true">✓</span></button></h3><div class="fbody"><p class="xs muted" style="margin:0;font-size:12px">Every CI check passed on the newest commit. <a href="https://github.com/acme/checkout-api/pull/415/checks" target="_blank" rel="noreferrer" style="color:var(--text)">See them on github ↗</a></p></div></section><section class="rail" aria-label="Merge readiness" data-fk="merge-checks"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.merge-checks" aria-label="Fold Merge readiness" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm"><span id="mc-count">3 of 5 merge checks passed</span></span><span id="mc-mark"><span class="tm bad" aria-hidden="true">✕</span></span></button></h3><div class="fbody"><ul class="mchecks"><li id="mc-approval"><span class="tm wait" aria-hidden="true">–</span><span><span style="font-weight:500">No approval yet</span><span class="d">Merge unlocks once a reviewer approves</span></span></li><li title=""><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">Checks passed</span></span></li><li title="Whether perf/tax-rate-cache merges into main as they stand on origin, checked with git"><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">No conflicts</span></span></li><li title=""><span class="tm bad" aria-hidden="true">✕</span><span><span style="font-weight:500">2 threads open</span><span class="d">0 resolved</span></span></li><li title=""><span class="tm ok" aria-hidden="true">✓</span><span><span style="font-weight:500">Agent reviewed this commit</span></span></li></ul></div></section><section class="rail" aria-label="People" data-fk="people"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.people" aria-label="Fold People" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm"><span id="ppl-sum">No approval yet</span></span></button></h3><div class="fbody"><ul class="ppl"><li><span class="avatar sm">PR</span><span class="trunc">priya-rao</span><span class="ml xs muted">author</span></li><li id="ppl-ok" hidden><span class="avatar sm">SL</span><span class="trunc">sam-lee</span><span class="ml xs okc">✓ approved</span></li><li class="xs muted" id="ppl-hint" style="font-size:12px">Merge unlocks once a reviewer approves.</li></ul></div></section><section class="rail" aria-label="Threads" data-fk="threads"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.threads" aria-label="Fold Threads" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">2 threads open · 0 resolved</span><span class="tm bad" aria-hidden="true">✕</span></button></h3><div class="fbody"><div class="btnrow"><button class="btn xs" id="address-start" style="padding:6px 12px" title="Pick open threads, yours or a teammate's. Starts a Round in this pull request's Session where the agent makes the changes they ask for. The console pushes one commit to this branch, replies in each thread and resolves the ones the agent did.">Address comments</button><button class="btn xs" style="padding:6px 12px" title="Starts a Round in this pull request’s Session where the agent checks every open thread that has a reply against the code at the newest commit. The console posts fixed, partly fixed or not fixed in each, and resolves the fixed ones. Nothing is committed.">Check replies · 1</button></div></div></section><section class="rail" aria-label="Sessions" data-fk="sessions"><h3 style="margin:0"><button class="rail-h" data-fold="pr-rail.sessions" aria-label="Fold Sessions" title="Fold"><svg class="chev" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sm">Sessions on this branch</span></button></h3><div class="fbody"><div style="display:flex;flex-direction:column;gap:8px;font-size:12px"><span class="muted" title="Your Sessions checked out on this pull request's branch">Sessions on perf/tax-rate-cache:</span><div id="pr415-sessions" style="display:contents"><div style="display:flex;min-width:0;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px"><a class="trunc" style="color:var(--text);text-decoration:none" href="#sessions" data-page="sessions" title="Open this Session. The agent works here; the console posts what it submits to the Git host.">Address comments · submitted</a><a class="mono" style="color:var(--text);flex:none" href="https://github.com/acme/checkout-api/commit/b71e930" target="_blank" rel="noreferrer" title="The commit this Session pushed, on the Git host">b71e930</a></div><div style="display:flex;min-width:0;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px"><a class="trunc" style="color:var(--text);text-decoration:none" href="#sessions" data-page="sessions" title="Open this Session. The agent works here; the console posts what it submits to the Git host.">Agent Review · submitted</a></div></div><button class="btn xs" style="justify-content:center;padding:4px 10px" title="Start a Session on this branch and tell the agent what to change. A branch only on origin is fetched first.">New Session</button></div></div></section>
                 </div></aside>
               </div>
             </div>
@@ -1757,7 +1576,7 @@
                     </div>
                   </div>
                   <div class="wrapr" style="gap:6px;justify-content:flex-end">
-                    <button class="btn xs" id="agent-review" style="padding:6px 12px" title="Opens a Session at the newest commit. The agent follows the Review PR Playbook, compares the change with the target branch and may run the tests. The console posts each finding on its line on the Git host, then one comment with the verdict.">Agent Review</button>
+                    <button class="btn xs" id="agent-review" style="padding:6px 12px" title="Starts a Round in this pull request’s Session at the newest commit. The agent follows the Review PR Trigger skill, compares the change with the target branch and may run the tests. The console posts each finding on its line on the Git host, then one comment with the verdict.">Review PR</button>
                     <button class="btn primary xs" disabled style="padding:6px 12px" title="Merge waits until the conflicts with main are resolved on fix/invoice-number">Merge</button>
                   </div>
                 </div>
@@ -1854,7 +1673,7 @@ git push</pre></details>
               <li class="irow" data-go="intg:figma"><span class="row" style="gap:14px;min-width:0"><span class="bi lg figma">F</span><span class="grow"><span class="row"><span class="trunc xb mono" style="font-size:14px">figma</span><span class="kind">MCP</span></span><span class="trunc s muted" style="display:block">user · http://127.0.0.1:3845/mcp · 9 tools</span></span></span><span class="status ok" style="justify-self:end">● connected</span><button class="ract">Manage</button></li>
               <li class="irow" data-go="intg:pg"><span class="row" style="gap:14px;min-width:0"><span class="bi lg pg">PG</span><span class="grow"><span class="row"><span class="trunc xb mono" style="font-size:14px">reports-db</span><span class="kind">MCP</span></span><span class="trunc s acc" style="display:block">connect ETIMEDOUT 127.0.0.1:5436</span></span></span><span class="status bad" style="justify-self:end">✕ failed</span><button class="ract attn">Reconnect</button></li>
             </ul></div>
-            <section class="sec" aria-label="On this Mac" style="margin-top:28px"><div class="sec-h"><div class="grow"><h2>On this Mac</h2><p>Programs found on this Mac, with their version. A kubectl context can be marked PROD.</p></div><button class="btn xs" style="padding:5px 12px">Sync</button><button class="btn xs" style="padding:5px 12px;margin-left:8px">Install 1 missing</button></div><ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px"><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#2496ED;color:#fff;font-size:11px;font-weight:700">DK</span><strong class="trunc" style="font-size:13.5px">Docker</strong></div><span class="mono s">27.3.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#326CE5;color:#fff;font-size:11px;font-weight:700">K8</span><strong class="trunc" style="font-size:13.5px">kubectl</strong></div><span class="mono s">v1.33.9</span><div class="xs muted">contexts: dev, staging, <span class="acc">prod · PROD</span></div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0F1689;color:#fff;font-size:11px;font-weight:700">HL</span><strong class="trunc" style="font-size:13.5px">Helm</strong></div><span class="mono s">v4.3.2</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#844FBA;color:#fff;font-size:11px;font-weight:700">TF</span><strong class="trunc" style="font-size:13.5px">Terraform</strong></div><span class="mono s">v1.9.8</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FFDA18;color:#2d3142;font-size:11px;font-weight:700">OT</span><strong class="trunc" style="font-size:13.5px">OpenTofu</strong><button class="btn xs" style="padding:3px 10px;margin-left:auto">Install</button></div><span class="status">○ Not installed</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#232F3E;color:#fff;font-size:11px;font-weight:700">AWS</span><strong class="trunc" style="font-size:13.5px">AWS CLI</strong></div><span class="mono s">2.42.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#4285F4;color:#fff;font-size:11px;font-weight:700">GC</span><strong class="trunc" style="font-size:13.5px">gcloud</strong></div><span class="mono s">594.0.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0078D4;color:#fff;font-size:11px;font-weight:700">AZ</span><strong class="trunc" style="font-size:13.5px">az</strong></div><span class="mono s">2.93.0</span></li></ul></section><section class="sec" aria-label="Used by Connectors" style="margin-top:28px"><div class="sec-h"><div class="grow"><h2>Used by Connectors</h2><p>Programs a Connector runs or installs with. A missing one shows where to get it.</p></div><button class="btn xs" style="padding:5px 12px">Sync</button></div><ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px"><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#632CA6;color:#fff;font-size:11px;font-weight:700">DD</span><strong class="trunc" style="font-size:13.5px">Datadog pup</strong></div><span class="mono s">v0.12.0</span><div class="xs muted">Used by Datadog</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#181717;color:#fff;font-size:11px;font-weight:700">GH</span><strong class="trunc" style="font-size:13.5px">GitHub CLI</strong></div><span class="mono s">2.63.0</span><div class="xs muted">Used by GitHub</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#181717;color:#fff;font-size:11px;font-weight:700">GH</span><strong class="trunc" style="font-size:13.5px">GitHub MCP server</strong></div><span class="status">○ Not installed</span><div class="xs muted">Used by GitHub</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FC6D26;color:#fff;font-size:11px;font-weight:700">GL</span><strong class="trunc" style="font-size:13.5px">GitLab CLI</strong></div><span class="mono s">1.50.0</span><div class="xs muted">Used by GitLab</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0052CC;color:#fff;font-size:11px;font-weight:700">B</span><strong class="trunc" style="font-size:13.5px">Bitbucket CLI</strong></div><span class="mono s">v0.9.1</span><div class="xs muted">Used by Bitbucket</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#2d3142;color:#fff;font-size:11px;font-weight:700">sd</span><strong class="trunc" style="font-size:13.5px">slashdocs CLI</strong></div><span class="mono s">v0.4.0</span><div class="xs muted">Used by slashdocs</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#DE5FE9;color:#fff;font-size:11px;font-weight:700">uv</span><strong class="trunc" style="font-size:13.5px">uv (uvx)</strong></div><span class="mono s">0.13.6</span><div class="xs muted">Used by CloudWatch logs</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#5FA04E;color:#fff;font-size:11px;font-weight:700">N</span><strong class="trunc" style="font-size:13.5px">Node (npx)</strong></div><span class="mono s">11.17.0</span><div class="xs muted">Used by Render, Terraform</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FBB040;color:#2d3142;font-size:11px;font-weight:700">HB</span><strong class="trunc" style="font-size:13.5px">Homebrew</strong></div><span class="mono s">7.0.15</span><div class="xs muted">Used by GitHub, GitLab</div></li></ul></section>
+            <section class="sec" aria-label="On this Mac" style="margin-top:28px"><div class="sec-h"><div class="grow"><h2>On this Mac</h2><p>Programs already on your Mac. Nothing to sign in to.</p></div><button class="btn xs" style="padding:5px 12px">Sync</button><button class="btn xs" style="padding:5px 12px;margin-left:8px">Install 1 missing</button></div><ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px"><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#2496ED;color:#fff;font-size:11px;font-weight:700">DK</span><strong class="trunc" style="font-size:13.5px">Docker</strong></div><span class="mono s">27.3.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#326CE5;color:#fff;font-size:11px;font-weight:700">K8</span><strong class="trunc" style="font-size:13.5px">kubectl</strong></div><span class="mono s">v1.33.9</span><ul aria-label="kubectl items" style="margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px"><li style="border-radius:999px;padding:2px 8px;font-size:11px;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-100);color:var(--accent-700)">dev (current)</li><li style="border-radius:999px;padding:2px 8px;font-size:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--n200) 60%,transparent);color:var(--n700)">staging</li><li style="border-radius:999px;padding:2px 8px;font-size:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--n200) 60%,transparent);color:var(--n700)">prod</li></ul></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0F1689;color:#fff;font-size:11px;font-weight:700">HL</span><strong class="trunc" style="font-size:13.5px">Helm</strong></div><span class="mono s">v4.3.2</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#844FBA;color:#fff;font-size:11px;font-weight:700">TF</span><strong class="trunc" style="font-size:13.5px">Terraform</strong></div><span class="mono s">v1.9.8</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FFDA18;color:#2d3142;font-size:11px;font-weight:700">OT</span><strong class="trunc" style="font-size:13.5px">OpenTofu</strong><button class="btn xs" style="padding:3px 10px;margin-left:auto">Install</button></div><span class="status">○ Not installed</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#232F3E;color:#fff;font-size:11px;font-weight:700">AWS</span><strong class="trunc" style="font-size:13.5px">AWS CLI</strong></div><span class="mono s">2.42.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#4285F4;color:#fff;font-size:11px;font-weight:700">GC</span><strong class="trunc" style="font-size:13.5px">gcloud</strong></div><span class="mono s">594.0.1</span></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0078D4;color:#fff;font-size:11px;font-weight:700">AZ</span><strong class="trunc" style="font-size:13.5px">az</strong></div><span class="mono s">2.93.0</span></li></ul></section><section class="sec" aria-label="Used by Connectors" style="margin-top:28px"><div class="sec-h"><div class="grow"><h2>Used by Connectors</h2><p>Programs a Connector runs, or installs with.</p></div><button class="btn xs" style="padding:5px 12px">Sync</button></div><ul style="margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px"><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#632CA6;color:#fff;font-size:11px;font-weight:700">DD</span><strong class="trunc" style="font-size:13.5px">Datadog pup</strong></div><span class="mono s">v0.12.0</span><div class="xs muted">Used by Datadog</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#181717;color:#fff;font-size:11px;font-weight:700">GH</span><strong class="trunc" style="font-size:13.5px">GitHub CLI</strong></div><span class="mono s">2.63.0</span><div class="xs muted">Used by GitHub</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#181717;color:#fff;font-size:11px;font-weight:700">GH</span><strong class="trunc" style="font-size:13.5px">GitHub MCP server</strong></div><span class="status">○ Not installed</span><div class="xs muted">Used by GitHub</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FC6D26;color:#fff;font-size:11px;font-weight:700">GL</span><strong class="trunc" style="font-size:13.5px">GitLab CLI</strong></div><span class="mono s">1.50.0</span><div class="xs muted">Used by GitLab</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#0052CC;color:#fff;font-size:11px;font-weight:700">B</span><strong class="trunc" style="font-size:13.5px">Bitbucket CLI</strong></div><span class="mono s">v0.9.1</span><div class="xs muted">Used by Bitbucket</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#2d3142;color:#fff;font-size:11px;font-weight:700">sd</span><strong class="trunc" style="font-size:13.5px">slashdocs CLI</strong></div><span class="mono s">v0.4.0</span><div class="xs muted">Used by slashdocs</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#DE5FE9;color:#fff;font-size:11px;font-weight:700">uv</span><strong class="trunc" style="font-size:13.5px">uv (uvx)</strong></div><span class="mono s">0.13.6</span><div class="xs muted">Used by CloudWatch logs</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#5FA04E;color:#fff;font-size:11px;font-weight:700">N</span><strong class="trunc" style="font-size:13.5px">Node (npx)</strong></div><span class="mono s">11.17.0</span><div class="xs muted">Used by Render, Terraform</div></li><li class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg" style="background:#FBB040;color:#2d3142;font-size:11px;font-weight:700">HB</span><strong class="trunc" style="font-size:13.5px">Homebrew</strong></div><span class="mono s">7.0.15</span><div class="xs muted">Used by GitHub, GitLab</div></li></ul></section>
           </div>
         </div>
         <aside class="drawer" aria-label="Integration" id="intg-drawer">
@@ -1878,39 +1697,30 @@ git push</pre></details>
       </div>
     </section>
 
-    <!-- ============ Connections (devtools/devtools-tab.tsx) ============ -->
-    <section class="page" id="p-connections">
-      <header class="ph"><div class="ph-in wide"><h1 title="Databases Claude can query in a Session">Connections</h1><span class="sp"></span></div></header>
-      <div class="pb">
-        <div class="col wide"><div class="card">
-          <div data-pane="conn:list">
-            <div class="row s muted" style="gap:10px;border-bottom:1px solid var(--divider);padding:12px 20px"><span class="grow">Databases Claude can reach through MCP servers</span><button class="btn primary xs" style="padding:4px 10px" data-go="conn:pick">+ Add connection</button></div>
-            <ul style="display:flex;flex-direction:column;gap:2px;padding:6px">
-              <li class="crow"><span class="bi md fb">F</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">app-firebase</span><span class="trunc mono xs muted" style="display:block">Firebase · example-app</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md redis">R</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">cache-local</span><span class="trunc mono xs acc" style="display:block">connect ECONNREFUSED 127.0.0.1:6379</span></span><span class="mono s acc">✕ failed</span><span class="s muted" style="text-align:right">Claude: read / write</span></li>
-              <li class="crow"><span class="bi md mongo">M</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">catalog-mongo <span class="pill acc x" style="font-family:var(--sans)">PROD</span></span><span class="trunc mono xs muted" style="display:block">MongoDB · catalog</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md ch">CH</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">events-ch</span><span class="trunc mono xs muted" style="display:block">ClickHouse · ch.example.com</span></span><span class="mono s muted">◌ checking</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md kafka">K</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">events-kafka</span><span class="trunc mono xs muted" style="display:block">Kafka · kafka.example.com:9092</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: off</span></li>
-              <li class="crow"><span class="bi md pg">PG</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">orders-db <span class="pill acc x" style="font-family:var(--sans)">PROD</span></span><span class="trunc mono xs muted" style="display:block">Postgres · db.example.com:5432</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md pg">PG</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">orders-db-dev</span><span class="trunc mono xs muted" style="display:block">Postgres · localhost:5432</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read / write</span></li>
-            </ul>
-          </div>
-          
-        </div></div>
-      </div>
-    </section>
-
     <!-- ============ Repos (repos/repos-tab.tsx) ============ -->
     <section class="page" id="p-repos">
       <h1 class="sr">Repos</h1>
       <div class="pb">
         <div style="width:100%;display:flex;flex-direction:column;gap:32px;padding:24px 32px;align-self:flex-start">
-          <section class="sec" aria-label="Add a repo" style="margin:0">
-            <div class="sec-h"><div class="grow"><h2>Add a repo</h2><p>Import a folder on this Mac, or clone one from a Git address.</p></div></div>
-            <div class="card">
-              <div class="set"><div class="grow"><div class="xb">Local folder</div><div class="s muted">Browse a folder on disk.</div></div><button class="btn xs" style="padding:6px 14px">Choose folder…</button></div>
-              <div class="set"><div class="grow"><div class="xb">Git address</div><div class="s muted">An https or ssh address. A private repository needs a saved git login or an ssh key.</div></div><input class="field mono" aria-label="Git address" placeholder="https://github.com/example/web.git" style="width:340px"><button class="btn xs" style="padding:6px 14px">Clone</button></div>
-              <div class="set"><div class="grow"><div class="xb">Clone into</div><div class="s muted">A clone goes in a folder of its own here. The folder is saved and kept across updates.</div></div><span class="mono s">~/code</span><button class="btn xs" style="padding:6px 14px">Change…</button></div>
+          <!-- AddRepo (repos/add-repo.tsx): two tiles. Local folder opens the Finder's dialog. Git URL clones into the saved clone folder and imports;
+               a typed address shows its host and protocol, the folder name after the clone folder can be changed, and Clone & import turns to Cancel while it clones.
+               With no clone folder saved, "Clones into" offers "Choose a clone folder…" instead. -->
+          <section aria-label="Add a repo" style="display:flex;flex-direction:column;gap:16px">
+            <div class="row" style="gap:12px;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0;font-size:15px">Add a repo</h2><span class="s muted">A folder on this Mac, or an address on a Git host</span></div>
+            <div style="display:grid;grid-template-columns:5fr 7fr;gap:16px">
+              <div class="card" style="display:flex;min-width:0;flex-direction:column;gap:16px;padding:20px;box-shadow:none;overflow:visible">
+                <div class="row" style="gap:12px"><span style="display:flex;width:36px;height:36px;flex:none;align-items:center;justify-content:center;border-radius:var(--r);background:var(--accent-100);color:var(--accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v7.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z"/></svg></span><h3 style="margin:0;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800">Local folder</h3></div>
+                <p class="xs muted" style="margin:0;line-height:1.6">The top folder of a git repository on this Mac. Hold <kbd style="border:1px solid var(--divider);border-bottom-width:2px;border-radius:4px;background:var(--card);padding:0 6px;font:11px var(--mono)">⌘</kbd> to pick several at once. Sessions then run in it, on its branches.</p>
+                <button class="btn primary" style="align-self:flex-start;padding:8px 16px" title="Pick the top folder of one git repository or several: ⌘-click to pick more. Sessions then run in them, on their branches.">Choose folder…</button>
+              </div>
+              <div class="card" style="display:flex;min-width:0;flex-direction:column;gap:16px;padding:20px;box-shadow:none;overflow:visible">
+                <div class="row" style="gap:12px"><span style="display:flex;width:36px;height:36px;flex:none;align-items:center;justify-content:center;border-radius:var(--r);background:var(--accent-100);color:var(--accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></span><h3 style="margin:0;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800">Git URL <span role="note" tabindex="0" aria-label="What is this?" title="Runs git clone with your own login: your SSH key or git credential helper. It never stops to ask for a password." style="display:inline-flex;width:14px;height:14px;flex:none;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--n500);font-size:11px;font-weight:600;line-height:1;color:var(--n600);cursor:help">?</span></h3></div>
+                <form style="display:flex;flex-direction:column;gap:16px" onsubmit="return false">
+                  <div style="display:flex;align-items:stretch;overflow:hidden;border-radius:var(--r-lg);border:1px solid var(--divider);background:var(--card);box-shadow:var(--shadow-sm)"><span style="display:flex;width:44px;flex:none;align-items:center;justify-content:center;color:var(--n500)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></span><input aria-label="Repository URL" spellcheck="false" autocomplete="off" placeholder="https://host/owner/repo  or  git@host:owner/repo.git" style="height:44px;min-width:0;flex:1;border:0;background:transparent;font:13px var(--mono);color:var(--text);outline:none"><button type="submit" disabled style="min-width:144px;flex:none;border:0;border-left:1px solid var(--n300);background:var(--n200);color:var(--n700);padding:0 20px;font:600 14px var(--sans);cursor:not-allowed">Clone &amp; import</button></div>
+                  <div class="row xs muted" style="gap:8px 12px;flex-wrap:wrap"><span>Clones into</span><button type="button" title="Every clone goes here. Saved on this Mac: it stays after restarts and updates until you change it. Click to choose another folder." style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:var(--r);background:color-mix(in srgb,var(--n200) 40%,transparent);padding:4px 12px;font:12px var(--mono);color:var(--text)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v7.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z"/></svg>~/code<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span style="font-weight:600;color:var(--ok)">✓ Saved</span></div>
+                  <p class="xs muted" style="margin:0">Every clone goes here until you change it.</p>
+                </form>
+              </div>
             </div>
           </section>
           <section aria-label="Imported repos" style="display:flex;flex-direction:column;gap:16px">
@@ -1922,22 +1732,6 @@ git push</pre></details>
               <li class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:6px;min-width:0"><div class="row" style="gap:10px"><span class="bi lg gh">GH</span><div class="grow" style="min-width:0"><strong class="mono m trunc" style="display:block">web</strong><span class="pill">github</span></div></div><div class="trunc mono xs muted">~/code/web</div><div class="xs muted">branch main</div><div class="row" style="gap:8px;margin-top:2px"><span class="xs muted grow">2 Sessions</span><button class="btn xs" style="padding:4px 10px">Remove</button></div></li>
             </ul>
           </section>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ Playbooks (playbooks/*.tsx) ============ -->
-    <section class="page" id="p-playbooks">
-      <header class="ph"><div class="ph-in"><h1 title="What the agent follows when each Trigger starts it. One Playbook per Trigger.">Playbooks</h1><span class="sp"></span><button class="btn" id="pf-new">+ New Playbook</button></div></header>
-      <div class="pf">
-        <div class="pf-over" id="pf-over"></div>
-        <div class="pf-bar" id="pf-bar" hidden></div>
-        <div class="pf-ban" id="pf-ban" hidden></div>
-        <div class="pf-body" id="pf-bodyw" hidden>
-          <aside class="pf-pal" id="pf-pal" aria-label="Step blocks"></aside>
-          <div class="pf-canvas" id="pf-canvas" aria-label="Playbook flow"></div>
-          <div class="pf-split" id="pf-split" role="separator" aria-orientation="vertical" aria-label="Resize the panel" tabindex="0" title="Drag to resize. Double-click to reset." hidden></div>
-          <aside class="pf-insp" id="pf-insp" aria-label="Inspector" hidden></aside>
         </div>
       </div>
     </section>
@@ -2016,7 +1810,14 @@ git push</pre></details>
             <div class="card">
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg></span><div class="grow"><div class="b">Default model</div><div class="s muted">Model new sessions start with.</div></div><button class="drop" style="width:208px"><span class="v">Claude Opus 5.5</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
               <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><div class="grow"><div class="b">Default effort</div><div class="s muted">How much the agent thinks before acting.</div></div><button class="drop" style="width:208px"><span class="v">High</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
-              <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div class="grow"><div class="b">Default access</div><div class="s muted">What the agent may do without asking. Full asks nothing; in the other modes Claude Code's own edit and command prompts ask you.</div></div><button class="drop" style="width:208px"><span class="v">Full</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+              <div class="set"><span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/></svg></span><div class="grow"><div class="b">Default access</div><div class="s muted">What the agent may do without asking. Full access asks about nothing.</div></div><button class="drop" style="width:208px"><span class="v">Full access</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+            </div>
+          </section>
+          <section class="sec" aria-label="Display" id="display">
+            <div class="sec-h"><div class="grow"><h2>Display</h2><p>How large this browser draws the console.</p></div></div>
+            <div class="card">
+              <!-- The browser keeps the choice; Medium until one is made. Small and Medium zoom the whole page, Large sets no zoom. -->
+              <div class="set"><div class="grow"><div class="xb">Display size</div><div class="s muted">Small is 80%, Medium 90% and Large 100%, as the browser's own zoom. Text, buttons and panels all scale.</div></div><div class="seg" role="radiogroup" aria-label="Display size" style="width:max-content;flex:none;padding:4px"><button role="radio" aria-checked="false" title="80%, as the browser zoomed to 80%" style="padding:6px 14px">Small</button><button class="on" role="radio" aria-checked="true" title="90%, as the browser zoomed to 90%" style="padding:6px 14px">Medium</button><button role="radio" aria-checked="false" title="100%, the browser's own size" style="padding:6px 14px">Large</button></div></div>
             </div>
           </section>
           <section class="sec" aria-label="Notifications">
@@ -2576,7 +2377,7 @@ git push</pre></details>
   cdlg.addEventListener('click', (e) => { if (e.target === cdlg) cdlg.close(); });
   const sessionRow = (label, state) => `<div style="display:flex;min-width:0;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px"><a class="trunc" style="color:var(--text);text-decoration:none" href="#sessions" data-page="sessions">${label} · ${state}</a></div>`;
   const review = $('#agent-review');
-  if (review) review.addEventListener('click', () => askStart('<h2 id="cdlg-t">Agent Review</h2><p>Optional. Tell the agent where to look or what to read first, such as a related pull request this one continues. This opens a Session where the agent follows the Review PR Playbook with your note.</p><textarea aria-label="Note for the agent" placeholder="Example: continues #123; check the retry path and the migration"></textarea><span class="xs faint" title="⌘Enter or Ctrl+Enter starts the review.">Markdown · ⌘↵ to start</span>', 'Start', () => {
+  if (review) review.addEventListener('click', () => askStart('<h2 id="cdlg-t">Agent Review</h2><p>Optional. Tell the agent where to look or what to read first, such as a related pull request this one continues. This opens a Session where the agent follows the Review PR Trigger skill with your note.</p><textarea aria-label="Note for the agent" placeholder="Example: continues #123; check the retry path and the migration"></textarea><span class="xs faint" title="⌘Enter or Ctrl+Enter starts the review.">Markdown · ⌘↵ to start</span>', 'Start', () => {
     review.disabled = true;
     review.innerHTML = '<span class="spin"></span>Agent reviewing…';
     review.title = 'A Session is already working on this';
@@ -2616,350 +2417,6 @@ git push</pre></details>
     });
   }
 
-  /* Playbooks. Overview first: every Trigger and the Playbook it runs (a built-in until you attach one). Open one to see its flow.
-     Editing a Playbook of yours is where Triggers, steps, rules and Skills appear. */
-  (() => {
-    const TRIGGERS = [['Monitor', ['Verify', 'Fix']], ['Workspace', ['Review PR', 'Check reply', 'Address comments', 'Reply in thread', 'Session message']]];
-    const ALL = TRIGGERS.flatMap(([, t]) => t);
-    const READ_ONLY = []; // no Trigger refuses a scratch copy step: Agent Playbooks 11, Pr thread actions
-    const CHAT = ['Reply in thread', 'Session message'];
-    const JOBS = ['Verify', 'Fix']; // a job runs a turn per step; the other Workspace Triggers open a Session (steps in one prompt) or chat
-    const KIND = (t) => (CHAT.includes(t) ? 'chat' : JOBS.includes(t) ? 'job' : 'session');
-    const scratchFor = (ts) => ts.length === 0 || ts.some((t) => JOBS.includes(t)); // the scratch copy tag means something only for a job
-    const WHAT = { Verify: 'Verify on a Monitor Alert. The agent follows the failure through the code in a scratch copy and writes a Report.', Fix: 'Fix on a Monitor Alert, after you confirm its Report. The agent changes the code on a new branch, pushes it and opens a PR.', 'Review PR': 'Review with agent on a pull request. It opens a Session; the agent reviews, and the console posts each finding on its line, then one comment with the verdict and report.', 'Check reply': 'Check replies on a pull request. It opens a Session; the agent reads the code at the head commit and gives each reply a verdict: fixed, partly fixed or not fixed.', 'Address comments': 'Address comments on the threads you tick. It opens a Session; the agent makes the changes, and the console pushes one commit to the pull request branch and replies in each thread.', 'Reply in thread': 'Each question you ask the agent in a pull request thread. It answers in the thread and changes no code. Rules only; steps never run.', 'Session message': 'Each message you send in a Session. The agent follows these rules; steps never run on a chat.' };
-    const CLOSING = { Verify: 'write the Report', Fix: 'commit, push and open the PR' }; // a PR action Session has no closing turn
-    const BLOCKS = [
-      ['Trace the log through the code', 0, 'Map the log line to the code that wrote it, then follow the call path end to end: entry point, the failing call, the data it read.'],
-      ['Find the Repo that owns it', 0, 'Work out which Repo really owns the failure. A log can come from a shared library.'],
-      ['Find who else uses it', 0, 'List the other callers and consumers of the changed code and say what each would see.'],
-      ['Read real data from Connection', 0, 'Query the Connection read-only for real rows that match the failing request.'],
-      ['Replay the request', 1, 'Replay the failing request against the scratch copy and record the response.'],
-      ['Make mock data', 1, 'Write the smallest mock data that reproduces the failure.'],
-      ['Run the tests', 1, 'Run the tests that cover the change and report each failure with file:line.'],
-      ['Test a lasting fix', 1, 'Check that the fix holds after a restart and on a second run.'],
-      ['Check PROD readiness', 0, 'Check migrations, config, flags and rollbacks before this reaches PROD.'],
-      ['Custom step', 0, ''],
-    ];
-    const BY_ORDER = [[BLOCKS[BLOCKS.length - 1], BLOCKS.length - 1], ...BLOCKS.slice(0, -1).map((b, i) => [b, i])]; // Custom step leads
-    const st = (i) => ({ title: BLOCKS[i][0], writes: !!BLOCKS[i][1], text: BLOCKS[i][2] });
-    const BUILTINS = () => [
-      { id: 'b1', builtin: 'Verify', name: 'Verify (built-in)', rules: 'Verify the failing route locally. Base every conclusion on real logs, source code and executed results. Mark each result verified, mocked or unverified.', branches: '', jira: false, skills: [], steps: [0, 1, 2, 3].map(st) },
-      { id: 'b2', builtin: 'Fix', name: 'Fix (built-in)', rules: 'Fix only what the confirmed Review names. Never claim a fix works without running it.', branches: '', jira: false, skills: [], steps: [st(6), st(2)] },
-      { id: 'b3', builtin: 'Review PR', name: 'Review PR (built-in)', rules: 'Review the pull request for production readiness: correctness, regressions, architecture and risk.', branches: '', jira: false, skills: [], steps: [st(0)] },
-      { id: 'b4', builtin: 'Check reply', name: 'Check reply (built-in)', rules: 'Check the reply against the code before it is posted.', branches: '', jira: false, skills: [], steps: [] },
-      { id: 'b5', builtin: 'Address comments', name: 'Address comments (built-in)', rules: 'Make the change each review comment asks for.', branches: '', jira: false, skills: [], steps: [st(6)] },
-      { id: 'b6', builtin: 'Reply in thread', name: 'Reply in thread (built-in)', rules: 'Answer the thread from the code and logs.', branches: '', jira: false, skills: [], steps: [] },
-      { id: 'b7', builtin: 'Session message', name: 'Session message (built-in)', rules: 'Answer the operator from the code and logs.', branches: '', jira: false, skills: [], steps: [] },
-    ];
-    /* Skills come from the Skills page: Custom ones the operator wrote, Built-in ones from an installed Skill pack. */
-    const SKILLS_FULL = [
-      { name: 'debug-failing-route', desc: 'How to find why a route fails: read the log, follow the call path, then check the data.', kind: 'Custom' },
-      { name: 'sql-safety', desc: 'Rules for writing queries against a Connection: read-only first, LIMIT, and no PROD writes.', kind: 'Custom' },
-      { name: 'grilling', desc: 'Stress-test a plan or an assumption by asking one hard question at a time.', kind: 'Ops Console' },
-    ];
-    /* A fresh install: only built-ins, every Trigger on its built-in. Skills shown are examples of what the Skills page would hold. */
-    const P = BUILTINS();
-    const holder = Object.fromEntries(ALL.map((t) => [t, null]));
-    const SKILLS = SKILLS_FULL;
-    const $id = (id) => document.getElementById(id);
-    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const drafts = {}; let openId = null; let sel = null; let menu = null; let hot = null; let chg = null; let addSkill = false;
-    const by = (id) => P.find((p) => String(p.id) === String(id));
-    const builtinOf = (t) => P.find((p) => p.builtin === t);
-    const runner = (t) => (holder[t] ? by(holder[t]) : builtinOf(t));
-    const triggersOf = (p) => (p.builtin ? (holder[p.builtin] ? [] : [p.builtin]) : ALL.filter((t) => holder[t] === p.id));
-    const cur = () => by(openId);
-    const view = () => drafts[openId] ?? cur();
-    const work = () => (drafts[openId] ??= JSON.parse(JSON.stringify(cur())));
-    const isRO = () => !!cur()?.builtin;
-    const stepsText = (p) => (p.steps.length ? `${p.steps.length} ${p.steps.length === 1 ? 'step' : 'steps'}` : 'rules only');
-    const skillOf = (n) => SKILLS.find((k) => k.name === n);
-    const kindTag = (k) => (k ? `<span class="kind${k.kind === 'Custom' ? '' : ' pack'}">${k.kind === 'Custom' ? 'Custom' : 'Built-in · ' + esc(k.kind)}</span>` : '');
-    const lock = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
-
-    /* ======== OVERVIEW: Trigger list + the selected Trigger's flow ======== */
-    let ovSel = 'Verify';
-    function renderOver() {
-      const mine = P.filter((p) => !p.builtin);
-      const item = (t) => { const p = runner(t); const own = !p.builtin; return `<button class="ov2-it${t === ovSel ? ' on' : ''}" data-ovsel="${t}"><span class="ov2-dot${own ? ' mine' : ''}"></span><span class="nm">${t}</span><span class="rt trunc${own ? ' mine' : ''}">${own ? esc(p.name) : 'Built-in'}</span></button>`; };
-      const t = ovSel; const p = runner(t); const own = !p.builtin; const chat = CHAT.includes(t);
-      const nodes = `<div class="nd trig"><span class="k">Trigger</span><span class="t">${t}</span></div>${chat ? '' : p.steps.map((s, i) => `<span class="ar"></span><div class="nd"><span class="k"><span class="num">${i + 1}</span>Step${s.writes && JOBS.includes(t) ? '<span class="wtag" style="margin-left:auto">scratch</span>' : ''}</span><span class="t">${esc(s.title)}</span></div>`).join('')}${CLOSING[t] ? `<span class="ar"></span><div class="nd term"><span class="k">Console's own turn</span><span class="t" style="font-weight:600;font-size:11.5px;color:var(--n700)">${CLOSING[t]}</span></div>` : ''}`;
-      const caret = '<svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-      const opt = (val, name, desc, sel, off) => `<button class="it ov2-opt${sel ? ' sel' : ''}" role="option" aria-selected="${sel}" data-set="${t}:${val}" ${off ? 'disabled title="' + t + ' reads only: remove the scratch copy steps first"' : ''}><span class="t">${name}${sel ? '<span class="ck">✓</span>' : ''}</span><span class="d">${desc}</span></button>`;
-      const menuHtml2 = chg === t ? `<div class="menu" role="listbox"><div class="menu-h">${t} runs</div>${opt('', 'Built-in', esc(builtinOf(t).name) + ' · ' + stepsText(builtinOf(t)), !holder[t])}${mine.map((m) => opt(m.id, esc(m.name), stepsText(m), holder[t] === m.id, READ_ONLY.includes(t) && m.steps.some((x) => x.writes))).join('') || '<div class="xs muted" style="padding:6px 12px 8px">No Playbooks of your own yet. Press + New Playbook.</div>'}</div>` : '';
-      const skills = p.skills.length ? p.skills.map(esc).join(', ') : 'None';
-      $id('pf-over').innerHTML = `<div class="ov2">
-        <aside class="ov2-list" aria-label="Triggers">
-          ${TRIGGERS.map(([g, ts]) => `<div class="ov2-cap">${g}</div>${ts.map(item).join('')}`).join('')}
-          ${mine.length ? `<div class="ov2-cap" style="margin-top:22px">Your Playbooks</div>${mine.map((m) => `<button class="ov2-mine" data-view="${m.id}"><span class="row"><b class="m grow trunc">${esc(m.name)}</b>${drafts[m.id] ? '<span class="pill acc">unsaved</span>' : ''}</span><span style="display:flex;flex-wrap:wrap;gap:4px">${triggersOf(m).map((x) => `<span class="pill acc">${x}</span>`).join('') || '<span class="pill">on no Trigger</span>'}</span></button>`).join('')}` : ''}
-        </aside>
-        <section class="ov2-main" aria-label="${t}"><div class="ov2-in">
-          <div class="ov2-h"><div class="grow"><h2>${t}</h2><p>${WHAT[t]}</p></div><span class="pill x">${KIND(t).toUpperCase()}</span></div>
-          <div class="ov2-run${own ? ' mine' : ''}">
-            <span class="ic">${own ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>' : lock}</span>
-            <div class="grow"><div class="xs muted">${t} runs</div><div class="row" style="gap:8px"><b style="font-size:15px">${esc(p.name)}</b>${own ? '<span class="pill acc x">YOURS</span>' : '<span class="pill x">BUILT-IN · READ ONLY</span>'}</div><div class="s muted">${stepsText(p)}</div></div>
-            ${own ? `<button class="btn" data-view="${p.id}">Edit</button>` : ''}<div class="ov2-dd"><button class="drop" data-change="${t}" aria-haspopup="listbox" aria-expanded="${chg === t}" aria-label="Playbook for ${t}"><span class="v">${own ? esc(p.name) : 'Built-in'}</span>${caret}</button>${menuHtml2}</div>
-          </div>
-          <div><div class="row" style="margin-bottom:8px"><div class="pf-cap" style="margin:0;padding:0">What the agent does</div><span class="grow"></span><button class="btn" data-view="${p.id}">${own ? 'Edit flow' : 'View full flow'} →</button></div>
-            <div class="ov2-flow" data-view="${p.id}" title="${own ? 'Open to edit' : 'Open the read-only flow'}">${nodes}</div>${KIND(t) === 'session' && p.steps.length ? '<p class="xs muted" style="margin:8px 0 0">The steps go into the opening prompt of the Session this opens and run as one turn. You can steer the agent in the Session afterwards.</p>' : ''}${p.steps.length === 0 ? `<p class="xs muted" style="margin:8px 0 0">${chat ? 'Steps never run on a chat: the agent answers with the rules alone.' : 'No steps: the agent works from the rules alone.'}</p>` : ''}</div>
-          <div class="ov2-facts"><div class="ov2-fact"><span class="k">Rules</span><span class="v">${esc(p.rules) || 'None'}</span></div><div class="ov2-fact"><span class="k">Skills</span><span class="v">${skills}</span></div><div class="ov2-fact"><span class="k">Branch · Jira</span><span class="v">${p.branches ? esc(p.branches) : "The Repo's default branch"} · Jira ticket ${p.jira ? 'on' : 'off'}</span></div></div>
-          ${own ? '' : `<div class="ov2-note"><span class="num" style="width:22px;height:22px;font-size:11px">i</span><span>The built-in is read only and the console keeps it up to date. To use your own rules and steps, press <b>+ New Playbook</b> (blank, or a copy of this built-in), then pick it in the dropdown above.</span></div>`}
-        </div></section></div>`;
-    }
-
-    /* ======== EDITOR: toolbar, banner, palette ======== */
-    function renderBar() {
-      const p = cur(); const w = view(); const ro = isRO(); const d = !!drafts[openId];
-      const lack = (blank) => w.steps.flatMap((x, k) => (blank(x) ? ['Step ' + (k + 1)] : []));
-      const say = (names, what) => names.length ? `${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]} ${names.length > 1 ? 'need' : 'needs'} ${what}` : '';
-      const lacking = [w.name.trim() ? '' : 'The Playbook needs a name', say(lack((x) => !x.title.trim()), 'a title'), say(lack((x) => !x.text.trim()), 'instructions')].filter(Boolean).join('. ');
-      $id('pf-bar').innerHTML = `<button class="btn" id="pf-back">← All Playbooks</button>
-        <input class="pf-name" id="pf-name" value="${esc(w.name)}" aria-label="Name" ${ro ? 'readonly' : ''}>
-        ${ro ? `<span class="pill">${lock}&nbsp;READ ONLY</span>` : ''}
-        <span class="grow"></span>
-        ${d ? `<span class="s muted">${lacking ? 'Save when it is finished. ' + esc(lacking) + '.' : 'Unsaved edits'}</span><button class="btn" id="pf-discard">Discard</button><button class="btn primary" id="pf-save"${lacking ? ' disabled' : ''}>Save</button>` : ''}
-        ${ro ? '' : '<button class="btn danger" id="pf-del">Delete</button>'}`;
-      const ban = $id('pf-ban');
-      ban.hidden = !ro;
-      if (ro) ban.innerHTML = `<span class="num" style="width:22px;height:22px;font-size:11px">i</span><span><b>Built-in, read only.</b> ${triggersOf(p).length ? `The console runs this on <b>${p.builtin}</b> until you attach a Playbook of yours.` : `Replaced on <b>${p.builtin}</b> by <b>${esc(runner(p.builtin).name)}</b>.`} <span class="muted">The console updates its text; to change it, make a copy from <b>+ New Playbook</b>.</span></span>`;
-    }
-    function renderPal() {
-      const ro = isRO(); const full = view().steps.length >= 12; const scr = scratchFor(triggersOf(cur()));
-      $id('pf-pal').hidden = ro;
-      if (ro) return;
-      $id('pf-pal').innerHTML = `<div class="pf-cap">Step blocks</div><p class="xs muted" style="margin:0 4px 2px">Ready-made steps. Drag one onto a line in the flow, or press +. The copy is yours to edit.</p>
-        ${BY_ORDER.map(([b, i]) => `<div class="blk" draggable="true" data-blk="${i}" title="${esc(b[2] || 'An empty step to write yourself.')}"><span class="grip">⋮⋮</span><span class="trunc">${b[0]}</span>${scr && b[1] ? '<span class="wtag">scratch</span>' : ''}<button class="add" data-add="${i}" ${full ? 'disabled' : ''} aria-label="Add ${esc(b[0])} to the end">+</button></div>`).join('')}
-        ${scr ? '<p class="xs muted" style="margin:4px 4px 0"><span class="wtag">scratch</span> steps write files or run commands in a scratch copy, never in your own checkout.</p>' : ''}`;
-    }
-
-    /* ======== EDITOR: canvas ======== */
-    const W = 180; const H = 120; const GX = 44; const GY = 56; const PAD = 28;
-    let slots = [];
-    function renderStage() {
-      const canvas = $id('pf-canvas'); const w = view(); const ro = isRO(); const p = cur();
-      if (!p || !canvas.clientWidth) return;
-      const mine = triggersOf(p); const grey = mine.length > 0 && mine.every((t) => CHAT.includes(t));
-      const closing = mine.filter((t) => CLOSING[t]); const scr = scratchFor(mine);
-      const width = Math.max(canvas.clientWidth, 320);
-      const cols = Math.max(2, Math.floor((width - PAD * 2 + GX) / (W + GX)));
-      const empty = w.steps.length === 0 && !ro;
-      const nodes = [{ kind: 'trigger' }, ...(empty ? [{ kind: 'empty' }] : w.steps.map((s, i) => ({ kind: 'step', i, s }))), { kind: closing.length ? 'closing' : 'end' }];
-      const top = 138;
-      const pos = nodes.map((n, k) => { const row = Math.floor(k / cols); const c = k % cols; const col = row % 2 ? cols - 1 - c : c; return { x: PAD + col * (W + GX), y: top + row * (H + GY), row, rev: row % 2 === 1 }; });
-      const rows = Math.floor((nodes.length - 1) / cols) + 1;
-      const height = top + rows * (H + GY) - GY + 40;
-      let svg = ''; slots = []; let plus = '';
-      for (let k = 0; k < nodes.length - 1; k++) {
-        const a = pos[k]; const b = pos[k + 1]; let d; let mx; let my;
-        if (a.row === b.row) { const y = a.y + H / 2; const x1 = a.rev ? a.x : a.x + W; const x2 = a.rev ? b.x + W : b.x; d = `M${x1},${y} L${x2},${y}`; mx = (x1 + x2) / 2; my = y; }
-        else { const x = a.x + W / 2; const y1 = a.y + H; const y2 = b.y; d = `M${x},${y1} L${x},${y2}`; mx = x; my = (y1 + y2) / 2; }
-        svg += `<path class="pf-edge" d="${d}" marker-end="url(#pf-arr)"/>`;
-        if (empty) continue;
-        slots.push({ j: k, x: mx, y: my });
-        if (!ro && w.steps.length < 12) plus += `<button class="pf-plus${hot === k ? ' hot' : ''}" data-slot="${k}" style="left:${mx}px;top:${my}px" title="Add a step here" aria-label="Add a step here">+</button>`;
-      }
-      if (empty) slots.push({ j: 0, x: pos[1].x + W / 2, y: pos[1].y + H / 2 });
-      const ctx = [['rules', 'Rules', w.rules ? esc(w.rules) : (ro ? 'No rules.' : 'None yet. Click to write what the agent must always or never do.'), `${w.rules.length} / 8000`], ['skills', 'Skills', w.skills.length ? w.skills.map(esc).join(', ') : (ro ? 'A built-in holds none.' : 'None. Click to add a method the agent can load.'), ro ? '' : `${w.skills.length} / 8`], ['settings', 'Settings', `Branch: ${w.branches ? esc(w.branches) : "the Repo's default"} · Jira ticket ${w.jira ? 'on' : 'off'}`, '']];
-      const cw = Math.min(236, Math.floor((width - PAD * 2 - 24) / 3)); const busY = 106; let cards = '';
-      ctx.forEach(([k, label, text, meta], i) => {
-        const x = PAD + i * (cw + 12); const cx = x + cw / 2;
-        svg += `<path class="pf-edge ctx" d="M${cx},84 L${cx},${busY}"/>`;
-        cards += `<button class="pf-node ctx${ro ? ' ro' : ''}${sel?.kind === k ? ' sel' : ''}" data-node="${k}" style="left:${x}px;top:16px;width:${cw}px;height:68px"><span class="k">${label}${ro ? lock : ''}<span class="ml mono" style="letter-spacing:0">${meta}</span></span><span class="d">${text}</span></button>`;
-      });
-      const bx1 = PAD + cw / 2; const bx2 = PAD + 2 * (cw + 12) + cw / 2;
-      svg += `<path class="pf-edge ctx" d="M${bx1},${busY} L${bx2},${busY}"/>`;
-      const label = `<span class="xs muted" style="position:absolute;left:${bx2 + 10}px;top:${busY - 9}px;white-space:nowrap">applies to every turn</span>`;
-      const html = nodes.map((n, k) => {
-        const q = pos[k]; const base = `left:${q.x}px;top:${q.y}px;width:${W}px;height:${H}px`;
-        if (n.kind === 'trigger') {
-          const shown = mine.slice(0, 3); const more = mine.length - shown.length; const none = mine.length === 0;
-          return `<button class="pf-node trig${none && !ro ? ' warn' : ''}${sel?.kind === 'trigger' ? ' sel' : ''}" data-node="trigger" style="${base}"><span class="k">Trigger${ro ? ' · built-in' : ''}</span><span class="tags">${shown.map((t) => `<span class="tg">${t}</span>`).join('')}${more > 0 ? `<span class="tg more">+${more}</span>` : ''}</span><span class="d">${none ? (ro ? 'Replaced by a Playbook of yours.' : 'Runs on no Trigger yet. Click to choose one, or the agent never uses it.') : ro ? 'Runs until you attach one of yours.' : 'Click to change the Triggers that start this Playbook.'}</span></button>`;
-        }
-        if (n.kind === 'empty') return `<button class="pf-node empty" data-empty style="${base}"><span class="plus">+</span><b class="m">Add the first step</b><span class="xs">Drag a block here, or click</span></button>`;
-        if (n.kind === 'closing') return `<div class="pf-node term" style="${base};cursor:default" title="After your steps the console runs one more turn itself. It is not a step: you cannot move or remove it."><span class="k"><span class="num">✓</span>Console's own turn</span><span class="d">${closing.map((t) => t + ': ' + CLOSING[t]).join(' · ')}</span></div>`;
-        if (n.kind === 'end') return `<div class="pf-node term" style="${base};cursor:default"><span class="k"><span class="num">✓</span>End</span><span class="d">${grey ? "Steps don't run on chat Triggers: the agent replies using the rules." : mine.length ? 'The run ends here.' : 'Where the run ends.'}</span></div>`;
-        const s = n.s;
-        return `<button class="pf-node${ro ? ' ro' : ''}${sel?.kind === 'step' && sel.i === n.i ? ' sel' : ''}" data-node="step" data-i="${n.i}" ${ro ? '' : 'draggable="true"'} style="${base}"><span class="k"><span class="num">${n.i + 1}</span>Step${ro ? lock : ''}${scr && s.writes ? '<span class="wtag" style="margin-left:auto">scratch copy</span>' : ''}</span><span class="t">${esc(s.title) || 'Untitled step'}</span><span class="d">${esc(s.text) || 'Empty: write what the agent does.'}</span></button>`;
-      }).join('');
-      canvas.innerHTML = `<div class="pf-stage${grey ? ' dim' : ''}" id="pf-stage" style="width:${width}px;height:${height}px">
-        <svg width="${width}" height="${height}"><defs><marker id="pf-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--n500)"/></marker></defs>${svg}</svg>
-        ${cards}${label}${html}${plus}${menu ? menuHtml() : ''}</div>
-        <div class="pf-legend"><span><i></i>Run order</span><span><i class="d"></i>Applies to every turn</span><span>A failed step stops the run: Retry or Skip it from the run.</span></div>`;
-    }
-    function menuHtml() {
-      return `<div class="pf-menu" id="pf-menu" style="left:${Math.max(8, Math.min(menu.x - 170, $id('pf-canvas').clientWidth - 356))}px;top:${menu.y + 16}px">${BY_ORDER.map(([b, i]) => `<button data-pick="${i}"><span class="h">${b[0]}${scratchFor(triggersOf(cur())) && b[1] ? '<span class="wtag">scratch copy</span>' : ''}</span><span class="d">${esc(b[2] || 'An empty step to write yourself.')}</span></button>`).join('')}</div>`;
-    }
-
-    /* ======== EDITOR: inspector ======== */
-    /* Rough token cost: 4 characters is about one token. */
-    const tok = (n) => Math.ceil(n / 4);
-    const rulesMeter = (n) => `<div class="pf-meter${n > 1500 ? ' warn' : ''}" id="pf-tk"><b>≈ ${tok(n).toLocaleString()} tokens</b> <span>sent on every turn of every run.${n > 1500 ? ' Long. Move how-to text into a Skill.' : ' Keep only what is always true; put methods in a Skill.'}</span></div>`;
-    const skillsMeter = (list) => { const n = list.reduce((a, k) => a + k.n.length + (k.k ? k.k.desc.length : 0), 0); return `<div class="pf-meter"><b>≈ ${tok(n).toLocaleString()} tokens</b> <span>per turn: names and descriptions only. A Skill's full text costs tokens only when a step loads it.</span></div>`; };
-
-    function renderInsp() {
-      const el = $id('pf-insp'); const w = view(); const ro = isRO(); const p = cur(); const scr = scratchFor(triggersOf(p)); const oneTurn = triggersOf(p).some((t) => KIND(t) === 'session');
-      if (!sel) { el.hidden = true; $id('pf-split').hidden = true; return; }
-      el.hidden = false; $id('pf-split').hidden = false; let h = '';
-      const close = '<button class="btn icon ml" data-close title="Close" aria-label="Close">×</button>';
-      if (sel.kind === 'trigger') {
-        const chip = (t) => {
-          const mine = ro ? p.builtin === t && !holder[t] : holder[t] === p.id; const other = runner(t);
-          if (ro) return mine ? `<span class="tchip on">${t}</span>` : `<span class="tchip taken" title="Replaced by ${esc(other.name)}">${t}<small>replaced</small></span>`;
-          const refused = READ_ONLY.includes(t) && w.steps.some((s) => s.writes); const taken = !mine && holder[t];
-          return `<button class="tchip${mine ? ' on' : taken ? ' taken' : ''}" data-trig="${t}" ${refused && !mine ? 'disabled' : ''} title="${refused && !mine ? t + ' reads only: remove the scratch copy steps first' : mine ? 'Click to detach. ' + t + ' runs its built-in again' : taken ? 'Runs ' + esc(other.name) + '. Click to replace' : 'Run this Playbook on ' + t}">${mine ? '✓ ' : ''}${t}${taken ? '<small>' + esc(other.name) + '</small>' : ''}</button>`;
-        };
-        h = `<div class="row"><h3>Triggers</h3>${close}</div><p class="s muted" style="margin:0">${ro ? 'This built-in runs on its Trigger until you attach a Playbook of yours there.' : 'Pick the Triggers that start this Playbook. A Trigger runs one Playbook; one you leave off keeps its built-in.'}</p>
-          ${TRIGGERS.map(([g, ts]) => `<div class="g">${g}</div><div class="tc">${(ro ? ts.filter((t) => t === p.builtin) : ts).map(chip).join('')}</div>`).join('')}`;
-      } else if (sel.kind === 'step') {
-        const s = w.steps[sel.i];
-        if (ro) h = `<div class="row"><span class="num">${sel.i + 1}</span><h3>Step</h3>${scr && s.writes ? '<span class="wtag">scratch copy</span>' : ''}${close}</div><div class="rotitle">${esc(s.title)}</div><div class="g">Instructions</div><div class="pf-ro">${esc(s.text) || 'No instructions.'}</div><p class="xs muted" style="margin:0">${oneTurn ? "Goes into the Session's opening prompt with the other steps, as one turn." : 'Runs as its own agent turn.'}</p>`;
-        else h = `<div class="row"><span class="num">${sel.i + 1}</span><h3>Step</h3>${scr && s.writes ? '<span class="wtag">scratch copy</span>' : ''}${close}</div>
-          <label class="g" for="pf-t">Title</label><input class="field" id="pf-t" data-f="title" value="${esc(s.title)}" maxlength="80">
-          <label class="g" for="pf-x">Instructions</label><textarea class="field" id="pf-x" data-f="text" rows="11" placeholder="Write what the agent does in this step.">${esc(s.text)}</textarea>
-          ${scr && s.title === 'Custom step' ? `<label class="row s muted"><input type="checkbox" data-f="writes" ${s.writes ? 'checked' : ''}>scratch copy: writes files or runs commands</label>` : ''}
-          <p class="xs muted" style="margin:0">${oneTurn ? "Goes into the Session's opening prompt with the other steps, as one turn." : 'Runs as its own agent turn. Ends done, skipped or failed.'}</p>
-          <div class="row"><span class="grow"></span><button class="btn xs danger" data-rm>Remove</button></div>`;
-      } else if (sel.kind === 'rules') {
-        h = ro ? `<div class="row"><h3>Rules</h3>${close}</div><div class="pf-ro">${esc(w.rules) || 'No rules.'}</div>${rulesMeter(w.rules.length)}`
-          : `<div class="row"><h3>Rules</h3><span class="ml mono xs muted" id="pf-rc">${w.rules.length} / 8000</span>${close}</div><p class="s muted" style="margin:0">What the agent must always or never do. Sent every turn, after the console's own instructions.</p>
-          ${rulesMeter(w.rules.length)}
-          <textarea class="field" id="pf-rules" rows="14" placeholder="Example: Run pnpm test:unit, never the whole suite. Say which file:line each claim comes from.">${esc(w.rules)}</textarea>
-          <details><summary>Every run also gets the console's pull request description rule</summary><p class="pf-ro" style="margin:6px 0 0">Open the PR description with what changed and why, then how it was checked.</p></details>`;
-      } else if (sel.kind === 'skills') {
-        const held = w.skills.map((n) => ({ n, k: skillOf(n) })); const free = SKILLS.filter((k) => !w.skills.includes(k.name));
-        h = `<div class="row"><h3>Skills</h3>${ro ? '' : `<span class="ml mono xs muted">${w.skills.length} / 8</span>`}${close}</div>
-          ${ro ? '<p class="s muted" style="margin:0">A built-in Playbook holds no Skills.</p>'
-            : `<div class="pf-explain"><span><b>What is a Skill?</b> A method you write once, such as "how to debug a failing route". The agent sees only its name and description, and loads the full text when a step needs it.</span><a class="s b" href="#skills" data-page="skills">Open the Skills page →</a></div>${held.length ? skillsMeter(held) : ''}`}
-          ${ro ? '' : held.length ? held.map(({ n, k }) => `<div class="pf-sk"><div class="h"><a class="mono s b grow" href="#skills" data-page="skills">${esc(n)}</a>${kindTag(k)}<button class="btn icon" data-rmskill="${esc(n)}" title="Take off this Playbook. The Skill is not deleted." aria-label="Remove ${esc(n)}" style="width:28px;height:28px">×</button></div><span class="d">${k ? esc(k.desc) : 'This Skill was deleted.'}</span></div>`).join('') : '<p class="s muted" style="margin:0">None held. The agent follows the rules and steps only.</p>'}
-          ${ro ? '' : SKILLS.length === 0 ? '<div class="pf-ro">No Skills exist yet. Write one on the Skills page, or install a Skill pack under Discover. They appear here.</div>'
-            : free.length === 0 ? '<p class="xs muted" style="margin:0">Every Skill is held already.</p>'
-            : `<button class="btn xs" data-addskill style="align-self:flex-start" ${w.skills.length >= 8 ? 'disabled' : ''}>${addSkill ? 'Hide list' : '+ Add a Skill'}</button>${addSkill ? free.map((k) => `<button class="pf-sk pick" data-pickskill="${esc(k.name)}"><span class="h"><b class="mono s grow">${esc(k.name)}</b>${kindTag(k)}</span><span class="d">${esc(k.desc)}</span></button>`).join('') : ''}`}`;
-      } else if (sel.kind === 'settings') {
-        h = ro ? `<div class="row"><h3>Settings</h3>${close}</div><dl class="kv"><dt>Branch</dt><dd>The Repo's default branch</dd><dt>Jira ticket</dt><dd>Off</dd></dl>`
-          : `<div class="row"><h3>Settings</h3>${close}</div>
-          <label class="g" for="pf-branch">Branch</label><input class="field mono" id="pf-branch" value="${esc(w.branches)}" placeholder="production, master, main">
-          <p class="xs muted" style="margin:0">Where Verify and Fix read the code: the first of these origin has, fetched first. Blank: the Repo's default branch.</p>
-          <div class="pf-sw"><button class="toggle${w.jira ? ' on' : ''}" role="switch" id="pf-jira" aria-checked="${w.jira}" aria-label="Jira ticket"></button><div><b class="m">Jira ticket</b><p class="xs muted" style="margin:2px 0 0">Fix makes a Jira ticket first, when Jira is connected, and names the branch after it. Off: the branch is fix/&lt;name&gt;.</p></div></div>`;
-      }
-      el.innerHTML = h;
-    }
-
-    /* ======== shell ======== */
-    function render() {
-      const over = openId === null;
-      $id('pf-over').hidden = !over; $id('pf-new').hidden = !over; $id('pf-bar').hidden = over; $id('pf-bodyw').hidden = over; if (over) $id('pf-ban').hidden = true;
-      if (over) return renderOver();
-      renderBar(); renderPal(); renderStage(); renderInsp();
-    }
-    const open = (id, select) => { openId = id; sel = select ?? null; menu = null; chg = null; addSkill = false; render(); };
-    const attach = (t, id) => { holder[t] = id; render(); };
-    const dialog = (html, onClick) => { const d = document.createElement('div'); d.className = 'pf-confirm'; d.innerHTML = `<div role="dialog">${html}</div>`; d.addEventListener('click', (e) => { if (e.target === d) return d.remove(); if (e.target.closest('[data-c]')) { const r = onClick(e.target.closest('[data-c]').dataset.c, d); if (r !== false) d.remove(); } }); document.body.append(d); return d; };
-    const ask = (t, from, to) => dialog(`<h3 style="font-size:16px">Replace ${esc(from.name)}?</h3><p class="m muted" style="margin:0">${t} runs ${esc(from.name)}. Replace it with ${esc(to.name)}?</p><div class="row" style="justify-content:flex-end"><button class="btn" data-c="no">Cancel</button><button class="btn primary" data-c="yes">Replace</button></div>`, (c) => { if (c === 'yes') attach(t, to.id); });
-    const copyOf = (src, name) => { const id = Date.now() + Math.floor(Math.random() * 1000); P.splice(P.filter((x) => !x.builtin).length, 0, { ...JSON.parse(JSON.stringify(src)), id, builtin: undefined, name }); return id; };
-    const insertAt = (j, b) => { const s = work().steps; if (s.length >= 12) return; s.splice(j, 0, { title: b[0], writes: !!b[1], text: b[2] }); sel = { kind: 'step', i: j }; menu = null; render(); };
-    const newDialog = () => {
-      let pick = 'Verify'; let isOpen = false;
-      const caret = '<svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-      const d = dialog(`<h3 style="font-size:16px">New Playbook</h3>
-      <div><label class="h" for="pf-nn">Name</label><input class="field" id="pf-nn" style="width:100%" value="New Playbook"></div>
-      <div style="display:flex;flex-direction:column;gap:8px"><label class="pf-opt"><input type="radio" name="from" value="blank" checked><span><b class="m">Blank</b><br><span class="s muted">An empty flow. Add steps from the blocks.</span></span></label>
-        <label class="pf-opt"><input type="radio" name="from" value="copy"><span style="flex:1;min-width:0"><b class="m">Copy of a built-in</b><br><span class="s muted">Starts with its rules and steps. It runs on no Trigger until you attach it.</span><span class="pf-dd" id="pf-nbdd"></span></span></label></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" data-c="no">Cancel</button><button class="btn primary" data-c="yes">Create</button></div>`, (c, dlg) => {
-        if (c !== 'yes') return;
-        const name = dlg.querySelector('#pf-nn').value.trim() || 'New Playbook';
-        const kind = dlg.querySelector('input[name=from]:checked').value;
-        const id = kind === 'copy' ? copyOf(builtinOf(pick), name) : copyOf({ rules: '', branches: '', jira: false, skills: [], steps: [] }, name);
-        open(id, kind === 'blank' ? { kind: 'trigger' } : null);
-      });
-      const box = d.querySelector('#pf-nbdd');
-      const draw = () => {
-        box.innerHTML = `<button type="button" class="drop" data-nbtoggle aria-haspopup="listbox" aria-expanded="${isOpen}" aria-label="Built-in to copy"><span class="v">${pick} (built-in) · ${stepsText(builtinOf(pick))}</span>${caret}</button>${isOpen ? `<div class="menu" role="listbox"><div class="menu-h">Copy which built-in?</div>${ALL.map((t) => `<button type="button" class="it ov2-opt${t === pick ? ' sel' : ''}" role="option" aria-selected="${t === pick}" data-nbopt="${t}"><span class="t">${t}${t === pick ? '<span class="ck">✓</span>' : ''}</span><span class="d">${esc(builtinOf(t).name)} · ${stepsText(builtinOf(t))}</span></button>`).join('')}</div>` : ''}`;
-      };
-      draw();
-      d.addEventListener('click', (e) => {
-        if (e.target.closest('[data-nbtoggle]')) { e.stopPropagation(); isOpen = !isOpen; d.querySelector('input[value=copy]').checked = true; return draw(); }
-        const o = e.target.closest('[data-nbopt]');
-        if (o) { e.stopPropagation(); pick = o.dataset.nbopt; isOpen = false; return draw(); }
-        if (isOpen && !e.target.closest('.menu')) { isOpen = false; draw(); }
-      });
-    };
-
-    const page = $id('p-playbooks');
-    page.addEventListener('click', (e) => {
-      const t = e.target; const q = (s) => t.closest(s);
-      if (q('[data-view]')) return open(by(q('[data-view]').dataset.view).id);
-      if (q('[data-ovsel]')) { ovSel = q('[data-ovsel]').dataset.ovsel; chg = null; return renderOver(); }
-      if (q('[data-change]')) { e.stopPropagation(); const tr = q('[data-change]').dataset.change; chg = chg === tr ? null : tr; return renderOver(); }
-      if (q('[data-set]')) { const [tr, id] = q('[data-set]').dataset.set.split(':'); chg = null; if (!id) return attach(tr, null); const to = by(id); if (holder[tr] && holder[tr] !== to.id) return (render(), ask(tr, by(holder[tr]), to)); return attach(tr, to.id); }
-      if (chg && !q('.menu')) { chg = null; renderOver(); }
-      if (q('#pf-back')) { openId = null; sel = null; menu = null; return render(); }
-      if (q('[data-pick]')) return insertAt(menu.j, BLOCKS[+q('[data-pick]').dataset.pick]);
-      if (q('[data-slot]')) { const b = q('[data-slot]'); menu = menu && menu.j === +b.dataset.slot ? null : { j: +b.dataset.slot, x: parseFloat(b.style.left), y: parseFloat(b.style.top) }; return renderStage(); }
-      if (q('[data-empty]')) { const b = q('[data-empty]'); menu = menu ? null : { j: 0, x: parseFloat(b.style.left) + W / 2, y: parseFloat(b.style.top) + H / 2 }; return renderStage(); }
-      if (q('[data-add]')) return insertAt(work().steps.length, BLOCKS[+q('[data-add]').dataset.add]);
-      if (q('[data-close]')) { sel = null; return render(); }
-      if (q('[data-node]')) { const n = q('[data-node]'); sel = n.dataset.node === 'step' ? { kind: 'step', i: +n.dataset.i } : { kind: n.dataset.node }; menu = null; addSkill = false; renderStage(); return renderInsp(); }
-      if (q('#pf-canvas') && !q('.pf-menu') && !q('.pf-legend')) { sel = null; menu = null; renderStage(); renderInsp(); return; }
-      if (q('[data-trig]')) { const trig = q('[data-trig]').dataset.trig; const p = cur(); if (holder[trig] === p.id) return attach(trig, null); if (holder[trig]) return ask(trig, by(holder[trig]), p); return attach(trig, p.id); }
-      if (q('[data-rm]')) { work().steps.splice(sel.i, 1); sel = null; return render(); }
-      if (q('[data-addskill]')) { addSkill = !addSkill; return renderInsp(); }
-      if (q('[data-pickskill]')) { work().skills.push(q('[data-pickskill]').dataset.pickskill); addSkill = false; return render(); }
-      if (q('[data-rmskill]')) { const w = work(); w.skills = w.skills.filter((n) => n !== q('[data-rmskill]').dataset.rmskill); return render(); }
-      if (q('#pf-jira')) { work().jira = !work().jira; return render(); }
-      if (q('#pf-del')) return dialog(`<h3 style="font-size:16px">Delete ${esc(cur().name)}?</h3><p class="m muted" style="margin:0">${triggersOf(cur()).length ? triggersOf(cur()).join(', ') + ' go back to their built-in. ' : ''}This can't be undone.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-c="no">Cancel</button><button class="btn danger" data-c="yes">Delete</button></div>`, (c) => { if (c !== 'yes') return; ALL.forEach((tr) => { if (holder[tr] === openId) holder[tr] = null; }); delete drafts[openId]; P.splice(P.indexOf(cur()), 1); openId = null; sel = null; render(); });
-      if (q('#pf-save')) { Object.assign(cur(), drafts[openId]); delete drafts[openId]; return render(); }
-      if (q('#pf-discard')) { delete drafts[openId]; sel = null; return render(); }
-    });
-    page.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chg) { chg = null; renderOver(); } });
-    page.addEventListener('input', (e) => {
-      const t = e.target; if (openId === null) return; const w = work();
-      if (t.id === 'pf-name') w.name = t.value;
-      else if (t.id === 'pf-rules') { w.rules = t.value; const c = $id('pf-rc'); if (c) c.textContent = `${t.value.length} / 8000`; const m = $id('pf-tk'); if (m) m.outerHTML = rulesMeter(t.value.length); }
-      else if (t.id === 'pf-branch') w.branches = t.value;
-      else if (t.dataset.f && sel?.kind === 'step') w.steps[sel.i][t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value;
-      else return;
-      const had = $id('pf-save'); renderStage(); if (!had) renderBar();
-    });
-    page.addEventListener('change', (e) => { if (e.target.dataset.f === 'writes') { renderStage(); renderInsp(); } });
-    $id('pf-new').addEventListener('click', newDialog);
-    // The panel's left edge: drag or arrow keys resize it, a double click resets it.
-    (() => {
-      const bar = $id('pf-split'); const insp = $id('pf-insp'); let from = null;
-      const set = (w) => { insp.style.width = Math.round(Math.min(Math.max(280, w), $id('pf-bodyw').clientWidth - 520)) + 'px'; };
-      bar.addEventListener('pointerdown', (e) => { e.preventDefault(); bar.setPointerCapture(e.pointerId); from = { x: e.clientX, w: insp.offsetWidth }; });
-      bar.addEventListener('pointermove', (e) => { if (from) set(from.w + from.x - e.clientX); });
-      bar.addEventListener('pointerup', () => { from = null; });
-      bar.addEventListener('dblclick', () => set(336));
-      bar.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') set(insp.offsetWidth + 32); else if (e.key === 'ArrowRight') set(insp.offsetWidth - 32); else return; e.preventDefault(); });
-    })();
-
-    /* Drag a block onto a line, or a step to another place. Let go outside the canvas to remove a step. */
-    let drag = null;
-    const nearest = (e) => { const r = $id('pf-stage').getBoundingClientRect(); const x = e.clientX - r.left; const y = e.clientY - r.top; return slots.reduce((m, s) => { const d = Math.hypot(s.x - x, s.y - y); return !m || d < m.d ? { ...s, d } : m; }, null); };
-    page.addEventListener('dragstart', (e) => {
-      const b = e.target.closest?.('[data-blk]'); const n = e.target.closest?.('[data-node="step"]');
-      if (b) drag = { kind: 'block', i: +b.dataset.blk }; else if (n && !isRO()) { drag = { kind: 'step', i: +n.dataset.i }; n.classList.add('dragging'); } else return;
-      e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag.kind);
-    });
-    page.addEventListener('dragover', (e) => {
-      if (!drag || !e.target.closest?.('#pf-canvas')) return;
-      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-      const s = nearest(e); if (s && s.j !== hot) { hot = s.j; document.querySelectorAll('.pf-plus').forEach((p) => p.classList.toggle('hot', +p.dataset.slot === hot)); }
-    });
-    page.addEventListener('drop', (e) => {
-      if (!drag || !e.target.closest?.('#pf-canvas')) return; e.preventDefault();
-      const s = nearest(e); const w = work();
-      if (drag.kind === 'block') insertAt(s.j, BLOCKS[drag.i]);
-      else { const [m] = w.steps.splice(drag.i, 1); const at = s.j > drag.i ? s.j - 1 : s.j; w.steps.splice(at, 0, m); sel = { kind: 'step', i: at }; render(); }
-      drag = null; hot = null;
-    });
-    page.addEventListener('dragend', (e) => {
-      if (drag?.kind === 'step' && e.dataTransfer.dropEffect === 'none') { work().steps.splice(drag.i, 1); sel = null; }
-      drag = null; hot = null; render();
-    });
-    new ResizeObserver(() => { if (openId !== null && $id('pf-canvas').clientWidth) renderStage(); }).observe($id('pf-canvas'));
-    render();
-  })();
   // Queued message: More opens the whole text in place.
   document.querySelectorAll('[data-qmore]').forEach((button) => button.addEventListener('click', () => {
     const card = button.closest('.queued');

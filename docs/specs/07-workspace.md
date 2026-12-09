@@ -1,7 +1,7 @@
 # Repo Sessions, branches and pull requests
 
 **Status:** shipped
-**Design:** Sessions and Pull requests pages in `design/workspace-variants.html` (Sessions inbox) and `design/workspace-pr-variants.html` (pull request cockpit), on the layout of `design/ops-console-sidebar.html`; the Session panel in `design/ops-console-t3-shell.html`
+**Design:** Sessions and Pull requests pages in `design/ops-console-sidebar.html`, the pull request page's file tree and menus in `design/workspace-pr-bitbucket.html`; the Session panel in `design/ops-console-t3-shell.html`
 
 ## Problem
 

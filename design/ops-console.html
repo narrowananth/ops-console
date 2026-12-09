@@ -108,14 +108,14 @@
   .up-lvl.hot { background: var(--accent); }
   .up-icon { display: none; position: relative; width: 100%; height: 40px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-sm); color: var(--text); cursor: pointer; }
   .up-icon .up-lvl { position: absolute; top: 6px; right: 10px; box-shadow: 0 0 0 2px var(--card); }
-  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 448px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
+  .up-pop { display: none; position: absolute; bottom: 0; left: 100%; margin-left: 22px; width: 512px; max-height: 70vh; flex-direction: column; z-index: 50; background: var(--popover); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); overflow: hidden; }
   .up-pop.on { display: flex; }
   .up-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
   .up-h b { font-size: 14px; }
   .up-pb { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); padding: 6px 14px; font: 600 12px var(--sans); text-decoration: none; box-shadow: var(--shadow-sm); cursor: pointer; transition: background-color .15s; }
   .up-pb:hover { background: var(--n200); color: var(--text); }
   .up-pb.icon { width: 30px; height: 30px; justify-content: center; padding: 0; }
-  .up-st { padding: 0 16px 8px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--n700); }
+  .up-st { flex: 4 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; color: var(--n700); }
   .up-st.err { color: var(--accent-700); }
   .up-l { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; }
   .up-r { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-top: 1px solid var(--line); }
@@ -349,10 +349,8 @@
   .brchip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 12px; }
   .brchip:hover { background: var(--n200); }
   .approval { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow-sm); }
-  .approval.is-prod { border-color: var(--accent-300); }
   .approval .a-body { display: flex; gap: 12px; padding: 14px 16px 12px; }
   .approval .a-icon { flex: none; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--n200); }
-  .approval.is-prod .a-icon { background: var(--accent-100); color: var(--accent-600); }
   .approval .a-kind { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--n700); }
   .approval .a-summary { margin: 6px 0 0; font-size: 14px; line-height: 1.5; font-weight: 500; }
   .approval .a-cmd { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--n200); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; word-break: break-all; }
@@ -419,7 +417,7 @@
   .copy { border: 1px solid #605d5d; background: transparent; color: #bab6b6; border-radius: var(--r-sm); padding: 0 6px; font: 10px var(--mono); }
   .tb .cmp { margin: 4px 0; border-left: 3px solid var(--accent); padding: 4px 0 4px 8px; }
 
-  /* Integrations, Connections, Repos */
+  /* Integrations, Repos */
   .irow { display: grid; grid-template-columns: minmax(0,1fr) auto 96px; align-items: center; gap: 16px; border-radius: var(--r-lg); padding: 10px 14px 10px 12px; cursor: pointer; transition: background .15s; }
   .irow:hover { background: color-mix(in srgb, var(--n200) 70%, transparent); }
   .irow.sel:hover { background: var(--accent-100); }
@@ -447,7 +445,9 @@
   .sec-h p { margin: 4px 0 0; font-size: 12px; color: var(--n700); }
   .set { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-top: 1px solid var(--line); }
   .set:first-child { border-top: 0; }
-  .ubar { display: grid; grid-template-columns: 48px minmax(0,1fr) 160px; align-items: center; gap: 10px; }
+  .ubar { display: grid; grid-template-columns: 48px minmax(0,1fr) auto; align-items: center; gap: 10px; }
+  /* 24ch holds the longest, "100% · resets in 23h 59m", on one line, so every row's bar ends at the same place. */
+  .ubar > span:last-child { width: 24ch; white-space: nowrap; }
   .ubar i { display: block; height: 6px; border-radius: 999px; background: var(--n200); overflow: hidden; }
   .ubar i b { display: block; height: 6px; border-radius: 999px; background: var(--text); }
   .ubar i b.hot { background: var(--accent); }
@@ -462,46 +462,16 @@
   .xchip { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 4px 12px; font-size: 12px; }
   .xchip:hover { border-color: var(--accent-300); background: var(--accent-100); }
   .perm { display: flex; flex-direction: column; gap: 8px; border-radius: var(--r-lg); background: var(--bg); padding: 10px 12px; }
-  /* Playbooks */
+  /* Skills: the list on the left, the open skill or pack beside it */
   .pbk-left { width: 288px; flex: none; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; border-right: 1px solid var(--line); padding: 16px 12px; }
   .pbk-mid { flex: 1; min-width: 0; overflow-y: auto; }
-  .pbk-right { width: 268px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; border-left: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 40%, transparent); padding: 16px 12px; }
   .pbk-cap { margin: 12px 0 4px; padding: 0 8px; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--n600); }
   .pbk-cap:first-child { margin-top: 0; }
-  .tab-h { padding: 6px 8px 2px; font-size: 11px; font-weight: 700; color: var(--n700); }
-  .slot { display: flex; align-items: center; gap: 8px; border: 1px dashed var(--divider); border-radius: var(--r-lg); padding: 8px 10px; font-size: 13px; transition: border-color .15s, background .15s; }
-  .slot b { font-weight: 700; }
-  .slot.over { border-style: solid; border-color: var(--accent-400); background: var(--accent-100); }
-  .slot.refuse { border-style: solid; border-color: var(--n400); background: var(--n200); cursor: no-drop; }
-  .pchip { margin-left: auto; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 999px; background: var(--accent-100); color: var(--accent-700); padding: 2px 10px; font-size: 11px; font-weight: 700; cursor: grab; }
-  .pchip.builtin { background: var(--n200); color: var(--n700); font-weight: 400; cursor: default; }
-  .grip { flex: none; color: var(--n500); cursor: grab; font-size: 12px; letter-spacing: -2px; line-height: 1.4; user-select: none; }
-  .pbrow { align-items: center; gap: 8px; padding: 8px 10px; font-size: 13px; }
-  .pbrow .dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
-  .pstep { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); padding: 10px 12px; box-shadow: var(--shadow-sm); }
-  .pstep .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .pstep .body p { margin: 0; font-size: 12px; color: var(--n700); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .pstep textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--divider); background: var(--bg); padding: 8px 10px; font-size: 12px; outline: none; }
-  .pstep .acts { display: flex; flex: none; gap: 2px; }
-  .pstep .acts button { width: 24px; height: 24px; border: 0; background: transparent; border-radius: var(--r-sm); color: var(--n600); padding: 0; }
-  .pstep .acts button:hover { background: var(--n200); color: var(--text); }
-  .pstep.dragging, .blk.dragging, .pbrow.dragging { opacity: .4; }
-  .steps-list { display: flex; flex-direction: column; gap: 8px; min-height: 48px; }
-  .steps-list.chat .pstep { opacity: .5; }
-  .dropline { height: 0; border-top: 2px solid var(--accent); border-radius: 2px; }
-  .blk { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--card); border-radius: var(--r-lg); padding: 8px 10px; font-size: 12px; cursor: grab; box-shadow: var(--shadow-sm); }
-  .blk:hover { border-color: var(--accent-300); }
-  .blk .add { margin-left: auto; width: 22px; height: 22px; flex: none; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font-weight: 800; padding: 0; }
-  .blk .add:hover { background: var(--accent-100); }
-  .wtag { flex: none; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); color: var(--warn); padding: 0 7px; font-size: 10px; white-space: nowrap; }
-  .savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); background: var(--card); padding: 10px 28px; }
   .jsteps { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
   .jsteps li { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 2px 8px; }
   .jsteps .st { font-family: var(--mono); text-align: center; }
   .jsteps .st.done { color: var(--ok); } .jsteps .st.run { color: var(--accent); } .jsteps .st.skip, .jsteps .st.wait { color: var(--n500); } .jsteps .st.fail { color: var(--accent-700); }
   .jsteps .sum { grid-column: 2; color: var(--n700); }
-  .pblink { border-radius: 999px; border: 1px solid var(--line); background: var(--card); padding: 2px 10px; font-size: 11px; color: var(--text); text-decoration: none; white-space: nowrap; }
-  .pblink:hover { border-color: var(--accent-300); background: var(--accent-100); color: var(--accent-900); }
 </style>
 </head>
 <body>
@@ -532,10 +502,6 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4"/></svg>
         <span class="lbl">Integrations</span><span class="badge attention">3</span>
       </button>
-      <button class="item" data-page="connections" title="Connections">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
-        <span class="lbl">Connections</span><span class="badge count">7</span>
-      </button>
       <button class="item" data-page="repos" title="Repos">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 7"/></svg>
         <span class="lbl">Repos</span><span class="badge count">4</span>
@@ -549,20 +515,16 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
         <span class="lbl">Agent runs</span>
       </button>
-      <button class="item" data-page="playbooks" title="Playbooks">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>
-        <span class="lbl">Playbooks</span>
-      </button>
       <button class="item" data-page="skills" title="Skills">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.4 5.6L20 9l-4.2 3.8L17 19l-5-3-5 3 1.2-6.2L4 9l5.6-.4z"/></svg>
-        <span class="lbl">Skills</span><span class="badge count">2</span>
+        <span class="lbl">Skills</span>
       </button>
     </nav>
     <div class="foot">
       <div class="up-wrap rt">
         <button class="up-pill you" aria-expanded="false" aria-haspopup="dialog" aria-label="Running agents" title="1 agent run going, 1 waiting on you, 1 ended"><span class="up-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span class="ping"></span></span><span class="cnt">1</span><span class="bd"><span class="nm"><b>1</b> running</span><span class="sub">1 needs you · 1 ended</span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <div class="up-pop wide" role="dialog" aria-label="Agent runs">
-          <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. A run's Session stays.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+          <div class="up-h bd"><b>3 agent runs</b><span style="flex:1"></span><button class="up-pb" title="Desktop alerts are on for this tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg> Alerts on</button><button class="up-pb" title="Carries on every paused or stopped run (1)."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg> Play all</button><button class="up-pb" title="Stops every run going, in every Session. Each stays here, and Play carries it on.">Stop all going</button><button class="up-pb" title="Removes every ended run from this list. Each Session stays; an ended run stays here until it is dismissed.">Dismiss all ended</button><a class="up-pb icon" href="#runs" data-page="runs" aria-label="Open Agent runs" title="Open Agent runs: health, time, errors and the steps of every run"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
           <div class="up-tabs" role="tablist" aria-label="Filter runs"><button class="on" role="tab" aria-selected="true">All <span class="mono">3</span></button><button role="tab">Going <span class="mono">2</span></button><button role="tab">Needs you <span class="mono">1</span></button><button role="tab">Ended <span class="mono">1</span></button><span style="flex:1"></span><span class="mono xs muted">48k tokens · $0.42 today</span></div>
           <ul class="up-l" aria-label="Agent runs"><li class="up-sec">Needs you</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Drop the old index</strong></a><span class="pill acc x">needs you</span></div><div class="up-act"><span class="mono xs muted">4m 10s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/drop-old-index · approve the migration</div></li><li class="up-sec">Going</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Add a retry to the invoice job</strong></a><span class="pill ok x">working</span></div><div class="up-act"><span class="mono xs muted">2m 14s</span><button class="btn icon" aria-label="Pause" title="Pause this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5v14M16 5v14"/></svg></button><button class="btn icon" aria-label="Stop" title="Stop this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button></div></div><div class="mono xs muted">billing-api · fix/invoice-retry · 2 subagents (1 working)</div></li><li class="up-sec">Ended · kept until you dismiss</li><li class="up-r"><div class="up-top"><div class="up-id"><a href="#sessions" data-page="sessions"><strong class="m">Pull request #7</strong></a><span class="pill x" style="background:var(--n200);color:var(--n700)">stopped</span></div><div class="up-act"><span class="mono xs muted">took 6m 02s</span><button class="btn icon" aria-label="Play" title="Carry this run on" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 5v14l12-7z"/></svg></button><button class="btn icon" aria-label="Dismiss" title="Dismiss this run" style="width:28px;height:28px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div></div><div class="mono xs muted">checkout-api · feat/price-cache</div></li></ul>
         </div>
@@ -572,10 +534,9 @@
         <button class="up-pill" id="up-pill" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><span class="up-av">o</span><span class="bd"><span class="t1"><span class="nm">ops</span><span class="c">6 accounts</span></span><span class="up-m">5-hour<i><b style="width:76%"></b></i><span class="p">76%</span></span><span class="up-m">Weekly<i><b style="width:58%"></b></i><span class="p">58%</span></span></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <button class="up-icon" id="up-icon" aria-expanded="false" aria-haspopup="dialog" aria-label="Claude accounts" title="ops is active. 5-hour 76%, resets in 1h 12m. Weekly 58%, resets in 3d. 6 accounts."><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5.6 18.4A9 9 0 1 1 18.4 18.4"/><path d="m12 12 4-4"/><circle cx="12" cy="12" r="1.2"/></svg><span class="up-lvl"></span></button>
         <div class="up-pop" id="up-pop" role="dialog" aria-label="Claude accounts">
-          <div class="up-h"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><button class="up-pb" title="Read every signed-in account's usage from Anthropic now"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="up-pb icon" href="#agents" data-page="agents" aria-label="Open Accounts &amp; Privacy" title="Open Accounts &amp; Privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
-          <!-- The status line reads "Reading…" while Refresh all goes, then "Read just now", later "Read 2m ago"; before any read it gives when usage was last seen. An error shows here in the accent colour. Before any read and with no usage seen it reads "Not read yet". With CLIProxy on it reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused." -->
-          <div class="up-st" role="status">Read 2m ago</div>
-          <ul class="up-l" aria-label="Claude accounts"><li class="up-r active" aria-label="ops@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span></div><div class="up-act"><span class="pill ok x" title="The agent runs under this account now">ACTIVE</span><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs" style="color:var(--n800)">76% · resets in 1h 12m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs" style="color:var(--n800)">58% · resets in 3d</span></div></div><div class="xs muted">42% weekly left ÷ 2.8d = 15% / day · usage seen 2m ago</div></li><li class="up-r" aria-label="sam@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill acc x" title="Smart usage ranks this account first">PICK</span><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs" style="color:var(--n800)">12% · resets in 3h 40m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div></div><div class="xs muted">16% weekly left ÷ 0.9d = 17.8% / day · usage seen 5m ago</div></li><li class="up-r off" aria-label="dev@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill x" style="background:var(--n200);color:var(--n700)">DISABLED</span><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" disabled style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs" style="color:var(--n800)">30% · resets in 2h 5m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs" style="color:var(--n800)">20% · resets in 4d</span></div></div><div class="xs" style="color:var(--accent-700)">Couldn't read usage: usage request failed (429) · 2m ago</div><div class="xs muted">Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.</div></li><li class="up-r" aria-label="kim@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs" style="color:var(--n800)">41% · resets in 1h 50m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs" style="color:var(--n800)">33% · resets in 5d</span></div></div><div class="xs" style="color:var(--accent-700)"><strong>Sign-in expired.</strong> Re-login in <a href="#agents" data-page="agents">Accounts &amp; Privacy</a> · 4m ago</div><div class="xs muted">67% weekly left ÷ 4.6d = 14.6% / day · usage seen 2h ago</div></li><li class="up-r" aria-label="team@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">team@example.com</strong></div><div class="up-act"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button></div></div><div class="xs muted">Not signed in. <a href="#agents" data-page="agents">Sign in</a></div></li><li class="up-r" aria-label="new account"><div class="up-top"><div class="up-id"><strong class="mono m">new account</strong></div><div class="up-act"></div></div><div class="xs muted">Finish signing in with Anthropic in your browser. <a href="#agents" data-page="agents">Open Accounts</a></div></li></ul>
+          <!-- The status sits in the header, right of the count and before Refresh all. It reads "Reading…" while Refresh all goes, then "Read just now", later "Read 2m ago"; before any read it gives when usage was last seen. An error shows here in the accent colour. Before any read and with no usage seen it reads "Not read yet". With CLIProxy on it reads "CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused." A long status shortens to fit the line; the tip holds all of it. -->
+          <div class="up-h bd"><b>Claude accounts</b><span class="mono xs muted">6</span><span style="flex:1"></span><span class="up-st" role="status" title="Read 2m ago">Read 2m ago</span><button class="up-pb" title="Read every signed-in account's usage from Anthropic now"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg> Refresh all</button><a class="up-pb icon" href="#agents" data-page="agents" aria-label="Open Accounts &amp; Privacy" title="Open Accounts &amp; Privacy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a></div>
+          <ul class="up-l" aria-label="Claude accounts"><li class="up-r active" aria-label="ops@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">ops@example.com</strong><span class="s muted">Max 20x</span></div><div class="up-act"><span class="pill ok x" title="The agent runs under this account now">ACTIVE</span><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh ops@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled ops@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:76%"></b></i><span class="mono xs" style="color:var(--n800)">76% · resets in 1h 12m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:58%"></b></i><span class="mono xs" style="color:var(--n800)">58% · resets in 3d</span></div></div><div class="xs muted">42% weekly left ÷ 2.8d = 15% / day · usage seen 2m ago</div></li><li class="up-r" aria-label="sam@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">sam@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill acc x" title="Smart usage ranks this account first: the most weekly quota left per day until its reset">PICK</span><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh sam@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled sam@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:12%"></b></i><span class="mono xs" style="color:var(--n800)">12% · resets in 3h 40m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b class="hot" style="width:84%"></b></i><span class="mono xs acc">84% · resets in 1d</span></div></div><div class="xs muted">16% weekly left ÷ 0.9d = 17.8% / day · usage seen 5m ago</div></li><li class="up-r off" aria-label="dev@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">dev@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><span class="pill x" style="background:var(--n200);color:var(--n700)" title="Agents never use this account: Use, Smart pick and failover skip it">DISABLED</span><button class="btn icon" title="Enable this account first" aria-label="Use dev@example.com" disabled style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh dev@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle" role="switch" aria-label="Enabled dev@example.com" aria-checked="false" title="Enable this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:30%"></b></i><span class="mono xs" style="color:var(--n800)">30% · resets in 2h 5m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:20%"></b></i><span class="mono xs" style="color:var(--n800)">20% · resets in 4d</span></div></div><div class="xs" style="color:var(--accent-700)">Couldn't read usage: usage request failed (429) · 2m ago</div><div class="xs muted">Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.</div></li><li class="up-r" aria-label="kim@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">kim@example.com</strong><span class="s muted">Pro</span></div><div class="up-act"><button class="btn icon" title="Make this the active account. The agent runs under it from now on." aria-label="Use kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button><button class="btn icon" title="Read this account's usage from Anthropic now" aria-label="Refresh kim@example.com" style="width:28px;height:28px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button><button class="toggle on" role="switch" aria-label="Enabled kim@example.com" aria-checked="true" title="Disable: agents will not use this account"></button></div></div><div class="up-bars"><div class="ubar"><span class="xs muted">5-hour</span><i><b style="width:41%"></b></i><span class="mono xs" style="color:var(--n800)">41% · resets in 1h 50m</span></div><div class="ubar"><span class="xs muted">Weekly</span><i><b style="width:33%"></b></i><span class="mono xs" style="color:var(--n800)">33% · resets in 5d</span></div></div><div class="xs" style="color:var(--accent-700)"><strong>Sign-in expired.</strong> Re-login in <a href="#agents" data-page="agents">Accounts &amp; Privacy</a> · 4m ago</div><div class="xs muted">67% weekly left ÷ 4.6d = 14.6% / day · usage seen 2h ago</div></li><li class="up-r" aria-label="team@example.com"><div class="up-top"><div class="up-id"><strong class="mono m">team@example.com</strong></div><div class="up-act"><button class="toggle on" role="switch" aria-label="Enabled team@example.com" aria-checked="true" title="Sign in first" disabled style="opacity:.45"></button></div></div><div class="xs muted">Not signed in. <a href="#agents" data-page="agents">Sign in</a></div></li><li class="up-r" aria-label="new account"><div class="up-top"><div class="up-id"><strong class="mono m">new account</strong></div><div class="up-act"></div></div><div class="xs muted">Finish signing in with Anthropic in your browser. <a href="#agents" data-page="agents">Open Accounts</a></div></li></ul>
         </div>
       </div>
       <div class="foot-row">
@@ -591,7 +552,7 @@
   <main>
 
     <!-- ============ Monitor (monitor/*.tsx) ============ -->
-    <!-- Superseded: the Monitor page now follows monitor-redesign.html (source tabs, one alerts table, Alert drawer). This screen is kept as drawn. -->
+    <!-- The Monitor page follows monitor-redesign.html (source tabs, one alerts table, Alert drawer). This screen keeps the older layout; its Report, Review and Fix progress are the console's. -->
     <section class="page on" id="p-monitor">
       <header class="ph"><div class="ph-in"><h1>Monitor</h1><span class="sub">Datadog health of your services, their Alerts and fixes</span><span class="sp"></span></div></header>
       <div class="pb" style="overflow:hidden">
@@ -704,24 +665,14 @@
               <p class="xs muted" style="margin:0">The agent works in the local Repo.</p>
             </section>
             <div class="wrapr" style="gap:12px">
-              <button class="btn primary">Verify again · Checkout deep check</button>
-              <span class="s muted">The agent follows <a href="#playbooks" data-page="playbooks">Checkout deep check</a>: 6 steps in a scratch copy of the code, then the Report.</span>
+              <button class="btn" title="Runs the whole Verification again as a new Report version. The agent follows the log through the code in a scratch copy, reads databases only, replays the request where it can, and writes a Report. It changes no code.">Verify again</button>
             </div>
             <section class="card" aria-label="Report">
               <header class="card-h"><strong>Report v2</strong><span class="pill" style="font-size:12px;color:var(--text)">bug</span>
                 <button class="chipdd" aria-label="Report version"><span class="v">v2 · ready</span><svg class="caret" width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
                 <span class="ml muted">ready</span></header>
               <div class="md" style="display:flex;flex-direction:column;gap:12px;padding:12px 16px;font-size:13px">
-                <details><summary>Playbook: Checkout deep check · 5 done, 1 skipped</summary>
-                  <ol class="jsteps" style="margin-top:8px">
-                    <li><span class="st done">✓</span><span>1 · Find the Repo that owns it</span><span class="sum">checkout-api owns it: src/orders/checkout.ts:142.</span></li>
-                    <li><span class="st done">✓</span><span>2 · Trace the log through the code</span><span class="sum">mergeCarts returns shipping: null; applyTax reads it at src/tax/apply.ts:88.</span></li>
-                    <li><span class="st done">✓</span><span>3 · Find who else uses it</span><span class="sum">web and orders-worker call applyTax; neither sends an empty cart.</span></li>
-                    <li><span class="st skip">○</span><span>4 · Read real data from Connections <span class="faint">skipped</span></span><span class="sum">orders-db-dev was not reachable; the schema came from the migrations.</span></li>
-                    <li><span class="st done">✓</span><span>5 · Make mock data <span class="wtag">scratch copy</span></span><span class="sum">3 made-up guest carts, one empty.</span></li>
-                    <li><span class="st done">✓</span><span>6 · Test a lasting fix <span class="wtag">scratch copy</span></span><span class="sum">The new test fails on the empty cart, passes with the guard.</span></li>
-                  </ol>
-                </details>
+                <div class="xs" title="The Trigger skill this job followed. Its text was copied when the job started."><span class="muted">Followed</span> <b class="mono">monitor-log-verify</b> <span class="pill" style="font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="Ships with the console. Read only: the console updates its text.">Ops Console</span></div>
                 <div>
                   <h3>Root cause</h3>
                   <p><code>mergeCarts</code> returns a cart with <code>shipping: null</code> when the guest cart is empty. <code>applyTax</code> reads <code>shipping.amount</code> without a check (src/tax/apply.ts:88), so the order fails with a 500.</p>
@@ -744,7 +695,7 @@
             </section>
             <section aria-label="Review" style="display:flex;flex-direction:column;gap:8px">
               <div class="wrapr"><button class="btn primary">Fix with agent</button><button class="btn">Fix as improvement</button><button class="btn ghost">Dismiss</button></div>
-              <span class="s muted">In a Session on the local Repo: a Jira ticket, then a branch, the code change, tests, a push and a pull request.</span>
+              <span class="s muted">In a Session on the local Repo: a branch, the agent's run of the Fix Trigger skill, a push and a pull request.</span>
             </section>
             <section aria-label="Samples">
               <div class="row" style="padding:6px 0"><strong class="m">Samples (25)</strong><button class="ml" data-json style="border:1px solid var(--divider);background:transparent;padding:2px 8px;font-size:11px">JSON</button></div>
@@ -787,20 +738,16 @@
               <div class="wrapr"><label class="b" style="width:80px;flex:none">Git URL</label><input class="field mono grow" value="github.com/acme/orders-worker"><button class="btn xs" disabled>Save</button></div>
               <p class="xs muted" style="margin:0">No local Repo: the agent clones the Git URL into an anonymous Session.</p>
             </section>
-            <div class="wrapr" style="gap:12px"><button class="btn primary" disabled><span class="spin"></span>Agent verifying · step 3 of 6</button><span class="s muted">The agent traces the log through the code end to end and writes a Report: the issue and how to fix it.</span></div>
+            <div class="wrapr" style="gap:12px"><button class="btn primary" disabled title="The agent is verifying. Stop it in the Report to start again."><span class="spin"></span>Agent verifying…</button></div>
             <section class="card">
               <header class="card-h"><strong>Report v1</strong><span class="ml muted">running</span></header>
               <div style="display:flex;flex-direction:column;gap:12px;padding:12px 16px;font-size:13px">
-                <div class="row s"><span class="muted">Playbook</span><a href="#playbooks" data-page="playbooks">Checkout deep check</a><span class="ml mono xs muted">scratch copy of main at 4f2a91c</span></div>
-                <ol class="jsteps">
-                  <li><span class="st done">✓</span><span>1 · Find the Repo that owns it</span><span class="sum">orders-worker owns it: src/jobs/fulfil.ts:57.</span></li>
-                  <li><span class="st done">✓</span><span>2 · Trace the log through the code</span><span class="sum">reserveStock calls the cache with no fallback.</span></li>
-                  <li><span class="st run"><span class="spin" style="width:10px;height:10px"></span></span><span class="b">3 · Find who else uses it</span><span class="sum mono">Read src/cache/client.ts · searching web for reserveStock</span></li>
-                  <li><span class="st wait">·</span><span class="muted">4 · Read real data from Connections</span></li>
-                  <li><span class="st wait">·</span><span class="muted">5 · Make mock data</span></li>
-                  <li><span class="st wait">·</span><span class="muted">6 · Test a lasting fix</span></li>
+                <div class="xs" title="The Trigger skill this job followed. Its text was copied when the job started."><span class="muted">Followed</span> <b class="mono">monitor-log-verify</b> <span class="pill" style="font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="Ships with the console. Read only: the console updates its text.">Ops Console</span></div>
+                <ol class="jsteps" aria-label="Progress">
+                  <li><span class="st run"><span class="spin" style="width:10px;height:10px"></span></span><span class="b">Follow monitor-log-verify</span></li>
                   <li><span class="st wait">·</span><span class="muted">Write the Report</span></li>
                 </ol>
+                <ol class="mono xs" style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px"><li>Read src/jobs/fulfil.ts</li><li>reserveStock calls the cache with no fallback</li><li>Read src/cache/client.ts</li></ol>
               </div>
             </section>
           </article>
@@ -819,10 +766,9 @@
               <div class="md" style="padding:12px 16px;font-size:13px"><h3>Root cause</h3><p>The payments client waits as long as the gateway does, so a slow upstream holds the request for 30s.</p><h3>Proposed fix</h3><p>Time out after 8s and retry once with the same idempotency key.</p></div>
             </section>
             <section class="card" aria-label="Fix" style="padding:14px 16px">
-              <div class="row m" style="margin-bottom:8px"><strong>Fix</strong><span class="s muted">running</span><a class="ml s" href="#workspace" data-page="workspace" data-ws="sessions">Open the Session →</a></div>
-              <ol class="stages"><li>✓ Ticket</li><li>✓ Branch</li><li>✓ Code</li><li class="b">◐ Tests</li><li class="muted">· PR</li></ol>
-              <div class="xs muted" style="margin-top:4px">Fix (built-in): Code and Tests are its steps.</div>
-              <div class="wrapr s" style="margin-top:8px;gap:12px"><span class="pill mono" style="font-size:12px;color:var(--text)">fix/OPS-142-payments-timeout</span><a href="#">OPS-142</a></div>
+              <div class="row m" style="margin-bottom:8px;gap:8px"><strong>Fix</strong><span class="s muted">running</span><span class="xs muted">6m 12s</span><div class="xs" title="The Trigger skill this job followed. Its text was copied when the job started."><span class="muted">Followed</span> <b class="mono">monitor-log-fix</b> <span class="pill" style="font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="Ships with the console. Read only: the console updates its text.">Ops Console</span></div><a class="ml s" href="#workspace" data-page="workspace" data-ws="sessions">Open the Session →</a></div>
+              <ol class="stages"><li>✓ Branch</li><li class="b" title="The agent follows the Fix Trigger skill in one run on the branch and commits its work. Its Session holds every turn.">◐ Skill</li><li class="muted">· Pull request</li></ol>
+              <div class="wrapr s" style="margin-top:8px;gap:12px"><span class="pill mono" style="font-size:12px;color:var(--text)" title="The branch the agent made for this Fix. It is pushed with the commit.">fix/payments-timeout</span></div>
             </section>
           </article>
 
@@ -859,7 +805,7 @@
     </section>
 
     <!-- ============ Workspace (workspace/*.tsx) ============ -->
-    <!-- Superseded: the page now follows ops-console-sidebar.html (Session panel, Pull requests tab) and ops-console-t3-shell.html. This screen is kept as drawn. -->
+    <!-- The page follows ops-console-sidebar.html (Session panel, Pull requests page) and ops-console-t3-shell.html. This screen keeps an older layout. -->
     <section class="page" id="p-workspace">
       <header class="ph"><div class="ph-in"><h1>Workspace</h1><span class="sub">Sessions in your Repos and their pull requests</span><span class="sp"></span></div></header>
       <div class="pb" style="overflow:hidden">
@@ -938,7 +884,6 @@
               <h2 class="trunc" style="font-size:16px;flex:1 1 200px">Fix empty cart tax</h2>
               <span class="mono s" style="border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px">fix/empty-cart-tax</span>
               <span class="pill" style="font-size:11px;padding:2px 8px">idle</span>
-              <a class="pblink" href="#playbooks" data-page="playbooks" title="Rules in this Session come from this Playbook">Playbook: Safe DB fix</a>
               <button class="btn xs" style="padding:4px 10px">Delete</button>
             </header>
             <ul style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
@@ -963,7 +908,6 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
               </li>
               <li class="msg you"><span class="who">You</span>
                 <div class="row" style="gap:8px;flex-wrap:wrap"><span class="mono s b">/caveman-commit</span><span class="pill acc" title="Caveman skill">Caveman</span><span>only the tax fix, not the test file</span></div>
-                <div class="xs muted">Playbook not used for this message</div>
               </li>
               <li class="msg"><span class="who">Agent</span>
                 <div class="mono s muted">Skill caveman-commit</div>
@@ -1028,17 +972,13 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
               </header>
 
               <section class="card" aria-label="Agent Review">
-                <header class="card-h" style="padding:8px 12px"><strong>Agent Review</strong><span class="mono muted">9c1e4b7</span><a class="pblink" href="#playbooks" data-page="playbooks">PROD readiness</a><span class="ml muted">ready</span></header>
+                <header class="card-h" style="padding:8px 12px"><strong>Agent Review</strong><span class="mono muted">9c1e4b7</span><span class="ml muted">ready</span></header>
                 <div style="display:flex;flex-direction:column;gap:12px;padding:10px 12px;font-size:13px">
                   <p class="b" style="margin:0">Safe to merge after one fix: the cache never expires.</p>
-                  <ol class="jsteps"><li><span class="st done">✓</span><span>1 · Find who else uses it</span><span class="sum">Only checkout-api reads tax rates.</span></li><li><span class="st done">✓</span><span>2 · Check PROD readiness</span><span class="sum">No migration; the cache needs a TTL.</span></li></ol>
                   <ul style="display:flex;flex-direction:column;gap:6px">
                     <li><span class="b">suggestion</span><span class="mono s muted"> src/tax/rates.ts:31</span><div>The cache never expires, so a rate change waits for a restart. Give entries a TTL.</div></li>
                     <li><span class="b">nit</span><span class="mono s muted"> src/tax/rates.ts:36</span><div>Name the map for what it holds: <code>ratesByRegion</code>.</div></li>
                   </ul>
-                  <div><div class="cap" style="font-size:10px">PROD readiness</div>
-                    <ul><li>✓ Build</li><li>✓ Tests</li><li>! Performance<span class="muted"> · First call per region still reads the database</span></li><li>✓ Database &amp; migrations<span class="muted"> · No schema or index changes</span></li><li>✓ Rollback</li></ul></div>
-                  <div><div class="cap" style="font-size:10px">Connections queried</div><ul class="mono s"><li>orders-db-dev: SELECT count(*) FROM tax_rates → 212</li></ul></div>
                 </div>
               </section>
 
@@ -1223,38 +1163,6 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
       </div>
     </section>
 
-    <!-- ============ Connections (devtools/devtools-tab.tsx) ============ -->
-    <section class="page" id="p-connections">
-      <header class="ph"><div class="ph-in wide"><h1>Connections</h1><span class="sub">Databases Claude can query in a Session</span><span class="sp"></span></div></header>
-      <div class="pb">
-        <div class="col wide"><div class="card">
-          <div data-pane="conn:list">
-            <div class="row s muted" style="gap:10px;border-bottom:1px solid var(--divider);padding:12px 20px"><span class="grow">Databases Claude can reach through MCP servers</span><button class="btn primary xs" style="padding:4px 10px" data-go="conn:pick">+ Add connection</button></div>
-            <ul style="display:flex;flex-direction:column;gap:2px;padding:6px">
-              <li class="crow"><span class="bi md fb">F</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">app-firebase</span><span class="trunc mono xs muted" style="display:block">Firebase · example-app</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md redis">R</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">cache-local</span><span class="trunc mono xs acc" style="display:block">connect ECONNREFUSED 127.0.0.1:6379</span></span><span class="mono s acc">✕ failed</span><span class="s muted" style="text-align:right">Claude: read / write</span></li>
-              <li class="crow"><span class="bi md mongo">M</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">catalog-mongo <span class="pill acc x" style="font-family:var(--sans)">PROD</span></span><span class="trunc mono xs muted" style="display:block">MongoDB · catalog</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md ch">CH</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">events-ch</span><span class="trunc mono xs muted" style="display:block">ClickHouse · ch.example.com</span></span><span class="mono s muted">◌ checking</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md kafka">K</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">events-kafka</span><span class="trunc mono xs muted" style="display:block">Kafka · kafka.example.com:9092</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: off</span></li>
-              <li class="crow"><span class="bi md pg">PG</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">orders-db <span class="pill acc x" style="font-family:var(--sans)">PROD</span></span><span class="trunc mono xs muted" style="display:block">Postgres · db.example.com:5432</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read-only</span></li>
-              <li class="crow"><span class="bi md pg">PG</span><span style="min-width:0"><span class="row mono m" style="font-weight:600">orders-db-dev</span><span class="trunc mono xs muted" style="display:block">Postgres · localhost:5432</span></span><span class="mono s okc">● connected</span><span class="s muted" style="text-align:right">Claude: read / write</span></li>
-            </ul>
-          </div>
-          <div data-pane="conn:pick" hidden data-flow>
-            <div class="row" style="gap:12px;border-bottom:1px solid var(--line);padding:12px 20px"><button class="btn xs" style="padding:4px 10px" data-go="conn:list">← Back</button><div><strong class="m" style="display:block">Add a connection</strong><span class="s muted">Pick the kind of database</span></div></div>
-            <ul style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;padding:20px">
-              <li><button class="tile"><span class="bi lg ch">CH</span><span class="grow"><span class="xb" style="display:block">ClickHouse</span><span class="s muted">Columnar analytics database</span></span><span class="faint">→</span></button></li>
-              <li><button class="tile"><span class="bi lg fb">F</span><span class="grow"><span class="xb" style="display:block">Firebase</span><span class="s muted">Project services via a service account</span></span><span class="faint">→</span></button></li>
-              <li><button class="tile"><span class="bi lg kafka">K</span><span class="grow"><span class="xb" style="display:block">Kafka</span><span class="s muted">Event streaming cluster</span></span><span class="faint">→</span></button></li>
-              <li><button class="tile"><span class="bi lg mongo">M</span><span class="grow"><span class="xb" style="display:block">MongoDB</span><span class="s muted">Document database</span></span><span class="faint">→</span></button></li>
-              <li><button class="tile"><span class="bi lg pg">PG</span><span class="grow"><span class="xb" style="display:block">Postgres</span><span class="s muted">Relational SQL database</span></span><span class="faint">→</span></button></li>
-              <li><button class="tile"><span class="bi lg redis">R</span><span class="grow"><span class="xb" style="display:block">Redis</span><span class="s muted">Key-value store and cache</span></span><span class="faint">→</span></button></li>
-            </ul>
-          </div>
-        </div></div>
-      </div>
-    </section>
-
     <!-- ============ Repos (repos/repos-tab.tsx) ============ -->
     <section class="page" id="p-repos">
       <header class="ph"><div class="ph-in wide"><h1>Repos</h1><span class="sub">Local git folders Sessions work in</span><span class="sp"></span></div></header>
@@ -1277,77 +1185,9 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
       </div>
     </section>
 
-    <!-- ============ Playbooks (playbooks/*.tsx) ============ -->
-    <!-- Superseded: the page now follows ops-console-sidebar.html (Triggers overview and Flow canvas). This screen is kept as drawn. -->
-    <!-- Superseded: the Playbooks page now follows #playbooks in ops-console-sidebar.html (docs/specs/playbooks-redesign.md). This three-column screen is kept as drawn. -->
-    <section class="page" id="p-playbooks">
-      <header class="ph"><div class="ph-in"><h1>Playbooks</h1><span class="sub">What the agent follows when each Trigger starts it. One Playbook per Trigger.</span><span class="sp"></span><button class="btn">+ New Playbook</button></div></header>
-      <div class="pb" style="overflow:hidden">
-        <aside class="pbk-left" aria-label="Triggers and Playbooks">
-          <div class="pbk-cap">Triggers</div>
-          <ul style="display:flex;flex-direction:column;gap:6px" id="slots">
-            <li class="tab-h">Monitor</li>
-            <li class="slot" data-trigger="Verify"><b>Verify</b><span class="pchip" draggable="true" data-writes="1" title="Drag off to put the built-in back">Checkout deep check</span></li>
-            <li class="slot" data-trigger="Fix"><b>Fix</b><span class="pchip builtin">Built-in</span></li>
-            <li class="tab-h">Workspace</li>
-            <li class="slot" data-trigger="Review PR" data-readonly="1"><b>Review PR</b><span class="pchip" draggable="true" data-writes="0" title="Drag off to put the built-in back">PROD readiness</span></li>
-            <li class="slot" data-trigger="Reply in thread"><b>Reply in thread</b><span class="pchip builtin">Built-in</span></li>
-            <li class="slot" data-trigger="Session message"><b>Session message</b><span class="pchip" draggable="true" data-writes="1" title="Drag off to put the built-in back">Safe DB fix</span></li>
-          </ul>
-          <p class="xs acc" id="refused" hidden style="margin:6px 8px 0"></p>
-          <p class="xs muted" style="margin:6px 8px 0">Drag a Playbook onto a Trigger. Drag its chip off to put the built-in back.</p>
-          <div class="pbk-cap">Playbooks</div>
-          <ul style="display:flex;flex-direction:column;gap:2px">
-            <li><button class="it pbrow sel" draggable="true" data-pb="Checkout deep check" data-writes="1"><span class="grip">⋮⋮</span><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">Checkout deep check</span><span class="xs muted trunc">Verify</span></span><span class="dirty" title="Unsaved edits"></span></button></li>
-            <li><button class="it pbrow" draggable="true" data-pb="PROD readiness" data-writes="0"><span class="grip">⋮⋮</span><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">PROD readiness</span><span class="xs muted trunc">Review PR</span></span></button></li>
-            <li><button class="it pbrow" draggable="true" data-pb="Safe DB fix" data-writes="1"><span class="grip">⋮⋮</span><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">Safe DB fix</span><span class="xs muted trunc">Session message</span></span></button></li>
-          </ul>
-          <div class="pbk-cap">Built-in</div>
-          <ul class="s faint" style="display:flex;flex-direction:column;gap:2px;padding:0 10px">
-            <li>Verify (built-in) · 4 steps</li><li>Fix (built-in) · 2 steps</li><li>Review PR (built-in) · 1 step</li>
-            <li>Reply in thread (built-in) · rules</li><li>Session message (built-in) · rules</li>
-          </ul>
-        </aside>
-        <section class="pbk-mid" aria-label="Checkout deep check">
-          <div class="col" style="max-width:720px;display:flex;flex-direction:column;gap:20px;padding:24px 28px">
-            <div class="row" style="gap:10px">
-              <input class="field grow" value="Checkout deep check" aria-label="Name" style="font:800 18px var(--sans);background:transparent;border-color:transparent;padding:4px 6px">
-              <button class="btn xs">Duplicate</button><button class="btn xs danger">Delete</button>
-            </div>
-            <div class="s muted" style="margin-top:-14px;padding:0 6px">On: <a href="#monitor" data-page="monitor">Monitor · Verify</a></div>
-            <section>
-              <div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Rules</h2><span class="xs muted">Every turn, after the console's own instructions</span><span class="ml mono xs muted">142 / 8000</span></div>
-              <textarea class="field" aria-label="Rules" style="width:100%;min-height:72px;resize:vertical;font-size:13px;background:var(--card)">Run pnpm test:unit, never the whole suite. Treat orders-db-dev as the source of truth for order shapes. Say which file:line each claim comes from.</textarea>
-            </section>
-            <section>
-              <div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Skills</h2><span class="xs muted">Method the agent may load when a step needs it</span><span class="ml mono xs muted" style="white-space:nowrap">2 / 8</span></div>
-              <ul style="display:flex;flex-direction:column;gap:6px">
-                <li class="row card s" style="gap:10px;padding:8px 12px"><a class="mono b" href="#skills" data-page="skills">caveman-commit</a><span class="pill acc">Caveman</span><span class="muted trunc grow">Conventional Commits, intent only</span><button class="btn xs" title="Remove from this Playbook">Remove</button></li>
-                <li class="row card s" style="gap:10px;padding:8px 12px"><a class="mono b" href="#skills" data-page="skills">pr-body-style</a><span class="pill">Custom</span><span class="muted trunc grow">Use when writing a pull request description</span><button class="btn xs" title="Remove from this Playbook">Remove</button></li>
-              </ul>
-              <div class="row" style="gap:8px;margin-top:8px"><select class="field s" aria-label="Add a Skill" style="background:var(--card);max-width:280px"><option>Add a Skill…</option><option>caveman (Caveman)</option><option>caveman-review (Caveman)</option><option>repo-debug-notes (Custom)</option></select><span class="xs muted">A message that starts with a skill runs without this Playbook.</span></div>
-            </section>
-            <section>
-              <div class="row" style="margin-bottom:8px"><h2 style="font-size:14px">Steps</h2><span class="xs muted">Each step is its own agent turn, in order</span><span class="ml mono xs muted" id="step-count">6 / 12</span></div>
-              <ol class="steps-list" id="steps"><li class="pstep" draggable="true" data-writes="0"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">1</span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">Find the Repo that owns it</span></div><p>Work out which Repo really owns the failure. A log can come from a shared library or a client of the Service; say which, with file:line.</p></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li><li class="pstep" draggable="true" data-writes="0"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">2</span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">Trace the log through the code</span></div><p>Map the log line to the code that wrote it, then follow the call path end to end: entry point, the failing call, the data it read.</p></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li><li class="pstep" draggable="true" data-writes="0"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">3</span><div class="body"><input class="field b" value="Find who else uses it" aria-label="Step title" style="background:var(--card);font-size:13px"><textarea aria-label="Step instructions">List the services, routes and jobs that call the code you would change, so a fix breaks none of them. Check web and orders-worker: both call checkout.</textarea></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li><li class="pstep" draggable="true" data-writes="0"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">4</span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">Read real data from Connections</span></div><p>Find the queries this code runs, then run them read-only on the Connections you have to see the real shape of the data. Prefer dev; read PROD only where the Connection allows it.</p></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li><li class="pstep" draggable="true" data-writes="1"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">5</span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">Make mock data</span><span class="wtag">scratch copy</span></div><p>Make up rows shaped like the real data, including the case that fails. Never copy a value read from PROD.</p></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li><li class="pstep" draggable="true" data-writes="1"><span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px">6</span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">Test a lasting fix</span><span class="wtag">scratch copy</span></div><p>Write a test that fails on the mock data, then the smallest change that makes it pass without breaking the callers you found. No quick patch.</p></div><div class="acts"><button data-up title="Move up" aria-label="Move up">↑</button><button data-down title="Move down" aria-label="Move down">↓</button><button data-rm title="Remove" aria-label="Remove">×</button></div></li></ol>
-              <div class="row s muted" style="gap:8px;margin-top:10px;padding:8px 12px;border:1px dashed var(--divider);border-radius:var(--r-lg)"><span class="num" style="width:22px;height:22px;font-size:11px">✓</span>Then the console's own turn: write the Report.</div>
-            </section>
-          </div>
-          <div class="savebar" id="savebar"><span class="s muted">Unsaved edits</span><span class="grow"></span><button class="btn xs" id="discard">Discard</button><button class="btn primary xs" id="save">Save</button></div>
-        </section>
-        <aside class="pbk-right" aria-label="Step blocks">
-          <div class="pbk-cap">Step blocks</div>
-          <ul style="display:flex;flex-direction:column;gap:6px" id="blocks">
-            <li class="blk" draggable="true" data-instr="Map the log line to the code that wrote it, then follow the call path end to end: entry point, the failing call, the data it read." data-writes="0" title="Map the log line to the code that wrote it, then follow the call path end to end: entry point, the failing call, the data it read."><span class="grip">⋮⋮</span><span class="trunc">Trace the log through the code</span><button class="add" title="Add to steps" aria-label="Add Trace the log through the code to steps">+</button></li><li class="blk" draggable="true" data-instr="Work out which Repo really owns the failure. A log can come from a shared library or a client of the Service; say which, with file:line." data-writes="0" title="Work out which Repo really owns the failure. A log can come from a shared library or a client of the Service; say which, with file:line."><span class="grip">⋮⋮</span><span class="trunc">Find the Repo that owns it</span><button class="add" title="Add to steps" aria-label="Add Find the Repo that owns it to steps">+</button></li><li class="blk" draggable="true" data-instr="List the services, routes and jobs that call the code you would change, so a fix breaks none of them. Search the Repos you can read." data-writes="0" title="List the services, routes and jobs that call the code you would change, so a fix breaks none of them. Search the Repos you can read."><span class="grip">⋮⋮</span><span class="trunc">Find who else uses it</span><button class="add" title="Add to steps" aria-label="Add Find who else uses it to steps">+</button></li><li class="blk" draggable="true" data-instr="Find the queries this code runs, then run them read-only on the Connections you have to see the real shape of the data. Prefer dev; read PROD only where the Connection allows it." data-writes="0" title="Find the queries this code runs, then run them read-only on the Connections you have to see the real shape of the data. Prefer dev; read PROD only where the Connection allows it."><span class="grip">⋮⋮</span><span class="trunc">Read real data from Connections</span><button class="add" title="Add to steps" aria-label="Add Read real data from Connections to steps">+</button></li><li class="blk" draggable="true" data-instr="Run the Service locally and replay the failing request with curl. Note the status and body, secrets removed." data-writes="0" title="Run the Service locally and replay the failing request with curl. Note the status and body, secrets removed."><span class="grip">⋮⋮</span><span class="trunc">Replay the request locally</span><button class="add" title="Add to steps" aria-label="Add Replay the request locally to steps">+</button></li><li class="blk" draggable="true" data-instr="Make up rows shaped like the real data, including the case that fails. Never copy a value read from PROD." data-writes="1" title="Make up rows shaped like the real data, including the case that fails. Never copy a value read from PROD."><span class="grip">⋮⋮</span><span class="trunc">Make mock data</span><span class="wtag">scratch copy</span><button class="add" title="Add to steps" aria-label="Add Make mock data to steps">+</button></li><li class="blk" draggable="true" data-instr="Run the tests that cover this code and report what ran and how it ended." data-writes="1" title="Run the tests that cover this code and report what ran and how it ended."><span class="grip">⋮⋮</span><span class="trunc">Run the tests</span><span class="wtag">scratch copy</span><button class="add" title="Add to steps" aria-label="Add Run the tests to steps">+</button></li><li class="blk" draggable="true" data-instr="Write a test that fails on the mock data, then the smallest change that makes it pass without breaking the callers you found. No quick patch." data-writes="1" title="Write a test that fails on the mock data, then the smallest change that makes it pass without breaking the callers you found. No quick patch."><span class="grip">⋮⋮</span><span class="trunc">Test a lasting fix</span><span class="wtag">scratch copy</span><button class="add" title="Add to steps" aria-label="Add Test a lasting fix to steps">+</button></li><li class="blk" draggable="true" data-instr="Check migrations, config and secrets, backwards compatibility, rollback and tests for the change." data-writes="0" title="Check migrations, config and secrets, backwards compatibility, rollback and tests for the change."><span class="grip">⋮⋮</span><span class="trunc">Check PROD readiness</span><button class="add" title="Add to steps" aria-label="Add Check PROD readiness to steps">+</button></li><li class="blk" draggable="true" data-instr="" data-writes="0" title="An empty step to write yourself"><span class="grip">⋮⋮</span><span class="trunc">Custom step</span><button class="add" title="Add to steps" aria-label="Add Custom step to steps">+</button></li>
-          </ul>
-          <p class="xs muted" style="margin:6px 4px 0">Drag a block into Steps, or press +. The dropped copy is yours to edit. <span class="wtag">scratch copy</span> steps write files or run commands, so Review PR refuses them.</p>
-        </aside>
-      </div>
-    </section>
-
     <!-- ============ Skills (skills/skills-view.tsx): Yours and Discover ============ -->
     <section class="page" id="p-skills">
-      <header class="ph"><div class="ph-in"><h1>Skills</h1><span class="sub">Instructions the agent can use. Ops Console skills come from the console; Custom Skills are yours. Both attach to Playbooks and show in a Session's <span class="mono">/</span> menu.</span><span class="sp"></span><button class="btn" id="new-skill">+ New Skill</button></div></header>
+      <header class="ph"><div class="ph-in"><h1>Skills</h1><span class="sub">Methods the agent follows or loads. Type $name in a Session to run one.</span><span class="sp"></span><button class="btn" id="new-skill">+ New Skill</button></div></header>
       <div class="pb" style="overflow:hidden">
         <aside class="pbk-left" aria-label="Skills">
           <div class="seg" style="margin-bottom:8px">
@@ -1356,32 +1196,31 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
           </div>
           <div data-pane="skt:yours" hidden>
             <ul style="display:flex;flex-direction:column;gap:2px">
-              <li><button class="it" data-go="skl:custom" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc mono s b">pr-body-style</span><span class="xs muted trunc">2 Playbooks</span></span><span class="pill">Custom</span></button></li>
-              <li><button class="it" data-go="skl:custom" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc mono s b">repo-debug-notes</span><span class="xs muted trunc">No Playbooks</span></span><span class="pill">Custom</span></button></li>
+              <li><button class="it" data-go="skl:custom" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc mono s b">pr-body-style</span><span class="xs muted trunc">Use when writing a pull request description: what changed, why, how it was tested.</span></span></button></li>
+              <li><button class="it" data-go="skl:custom" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc mono s b">repo-debug-notes</span><span class="xs muted trunc">Use when debugging a Repo: where its logs, flags and seed data live.</span></span></button></li>
             </ul>
-            <p class="xs muted" style="margin:10px 8px 0">A to Z. Only Skills you wrote: a pack's skills are read in Discover. With none, this tab says so and offers New Skill and Browse Discover.</p>
+            <p class="xs muted" style="margin:10px 8px 0">A to Z. Only Skills you wrote: a pack's skills are read in Discover. With none, this tab says "No Skills yet." and the header's New Skill starts the first.</p>
           </div>
           <div data-pane="skt:discover">
             <div class="pbk-cap">Packs</div>
             <ul style="display:flex;flex-direction:column;gap:2px">
               <li><button class="it sel" data-go="skl:pack-caveman" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">Caveman</span><span class="xs muted trunc">9 skills</span></span><span class="pill ok">Installed</span></button></li>
-              <li><button class="it" data-go="skl:pack-ops" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">Ops Console</span><span class="xs muted trunc">9 skills</span></span><span class="pill">Install</span></button></li>
+              <li><button class="it" data-go="skl:pack-ops" style="align-items:center;gap:8px;padding:8px 10px"><span class="grow" style="display:flex;flex-direction:column;min-width:0"><span class="trunc b">Ops Console</span><span class="xs muted trunc">14 skills</span></span><span class="pill">Install</span></button></li>
             </ul>
           </div>
         </aside>
         <section class="pbk-mid" aria-label="Open skill">
-          <!-- Custom Skill: editable, as in the Playbooks editor -->
+          <!-- Custom Skill: editable; Save shows while there are edits -->
           <div data-pane="skl:custom" class="col" style="max-width:720px;display:flex;flex-direction:column;gap:20px;padding:24px 28px" hidden>
             <div class="row" style="gap:10px"><input class="field mono grow" value="pr-body-style" aria-label="Name" style="font:700 16px var(--mono);background:transparent;border-color:transparent;padding:4px 6px"><span class="pill">Custom</span><button class="btn xs danger">Delete</button></div>
-            <section><div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Description</h2><span class="xs muted">When the agent should use it</span><span class="ml mono xs muted">74 / 1024</span></div><textarea class="field" aria-label="Description" style="width:100%;min-height:48px;resize:vertical;font-size:13px;background:var(--card)">Use when writing a pull request description: what changed, why, how it was tested.</textarea></section>
-            <section><div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Instructions</h2><span class="xs muted">Markdown</span><span class="ml mono xs muted">412 / 20000</span></div><textarea class="field mono" aria-label="Instructions" style="width:100%;min-height:140px;resize:vertical;font-size:12px;background:var(--card)"># PR body&#10;1. One sentence: what the change does for the operator.&#10;2. Why now.&#10;3. How it was tested, with the command.</textarea></section>
+            <section><div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Description</h2><span class="xs muted">When the agent should use this Skill</span><span class="ml mono xs muted">74 / 1024</span></div><textarea class="field" aria-label="Description" style="width:100%;min-height:48px;resize:vertical;font-size:13px;background:var(--card)">Use when writing a pull request description: what changed, why, how it was tested.</textarea></section>
+            <section><div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Instructions</h2><span class="xs muted">The method itself, in Markdown</span><span class="ml mono xs muted">412 / 20000</span></div><textarea class="field mono" aria-label="Instructions" style="width:100%;min-height:140px;resize:vertical;font-size:12px;background:var(--card)"># PR body&#10;1. One sentence: what the change does for the operator.&#10;2. Why now.&#10;3. How it was tested, with the command.</textarea></section>
             <p class="xs muted">Do not put secrets, connection strings or customer data here: the agent can read the text. A Custom Skill cannot take the name of an Ops Console skill.</p>
-            <section><div class="row" style="margin-bottom:6px"><h2 style="font-size:14px">Held by</h2></div><ul class="s" style="display:flex;flex-direction:column;gap:4px"><li><a href="#playbooks" data-page="playbooks">Safe DB fix</a></li><li><a href="#playbooks" data-page="playbooks">PROD readiness</a></li></ul></section>
           </div>
           <!-- Discover: an installed pack -->
           <div data-pane="skl:pack-caveman" class="col" style="max-width:720px;display:flex;flex-direction:column;gap:20px;padding:24px 28px">
-            <div class="row" style="gap:10px"><h2 class="grow" style="font-size:18px">Caveman</h2><span class="pill ok">Installed</span><button class="btn xs danger" data-toggle="#unins2">Uninstall</button></div>
-            <div class="row card s" id="unins2" hidden data-flow style="gap:10px;padding:10px 14px;border-color:var(--accent-200)"><span class="grow">Uninstalling Caveman removes its 9 skills from the / menu and from <a href="#playbooks" data-page="playbooks">Safe DB fix</a>, <a href="#playbooks" data-page="playbooks">PROD readiness</a> and <a href="#playbooks" data-page="playbooks">Checkout deep check</a>.</span><button class="btn xs" data-toggle="#unins2">Cancel</button><button class="btn primary xs">Uninstall</button></div>
+            <div class="row" style="gap:10px"><h2 class="grow" style="font-size:18px">Caveman</h2><span class="pill ok">Installed</span><button class="btn xs danger" data-toggle="#unins2" title="Remove this pack's skills from the / menu. Asks first.">Uninstall</button></div>
+            <div class="row card s" id="unins2" hidden data-flow style="gap:10px;padding:10px 14px;border-color:var(--accent-200)"><span class="grow"><b>Uninstall Caveman?</b> All 9 skills leave the / menu.</span><button class="btn xs" data-toggle="#unins2">Cancel</button><button class="btn primary xs">Uninstall</button></div>
             <p class="s muted" style="margin:-10px 0 0">Terse answers and tight coding methods: commit messages, reviews, refactors, patches. Text only, from the Caveman plugin (Apache-2.0).</p>
             <ul class="card" style="display:flex;flex-direction:column">
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">caveman</span><span class="muted trunc">Terse voice, every fact kept</span></li>
@@ -1394,31 +1233,36 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">surgical-patch</span><span class="muted trunc">Narrowest responsible fix</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px"><span class="mono b">verify-and-stop</span><span class="muted trunc">Prove it works, add nothing</span></li>
             </ul>
-            <p class="xs muted">Click a skill to read its text. Install makes all nine available to Playbooks and the / menu; Uninstall removes all nine.</p>
+            <p class="xs muted">Uninstall removes all 9.</p>
           </div>
-          <!-- Discover: the Ops Console pack, not installed -->
+          <!-- Discover: the Ops Console pack, not installed. Its list holds the pack's 9 skills and the 5 Trigger skills, A to Z; each Trigger skill is tagged with the button that runs it, ships with the console and stays when the pack is uninstalled. -->
           <div data-pane="skl:pack-ops" class="col" style="max-width:720px;display:flex;flex-direction:column;gap:20px;padding:24px 28px" hidden>
-            <div class="row" style="gap:10px"><h2 class="grow" style="font-size:18px">Ops Console</h2><span class="pill">Install</span><button class="btn primary xs">Install</button></div>
+            <div class="row" style="gap:10px"><h2 class="grow" style="font-size:18px">Ops Console</h2><span class="pill">Install</span><button class="btn primary xs" title="Make all 9 skills available in the / menu">Install</button></div>
             <p class="s muted" style="margin:-10px 0 0">The console's own skills for the whole path of a change: spec it, ship it, review it, commit it, write its pull request, refactor, and look back on the session. Written for any Repo. Text only.</p>
             <ul class="card" style="display:flex;flex-direction:column">
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">code-review</span><span class="muted trunc">Review a change on two axes, standards and spec</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">commit-message</span><span class="muted trunc">Commit message in the repo's convention</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">grilling</span><span class="muted trunc">Interview until the design is shared</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">humanizer</span><span class="muted trunc">Rewrite AI-sounding text</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">monitor-log-fix</span><span class="pill" style="flex:none;font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="The Fix button runs this skill. It ships with the console and stays when the pack is uninstalled.">Fix button</span><span class="muted trunc">Fix the confirmed root cause of an Alert, with tests</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">monitor-log-verify</span><span class="pill" style="flex:none;font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="The Verify button runs this skill. It ships with the console and stays when the pack is uninstalled.">Verify button</span><span class="muted trunc">Trace an Alert through the code and write the Report</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">pr</span><span class="muted trunc">Pull request body with evidence and merge danger</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">pr-comments-address</span><span class="pill" style="flex:none;font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="The Address comments button runs this skill. It ships with the console and stays when the pack is uninstalled.">Address comments button</span><span class="muted trunc">Work through the review threads you ticked</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">pr-reply-check</span><span class="pill" style="flex:none;font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="The Check reply button runs this skill. It ships with the console and stays when the pack is uninstalled.">Check reply button</span><span class="muted trunc">Check that a reply and the code resolve a reviewer's concern</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">pr-review</span><span class="pill" style="flex:none;font-size:10px;padding:1px 8px;background:var(--n200);color:var(--n700)" title="The Review PR button runs this skill. It ships with the console and stays when the pack is uninstalled.">Review PR button</span><span class="muted trunc">Review a pull request for production readiness</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">refactor</span><span class="muted trunc">Restructure without changing behavior</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">retro</span><span class="muted trunc">Retrospective on a session</span></li>
               <li class="row s" style="gap:10px;padding:8px 14px;border-bottom:1px solid var(--line)"><span class="mono b">ship</span><span class="muted trunc">Spec to committed branch and PR body</span></li>
-              <li class="row s" style="gap:10px;padding:8px 14px;"><span class="mono b">spec</span><span class="muted trunc">Settle one change into a written spec</span></li>
+              <li class="row s" style="gap:10px;padding:8px 14px"><span class="mono b">spec</span><span class="muted trunc">Settle one change into a written spec</span></li>
             </ul>
-            <p class="xs muted">Click a skill to read its text. Install makes all nine available to Playbooks and the / menu; Uninstall removes all nine.</p>
+            <p class="xs muted">Install adds 9 skills to the / menu. The 5 Trigger skills are always on.</p>
           </div>
         </section>
       </div>
     </section>
 
     <!-- ============ Accounts & Privacy (agents/agents-tab.tsx) ============ -->
-    <!-- Superseded: the page now follows ops-console-sidebar.html (Accounts and Usage tabs, Claude account hub, Notifications). This screen is kept as drawn. -->
+    <!-- The page follows ops-console-sidebar.html (Accounts, Usage and Privacy tabs, Claude account hub, Display, Notifications). This screen keeps an older layout. -->
     <section class="page" id="p-agents">
       <header class="ph"><div class="ph-in narrow"><h1>Accounts &amp; Privacy</h1><span class="sub">Claude Code accounts and defaults for every session</span><span class="sp"></span></div></header>
       <div class="pb">
@@ -1690,83 +1534,6 @@ pnpm build</pre><button class="cp" aria-label="Copy" title="Copy"><svg width="14
     $('#keep-open').addEventListener('click', () => { merge.hidden = false; $('#merge-confirm').hidden = true; });
   }
 
-    /* Playbooks: drag a block into Steps, drag a step to reorder or out to remove, drag a Playbook onto a Trigger. */
-  (() => {
-    const list = $('#steps');
-    if (!list) return;
-    const dirty = () => { $('#savebar').hidden = false; const d = $('.pbrow.sel .dirty'); if (!d) $('.pbrow.sel').insertAdjacentHTML('beforeend', '<span class="dirty" title="Unsaved edits"></span>'); };
-    const renumber = () => {
-      $$('.pstep', list).forEach((li, i) => ($('.num', li).textContent = i + 1));
-      $('#step-count').textContent = `${$$('.pstep', list).length} / 12`;
-    };
-    const stepFrom = (title, instr, writes) => {
-      const li = document.createElement('li');
-      li.className = 'pstep'; li.draggable = true; li.dataset.writes = writes;
-      li.innerHTML = `<span class="grip" title="Drag to reorder">⋮⋮</span><span class="num" style="width:22px;height:22px;font-size:11px"></span><div class="body"><div class="row" style="gap:6px"><span class="b m trunc">${title}</span>${writes === '1' ? '<span class="wtag">scratch copy</span>' : ''}</div><p>${instr || 'Write what the agent does in this step.'}</p></div><div class="acts"><button data-up title="Move up">↑</button><button data-down title="Move down">↓</button><button data-rm title="Remove">×</button></div>`;
-      return li;
-    };
-    let dragged = null; let kind = null;
-    const line = document.createElement('li'); line.className = 'dropline';
-    const after = (y) => $$('.pstep:not(.dragging)', list).find((li) => y < li.getBoundingClientRect().top + li.offsetHeight / 2) || null;
-    document.addEventListener('dragstart', (e) => {
-      const el = e.target.closest?.('.pstep, .blk, .pbrow, .pchip:not(.builtin)');
-      if (!el) return;
-      dragged = el; kind = el.classList.contains('pstep') ? 'step' : el.classList.contains('blk') ? 'block' : el.classList.contains('pbrow') ? 'playbook' : 'chip';
-      el.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', kind);
-    });
-    document.addEventListener('dragend', (e) => {
-      if (!dragged) return;
-      dragged.classList.remove('dragging'); line.remove();
-      $$('.slot').forEach((s) => s.classList.remove('over', 'refuse'));
-      // A step dropped outside Steps is removed; a chip dropped off its Trigger puts the built-in back.
-      if (e.dataTransfer.dropEffect === 'none' && kind === 'step') { dragged.remove(); renumber(); dirty(); }
-      if (e.dataTransfer.dropEffect === 'none' && kind === 'chip') { dragged.outerHTML = '<span class="pchip builtin">Built-in</span>'; }
-      dragged = null;
-    });
-    list.addEventListener('dragover', (e) => {
-      if (kind !== 'step' && kind !== 'block') return;
-      e.preventDefault(); list.insertBefore(line, after(e.clientY));
-    });
-    list.addEventListener('drop', (e) => {
-      e.preventDefault();
-      if (kind === 'block') { if ($$('.pstep', list).length >= 12) return; line.replaceWith(stepFrom($('.trunc', dragged).textContent, dragged.dataset.instr, dragged.dataset.writes)); }
-      else if (kind === 'step') line.replaceWith(dragged);
-      renumber(); dirty();
-    });
-    $$('.slot').forEach((slot) => {
-      slot.addEventListener('dragover', (e) => {
-        if (kind !== 'playbook') return;
-        const refused = slot.dataset.readonly && dragged.dataset.writes === '1';
-        slot.classList.toggle('refuse', !!refused); slot.classList.toggle('over', !refused);
-        if (!refused) e.preventDefault();
-        $('#refused').hidden = !refused;
-        if (refused) $('#refused').textContent = `${slot.dataset.trigger} reads only: remove Make mock data first.`;
-      });
-      slot.addEventListener('dragleave', () => slot.classList.remove('over', 'refuse'));
-      slot.addEventListener('drop', (e) => {
-        e.preventDefault();
-        const name = dragged.dataset.pb; const chip = $('.pchip', slot);
-        if (!chip.classList.contains('builtin') && chip.textContent !== name && !confirm(`${slot.dataset.trigger} runs ${chip.textContent}. Replace it with ${name}?`)) return;
-        chip.outerHTML = `<span class="pchip" draggable="true" data-writes="${dragged.dataset.writes}" title="Drag off to put the built-in back">${name}</span>`;
-      });
-    });
-    list.addEventListener('click', (e) => {
-      const li = e.target.closest('.pstep');
-      if (e.target.matches('[data-up]') && li.previousElementSibling) li.after(li.previousElementSibling);
-      else if (e.target.matches('[data-down]') && li.nextElementSibling) li.nextElementSibling.after(li);
-      else if (e.target.matches('[data-rm]')) li.remove();
-      else return;
-      renumber(); dirty();
-    });
-    $$('#blocks .add').forEach((b) => b.addEventListener('click', () => {
-      const el = b.closest('.blk');
-      if ($$('.pstep', list).length < 12) list.append(stepFrom($('.trunc', el).textContent, el.dataset.instr, el.dataset.writes));
-      renumber(); dirty();
-    }));
-    $('#save').addEventListener('click', () => { $('#savebar').hidden = true; $('.pbrow.sel .dirty')?.remove(); });
-    $('#discard').addEventListener('click', () => location.reload());
-    list.addEventListener('input', dirty);
-  })();
 </script>
 </body>
 </html>

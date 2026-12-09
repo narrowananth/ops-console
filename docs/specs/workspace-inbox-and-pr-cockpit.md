@@ -1,7 +1,7 @@
 # Sessions inbox and pull request cockpit
 
 **Status:** shipped
-**Design:** `design/workspace-variants.html` (Inbox, both tabs) and `design/workspace-pr-variants.html` (P3, Cockpit).
+**Design:** the Sessions inbox and the pull request page in `design/ops-console-sidebar.html`, with the file tree and menus in `design/workspace-pr-bitbucket.html`.
 
 ## Problem
 
