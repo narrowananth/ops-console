@@ -54,6 +54,41 @@ describe('masking stored secrets', () => {
     expect(maskJsonValue({ list: [SECRET] })).toEqual({ list: ['[redacted]'] });
   });
 
+  it("leaves the console's own fixed words in their fields, and masks the same word everywhere else", () => {
+    // A local Postgres often has `postgres` as its password.
+    rememberSecret('postgres');
+    rememberSecret('datadog');
+    expect(
+      maskJsonValue({
+        type: 'postgres',
+        access: 'read',
+        status: 'ok',
+        config: { user: 'postgres', database: 'postgres' },
+        status_detail: 'postgres refused the sign-in',
+        kind: 'postgres',
+        connectors: [{ id: 'datadog', name: 'datadog' }],
+      }),
+    ).toEqual({
+      type: 'postgres',
+      access: 'read',
+      status: 'ok',
+      config: { user: '[redacted]', database: '[redacted]' },
+      status_detail: '[redacted] refused the sign-in',
+      kind: '[redacted]',
+      connectors: [{ id: 'datadog', name: '[redacted]' }],
+    });
+    // Only the whole fixed word is spared, and only in its own field.
+    expect(maskJsonValue({ type: 'postgres-example', id: 'postgres' })).toEqual({
+      type: '[redacted]-example',
+      id: '[redacted]',
+    });
+    expect(JSON.parse(maskJsonText(JSON.stringify({ type: 'postgres', note: 'postgres' })))).toEqual({
+      type: 'postgres',
+      note: '[redacted]',
+    });
+    expect(maskSecrets('type postgres')).toBe('type [redacted]');
+  });
+
   it('masks a secret split across pieces of process output', () => {
     rememberSecret('split-secret-example');
     const stream = new SecretStream();

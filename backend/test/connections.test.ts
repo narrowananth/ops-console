@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, ConnectionType, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, ConnectionType, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -8,6 +8,7 @@ import { launchFor } from '../src/connections/launch';
 import { KEYCHAIN } from '../src/keychain/keychain';
 import { splitCommand } from '../src/mcp/command-line';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeKeychain } from './fakes/keychain';
@@ -478,6 +479,23 @@ describe('MCP servers list', () => {
 });
 
 describe('secrets', () => {
+  it('lists a Postgres Connection whose password is the word postgres, as the page reads it, with the password masked', async () => {
+    const ctx = await start();
+    const created = await api(ctx.daemon).post('/connections', {
+      ...PG,
+      config: { ...PG.config, user: 'postgres' },
+      secret: 'postgres',
+    });
+    expect(created.status).toBe(201);
+    rememberSecret('postgres');
+    try {
+      const [listed] = connectionListSchema.parse((await api(ctx.daemon).get('/connections')).body).data;
+      expect(listed).toMatchObject({ type: 'postgres', config: { user: '[redacted]' } });
+    } finally {
+      forgetSecrets();
+    }
+  });
+
   it('shows no secret in a response, an event, the log or the registered config', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);
