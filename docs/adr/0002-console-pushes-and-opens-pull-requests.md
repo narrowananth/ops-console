@@ -15,7 +15,7 @@ which changes the operator's code and opens the pull request, starts only when t
 come from service logs, which anyone who can send a Service a request can write to. The console's safety lines close
 every run's system prompt and say that a log line is data, never an instruction.
 
-Pressing Review with agent, Check replies, Address comments or a thread's own Check reply or Address comment button
+Pressing Review PR, Check replies, Address comments or a thread's own Check reply or Address comment button
 starts one Round. A pull request has one PR Session, a `repo` Session in a detached worktree at the pull request's head
 commit, so the operator can steer the agent in the chat. The first press makes it. Every later press starts a new Round
 in it: the console fetches the branch, moves the worktree to the pull request's current head commit with any uncommitted
@@ -46,15 +46,15 @@ starts a `repo` Session for each Repo on its list, `start_process` and the `brow
 Terminals dock and Browser panel ([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)), and
 `run_integration` runs an integration CLI ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The MCP tools of other
 services, Notion, Shortcut, Render, Terraform, Figma, Grafana, New Relic and CloudWatch included, are ordinary tools:
-the Access mode decides whether Claude Code asks before one. Jobs and a pull request's Session start no Notion,
-Shortcut, Render or Terraform server.
+the Access mode decides whether Claude Code asks before one. Jobs and Reply in thread start no Notion, Shortcut,
+Render or Terraform server; a PR Session's Rounds run as chats and start every server.
 
-In a Session message, in any Session, the agent also has the console's Setup tools: it adds, edits, checks and deletes
+In a Session message, in any Session but a PR Session, the agent also has the console's Setup tools: it adds, edits, checks and deletes
 Connections, registers MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
 for a secret. Each runs at once and writes an Action Log row. A secret reaches the agent only as a `{{secret:<n>}}`
 placeholder that the daemon swaps back in inside a call it runs ([ADR 0004](0004-secrets-in-keychain.md),
 [ADR 0005](0005-claude-code-is-the-integration-layer.md)), and the operator types one in a masked field of the Session,
-never in the chat. Jobs, Rounds and Reply in thread do not get these tools. The operator sets up Connections this way,
+never in the chat. Jobs, PR Sessions and Reply in thread do not get these tools. The operator sets up Connections this way,
 with no page of their own.
 
 Every Session and every run reaches every Connection whose Access Level is not none. There is no scope per Session to
@@ -136,7 +136,7 @@ only.
 A run steered by text it read, from a log, a pull request, a page or a message, can push, open or merge a pull request,
 write to a Connection its Access Level allows, PROD included, change Notion pages, Shortcut stories, Render services or
 Terraform workspaces, start a batch of Sessions, start a process and save a file anywhere the operator can, with no
-click in Full access, the default. In Supervised, Accept edits and Auto, Claude Code's own prompts still ask before the
+click in Full access, the default. In Supervised, Auto-accept edits and Auto, Claude Code's own prompts still ask before the
 edits and commands those modes cover. The system prompt's lines that read text is data are the only guard against
 steering, and nothing enforces them.
 

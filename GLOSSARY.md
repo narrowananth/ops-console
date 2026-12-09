@@ -138,13 +138,13 @@ Session, while Auto-switch or Smart usage is on. Its message opens with "Resumed
 _Avoid_: auto-continue
 
 **Access mode**:
-What the agent may do in a Session without asking: full (the default), supervised, accept edits or auto. Full asks
-nothing. In the other three, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks
+What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
+Full access asks nothing. In the other three, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks
 nothing on its own account in any mode: its tools run at once.
 
 **Mention**:
-A `$skill` or `@file` in a message. The text the agent reads is `$name` or `@path`; the composer and the conversation draw
-it as a chip, the skill's name in words or the file's own name with its path in the tip.
+A `$skill`, `@file` or `&repo` in a message. The text the agent reads is `$name`, `@path` or `&name`; the composer and the
+conversation draw it as a chip, the skill's name in words, the file's own name with its path in the tip, or the Repo's name.
 
 **Approval**:
 The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full. The
@@ -157,7 +157,7 @@ A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console t
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
 
 **Opened Repo**:
-An imported Repo, other than the Session's own, that the operator ticked in the composer's Repos icon. The operator's own runs in that Session write and read its checkout and run `git` there. `open_pull_request` opens a pull request for the Session's own branch only.
+An imported Repo, other than the Session's own, that the operator tagged `&name` in one of the Session's messages. The operator's own runs in that Session write and read its checkout and run `git` there. `open_pull_request` opens a pull request for the Session's own branch only.
 
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
@@ -195,9 +195,6 @@ starts over. Discover lists the five with the Ops Console pack's skills, each ta
 belong to no pack and stay when it is uninstalled.
 _Avoid_: Playbook (retired)
 
-**Helper skill**:
-Retired. Besides the Default skills, a Trigger's run loads only its Trigger skill.
-
 **Playbook**:
 Retired. Each Playbook the operator made became a Custom Skill, and each agent button runs a Trigger skill instead.
 
@@ -218,7 +215,7 @@ A Skill the console ships in a Skill pack. The operator installs the pack; the s
 its text. Its badge in the console names its pack.
 
 **Skill pack**:
-A set of Built-in skills installed and uninstalled together. The Skills page lists packs under Discover, where an installed pack's skills are read; Yours holds only Custom Skills. Two ship today: Ops Console, the console's own skills for a change from spec to pull request (spec, ship, review, commit, pull request, refactor, look back), and Caveman, coding methods in a terse voice. A run asked for one skill of a pack also gets the rest of that pack, so its skills can call one another.
+A set of Built-in skills installed and uninstalled together. The Skills page lists packs under Discover, where an installed pack's skills are read; Yours holds only Custom Skills. Two ship today: Ops Console, the console's own skills for a change from spec to pull request (`spec`, `grilling`, `ship`, `code-review`, `commit-message`, `pr`, `humanizer`, `refactor`, `retro`), and Caveman, coding methods in a terse voice. A run asked for one skill of a pack also gets the rest of that pack, so its skills can call one another.
 
 **Custom Skill**:
 A Skill the operator wrote. It is available to every Session; no Trigger runs one.
@@ -315,7 +312,7 @@ or every account for a sign-in they share.
 
 **Log folder**:
 The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.
-The console reads it and never writes in it, and the agent never reads it.
+The console reads it and never writes in it. The agent has no tool for it and works from the Samples in its brief.
 _Avoid_: log directory, log drop
 
 **Setup**:
@@ -587,8 +584,8 @@ Session and swaps it back in only inside a call it runs itself, such as a connec
 the operator sees; a Secret placeholder covers what the agent gets.
 
 **PR Session**:
-The one Session of a pull request, in a detached worktree at its head commit, where Address comments, Check replies, Agent
-Review and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
+The one Session of a pull request, in a detached worktree at its head commit, where Review PR, Check replies, Address
+comments and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
 every later press posts into it, so the agent keeps what it learned. A Round's opening prompt holds the brief and names
 the Trigger skill to follow, and the operator may steer the agent in the chat. An older Session of the pull request stays in its list and is never reused.
 _Avoid_: PR action Session, job, pass
@@ -610,13 +607,12 @@ stay.
 
 **Connection**:
 A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one by asking the
-agent in any Session, which uses the Setup tools; there is no Connections page. Every Session and every run reaches
-every Connection whose Access Level is not none. It is On this Mac when its host is local
-(`localhost`, `127.0.0.1`, a Docker address) and External otherwise; the host decides, nothing is stored.
+agent in any Session but a PR Session, which uses the Setup tools; there is no Connections page. Every Session and every run reaches
+every Connection whose Access Level is not none.
 _Avoid_: datasource, DB
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it by asking the agent in any
+What the agent may do on a Connection: none, read, or read and write. The operator sets it by asking the agent in a
 Session, and the Connection's server launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 

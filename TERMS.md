@@ -1,6 +1,6 @@
 # Terms of service
 
-Effective 5 December 2026.
+Effective 9 December 2026.
 
 Ops Console is open-source software released under the [MIT License](LICENSE). By installing or using it you agree to these terms and to that license.
 
@@ -10,9 +10,9 @@ A local web app for your Mac that runs on top of Claude Code. It shows your serv
 
 ## Your responsibilities
 
-- **You direct the agent.** Each Session's Access mode decides whether the agent asks before it acts. In the most permissive mode it acts without asking. Read what it is about to do, and set the mode to suit the data it can reach.
+- **You direct the agent.** Each Session's Access mode decides whether the agent asks before it acts. In Full access, the most permissive mode and the default, it acts without asking. Read what it is about to do, and set the mode to suit the data it can reach.
 - **Production is yours.** A command that writes to production data is yours to approve and run. Give the agent write access to a Connection only when you accept the result.
-- **Check its work.** The console is built so that the agent does not merge pull requests and opens one only through the console. Review every change before you merge or deploy it.
+- **Check its work.** The agent works with your git access, and nothing in the console stops it from pushing a branch or opening or merging a pull request. Review every change before you merge or deploy it.
 - **Secure your Mac and accounts.** Anyone who can use your Mac or the console's session token can use everything the console is connected to.
 - **Follow other terms.** Your use of each connected service, including [Google's Terms of Service](https://policies.google.com/terms), and of the AI provider behind your Claude account or CLIProxy, falls under their terms, not these. The Console relay sends the agent's requests to Anthropic with your Claude accounts' own sign-ins, and Auto-switch and Smart usage move work between those accounts as each nears its limit. Anthropic may read either as going around its usage limits; turn them off, or choose Per-account folders, if you do not accept that risk.
 - **Keep backups.** The agent can change documents, files and data you connected. Use version history and backups to recover.

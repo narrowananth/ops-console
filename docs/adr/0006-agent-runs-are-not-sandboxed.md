@@ -12,7 +12,7 @@ own.
 Nothing in a run is blocked or asks on the console's account, in any Access mode. The agent may merge, push, sign in or
 out, change a credential, delete what the operator can and write to a Connection its Access Level allows
 ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)). Full, the default Access mode, asks nothing. In Supervised,
-Accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals. The agent's questions
+Auto-accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals. The agent's questions
 and the masked field for a secret wait for the operator in every mode. `WebFetch` and `WebSearch` are open.
 
 What the console still does in a run, in every Access mode:
@@ -25,7 +25,7 @@ What the console still does in a run, in every Access mode:
 - a password or credential the console stores in the Keychain is shown as `[redacted]` wherever it would reach the
   operator, and the call that holds it still runs ([ADR 0004](0004-secrets-in-keychain.md)).
 
-The Setup tools of a Session message, in any Session, run in the daemon. They add, edit and delete Connections,
+The Setup tools of a Session message, in any Session but a PR Session, run in the daemon. They add, edit and delete Connections,
 register MCP Servers and Connectors, read the operator's Keychain, and read a local file or folder or a web page, each at
 once. The file and folder reads open any path the operator can, the Keychain folder and `~/.ops-console` included, and
 what they return has its secrets swapped for placeholders. A Session process (the Terminals dock) and the Session's
@@ -34,8 +34,8 @@ browser page run as the operator too, outside any agent run
 
 A Session in a Repo works in its own git worktree under the data folder, so Sessions on different branches never share a
 checkout and the operator's folder is never checked out. Its commits, branches and index live in the Repo's git folder,
-outside the worktree. The operator opens other imported Repos to a Session from the composer's Repos icon; a run the
-operator started then works in those checkouts and runs `git` there. A run can write the hooks and config of each of
+outside the worktree. The operator opens other imported Repos to a Session by tagging them `&name` in a message; a run
+the operator started then works in those checkouts and runs `git` there. A run can write the hooks and config of each of
 these git folders, so the daemon turns off hooks and `core.fsmonitor` on every `git` call it makes, and checks a scratch
 copy is still its own worktree before it commits or pushes there.
 
