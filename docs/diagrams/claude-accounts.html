@@ -20,7 +20,7 @@
 <desc id="claude-accounts-desc">How agent runs get a Claude account: sign in through Anthropic, read usage on a timer, pick the active account by Smart usage or Auto-switch, send each run through the Console relay, move a run cut off by a limit or a failed sign-in to the next account with room, and wait for Resume at reset when all are spent; CLIProxy replaces all of it.</desc>
 <defs><marker id="claude-accounts-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="claude-accounts-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker><marker id="claude-accounts-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker></defs>
 <rect x="0" y="0" width="1460" height="1000" fill="#f5f5f5"/>
-<text x="56" y="56" fill="#4f5d75" font-size="10.5" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.18em">LIFECYCLE · AGENTS &amp; ACCOUNTS · SIGN-IN · USAGE · SWITCHING</text>
+<text x="56" y="56" fill="#4f5d75" font-size="10.5" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.18em">LIFECYCLE · ACCOUNTS &amp; PRIVACY · SIGN-IN · USAGE · SWITCHING</text>
 <text x="56" y="100" fill="#2d3142" font-size="36" font-weight="400" font-family="'Instrument Serif', serif" text-anchor="start">Claude accounts: sign in, read usage, switch</text>
 <text x="382" y="158" fill="#5a6580" font-size="8.5" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.16em">ADD AN ACCOUNT</text>
 <path d="M 82,192 L 682,192" stroke="rgba(45,49,66,0.16)" stroke-width="0.8"/>
@@ -59,7 +59,7 @@
 <circle cx="84" cy="540" r="9" fill="#2d3142"/>
 <text x="84" y="543.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">1</text>
 <text x="108" y="544" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Add in this browser (a tab opens, 5 min) or by sign-in link: open it, paste the code or page address Anthropic shows. A link works for one sign-in and stops after 15 min. A rejected code gets a new link.</text>
-<text x="108" y="560" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">One email is added once (409): an account that signs in as one already added is signed out again.</text>
+<text x="108" y="560" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Both start on Accounts &amp; Privacy. One email is added once (409): an account that signs in as one already added is signed out again.</text>
 <circle cx="84" cy="584" r="9" fill="#2d3142"/>
 <text x="84" y="587.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">2</text>
 <text x="108" y="588" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Sign-in runs in Anthropic&#x27;s own flow. The console never writes a Claude token; the Console relay reads each account&#x27;s from its Keychain item, in memory. Cancelling removes a new account.</text>
@@ -87,7 +87,8 @@
 <text x="108" y="808" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The address must be on this Mac (ADR 0003). A limit or a refused key is CLIProxy&#x27;s to handle: no switch, no sign-out.</text>
 <circle cx="84" cy="832" r="9" fill="#2d3142"/>
 <text x="84" y="835.2" fill="#f5f5f5" font-size="9" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">8</text>
-<text x="108" y="836" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Switch reasons recorded: manual, auto, smart, rate_limited, sign_in_failed, disabled. Each switch sends account.switched and the sidebar&#x27;s Claude accounts button follows it.</text>
+<text x="108" y="836" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">Switch reasons recorded: manual, auto, smart, rate_limited, sign_in_failed, disabled. Each switch sends account.switched, and the Claude accounts card in the sidebar follows it.</text>
+<text x="108" y="852" fill="#2d3142" font-size="10" font-weight="400" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start">The card shows the active account&#x27;s 5-hour and weekly bars; its popover lists every account with Use and Refresh.</text>
 <path d="M 56,904 L 1404,904" stroke="rgba(45,49,66,0.16)" stroke-width="0.8"/>
 <text x="56" y="928" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.14em">LEGEND</text>
 <rect x="56" y="943" width="20" height="13" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1.1"/>
