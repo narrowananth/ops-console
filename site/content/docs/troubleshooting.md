@@ -140,7 +140,7 @@ Homebrew's first error line shows on the row until you try again or press Sync. 
 
 ### An integration reads `no signed-in Claude account`
 
-The Claude Code folder your runs use does not register that MCP Server. A console older than 0.1.88 could leave a server out of the Claude Code home when it was added under CLIProxy or Per-account folders. From 0.1.88 the console adds every missing server at start and whenever you switch hub, so updating fixes it. Press Reconnect on the Connector, or on the MCP Server, to add it at once. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
+The Claude Code folder your runs use does not register that MCP Server. Press Reconnect on the Connector, or on the MCP Server, to add it at once. The console also adds every missing server to each folder when it starts and whenever you switch hub. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
 
 ## When it is not here
 

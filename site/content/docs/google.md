@@ -23,7 +23,7 @@ A tool takes a link or an id. Docs and Sheets reach the files you give them by l
 
 Drive is read-only: no tool deletes a file, empties the trash or changes who can open a file, so no Access mode can do either.
 
-In a chat Session, a Google tool follows the Session's Access mode like any other tool: supervised asks before a write. Jobs such as a Verification, a Fix or a review get no Google tools.
+In a Session, a Google tool follows the Session's Access mode like any other tool: Supervised asks before a write. A Verification, a Fix and a Reply in thread get no Google tools.
 
 ## How it stays private
 

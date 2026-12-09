@@ -36,7 +36,7 @@ In Supervised, Accept edits and Auto, Claude Code's own edit and command prompts
 
 ## Connections
 
-There is no Connections page. To add a database, change one or remove it, ask the agent in any Session, in your own words: "add the orders Postgres on localhost:5432, read only", "the orders password changed", "let it write to orders", "remove orders". The agent:
+There is no Connections page. To add a database, change one or remove it, ask the agent in any Session other than a PR Session, in your own words: "add the orders Postgres on localhost:5432, read only", "the orders password changed", "let it write to orders", "remove orders". The agent:
 
 - lists your Connections first. When one already reaches the same database or has the name you used, it changes that one, so you get no duplicate. For a change or a removal it picks the Connection by the name, host or database you gave, and asks only when two match.
 - asks for a password in a masked field in the Session. What you type goes to the Keychain and never to the agent, which gets a placeholder. It can also take a login from a file, such as `~/.pgpass` or a project's `.env`, or from another app's Keychain item, and gets a placeholder for that too.
@@ -47,7 +47,7 @@ A Connection the agent saved is in reach from your next message. Ask which Conne
 
 When a call to a Connection fails, the console checks the Connection again. A Session whose runs used a Connection that now fails shows a notice with its name and the reason, and goes on as usual: ask the agent to fix it, or tell it what changed.
 
-These setup tools come with the messages you send, in any Session. Each runs at once with no Approval, in every Access mode, and writes an Action Log row. A Verification, a Fix and a pull request Round do not get them.
+These setup tools come with the messages you send in any Session other than a PR Session. Each runs at once with no Approval, in every Access mode, and writes an Action Log row. A Verification, a Fix and anything in a PR Session do not get them.
 
 ## When a run is cut off
 

@@ -11,6 +11,10 @@ A Claude account is one Claude subscription signed in on this Mac, named by its 
 
 The agent runs under the active account. The Usage tab of Accounts & Privacy shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by kind of run and by subagent type.
 
+## In the sidebar
+
+The Claude accounts card at the foot of the sidebar names the active account, says how many accounts you have, and draws the active account's 5-hour and weekly usage as two bars. A bar takes the accent colour once the 5-hour window reaches 90% or the weekly one 80%. Click the card for a popover beside the sidebar with every account: its plan, both windows with the percent and the time to the reset on one line, and the Use, Refresh and Enabled controls it has on the Accounts tab. Refresh all reads every signed-in account's usage at once. With CLIProxy as the hub, the card shows CLIProxy's status and the controls pause.
+
 ## Moving between accounts
 
 - **Auto-switch** moves the active account when its 5-hour usage reaches the threshold, and carries each Session's conversation over. A run cut off by a limit moves on to the next account with room.
