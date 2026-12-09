@@ -76,7 +76,7 @@ const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessi
 /** A Result table of the agent's `ops-result` block, with an Expand button that opens the block's JSON in the Viewer. */
 function ExpandableResult({ part }: { part: Extract<Part, { kind: 'result' }> }) {
   const [open, setOpen] = useState(false);
-  // The Connection's type and PROD tag come from the saved Connections; a name that is not one shows plain.
+  // The Connection's type comes from the saved Connections; a name that is not one shows plain.
   const connections = useConnections().data?.data ?? [];
   const { kind: _kind, ...json } = part;
   return (

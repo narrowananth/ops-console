@@ -96,7 +96,7 @@ function Table({ head, rows, marked }: { head: string[]; rows: Cell[][]; marked?
 /** A single row of more than this many columns shows as one line per column: a wide row would run off the right. */
 const WIDE = 3;
 
-/** One Connection's rows for one question, under its name, type and PROD tag. */
+/** One Connection's rows for one question, under its name and type. */
 export function ResultView({
   part,
   connections,
