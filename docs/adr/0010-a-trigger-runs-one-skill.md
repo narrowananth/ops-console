@@ -8,7 +8,7 @@ The console records no step. A job shows the skill it followed and its transcrip
 
 A Verification costs one agent run plus the closing turn, where the Playbook cost a turn per step that each carried the rules and the console's lines again. A button needs no setup before it runs. A Trigger's method changes only when the console's own skill does; a team's own method runs from a Session message. A team that tracks each Fix in Jira files the issue itself; Jira stays an Integration for Sessions.
 
-The console no longer knows which step a run is on. There are no step rows for a new job and no Retry or Skip from a step; a long run that fails late repeats its earlier work. Step tracking can come back later as its own decision.
+The console does not know which step a run is on. There are no step rows for a new job and no Retry or Skip from a step; a long run that fails late repeats its earlier work. Step tracking can come back later as its own decision.
 
 A Trigger skill's text is method, not a lock: a run that ignores it still has only the skills on its list, and nothing else in the run stops it ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The Fix PR description's parts sit in the console's PR turn, so no skill can drop them.
 

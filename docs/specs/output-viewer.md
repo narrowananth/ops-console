@@ -1,7 +1,7 @@
 # Output viewer
 
 **Status:** shipped
-**Design:** none. Extends the attachment viewer and the file chip of Workspace.
+**Design:** none. Extends the attachment viewer and the file chip of the Session page.
 
 ## Problem
 
@@ -21,17 +21,17 @@ opened at all.
 3. **JSON** (`.json`, and `.jsonl` as one entry per line): a collapsible tree, first level open, with Expand all and
    Collapse all, and keys, strings, numbers and nulls told apart by colour. JSON that does not parse shows its source with
    the parse error and its line.
-4. **Query result**: a JSON file or code block holding one `ops-result` object shows as the Dev tools Result table, with
-   its Connection, query, row count and time, instead of a tree.
+4. **Query result**: a JSON file or code block holding one `ops-result` object shows as a Result table, with its
+   Connection, query, row count and time, instead of a tree.
 5. **CSV and TSV**: a table with a sticky header row and a click on a header to sort. The first 1000 rows show, with the
    total, and Download has them all.
 6. **Mermaid** (`.mmd`, `.mermaid`): the diagram drawn as an image, as flow charts, sequence, state, ER, class and Gantt
    charts. A diagram that does not parse shows the parser's message and the source.
 7. **Graphviz** (`.dot`, `.gv`): the graph drawn as an image. A graph that does not parse shows the message and the
    source.
-8. **HTML, SVG, images, PDF, video, audio and other text** show as they do now. HTML and SVG never run
+8. **HTML, SVG, images, PDF, video, audio and other text** show as themselves, text as text. HTML and SVG never run
    the file's script and reach no network. A type with no preview offers Download.
-9. A file larger than 2 MB shows its first 256 KB as source with a note, and Download has the rest, as now. A rendered
+9. A file larger than 2 MB shows its first 256 KB as source with a note, and Download has the rest. A rendered
    type never half-parses a cut file.
 10. A fenced block in an agent message with the language `json`, `jsonl`, `csv`, `tsv`, `markdown`, `md`, `mermaid`, `dot`,
     `html`, `svg` or `ops-result` shows an Expand button beside its Copy button. It opens the same Viewer on the block's
@@ -45,13 +45,13 @@ opened at all.
     shows the file's source with Download.
 14. The Mermaid and Graphviz drawing code loads only when such a file is first opened. A page that never opens one
     downloads none of it.
-15. What must not regress: an attached file, a pasted image and an Output file of any current type open as before; nothing
+15. What must not regress: an attached file, a pasted image and an Output file of any type open in the Viewer; nothing
     the agent wrote renders as a page or script in the console.
 
 ## Settled
 
 - **Rendered by the page, shown as an image**: Mermaid and Graphviz output becomes an SVG that shows in an `<img>`, which
-  runs no script, as an SVG file does now.
+  runs no script, as an SVG file does.
 - **Markdown by our own renderer**: no raw HTML, no remote loads. A library that passes HTML through would need a
   sanitiser to match.
 - **Strict Mermaid**: its strict security level, no click handlers and no HTML labels.

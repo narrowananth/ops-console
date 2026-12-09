@@ -1,7 +1,7 @@
 # Session worktrees
 
 **Status:** shipped
-**Design:** none. The Session header and the Repo rows in the Workspace keep their layout.
+**Design:** none. The Session header and the Sessions list keep their layout.
 
 ## Problem
 
@@ -21,23 +21,22 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
    another Session holds is shared; a branch the Repo's own folder holds starts on a detached HEAD at its commit, as the
    default branch does, and the Session keeps the branch's name.
 4. A Session left on the default branch's detached HEAD with no changes starts each run at the newest commit again.
-5. The Session's branch is the branch its worktree is on: when the agent makes a branch for its fix, the header shows it,
-   and the Session follows it once the run ends. On a detached HEAD the Session keeps the branch it has.
+5. The Session's branch is the branch its worktree is on: when the agent makes a branch for its fix, the Session follows
+   it once the run ends. On a detached HEAD the Session keeps the branch it has.
 6. The Session panel's Changes row, with its added and removed line counts, and the Diff panel show only when the
    Session's own worktree has changes against where it forked from the default branch, committed or not. A new Session has none, whatever another Session changed or the panel was left open.
-7. The header shows the pull request the Session opened, with its branch, for as long as the Session is on that branch.
-   A pull request named in the conversation, or found for the default branch, never shows. Without one of its own, the
-   Session shows the open pull request of its current branch on the Git host.
+7. The Session panel lists the pull requests the Session opened, the one of its current branch first. A pull request
+   named in the conversation, or found for the default branch, never shows. The open pull request the Git host lists for
+   the Session's current branch shows too ([session-pull-requests](session-pull-requests.md)).
 8. Opening a pull request, from the button or the agent's `open_pull_request`, and a Fix's PR stage, record the pull
    request on the Session.
 9. Deleting a Session removes its worktree and keeps its branch and commits in the Repo.
-10. Every run is told to work from the newest production branch, whichever Playbook it follows, and never to run `git
-    fetch`, `pull` or `push` itself: the console fetches origin before the run. The built-in Playbooks, the Step blocks'
-    skills and the Ops Console skills say so too. A PR action Session fetches the pull request's branch from origin before
-    it starts, and the Agent Review brief names its commit and the target branch's.
+10. Every run is told to work from the newest production branch and to branch from `origin/<production branch>`, never
+    the local branch of that name: the console fetches origin before the run and pushes for it. The Trigger skills and the
+    Ops Console skills say so too. A PR Session fetches the pull request's branch from origin before each Round, and the
+    Agent Review brief names its commit and the target branch's.
 11. A message in the conversation shows the date and time it ran beside its label.
-12. A row in the Workspace's Sessions list gives its Repo name way first when the line is short: the state word and the
-    time stay.
+12. A row in the Sessions list gives its Repo name way first when the line is short: the state word and the time stay.
 
 ## Settled
 
@@ -48,7 +47,7 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
   with stale files; that is the operator's to avoid.
 - **Repo folder untouched**: a branch the operator's folder holds is never taken from it. The Session detaches at that
   branch's commit, moved forward to origin when it is behind.
-- **PR action Session**: its worktree is detached at the pull request's head commit, on no branch ([pr-actions-open-sessions](pr-actions-open-sessions.md)).
+- **PR Session**: its worktree is detached at the pull request's head commit, on no branch ([pr-actions-open-sessions](pr-actions-open-sessions.md)).
 - **A Session made by the backend** (an Alert Session, an Anonymous Session that joined a Repo) gets its worktree at its
   first run. A joined Session starts on the default branch.
 
@@ -59,9 +58,9 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
 
 ## Safety
 
-The Run sandbox lets a Session's own run write in its worktree and in the Repo's git folder, where its commits go. The
-hooks and config of that folder, and the files that point a worktree to it, stay closed ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
-The agent still never pushes.
+A Session's run writes in its worktree and in the Repo's git folder, where its commits go, as the operator and with no
+sandbox ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)). The console pushes a Session's branch when it opens a
+pull request.
 
 ## Database
 
@@ -81,7 +80,7 @@ Session has a worktree.
 
 ## UI
 
-The Session header shows no pull request found in the conversation. The Changes row and the Diff panel render only with
+The Session panel shows no pull request found in the conversation. The Changes row and the Diff panel render only with
 changed files. Each message shows its date and time beside its label. A Sessions list row truncates the Repo name before
 the state word and time.
 
@@ -92,8 +91,5 @@ the state word and time.
 
 ## Glossary
 
-- **Session worktree**: new. **Session**, **Session diff**, **Pull request opening**: changed.
-
-## ADR
-
-- **Agent runs are sandboxed by the OS**: rewritten in place for the Session worktree.
+- **Session worktree**: the git worktree a Session in a Repo works in, under the data folder, made from the newest commit
+  of the Repo's default branch fetched from origin.

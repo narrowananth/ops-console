@@ -1,6 +1,6 @@
 # Connectors
 
-A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations, the one place a source is connected.
+A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations. In a Session you can also ask the agent to start a Connector's sign-in, which you finish in your browser.
 
 ## The twenty-one Connectors
 
@@ -32,7 +32,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 
 The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
-Figma, Notion, Shortcut, Render and Terraform reach your Sessions' own runs only, the ones started by your messages. A Verification, a Fix, a pull request review or a Session opened for a pull request does not reach them.
+Figma, Notion, Shortcut, Render and Terraform reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
 
 ## Programs on your Mac
 
@@ -146,7 +146,7 @@ A line that is not JSON has none of these fields and is not read as a failure. P
 
 Use a profile with the `CloudWatchLogsReadOnlyAccess` policy. The console cannot read a profile's rights, so it trusts you to grant only that. The console writes nothing to AWS.
 
-Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert and for a chat with no Alert. It does not start for a Fix, a pull request job or a review.
+Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert, for the messages you send in a Session and for the Rounds of a PR Session. It does not start for a Fix or a Reply in thread.
 
 That server is started by Claude Code and has the rights the profile has. The agent may call any of its tools, so only the profile's rights limit it.
 
@@ -212,7 +212,7 @@ A line that does not parse has none of these fields and is not read as a failure
 
 ### Access for the console and the agent
 
-The console's own Scans read logs and write nothing to Loki, in a PROD env as in any other. The console sends no write tool call to Grafana.
+The console's own Scans read logs and write nothing to Loki, whatever a Service's env. The console sends no write tool call to Grafana.
 
 A Verification or a Fix of a Loki Alert starts with a Recheck that counts the Alert's failing lines for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. On the Grafana Cloud route, when it needs more logs, the agent reads them through the Grafana MCP server that Connect registered with Claude Code, as it reads Jira. The agent may call any of the server's tools, and your Grafana sign-in decides what they can reach. On the Self-hosted Grafana and Direct Loki routes there is no MCP server for the agent, and its brief says so. It works from the Samples and the filter in its brief.
 
@@ -280,7 +280,7 @@ Plain-text and access-log formats are not read. The reader uses the attributes N
 
 ### Access for the console and the agent
 
-The console's own Scans read logs and write nothing to New Relic, in a PROD env as in any other. The console sends no write tool call to New Relic.
+The console's own Scans read logs and write nothing to New Relic, whatever a Service's env. The console sends no write tool call to New Relic.
 
 A Verification or a Fix of a New Relic Alert starts with a Recheck that counts the Alert's failing events for the last hour, and the Report's evidence section is headed "Log evidence". The agent's brief gives it the Samples. When it needs more logs, the agent reads them through the New Relic MCP server that Connect registered with Claude Code. The agent may call any of the server's tools, and your New Relic sign-in decides what they can reach. On the key route there is no MCP server for the agent, and it never holds the key. It calls a tool of the console's own, `query_new_relic`, that takes NRQL text only and runs one read-only query for the picked account, with the key the daemon holds. The tool refuses anything that is not a `SELECT`, `FROM` or `SHOW` query, returns at most 200 rows, and runs at once. Each call is a row in the Action Log.
 
@@ -288,7 +288,7 @@ Alerts and Services from this source carry a New Relic label in Monitor. Disconn
 
 ## Figma, Notion, Shortcut, Render and Terraform
 
-These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' own runs can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
 Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
 

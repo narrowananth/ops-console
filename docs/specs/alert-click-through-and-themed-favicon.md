@@ -16,11 +16,12 @@ a muted tile with a dark glyph there, so the tab looks like another app's.
 1. A click on a desktop alert brings the console's tab to the front, opens the page of what the alert is about in that
    tab, and closes the alert.
 2. A run alert (Needs you, a run that ended, Finished) opens its Session on the Sessions page.
-3. A health alert opens what broke or answers again: a Connection's form on the Connections page, or the Connector or
-   MCP server open beside the Integrations list.
+3. A health alert opens what broke or answers again: the Connector or MCP server open beside the Integrations list. A
+   Connection's alert opens the Sessions page, where the operator asks the agent to fix it.
 4. The test alert in Notifications only brings the tab to the front. The page stays where it is.
-5. A newer alert about the same Session, Connection, Connector or MCP server takes the older one's place: a Recovered
-   alert replaces the failing one. The newer alert still pops up.
+5. A newer alert about the same Session, Connector or MCP server takes the older one's place: a Recovered alert replaces
+   the failing one. Every Connection alert opens the Sessions page, so a newer one about any Connection takes the place
+   of the last. The newer alert still pops up.
 6. When an alert shows is unchanged: switched on, allowed by the browser, and the tab not in front.
 7. The tab's icon matches the sidebar logo in the console's theme: the bright tile with a white glyph in light, the
    muted tile with a dark glyph in dark. It changes when the operator switches the theme. On load it follows the stored
@@ -33,7 +34,8 @@ a muted tile with a dark glyph there, so the tab looks like another app's.
   a tag of its own.
 - **Renotify**: every alert sets Chrome's `renotify`, so a replacement pops up instead of swapping in silently. Other
   browsers ignore it.
-- **`health.changed`**: unchanged. Its `target` and `id` name the page; an MCP server's `id` is its name.
+- **`health.changed`**: unchanged. Its `target` and `id` name the page; an MCP server's `id` is its name, and a
+  Connection's target alone names the Sessions page.
 - **Icons**: two SVGs drawn from the logo, one in the light theme's accent and on-fill colours, one in the dark
   theme's. The page points the icon link at the one for the theme.
 
@@ -43,7 +45,7 @@ a muted tile with a dark glyph there, so the tab looks like another app's.
   theme applies.
 - **A click after the tab closed**: the alert has no page to open. Opening a new tab would need a service worker, and
   the console has none.
-- **A Session or Connection that is gone**: the page opens with nothing picked.
+- **A Session, Connector or MCP server that is gone**: the page opens with nothing picked.
 
 ## Safety
 
@@ -52,13 +54,13 @@ No change. A click opens a page of the console; it reads and sends nothing new.
 ## UI
 
 Every desktop alert, Send a test alert in Notifications on Accounts & Privacy, and the browser tab's icon. No loading,
-empty or error state; PROD changes nothing.
+empty or error state.
 
 ## Rejected
 
 - **One icon with a `prefers-color-scheme` rule inside**: it follows the Mac's appearance, not the theme picked in the
   console.
-- **The Connections or Integrations list for a health alert**: the operator would look for the item a second time.
+- **The Integrations list for a Connector or MCP server's alert**: the operator would look for the item a second time.
 
 ## Seams
 

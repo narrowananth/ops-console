@@ -1,11 +1,11 @@
-# Workspace: repo Sessions, branches and pull requests
+# Repo Sessions, branches and pull requests
 
-**Status:** shipped; Agent Reviews (Behaviors 16 and 18) run as PR action Sessions ([pr-actions-open-sessions](pr-actions-open-sessions.md)), and the Workspace lists and the pull request page follow [workspace-inbox-and-pr-cockpit](workspace-inbox-and-pr-cockpit.md)
-**Design:** Workspace in `design/workspace-variants.html` (Sessions inbox) and `design/workspace-pr-variants.html` (pull request cockpit), on the layout of `design/ops-console-sidebar.html`; the Session panel in `design/ops-console-t3-shell.html`
+**Status:** shipped
+**Design:** Sessions and Pull requests pages in `design/ops-console-sidebar.html`, the pull request page's file tree and menus in `design/workspace-pr-bitbucket.html`; the Session panel in `design/ops-console-t3-shell.html`
 
 ## Problem
 
-The operator works with the agent inside a Repo: one Session per piece of work, each on its own branch, and the pull requests that come out of them. They need to switch branches without losing uncommitted work, read and answer PR comments without leaving the console, and get the agent's review of a PR posted where the rest of the team reads it. Pull requests already live on the Git host. The console should show them live, and keep only what the host does not know: Agent Reviews, which comments the agent wrote and the state of each PR action Session.
+The operator works with the agent inside a Repo: one Session per piece of work, each on its own branch, and the pull requests that come out of them. They need to switch branches without losing uncommitted work, read and answer PR comments without leaving the console, and get the agent's review of a PR posted where the rest of the team reads it. Pull requests already live on the Git host. The console should show them live, and keep only what the host does not know: Agent Reviews, which comments the agent wrote and the state of each PR Session's Round.
 
 ## Behavior
 
@@ -42,8 +42,8 @@ Pull requests
 
 Agent Review and the agent's voice on a PR
 
-16. Review with agent starts a PR action Session with `POST /repos/:repo/pull-requests/:number/action-sessions` (`pr-actions-open-sessions`): a `repo` Session in a detached worktree at the pull request's head commit. Its prompt holds the pull request and its diff, its open threads (the agent checks its own earlier findings again and does not repeat what others' threads say), the operator's optional note and the Review PR Playbook. Starting a review on a commit that already has one is refused with `invalid_state`, and while an unsubmitted review Session exists for the pull request with `session_busy`. The Session ends in the console tool `submit_review`, which records a row with the Repo, PR number, the PR's `head_sha`, the Session, the verdict, findings and report. A review whose `head_sha` differs from the PR's current one reads as `stale`. A Session whose turn ends with no successful call records nothing.
-16a. Address comments and Check replies start PR action Sessions through the same route, in the same kind of worktree (`pr-actions-open-sessions`). Address comments takes the ticked unresolved threads as `comment_ids`. Its console tool `submit_thread_results` gives each thread `done`, `already_addressed` or `declined` with a reply. The console commits the worktree's changes as one commit, pushes it to the pull request's branch without force, posts each reply as the agent and resolves the `done` and `already_addressed` threads on a line or a file. Check replies covers every unresolved thread with a reply whose last comment is not the agent's, or only the threads named in `comment_ids`. Its tool `submit_reply_verdicts` gives each thread `fixed`, `partly_fixed` or `not_fixed` with a reply; the console posts the replies and resolves the fixed threads, and commits and pushes nothing. Each reply is recorded in `agent_comments`. An Action Log row exists before each push, reply and resolve. Either action on a merged or closed pull request is `invalid_state`, and a second one of the same action while one is not submitted is `session_busy`.
+16. Review PR starts a Round in the pull request's PR Session with `POST /repos/:repo/pull-requests/:number/action-sessions` ([pr-actions-open-sessions](pr-actions-open-sessions.md), [pr-one-session-per-pull-request](pr-one-session-per-pull-request.md)): a `repo` Session in a detached worktree at the pull request's head commit, made by the first press. The Round's prompt holds the pull request and its diff, its open threads (the agent checks its own earlier findings again and does not repeat what others' threads say), the operator's optional note and the line to follow the `pr-review` Trigger skill. Starting a review on a commit that already has one is refused with `invalid_state`, and while the PR Session's turn is running with `session_busy`. The Round ends in the console tool `submit_review`, which records a row with the Repo, PR number, the PR's `head_sha`, the Session, the verdict, findings and report. A review whose `head_sha` differs from the PR's current one reads as `stale`. A Round that ends with no successful call records nothing.
+16a. Address comments and Check replies start Rounds in the same PR Session through the same route, following the `pr-comments-address` and `pr-reply-check` Trigger skills. Address comments takes the ticked unresolved threads as `comment_ids`. Its console tool `submit_thread_results` gives each thread `done`, `already_addressed` or `declined` with a reply. The console commits the worktree's changes as one commit, pushes it to the pull request's branch without force, posts each reply as the agent and resolves the `done` and `already_addressed` threads on a line or a file. Check replies covers every unresolved thread with a reply whose last comment is not the agent's, or only the threads named in `comment_ids`. Its tool `submit_reply_verdicts` gives each thread `fixed`, `partly_fixed` or `not_fixed` with a reply; the console posts the replies and resolves the fixed threads, and commits and pushes nothing. Each reply is recorded in `agent_comments`. An Action Log row exists before each push, reply and resolve. Either action on a merged or closed pull request is `invalid_state`, and a press while the PR Session's turn is running is `session_busy`.
 17. A pull request has at most one `pr_review` Session. The backend creates it on the first reply the operator posts in a thread the agent started. It has no composer: sending it a message is refused with `invalid_state`.
 18. When `submit_review` is called, each finding is posted to the host as an inline comment on its file and line; a finding with no file or line posts as a general comment. An Action Log row of kind `pr` exists before each post. Each comment the host accepts is recorded in `agent_comments`. One failed post does not stop the others; the finding records `post_error`. A finding on a file and line where an earlier review's agent thread is still open is not posted again: its `comment_id` points at that thread. The console then posts the summary as one comment and writes the review row.
 19. When the operator replies in a thread whose first comment is in `agent_comments`, the reply goes to the host and the `pr_review` Session gets the thread and answers read-only. A second reply waits until the answer in progress ends. The answer is posted in that thread with an Action Log row first, and recorded in `agent_comments`. A reply in any other thread does not start the agent.
@@ -75,51 +75,50 @@ Anonymous Sessions
 - **Git host adapter**: one interface over `github`, `gitlab`, `bitbucket` and `local`, reached through the hosts' CLIs (`gh`, `bkt`, `glab`), per ADR 0005. Listing and reading PRs is a fixed read with no model turn. `local` has no pull requests. Tests use a fake. GitHub (`gh api`) and Bitbucket Cloud (`bkt api`) do everything; GitLab (`glab api`) lists and opens merge requests only (Behavior 29).
 - **`by_agent` on a pull request**: a `repo` Session works on the PR's branch. The console keeps no record of who ran `gh pr create`, so the Session is the evidence.
 - **Agent Review output**: the agent calls `submit_review` with `decision`, `verdict`, `findings` and `report`; the report holds the PROD readiness checklist and the Connections used. After the findings, the console posts one comment on the pull request: `**Agent Review** · <VERDICT> at <commit> · <counts>`, the verdict sentence and the report. A refused summary post still leaves the review recorded.
-- **Starting runs**: the operator's button starts a PR action Session and its run. The `pr_review` Session's runs are the console's own, one thread answer at a time.
-- **Pull request cache**: per Repo and state, per owner and state, and per pull request detail, in the daemon's memory. Posting, resolving or deleting a comment writes the change into the kept lists and detail. Reviewing and merging read the pull request again from the host before they answer, and a PR action Session's posts read it in the background; each places the result in the lists of its state. A pull request the console opens is placed in the kept lists at once. Refresh drops the Repo's lists, details and conflict checks and its owner's list. Only one background read per entry runs at a time. The branch list reads the open list through the same cache, and lists no open PR marks when the host fails.
+- **Starting runs**: the operator's button starts a Round and its run in the PR Session. The `pr_review` Session's runs are the console's own, one thread answer at a time.
+- **Pull request cache**: per Repo and state, per owner and state, and per pull request detail, in the daemon's memory. Posting, resolving or deleting a comment writes the change into the kept lists and detail. Reviewing and merging read the pull request again from the host before they answer, and a Round's posts read it in the background; each places the result in the lists of its state. A pull request the console opens is placed in the kept lists at once. Refresh drops the Repo's lists, details and conflict checks and its owner's list. Only one background read per entry runs at a time. The branch list reads the open list through the same cache, and lists no open PR marks when the host fails.
 - **Aggregate list**: with no `repo_id`, a Repo whose host Connector is not connected is skipped. With a `repo_id` it answers `connector_not_connected`.
 - **Pull request identity**: Repo and number for an imported Repo; host, slug and number otherwise. No `pull_requests` or `pr_comments` table.
-- **Stored here**: Agent Reviews, the ids of comments the agent posted, and the PR action Sessions' state. Everything else about a PR comes from the host.
-- **Session rules in code**: a `repo` Session has a Repo and a branch, and a PR action Session has a Repo and a PR number instead; a `pr_review` Session has a Repo and a PR number; an `anonymous` Session has no Repo and may have a branch; other kinds have neither. SQLite cannot add these as `CHECK`s to an existing table, so the session service enforces them.
+- **Stored here**: Agent Reviews, the ids of comments the agent posted, and the state of each PR Session's Round. Everything else about a PR comes from the host.
+- **Session rules in code**: a `repo` Session has a Repo and a branch, and a PR Session has a Repo and a PR number instead; a `pr_review` Session has a Repo and a PR number; an `anonymous` Session has no Repo and may have a branch; other kinds have neither. SQLite cannot add these as `CHECK`s to an existing table, so the session service enforces them.
 - **Agent Review content**: a verdict, findings, the full report, the target branch and commit it compared with, and the operator's note. Reviews stored with `blocker`, `suggestion` and `nit` read as `high`, `medium` and `info`.
 - **Reactions**: not read. PR comment likes are dropped from the design.
 
 ## Not required
 
-- **Fresh PR data**: a list can be up to 30 minutes old, plus the time its background read takes, or older with `meta.stale` while the host fails. The UI starts the first list read (Mine, no search) as the app opens, so the Workspace finds it kept.
+- **Fresh PR data**: a list can be up to 30 minutes old, plus the time its background read takes, or older with `meta.stale` while the host fails. The UI starts the first list read (Mine, no search) as the app opens, so the Pull requests page finds it kept.
 - **Every pull request of a large owner**: an open list follows up to 40 pages of a Repo on every host, GitHub's search of an owner stops at 1000 pull requests, and a Bitbucket workspace is read for 300 repositories (Behavior 23). Merged and closed lists read one page. The rest are not listed.
 - **PRs offline**: with the host unreachable after a restart, the PR list is an error until the host answers.
 - **Thread answers while the daemon is down**: a reply posted on the host directly, not through the console, does not wake the agent.
 
 ## Safety
 
-- The agent has no merge tool on any host. Every run denies `gh pr merge`, `glab mr merge`, `bkt pr merge`, `bkt pr auto-merge`, the GitHub and GitLab MCP merge tools and the hosts' merge endpoints, in every Access mode (ADR 0002). The only merge path is the operator's merge endpoint, which needs an open, approved pull request.
-- The agent posts on a pull request only after the operator presses Agent Review, Address comments or Check replies, or replies in a thread the agent started. A PR action Session posts through its one console tool, as the operator, and pushes only the pull request's own branch, never forced. Its run denies `git push`, the Git hosts' comment and API commands and their MCP write tools, and loads no project settings. Every post, push and git action writes an Action Log row first.
+- Nothing in a run refuses a merge, a push or a Git host command of the agent's own; the Access mode decides which of Claude Code's own prompts reach the operator ([ADR 0002](../adr/0002-console-pushes-and-opens-pull-requests.md)). The console's own merge endpoint is the operator's, and it needs an open, approved pull request.
+- The console posts on a pull request for the agent only after the operator presses Review PR, Address comments, Check replies or a thread's own button, or replies in a thread the agent started. A Round posts through its one console tool, as the operator, and pushes only the pull request's own branch, never forced. The PR Session loads no project settings from the pull request's code. Every post, push and git action the console makes writes an Action Log row first.
 
 ## Database
 
 ```sql
 ALTER TABLE sessions ADD COLUMN repo_id TEXT REFERENCES repos (id) ON DELETE RESTRICT;
 ALTER TABLE sessions ADD COLUMN branch TEXT;        -- repo Sessions: the branch; anonymous Sessions: the clone's branch
-ALTER TABLE sessions ADD COLUMN pr_number INTEGER;  -- pr_review and PR action Sessions: the PR in repo_id
+ALTER TABLE sessions ADD COLUMN pr_number INTEGER;  -- pr_review and PR Sessions: the PR in repo_id
 CREATE INDEX sessions_repo_idx ON sessions (repo_id, last_active_at DESC);
 CREATE UNIQUE INDEX sessions_one_pr_review_idx ON sessions (repo_id, pr_number) WHERE kind = 'pr_review';
 
--- PR action Sessions (pr-actions-open-sessions)
+-- PR Sessions: the current Round (pr-actions-open-sessions)
 ALTER TABLE sessions ADD COLUMN pr_action TEXT CHECK (pr_action IN ('address_comments', 'check_replies', 'review'));
-ALTER TABLE sessions ADD COLUMN pr_action_head_sha TEXT;     -- the commit its worktree was made at
+ALTER TABLE sessions ADD COLUMN pr_action_head_sha TEXT;     -- the commit the Round works at
 ALTER TABLE sessions ADD COLUMN pr_action_threads TEXT CHECK (pr_action_threads IS NULL OR json_valid(pr_action_threads));
 ALTER TABLE sessions ADD COLUMN pr_action_commit_sha TEXT;   -- the commit the push made
 ALTER TABLE sessions ADD COLUMN pr_action_submitted_at TEXT; -- set once the tool call has posted everything
-CREATE UNIQUE INDEX sessions_one_open_pr_action_idx ON sessions (repo_id, pr_number, pr_action)
-  WHERE pr_action IS NOT NULL AND pr_action_submitted_at IS NULL;
+CREATE INDEX sessions_pr_session_idx ON sessions (repo_id, pr_number) WHERE pr_action IS NOT NULL;
 
 CREATE TABLE pr_agent_reviews (
   id          TEXT PRIMARY KEY NOT NULL,
   repo_id     TEXT NOT NULL REFERENCES repos (id) ON DELETE CASCADE,
   pr_number   INTEGER NOT NULL,
   head_sha    TEXT NOT NULL,                     -- the commit that was reviewed
-  session_id  TEXT REFERENCES sessions (id) ON DELETE SET NULL,  -- the PR action Session that submitted it
+  session_id  TEXT REFERENCES sessions (id) ON DELETE SET NULL,  -- the PR Session that submitted it
   decision    TEXT,                              -- ReviewVerdict
   verdict     TEXT,
   base_branch TEXT,                              -- the target branch compared with
@@ -135,7 +134,7 @@ CREATE TABLE agent_comments (
   repo_id          TEXT NOT NULL REFERENCES repos (id) ON DELETE CASCADE,
   pr_number        INTEGER NOT NULL,
   comment_id       TEXT NOT NULL,                -- the host's comment id
-  agent_review_id  TEXT REFERENCES pr_agent_reviews (id) ON DELETE SET NULL,  -- always null today
+  agent_review_id  TEXT REFERENCES pr_agent_reviews (id) ON DELETE SET NULL,  -- always null
   posted_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (repo_id, pr_number, comment_id)
 ) STRICT;
@@ -173,7 +172,7 @@ Errors added here:
 
 `PrAgentReview`: all `pr_agent_reviews` columns, plus `stale: boolean`.
 
-`PrActionSession`: `session_id`, `action`, `state` (`working` while a turn runs, `not_submitted` while it is idle with nothing posted, `submitted` once its tool call has posted everything), `commit_sha` (the commit an Address comments Session pushed, else null), `stale` (the pull request's head is neither the commit the Session started at nor the one it pushed) and `created_at`.
+`PrActionSession`, a PR Session with its current Round: `session_id`, `action`, `state` (`working` while a turn runs, `not_submitted` while it is idle with nothing posted, `submitted` once the Round's tool call has posted everything), `commit_sha` (the commit an Address comments Round pushed, else null), `stale` (the pull request's head is neither the commit the Round started at nor the one it pushed) and `created_at`.
 
 `Session` carries `branch`, `pr_action` (`address_comments`, `check_replies`, `review` or null), `pull_request`, `pull_requests` (Behavior 33) and `subagents` (`session-panel-and-subagents`).
 
@@ -235,7 +234,7 @@ Behavior 34.
 | `DELETE /repos/:repo/pull-requests/:number/comments/:comment_id` | | 204; `invalid_state` for a comment not `is_mine`, `not_found` (Behavior 20) |
 | `POST /repos/:repo/pull-requests/:number/reviews` | `{ event, body? }` | `PullRequest` with `files` and `comments`; `body` required unless `approve`, else `validation_failed`; `invalid_state` on your own PR (Behavior 13) |
 | `POST /repos/:repo/pull-requests/:number/merge` | | `PullRequest` with `files` and `comments`; `invalid_state` unless `open` and `approved`; `upstream_failed`, `rate_limited` |
-| `POST /repos/:repo/pull-requests/:number/action-sessions` | `{ action, comment_ids?, note? }` | 201 `Session`, already running its opening turn. `comment_ids` is required for `address_comments` (at least one), optional for `check_replies` (the threads to check) and refused for `review`; `note` is for `review` only. Errors: `validation_failed`, `not_found`, `session_busy` (an unsubmitted Session of the action exists), `invalid_state` (merged or closed pull request, no thread with a reply to check, a commit that has an Agent Review), `rate_limited`, `upstream_failed` (the host is down, the head commit cannot be fetched from `origin`, or no worktree can be made there). See `pr-actions-open-sessions` |
+| `POST /repos/:repo/pull-requests/:number/action-sessions` | `{ action, comment_ids?, note? }` | 201 `Session`, the PR Session, already running the Round's opening turn. `comment_ids` is required for `address_comments` (at least one), optional for `check_replies` (the threads to check) and refused for `review`; `note` is for `review` only. Errors: `validation_failed`, `not_found`, `session_busy` (the PR Session's turn is running), `invalid_state` (merged or closed pull request, no thread with a reply to check, a commit that has an Agent Review), `rate_limited`, `upstream_failed` (the host is down, the head commit cannot be fetched from `origin`, or the worktree cannot be made or moved there). See `pr-actions-open-sessions` |
 | `GET /repos/:repo/pull-requests/:number/agent-reviews` | | `PrAgentReview[]`, newest first |
 
 ### WebSocket `pull_request.refreshed`
@@ -248,7 +247,7 @@ Server to client, when a Refresh ends, and when a background read finds a change
 
 ### WebSocket `pull_request.commented`
 
-Server to client, when the host accepts a comment the agent posts: a finding, a reply from a PR action Session or an answer in a thread.
+Server to client, when the host accepts a comment the agent posts: a finding, a reply from a Round or an answer in a thread.
 
 ```json
 { "repo_id": "uuid", "number": 0, "comment_id": "string", "by_agent": true }
@@ -264,7 +263,7 @@ Server to client, when `submit_review` has posted its findings and the review is
 
 ### WebSocket `pull_request.action_changed`
 
-Server to client, each time a PR action Session starts, begins or ends a run, is deleted, or posts.
+Server to client, each time a Round starts, a run in the PR Session begins or ends, a Round submits, or the PR Session is deleted.
 
 ```json
 { "repo_id": "uuid", "number": 0, "action": "address_comments | check_replies | review", "session_id": "uuid", "state": "working | not_submitted | submitted" }
@@ -276,17 +275,17 @@ Adds `branch: string | null`.
 
 ## UI
 
-- Workspace has two tabs, Sessions and Pull requests. The tab, the picked Session and the picked pull request live in
-  the address (`?session=<id>`, `?tab=pulls&pr=<repo id>/<number>`), so a reload, Back or a copied link opens them;
-  the Monitor links to a Fix's Session this way. A picked Session that is gone drops out of the address. With nothing
+- Sessions and Pull requests are two pages of the sidebar ([sessions-and-pull-requests-pages](sessions-and-pull-requests-pages.md)).
+  The picked Session and the picked pull request live in the address (`/sessions?session=<id>`,
+  `/pull-requests?pr=<repo id>/<number>`), so a reload, Back or a copied link opens them; the Monitor links to a Fix's
+  Session this way. A picked Session that is gone drops out of the address. With nothing
   picked: "Pick a Session, or start one on a branch." or "Pick a pull request." The choices and drafts named below
   stay in the browser's local storage (`persist-selections-and-runs` Behaviors 1 to 10).
-- The arrow beside the tabs, as tall as them, folds the side panel to a narrow rail, and the browser remembers it folded. The rail has
-  the arrow to open it again and an icon for each tab, which opens the panel on that tab. The Sessions icon counts
-  the Sessions waiting on the operator (`waiting_input` or `waiting_approval`).
+- Each page's list pane folds to a narrow strip, and the browser remembers the fold per page. The sidebar's Sessions
+  item counts the Sessions waiting on the operator (`waiting_input` or `waiting_approval`).
 - Sessions inbox (`workspace-inbox-and-pr-cockpit`): a flat list grouped Needs you (waiting on a question or an Approval,
-  or failed), Running and Idle, each in last-active order. It lists `repo` Sessions, PR action Sessions among them, and
-  anonymous Sessions; `pr_review` Sessions are not listed, and a Repo with no Session does not show. A row has three
+  or failed), Running and Idle, each in last-active order. It lists `repo` Sessions, PR Sessions among them, anonymous
+  Sessions and dev-tools Sessions; `pr_review` Sessions are not listed, and a Repo with no Session does not show. A row has three
   lines. The first holds the Repo's badge and name ("No Repo" for an anonymous Session), a "Working" chip with the run's
   minutes while it runs, one word for what the Session waits on (`approval`, `question` or `failed`) and the time since it
   was last active. The second holds a state dot and the title. The third holds the branch, a pull request mark (the number,
@@ -344,7 +343,7 @@ Adds `branch: string | null`.
   Backspace takes it, and its file, out. A pasted long text stays a card in a row above the text, with its first lines
   and an edit button, and so does a file whose upload failed, with the reason and a remove button. Two
   files with one name get `name (2)` and on. Saved files stay with the Session through a reload, a switch of Session or
-  tab, until removed or sent. Send waits until every file is saved. The message ends with an "Attached files" list of
+  page, until removed or sent. Send waits until every file is saved. The message ends with an "Attached files" list of
   each name, saved path, type and size, and the run lets the agent read that folder, so its Read tool opens them without
   an Approval. A sent message shows each file as a chip under its text; a message sent before the row existed shows a
   file as a chip where it sat in the text. A chip, in the box or in the conversation, opens its file over the page from
@@ -359,11 +358,13 @@ Adds `branch: string | null`.
   with Browser (a `:port` badge while a server of the Session listens and no tab shows it), Terminals (the count of
   running processes; it shows or hides the dock); the branch picker; the pull
   requests of the Session, newest first, the first three shown and the rest behind "Show N more" and "Show less", each
-  with its title, "PR #N →" into the Pull requests tab, "#N on host ↗", its state and its checks mark
+  with its title, "PR #N →" into the Pull requests page, "#N on host ↗", its state and its checks mark
   (`session-pull-requests`); Commit, push & PR, a split button whose row does the next step (Commit while files are
   uncommitted, then Create PR when the branch can open one, else Push) and whose menu lists all three (Behavior 34); a
-  Changes row with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; "Alert →",
-  which opens the Monitor Alert whose Verification or Fix runs in the Session, and "Playbook: <name>"; Lineage, with the
+  Changes row with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; Repos,
+  the other Repos opened to the Session; Output files (`ui-fixes-output-and-pr-files`); "Alert →", which opens the Monitor
+  Alert whose Verification or Fix runs in the Session, and "Followed <name>", the Trigger skill its last job followed;
+  Lineage, with the
   Session that started this one, the Sessions it started and, under "Previous agents", the subagents of the latest run;
   and Delete, disabled while the Session runs or waits on the operator, with the reason in its Tip. A failed Delete shows
   why. Commit, push and the branch picker give the reason when something blocks them, such as a run going or the default
@@ -404,15 +405,15 @@ Adds `branch: string | null`.
   under All; a filter with no match, "No pull request in this view."
 - Pull request page: the header holds `#number` and the title. Under it sit the author's initials, branch → base, the state
   when not open, then the number, author, time since opened, `+N −N` and "Open on the host ↗". While the pull request is
-  open, the actions sit on the right: Agent Review, Approve, Merge and a More actions menu (⋯) with Request changes.
+  open, the actions sit on the right: Review PR, Approve, Merge and a More actions menu (⋯) with Request changes.
   Approve and More actions are hidden on a pull request that `is_mine`. Request changes opens a "What needs to change"
   field under the header with Cancel and Send, whose text is kept. Merge is enabled only when approved and while no file
   conflicts with the base, and asks "Merge #N on the host?" with Merge and Keep open. A merged or closed pull request shows
-  its state and no actions. Agent Review reads "Starting…" while the request is out, and is greyed, reading "Agent
-  reviewing…", while a review Session is not submitted ("A Session is already working on this" in its Tip), and
-  "Reviewed at this commit" while the latest review is of the current head. Pressing it opens "Agent Review": an optional
-  note for the agent and Start, which opens the new PR action Session as New Session does. A refused start shows its
-  message under the header.
+  its state and no actions. Review PR reads "Starting…" while the request is out and "Agent reviewing…" while a review
+  Round works. It is greyed while the PR Session's turn runs ("The Session is working on this pull request" in its Tip),
+  and reads "Reviewed at this commit", greyed, while the latest review is of the current head. Pressing it opens "Agent
+  Review": an optional note for the agent and Start, which opens the PR Session as New Session does. A refused start
+  shows its message under the header.
 - Three tabs sit under the header: Overview, Files changed and Commits, the last two with their counts. The tab is kept.
   Overview shows the conflict box when there is one, the Description (it folds; "No description." when empty) and
   Activity: the box that comments on the pull request ("Comment on the pull request", with Comment), then the comment
@@ -431,21 +432,23 @@ Adds `branch: string | null`.
   thread, the operator's or someone else's, on a line, on a file or on the pull request itself. It opens a list of every
   unresolved thread with all ticked, each as its place (`file:line` or "General comment"), its author and its first line,
   and Start, which needs at least one ticked, and Cancel. Check replies shows below it with `· N`, the threads it covers; it
-  does not show when there are none, unless a Check replies Session is not submitted. With neither: "Nothing for the agent
-  to address." While a Session of the action is not submitted its button is disabled with "A Session is already working on
-  this". Start opens the new Session.
-- Sessions reads "Sessions on <branch>:". It lists each PR action Session as its action (Address comments, Check replies
-  or Agent Review) and its state (working, not submitted or submitted), with the pushed commit's short id linked to the
-  host and "older commit" when the head moved past it, then each `repo` Session on the pull request's branch with its
-  state, or "none". New Session, on an open pull request, starts a `repo` Session on that branch (`from_origin: true`) and
-  opens it, its draft reading "On pull request #N (title): " for the operator to say what to change. A failed start shows
-  why.
+  does not show when there are none, unless a Check replies Round is working. With neither: "Nothing for the agent to
+  address." While the PR Session's turn runs both are disabled with "The Session is working on this pull request". Start
+  opens the PR Session.
+- Sessions reads "Sessions on this pull request:". It lists the PR Session as "Pull request #N" with working or idle,
+  and under it the current Round's action (Address comments, Check replies or Agent Review) and state (working, not
+  submitted or submitted), with the pushed commit's short id linked to the host and "older commit" when the head moved
+  past it. Older Sessions of the pull request from button presses follow, then each `repo` Session on the pull request's
+  branch or that opened it, with its state, or "none". New Session, on an open pull request, starts a `repo` Session on
+  that branch (`from_origin: true`) and opens it, its draft reading "On pull request #N (title): " for the operator to say
+  what to change. It is greyed with "A Session is already linked to this pull request" while any of those Sessions
+  exists. A failed start shows why.
 - The page has no Agent Review card, comment pass card or reply strip. A review's findings and verdict are comments on the
   host, and the Session that wrote them is in Sessions.
 - The description and every comment are drawn as Markdown (headings, lists, tables, code). Agent comments are marked
   `agent`. A thread on a line or a file has Resolve or Unresolve, and every thread has "Reply…". A comment the operator or
-  the agent wrote has a ⋯ menu with Delete, which asks "Delete this comment from the pull request? It cannot be undone."
-  before it deletes the comment on the host. ⌘ or Ctrl+Enter sends a comment, and Escape closes a line's box. Each box keeps
+  the agent wrote has a ⋯ menu with Delete, which asks "Delete this comment?" ("It is removed from the pull request on the
+  host and cannot be undone.") before it deletes the comment on the host. ⌘ or Ctrl+Enter sends a comment, and Escape closes a line's box. Each box keeps
   its draft per pull request, thread, or file and line, until it is sent or cancelled.
 - A changed file reads as a unified diff: added lines green, removed lines red, hunk headers blue, old and new line
   numbers. Hovering an added or unchanged line shows a `+` that opens a comment box under it; posting sends an inline
@@ -460,23 +463,23 @@ Adds `branch: string | null`.
 ## Rejected
 
 - **Caching pull requests in the database**: drifts when someone approves or comments on the host directly. The memory cache covers reloads.
-- **A composer on the pull request view**: Sessions own the composer. The operator talks to the agent on a PR in a PR action Session, or by replying in a thread it started.
+- **A composer on the pull request view**: Sessions own the composer. The operator talks to the agent on a PR in its PR Session, or by replying in a thread it started.
 - **Marking agent comments with a hidden tag in the body**: Bitbucket does not hide HTML comments. `agent_comments` works the same on every host.
 - **Reading host reactions**: only the likes button needs them, and it differs per host.
 
 ## Glossary
 
 - **Git host**: The service holding a Repo's remote: GitHub, GitLab or Bitbucket.
-- **Agent Review**: The record of a review a PR action Session submitted: a verdict, findings and a full report, tied to the commit it read and the target branch commit it compared with. Each finding is also posted to the host as a comment. A newer commit makes it stale.
-- **Session** (changed): One conversation between the operator and the agent. It runs in one Repo on one branch, in a Session worktree, except a dev-tools Session and an anonymous Session, which have no Repo. A pull request has its own Session for the agent's replies in threads, with no composer, and a PR action Session for each press of one of its three buttons.
-- **PR action Session**: A Session the console opens from Address comments, Check replies or Review with agent, in a detached worktree at the pull request's head commit. It ends in one console tool call that posts to the Git host as the operator.
+- **Agent Review**: The record of a review a PR Session submitted: a verdict, findings and a full report, tied to the commit it read and the target branch commit it compared with. Each finding is also posted to the host as a comment. A newer commit makes it stale.
+- **Session**: One conversation between the operator and the agent. It runs in one Repo on one branch, in a Session worktree, except a dev-tools Session and an anonymous Session, which have no Repo. A pull request has its own Session for the agent's replies in threads, with no composer, and one PR Session for the presses of its three buttons.
+- **PR Session**: The one Session of a pull request, in a detached worktree at its head commit, where its buttons run one Round after another. Each Round ends in one console tool call that posts to the Git host as the operator.
 - **Anonymous Session**: A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a repository into it.
 
 ## Seams
 
 - **Backend + SQLite, over HTTP** (`backend/test/workspace.test.ts`: Supertest, temporary data directory, fakes for the Git host adapter, git and the agent runtime): 1 to 5, 7, 9 to 15, 17, 20 to 29, 31 and 32. The Bitbucket adapter against a fake `bkt`.
 - **Backend + SQLite, over WebSocket**: 6, 8, 19, 30. Triggers through HTTP, asserts `session.updated`, `pull_request.*` events and the Action Log rows.
-- **PR action Sessions** (`backend/test/pr-actions.test.ts`: a fake Git host, a local bare remote that receives the push): 16, 16a, 18.
+- **PR Sessions** (`backend/test/pr-actions.test.ts`: a fake Git host, a local bare remote that receives the push): 16, 16a, 18.
 - **Commit and push** (`backend/test/session-commit-push.test.ts`): 34. **Session pull requests** (`backend/test/pull-request-opening.test.ts`): 33.
 - **Browser** (`frontend/e2e/workspace.spec.ts`, `session-card.spec.ts`, `session-pull-requests.spec.ts`, `pr-thread-actions.spec.ts`, `open-pull-request.spec.ts`): the screens under UI.
 

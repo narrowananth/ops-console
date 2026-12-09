@@ -1,14 +1,13 @@
-# Workspace inbox and pull request cockpit
+# Sessions inbox and pull request cockpit
 
 **Status:** shipped
-**Design:** `design/workspace-variants.html` (Inbox, both tabs) and `design/workspace-pr-variants.html` (P3, Cockpit).
+**Design:** the Sessions inbox and the pull request page in `design/ops-console-sidebar.html`, with the file tree and menus in `design/workspace-pr-bitbucket.html`.
 
 ## Problem
 
-The Workspace side panel is a tree of Repos, most of them empty, each with its own "+" and three-line Session rows.
-Long names truncate and a Session that needs the operator is buried under its Repo. The pull request page is one
-long scroll: status chips, a metadata block, five buttons, then the description, files and comments. Merge sits far
-from what it depends on.
+A list of Sessions laid out as a tree of Repos, most of them empty, truncates long names and buries a Session that
+needs the operator under its Repo. A pull request page that is one long scroll of status chips, metadata, buttons, the
+description, files and comments puts Merge far from what it depends on.
 
 ## Behavior
 
@@ -35,21 +34,23 @@ from what it depends on.
 
 ### Pull requests
 
-8. The list is flat and grouped by what the operator does next: Changes requested, Checks failing, To review
-   (not yours, not approved), Waiting on review (yours), Ready to merge, Merged or closed. Within a group the host's
+8. The list holds open pull requests, flat and grouped by what the operator does next: Changes requested, Checks
+   failing, To review (not yours, not approved), Waiting on review (yours), Ready to merge. Within a group the host's
    order stays.
 9. A row is two lines. First: the title and time since opened. Second: the number, project and author, then
-   `agent` when a Session worked on the branch, a checks mark, the review state and the comment count. A repository
-   not imported as a Repo, and a GitLab one, open on the host as before and say `not imported` or carry `↗`.
-10. The search (a number asks the Git host), Mine/Others/All and Refresh share one line; the stale warning is unchanged.
-    The groups already split by next step; a project picker on the next line narrows to one repository.
+   `agent` when a Session worked on the branch, a checks mark, the review state and the comment count. A pull request
+   of a repository not imported as a Repo, or of a GitLab one, opens on the host: its row carries `↗`, and says
+   `not imported` when no Repo matches.
+10. The search (a number asks the Git host), Mine/Others/All and Refresh share one line. A project picker on the next
+    line narrows to one repository. A stale warning shows above the list while the Git host does not answer.
 
 ### Pull request page
 
 11. The header holds the number and title. Under it sit the author's initials, branch → base, the state when not
     open, then the number, author, time since opened, additions and deletions and "Open on the host". The actions sit
-    on the right: Agent Review, Approve, Merge, and a More actions menu with Request changes; Approve and More actions
-    are not on the operator's own pull request. Agent Review opens a Session (see pr-actions-open-sessions). Request
+    on the right: Review PR, Approve, Merge, and a More actions menu with Request changes; Approve and More actions
+    are not on the operator's own pull request. Review PR starts a Round in the pull request's PR Session
+    ([pr-actions-open-sessions](pr-actions-open-sessions.md)). Request
     changes opens its box under the header. Merge stays disabled until a reviewer approved and asks
     before it merges.
 12. Three tabs sit under the header, in the look of Accounts and Usage: Overview, Files changed and Commits, the last
@@ -61,8 +62,8 @@ from what it depends on.
 13. A sidebar on the right stays in view while the page scrolls. Each section folds, and a fold holds on every pull
     request. The sections are Checks, then "N of 5 merge checks passed" (approval, checks, conflicts, open threads,
     agent review), then the people, then the threads with Address comments and Check replies, then the Sessions on the
-    branch: the PR action Sessions with their state, the operator's own Sessions on the branch, and New Session. Check
-    replies and Address comments open PR action Sessions.
+    pull request: the PR Session with its Round, the operator's own Sessions on the branch, and New Session. Check
+    replies and Address comments start Rounds in the PR Session.
 14. A merged or closed pull request shows its state in the header and no actions.
 15. For an open pull request the console checks whether the branch merges into its base as both stand on origin. It
     fetches the base and the head into the Repo's folder and runs `git merge-tree`, which touches no branch and no
@@ -73,7 +74,7 @@ from what it depends on.
 
 ## Not required
 
-- **Per-Repo fold state**: Repo groups and project folds are gone, so nothing remembers them.
+- **Per-Repo fold state**: the lists have no Repo groups or project folds to remember.
 - **Starting a Session from an empty Repo's row**: + New is the one place.
 - **Draft state, each CI build and the reviewers asked**: the Git host sync does not read them, so the page does not
   show them.

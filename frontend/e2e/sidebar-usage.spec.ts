@@ -147,10 +147,6 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   await expect(ops).toContainText('ACTIVE');
   await expect(ops).toContainText('76% · resets in');
   await expect(ops).toContainText('58% · resets in');
-  // Each bar stops at 15rem, well short of the popover's width, with its percent right after it.
-  const bars = ops.locator('[aria-hidden].h-1\\.5.bg-neutral-200');
-  await expect(bars).toHaveCount(2);
-  for (const bar of await bars.all()) expect((await bar.boundingBox())?.width ?? 0).toBeLessThanOrEqual(240);
   await expect(ops.getByRole('button', { name: 'Use ops@example.com' })).toHaveCount(0);
   await expect(popover.getByRole('listitem', { name: 'sam@example.com' })).toContainText('PICK');
   const dev = popover.getByRole('listitem', { name: 'dev@example.com' });
@@ -164,6 +160,29 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   await popover.getByRole('link', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/agents/);
   await expect(popover).toHaveCount(0);
+});
+
+test('the popover is as wide as its rows need: the longest percent stays on one line and ends at its right padding', async ({
+  page,
+}) => {
+  const longest = new Date(Date.now() + (23 * 60 + 59.5) * 60_000).toISOString();
+  await listAccounts(
+    page,
+    [account('a1', 'ops@example.com', { is_active: true, five_hour_pct: 100, five_hour_resets_at: longest })],
+    null,
+  );
+  const { pill, popover } = await open(page);
+  await pill.click();
+
+  const ops = popover.getByRole('listitem', { name: 'ops@example.com' });
+  await expect(ops).toContainText('100% · resets in 23h 59m');
+  const edge = await popover.boundingBox();
+  const right = (edge?.x ?? 0) + (edge?.width ?? 0);
+  for (const percent of await ops.getByText(/% · resets in/).all()) {
+    const box = await percent.boundingBox();
+    expect(box?.height ?? 0).toBeLessThanOrEqual(20);
+    expect(right - (box?.x ?? 0) - (box?.width ?? 0)).toBeLessThanOrEqual(20);
+  }
 });
 
 test("Refresh all and an account's Refresh read usage from the popover, and the status line follows the read", async ({

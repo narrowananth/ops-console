@@ -24,11 +24,11 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
 5. Switching an idle or failed Session to a branch the Repo's own folder holds detaches its worktree at that
    branch's commit the same way.
 6. An error from Start clears when the operator picks or creates another branch.
-7. The composer placeholder reads `Ask anything. @ files, $ skills, / commands`, except while the agent works.
-8. A word that starts with `$` opens the skills menu that `/` opened before, wherever the word starts: the start of the
+7. The composer placeholder reads `Ask anything. @ files, $ skills, / commands, & repos`, except while the agent works.
+8. A word that starts with `$` opens the skills menu, wherever the word starts: the start of the
    message, after a space, after a line break, in front of text already there. The menu is for the word before the cursor.
    A pick replaces that word and nothing else, puts the cursor after it and keeps the rest of the message. A typed `$name`
-   or `/name` at the start of the message that matches a skill runs it, as before.
+   or `/name` at the start of the message that matches a skill runs it.
 9. A word that starts with `/` opens a commands menu: `stop` while the agent works, `diff` when the Session has changes, `pr`
    when a pull request can be opened, `skills` and `files`, which open those menus at the cursor. Picking a command removes
    the word, leaves the rest of the message and runs the command. Text that matches no command, such as an old
@@ -39,7 +39,7 @@ In the composer, files could not be mentioned from the keyboard, and the placeho
     of every imported Repo, each tagged with its Repo's name.
 12. Picking a file writes its path after the `@`: relative to the worktree in a Repo Session, absolute in an Anonymous one,
     in quotes when it holds a space.
-13. Arrows move, Enter or Tab picks, Escape closes until the word changes, in all three menus. With no row, Enter sends.
+13. Arrows move, Enter or Tab picks, Escape closes until the word changes, in every menu. With no row, Enter sends.
     The menu is a listbox and the message box names the row that is picked with `aria-activedescendant`.
 14. The menus show only in a Repo Session and an Anonymous Session. A `pr_review` or dev-tools Session shows none.
 15. The composer's toolbar holds Attach on the left, and on the right one settings pill, then Play
@@ -110,7 +110,8 @@ Each branch gains `remote`: true when only origin has it. Local branches come fi
 
 ### `POST /sessions`
 
-A `repo` Session takes `new_branch`: true to make `branch` at the newest default branch. `from_origin` is as before.
+A `repo` Session takes `new_branch`: true to make `branch` at the newest default branch, and `from_origin`: true for a
+branch only origin has, which is fetched and made a local branch tracking it.
 
 ### `GET /file-menu?session_id=&q=`
 

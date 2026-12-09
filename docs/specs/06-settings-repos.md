@@ -1,7 +1,7 @@
 # Settings: Repos
 
 **Status:** shipped
-**Design:** Repos: Import a local repo, Imported repos list, Remove with confirm
+**Design:** Repos: Add a repo, Imported repos as cards, Remove with confirm
 
 ## Problem
 
@@ -25,7 +25,7 @@ Sessions, Verifications and Fixes run inside a local git repository, and Monitor
 
 - **Identity**: a Repo is its top folder. Two Repos may share a name; the path tells them apart.
 - **Live, not stored**: branch, dirty state and the branch list. A branch and dirty read is kept 10 seconds.
-- **Git without programs**: the console runs `git` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, because it runs outside the Run sandbox in folders an agent run wrote in ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
+- **Git without programs**: the console runs `git` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, because it runs `git` in folders an agent run wrote in ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 - **Groups**: not in this spec. Repos are one flat list.
 - **Project servers**: a name a user or local server already holds wins over the same name in a `.mcp.json`. A removed project server keeps no Repo, so Authenticate on its row is refused with `validation_failed`; it is added again from the form.
 
@@ -85,15 +85,15 @@ Envelopes, auth and shared error codes come from `01-base-daemon-setup`. This sp
 
 ## UI
 
-Repos: an "Import a local repo" box with a Local folder button that opens the Finder folder dialog and imports every chosen folder, with the result message below it ("Imported `<name>` · branch `<branch>`" for the Repos imported, then one line per refused folder), then "Imported repos · N", one row per Repo A→Z by name (host icon, name, host, path, branch, and "uncommitted changes" when dirty), and Remove with an inline "Remove from the list?" confirm.
+Repos: an "Add a repo" section whose Local folder tile opens the Finder folder dialog and imports every chosen folder, with the result message below it ("Imported `<name>` · branch `<branch>`" for the Repos imported, then one line per refused folder), and a Git URL tile ([repos-git-url-import](repos-git-url-import.md)). Then "Imported repos" with its count, one card per Repo A→Z by name (host icon, name, host, folder, branch, "uncommitted changes" when dirty, and its Sessions), and Remove, which shows on hover, with an inline "Remove from the list?" confirm.
 
 - Waiting: the button reads "Waiting for the folder dialog…" until the dialog closes.
 - A Repo with Sessions: the confirm reads "Remove from the list? It has N Sessions. Kept ones come back when you import this folder again." with Keep Sessions, Delete Sessions and Cancel (`07-workspace` Behavior 3).
 - Loading: "Reading repos…". Error reading the list: "Could not read repos:" with the reason.
-- Empty: "No repos yet. Import one above."
+- Empty: "No repos yet. Add one above."
 - Error: the refusal message under the button ("`<name>` is already imported", "Not a git repository").
-- Missing folder: the row reads "This folder is gone from the machine.", with Remove.
-- Moved owner: while `origin_slug` is set, the row adds "The Git host now calls this `<remote_slug>`. The folder's origin still says `<origin_slug>`."
+- Missing folder: the card reads "folder missing" and "This folder is gone from the machine.", with Remove.
+- Moved owner: while `origin_slug` is set, the card adds "The Git host now calls this `<remote_slug>`. The folder's origin still says `<origin_slug>`."
 
 ## Rejected
 
@@ -111,6 +111,6 @@ Repos: an "Import a local repo" box with a Local folder button that opens the Fi
 
 ## Out of scope
 
-- Repo groups: a later spec.
+- Repo groups.
 - Linking a Service to a Repo: `08-monitor-dashboard`.
 - Open pull requests per branch, checkout and stash: `07-workspace`.

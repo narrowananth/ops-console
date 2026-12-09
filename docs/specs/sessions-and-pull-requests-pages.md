@@ -5,17 +5,17 @@
 
 ## Problem
 
-Workspace holds Sessions and Pull requests behind a two-way switch at the top of its list pane. The operator switches back and forth, and the sidebar shows one item for both. A Session that needs them is badged only in the folded strip.
+Sessions and Pull requests behind one two-way switch make the operator switch back and forth, and one sidebar item for both cannot show how many Sessions need them.
 
 ## Behavior
 
-1. The app sidebar's Operate group lists Sessions and Pull requests where Workspace was. The Workspace item is gone.
-2. Sessions opens the Sessions inbox on the left and the Session on the right. Pull requests opens the pull request list on the left and the pull request page on the right. The two-way switch above the list is gone.
+1. The app sidebar's Operate group lists Sessions and Pull requests, then Monitor.
+2. Sessions opens the Sessions inbox on the left and the Session on the right. Pull requests opens the pull request list on the left and the pull request page on the right.
 3. The Sessions item shows the count of Sessions that need the operator, as a badge, when it is above zero.
 4. An old link `/workspace`, with or without `tab`, `session` and `pr`, opens the right page with the same Session or pull request. `/workspace?tab=pulls&pr=…` opens Pull requests; any other `/workspace` opens Sessions.
 5. A link to a Session or a pull request from anywhere in the console (Monitor, a Session's pull request chip, the hover card) opens the matching page.
-6. Each list pane folds to a strip as today, and the choice is remembered per page.
-7. The search, filters, groups and folds of each list work as before and are remembered as before.
+6. Each list pane folds to a strip, and the choice is remembered per page.
+7. The search, filters, groups and folds of each list are remembered in the browser.
 
 ## Settled
 
@@ -36,7 +36,7 @@ Sidebar, both list panes, the empty states: "Pick a Session, or start one on a b
 
 ## Glossary
 
-- **Workspace**: removed as a page name. The Sessions page and the Pull requests page keep the terms Sessions inbox and pull request page. Update every entry that says "in Workspace".
+- **Sessions page** and **Pull requests page**: the two pages. Their lists keep the terms Sessions inbox and pull request list, and the right side of Pull requests is the pull request page.
 
 ## Seams
 

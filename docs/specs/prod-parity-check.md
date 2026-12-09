@@ -38,9 +38,8 @@ merge the Alert shows `resolved` at once, though nothing has shown that prod is 
    Fix has no Report: its result reaches only the brief.
 8. A Recheck that fails (a rate limit, a source signed out, a timeout) writes "Recheck failed: <reason>", and the
    run goes on. A rate limit does not retry.
-9. A Recheck is made for every Verification and every Fix start, including a retry. A Recheck result is never
-   cached. A retried Verification resumes its conversation, so its new Recheck reaches the Report as a step and not
-   the agent's brief.
+9. A Recheck is made for every Verification and every Fix start, including a Fix's retry and Verify again. A Recheck
+   result is never cached.
 
 ### Deployed version
 
@@ -51,8 +50,8 @@ merge the Alert shows `resolved` at once, though nothing has shown that prod is 
 12. The step is a warning when no Sample has a `version:` tag ("prod version unknown"), or when the version is not a
     prefix of the commit. A version under 7 characters never matches. A version that is not a commit (`v2.1.4`)
     therefore warns: the console cannot confirm it matches.
-13. The scratch copy stays at the newest commit of the Playbook's branch, as before. When the version is a different
-    commit, the Report says so and the code is not checked out at it.
+13. The scratch copy stays at the newest commit of the Repo's default branch on origin. When the version is a
+    different commit, the Report says so and the code is not checked out at it.
 
 ### Prod parity
 
@@ -67,7 +66,7 @@ merge the Alert shows `resolved` at once, though nothing has shown that prod is 
 
 ### After a merge
 
-18. A merged PR still moves the Alert to `resolved` at once, as before.
+18. A merged PR moves the Alert to `resolved` at once.
 19. A `resolved` Alert shows "Merged, not yet seen healthy in prod" on its row and in its header until a Scan
     that covers the Alert's Service ends without seeing it, after `resolved_at`. Then the text goes.
 20. A Regression reopens the Alert: `open`, with no "Merged" text.
@@ -75,11 +74,10 @@ merge the Alert shows `resolved` at once, though nothing has shown that prod is 
 
 ### What must not regress
 
-22. Scans, Alert grouping, Regressions and the Fix flow behave as before. A Verification with a failing Recheck
-    still ends in a Report.
+22. A Verification with a failing Recheck still ends in a Report.
 23. Two Alerts started together each make their own Recheck. One's failure does not affect the other.
 24. A reload mid-Verification shows the Recheck step already written, and the rest as it arrives.
-25. PROD: the Recheck reads logs only, as a Scan does. The agent's reach is unchanged.
+25. The Recheck reads logs only, as a Scan does.
 
 ## Settled
 
@@ -105,8 +103,8 @@ merge the Alert shows `resolved` at once, though nothing has shown that prod is 
 
 ## Safety
 
-No change. The Recheck is a fixed read of the Alert's log source, the same reach as a Scan, with no model turn. The agent's tools,
-Connections and approvals are as before. It still never merges.
+No change. The Recheck is a fixed read of the Alert's log source, the same reach as a Scan, with no model turn. The
+agent never merges.
 
 ## Database
 
@@ -134,7 +132,7 @@ No change. Existing rows need no migration.
 
 No new endpoint, status or error. The Recheck failing is a Report step, not an API error.
 
-### `POST /api/alerts/:id/verifications`, `POST /api/alerts/:id/review`, `POST /api/reports/:id/retry`, `POST /api/fixes/:id/retry`
+### `POST /api/alerts/:id/verifications`, `POST /api/alerts/:id/review`, `POST /api/fixes/:id/retry`
 
 Unchanged on the wire. Each makes the Recheck before its run starts (Behavior 5 and 9). `review` starts a Fix when the
 decision is a confirm.
@@ -156,8 +154,7 @@ Monitor: the Alert row and the Report panel, following "Report v2" in `design/op
   next Scan that reads this Service and does not see the failure clears this."
 - **Report panel**: the Recheck step and the "prod ran / verified at" step first, as a short list with a warning pill
   when Behavior 12 applies, then the Report text with its "Prod parity" section.
-- **States**: loading as the Alert row today; a Recheck that failed shows its reason in the step; PROD changes
-  nothing here.
+- **States**: loading as the Alert row; a Recheck that failed shows its reason in the step.
 
 Departure from the design: all three texts are new.
 
@@ -188,12 +185,12 @@ None. Each decision is easy to reverse.
 - **Backend + SQLite** (`backend/test/monitor.test.ts`, with its log source stubs): Behaviors 1 to 3 (Freshness and
   `scan_overdue`), 4 (Freshness reads `ok` Scans only), 5 to 9 (Recheck, brief, first Report step, failure, every start), 10 to 13
   (version step and its warning), 14 and 16 to 17 (the closing turn and PR instruction carry the section), 18 to 21
-  (`awaiting_prod_check`), 22 to 25 (no regression, two Alerts, reload, PROD).
+  (`awaiting_prod_check`), 22 to 25 (failing Recheck, two Alerts, reload, logs only).
 - **Browser** (Playwright with the API routed, `e2e/prod-parity.spec.ts`; the frontend has no component runner): Behaviors 1 to 3 (badge and text), 15 (section shown), 19 to 21
   (merge label), 24 (steps shown in order).
 
 ## Out of scope
 
-- Checking out the deployed commit for a Verification. A later spec, with the Fix branch base settled first.
+- Checking out the deployed commit for a Verification.
 - Reading prod's config and environment automatically. The section states what the agent could not check.
-- Pushing a "Merged, not yet seen healthy" Alert to Slack. Notifications are not part of the console yet.
+- Pushing a "Merged, not yet seen healthy" Alert to Slack.

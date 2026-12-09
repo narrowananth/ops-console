@@ -28,21 +28,16 @@ export function UsageBar({
   pct,
   resetsAt,
   accentAt,
-  compact = false,
 }: {
   label: string;
   tip: string;
   pct: number | null;
   resetsAt: string | null;
   accentAt: number;
-  /** In the sidebar's accounts popover: the bar stops at 15rem instead of filling the row. */
-  compact?: boolean;
 }) {
   const hot = pct !== null && pct >= accentAt;
   return (
-    <div
-      className={`grid ${compact ? 'grid-cols-[48px_minmax(0,15rem)_160px]' : 'grid-cols-[48px_minmax(0,1fr)_160px]'} items-center gap-2.5`}
-    >
+    <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-2.5">
       <span title={tip} className="text-xs text-neutral-700">
         {label}
       </span>
@@ -52,7 +47,8 @@ export function UsageBar({
           style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
         />
       </span>
-      <span className={`font-mono text-xs ${hot ? 'text-accent-700' : 'text-neutral-800'}`}>
+      {/* 24ch holds the longest, "100% · resets in 23h 59m", on one line, so every row's bar ends at the same place. */}
+      <span className={`w-[24ch] font-mono text-xs whitespace-nowrap ${hot ? 'text-accent-700' : 'text-neutral-800'}`}>
         {pct === null ? 'no usage yet' : `${Math.round(pct)}% · ${resetsIn(resetsAt)}`}
       </span>
     </div>

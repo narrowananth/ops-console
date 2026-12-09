@@ -23,7 +23,7 @@
   <div class="diagram-container">
 <svg viewBox="0 64 1444 982" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="overview-title overview-desc">
 <title id="overview-title">Ops Console: system overview</title>
-<desc id="overview-desc">Architecture of Ops Console: a browser UI of ten pages talks over REST, a WebSocket and session streams to a local NestJS daemon. Its feature modules start agent runs through the Claude Agent SDK, whose shell commands run as the operator. The daemon reads Datadog, log sources and Git hosts through CLIs and hosted MCP servers, drives a headless Chrome for Session pages, and keeps state in SQLite, the Keychain and a data folder.</desc>
+<desc id="overview-desc">Architecture of Ops Console: a browser UI of eight pages talks over REST, a WebSocket and session streams to a local NestJS daemon. Its feature modules start agent runs through the Claude Agent SDK, whose shell commands run as the operator. The daemon reads Datadog, log sources and Git hosts through CLIs and hosted MCP servers, drives a headless Chrome for Session pages, and keeps state in SQLite, the Keychain and a data folder.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
 <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -113,7 +113,7 @@
 <text x="548.2" y="423" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MOD</text>
 <text x="602.0" y="443" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Connections</text>
 <text x="602.0" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Access Levels · any DB</text>
-<text x="602.0" y="467" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">per-type MCP launch</text>
+<text x="602.0" y="467" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Setup tools in chat</text>
 <rect x="528" y="500" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="528" y="500" width="148" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
 <rect x="536" y="506" width="24" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
@@ -148,7 +148,7 @@
 <text x="772.2" y="239" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MOD</text>
 <text x="826.0" y="259" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Workspace</text>
 <text x="826.0" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Sessions · worktrees</text>
-<text x="826.0" y="283" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PRs · PR actions</text>
+<text x="826.0" y="283" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PRs · PR Sessions</text>
 <rect x="752" y="316" width="148" height="64" rx="6" fill="#f5f5f5"/>
 <rect x="752" y="316" width="148" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
 <rect x="760" y="322" width="24" height="12" rx="2" fill="transparent" stroke="#2d3142" stroke-opacity="0.45" stroke-width="0.8"/>
@@ -176,7 +176,7 @@
 <text x="772.2" y="607" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LOG</text>
 <text x="826.0" y="627" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Action Log</text>
 <text x="826.0" y="640" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">row before any action</text>
-<text x="826.0" y="651" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Approvals · redaction</text>
+<text x="826.0" y="651" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">stored secrets masked</text>
 <rect x="976" y="132" width="148" height="432" rx="6" fill="#f5f5f5"/>
 <rect x="976" y="132" width="148" height="432" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
 <rect x="984" y="138" width="32" height="12" rx="2" fill="transparent" stroke="#bf4520" stroke-opacity="0.45" stroke-width="0.8"/>

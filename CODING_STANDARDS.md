@@ -82,7 +82,7 @@ Server state through TanStack Query; UI-only state in Zustand. No fetch in compo
 query or mutation hook. Shared components live in `frontend/src/components/ui`; colours and
 spacing come from the theme tokens in `frontend/src/styles/theme.css`, never hard-coded.
 
-Every panel has loading, empty and error states. A PROD connection always shows its PROD tag.
+Every panel has loading, empty and error states.
 
 A list of named things (Repos, projects, Services, envs, branches, Connections, servers, tools)
 renders A→Z through `ascending` in `frontend/src/lib/sort.ts`. A list ordered by time or severity

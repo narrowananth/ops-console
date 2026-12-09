@@ -46,7 +46,8 @@ refuses on a real call still read green, and a run on another account met a sign
    `get_me`, `whoami`, `get_whoami`, `users-get-current`, `get_current_user`, `list_workspaces`,
    `slack_read_user_profile`) that its annotations mark `readOnlyHint` and that takes no argument names who is signed
    in. A 401 or an auth error gets one refresh and one more try; still refused, it reads needs sign-in with the reason.
-   A tool's own error loses only the name.
+   A tool's own error loses only the name. A server that also lists its tools for no token at all needs no sign-in,
+   and reads reachable, no sign-in needed.
 9. The Signed-in check of a per-account sign-in reads the token Claude Code keeps for the server in that Claude
    account's own Keychain item and makes the identity call of Behavior 8 with it: signed in for that account once it
    worked, needs a sign-in for that account on a 401 or when the item holds no sign-in for the server. A token past its
@@ -65,8 +66,7 @@ refuses on a real call still read green, and a run on another account met a sign
 12. The GitHub Connector is checked with the token runs get, the Bitbucket Connector with `bkt` asked anew, and Loki
     logs on Grafana Cloud by listing its data sources with the console's sign-in.
 13. Remove or Disconnect of a server on a Daemon sign-in deletes that sign-in from the Keychain with the server.
-14. A row reads signed in only after a real call worked. The plain connected tooltip no longer says the agent can use
-    it.
+14. A row reads signed in only after a real call worked. The plain connected tip says a call may still be refused.
 15. Stdio servers, header-signed servers, Connections' servers and the Google bridge are unaffected.
 16. When a Claude account is added or signs in, the per-account sign-ins are read again. A server signed in on another
     account names on its row, and on its Connector's, the accounts still missing its sign-in, offers Sign in for the
@@ -97,18 +97,17 @@ refuses on a real call still read green, and a run on another account met a sign
 
 ## Safety
 
-The agent's tools on each server are the same; the Access mode and Tool classes govern them as before. What changes is
-where the sign-in lives. The refresh token stays in the Keychain and the daemon's memory, and only the daemon refreshes.
-The bridge, a process Claude Code starts outside the Run sandbox through the launcher, holds its key and, while it
-runs, an access token in memory. No Claude config, transcript, log or response holds a token.
+The agent's tools on each server are the same whoever holds the sign-in. The refresh token stays in the Keychain and the
+daemon's memory, and only the daemon refreshes. The bridge, a process Claude Code starts through the launcher, holds its
+key and, while it runs, an access token in memory. No Claude config, transcript, log or response holds a token.
 
 For a per-account sign-in the daemon reads Claude Code's item of each Claude account, takes the one server's access
 token, holds it in memory for one identity call and drops it. It never writes the item and never refreshes the token,
 so Claude Code stays the only one that does. macOS asks for the login password the first time for each account's item.
 
 The sign-in item keeps the address it was made for, and a token goes to that address only: the token route refuses a
-bridge that names another, and the Signed-in check calls nowhere else. A run's commands cannot read `runtime.json` (ADR 0006), and
-were a run to call the API as the operator, the token route also wants the bridge's key. The key sits in the launcher's
+bridge that names another, and the Signed-in check calls nowhere else. A run's commands run as the operator and can read `runtime.json`
+(ADR 0006), so the token route also wants the bridge's key. The key sits in the launcher's
 Keychain item with the exact command the console registered for the server, and the launcher hands the item's values to
 that command, word for word, and to no other: a server a run adds or edits through the API, or writes into a Claude
 config file, that wraps the launcher in a shell, `env` or another path gets nothing. The same holds for every
@@ -116,11 +115,9 @@ Keychain-backed server, the Google bridge's refresh token and a Connection's pas
 bridges drop `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*` before they start, so no loader variable runs code beside the
 values. The API also refuses an MCP Server that runs the `ops-console` command or sets an `OPS_CONSOLE_` env var.
 
-What stays open: a run that can write an account's Claude config may still start the registered bridge itself and use
-the server through it, as the agent can through its own tools. The agent's writes to `.claude.json`,
-`.credentials.json` and `settings*.json` are Crucial operations that ask the operator first
-([crucial-operations-ask](crucial-operations-ask.md)); that check is a list of paths and commands, not a wall, and a
-command it does not foresee still writes the file.
+What stays open: a run can write an account's Claude config (`.claude.json`, `.credentials.json`, `settings*.json`) as
+the operator can, and may start the registered bridge itself and use the server through it, as the agent can through
+its own tools.
 
 ## Database
 
@@ -159,13 +156,13 @@ Called by the Hosted bridge with the session token.
 
 `McpServer` gains `sign_in` (`holder`: `console` or `per_account`, `accounts_signed_in`, `accounts_missing`,
 `can_share`, `refused`; `null` for a server with no OAuth sign-in) and `check`. `Connector` gains `check`. A check is
-`{ result: signed_in | needs_sign_in | not_checked, detail, account, checked_at }`, `account` `null` for every account.
+`{ result: signed_in | needs_sign_in | not_checked | no_sign_in, detail, account, checked_at }`, `account` `null` for every account.
 Both default to `null`, so a client reads a daemon that predates them.
 
 ## UI
 
-Integrations, each Connector and MCP Server row: `● signed in` after a real call, `● reachable, sign-in not checked`,
-`◐ needs sign-in` with the reason, and on the line the account it was checked for or "every account". The Connector
+Integrations, each Connector and MCP Server card: `● signed in` after a real call, `● reachable, sign-in not checked`,
+`● reachable (no sign-in needed)`, `◐ needs sign-in` with the reason, and on the line the account it was checked for or "every account". The Connector
 pane of a hosted server and the MCP Server pane gain a Sign-in section: who holds the sign-in, the accounts signed in
 and not, the last check, the refusal, and the Use for every account and Sign in for the other accounts buttons. Loading,
 empty and error states are the page's own.

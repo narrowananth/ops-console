@@ -28,7 +28,7 @@ export const DOCS = [
     title: 'Sessions and Access modes',
     group: 'Use the console',
     blurb:
-      'Worktrees, Access modes, the Browser panel and Terminals, pull request review, and runs that carry on by themselves.',
+      'Worktrees, Access modes, Connections, the Browser panel and Terminals, pull request review, and runs that carry on by themselves.',
   },
   {
     slug: 'monitor',

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective 8 December 2026.
+Effective 9 December 2026.
 
 Ops Console is open-source software that runs on your own Mac. This page says what it stores, what leaves your Mac and where it goes, and how to remove it.
 
@@ -29,11 +29,11 @@ The daemon log is `~/Library/Logs/ops-console/daemon.log`.
 
 Secrets are kept in your macOS Keychain, not in the database, the log or the browser: Connection passwords, service tokens, the CLIProxy API key, an MCP Server's environment variables and the Google refresh token. Each Claude account's sign-in stays in the Keychain item Claude Code made for it; the Console relay reads it there to send the agent's requests to Anthropic, keeps it in memory only and never writes it. One exception is the headers of an HTTP or SSE MCP Server, which Claude Code sends itself and keeps in its own configuration file in plain text. The form that adds one says so.
 
-Wherever a secret the console keeps in the Keychain would reach you or your Git host, the console shows `[redacted]` in its place. That covers its pages and answers, the transcript and tool output, the Action Log, the Terminals dock, the Inspector, the daemon log, attachments and agent files it opens as text, and the pull request text, commit messages, replies and review comments it posts. A secret an Anonymous Session holds is treated the same way. The console finds a value as it is and in the forms JSON, a URL and base64 give it, once it is 6 characters or longer. Masking never stops the agent: the command that printed or sent the value has already run, and only what you are shown changes. It does not reach screenshots or pages in a Session's Browser panel, binary files, or what is already on disk: Claude Code's conversation files and the console's database keep text as the run wrote it. A command the agent runs itself, such as `curl` or its own `gh` comment, sends a value as it is.
+Wherever a secret the console keeps in the Keychain would reach you or your Git host, the console shows `[redacted]` in its place. That covers its pages and answers, the transcript and tool output, the Action Log, the Terminals dock, the Inspector, the daemon log, attachments and agent files it opens as text, and the pull request text, commit messages, replies and review comments it posts. A secret a Session holds while the agent sets something up, such as a password you typed in its masked field, is treated the same way. The console finds a value as it is and in the forms JSON, a URL and base64 give it, once it is 6 characters or longer. Masking never stops the agent: the command that printed or sent the value has already run, and only what you are shown changes. It does not reach screenshots or pages in a Session's Browser panel, binary files, or what is already on disk: Claude Code's conversation files and the console's database keep text as the run wrote it. A command the agent runs itself, such as `curl` or its own `gh` comment, sends a value as it is.
 
 Text the agent reads or writes, including what a tool returned from a database or a service, is saved in your Session history on your Mac until you delete it. The Monitor deletes Scans, their results and Alert events older than 30 days by itself, and resolves an open Alert that no Scan has seen for 14 days. It keeps an Alert's sample log lines until you clear them. The detail of each run and the history of health checks are deleted after 90 days, also for a Session you deleted. The Usage history holds no text, only counts and costs, and is kept for as long as Ops Console runs on your Mac: deleting Sessions or the daily clean-up never removes it. Nothing else is deleted by itself unless you turn it on.
 
-To show programs and databases in Integrations and Connections, the console reads each program's version, the names of kubectl contexts, and Docker's running containers and ports. It reads no database, no kubectl or cloud credential and no config file, and keeps the result in memory only.
+To show programs in Integrations and find the databases on your Mac for the agent, the console reads each program's version, the names of kubectl contexts, Docker's running containers and ports, and the ports programs on your Mac listen on. It reads no database, no kubectl or cloud credential and no config file, and keeps the result in memory only.
 
 ## Data flow
 

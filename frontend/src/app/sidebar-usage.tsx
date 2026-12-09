@@ -172,7 +172,6 @@ function AccountItem({
               pct={account.five_hour_pct}
               resetsAt={account.five_hour_resets_at}
               accentAt={FIVE_HOUR_HOT}
-              compact
             />
             <UsageBar
               label="Weekly"
@@ -180,7 +179,6 @@ function AccountItem({
               pct={account.weekly_pct}
               resetsAt={account.weekly_resets_at}
               accentAt={WEEKLY_HOT}
-              compact
             />
           </div>
           {account.usage_error && (
@@ -407,7 +405,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
       {open && (
-        <SidebarPopover label="Claude accounts" room={room} width="w-185 max-w-[calc(100vw-20rem)]">
+        <SidebarPopover label="Claude accounts" room={room} width="w-128 max-w-[calc(100vw-20rem)]">
           <AccountsPopover accounts={accounts} pickId={pickId} proxied={proxied} />
         </SidebarPopover>
       )}

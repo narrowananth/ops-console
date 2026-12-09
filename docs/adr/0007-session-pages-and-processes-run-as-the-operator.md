@@ -17,7 +17,7 @@ The operator starts a process, or the agent does with `start_process`, which run
 operator with the Repo's environment. The agent drives the panel in a chat the operator started with the `browser_*`
 tools, `browser_evaluate` included, with no Approval, but only on loopback pages (`localhost`, `*.localhost`,
 `127.x.x.x`, `::1`, not the console's own ports); it opens no other host and acts on no tab that has left loopback. No
-job, no PR action Session, no `pr_review` Session and no read-only run has these tools. The operator's own address field opens any `http` or
+job, no PR Session, no `pr_review` Session and no read-only run has these tools. The operator's own address field opens any `http` or
 `https` page.
 
 The panel's Inspect button shows Chrome's own DevTools frontend for a tab, docked in the panel or in a window of its own: the real frontend, built from a

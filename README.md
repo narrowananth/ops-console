@@ -7,8 +7,7 @@ in production and want an agent to investigate failures and fix them.
 
 Website and user docs: [opsconsole.org](https://opsconsole.org), built from `site/`. Stack, modules and
 diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [docs/diagrams](docs/diagrams). Decisions:
-[docs/adr](docs/adr). Terms: [GLOSSARY.md](GLOSSARY.md). Plans: [docs/roadmap.md](docs/roadmap.md), and the Connectors to build next with their official documentation in
-[docs/connectors-roadmap.md](docs/connectors-roadmap.md). The screens come from
+[docs/adr](docs/adr). Terms: [GLOSSARY.md](GLOSSARY.md). The screens come from
 [design/ops-console.html](design/ops-console.html) and the layout from
 [design/ops-console-sidebar.html](design/ops-console-sidebar.html); open them in a browser.
 
@@ -19,12 +18,12 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   Alert in a scratch copy of your code, review the Report, and confirm it to start a Fix that ends in a pull request.
 - **Sessions and Pull requests.** Start Sessions with the agent in your Repos, each in its own git worktree. The
   Sessions page shows which need you. The Pull requests page lists pull requests across your Git hosts, with checks, threads, a conflict
-  check and merge checks. Review with agent, Check replies and Address comments each open a Session on a pull request.
+  check and merge checks. Review PR, Check replies and Address comments run in the pull request's one Session.
 - **Browser panel and Terminals.** A Session has a Chrome page you and the agent both drive, with Chrome's DevTools,
   element pick and Local servers, and a Terminals dock for shells and long-running processes.
 - **Connections in a Session.** Ask a question in plain words and have the agent query your databases. Every Session
   reaches every Connection you added with access, so it just uses the one your question needs. Answers come back as
-  Results and a Comparison. To add, change or remove a Connection, ask the agent in any Session: it checks the login
+  Results and a Comparison. To add, change or remove a Connection, ask the agent in a Session: it checks the login
   before it saves, and asks for a password in a masked field it never sees.
 - **Triggers and Skills.** Each agent button runs the console's own skill for its work, in one run, with nothing to
   set up. Your own skills and the built-in packs run from a Session message with `$name`.
@@ -32,7 +31,7 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
   sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks, and a Session that used a failing Connection says so.
-- **Set up from a Session.** Any Session can add Connections, MCP Servers and Connectors from what you type, or from
+- **Set up from a Session.** Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from
   what it finds in your files, other apps' Keychain items and the databases running on your Mac. Accounts & Privacy
   shows whether Full Disk Access and Start at login work.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
@@ -49,7 +48,7 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 
 - **As you.** A run's commands run as you, as in your own terminal, and nothing in a run blocks or asks on the console's
   account ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)). The Access mode is Full by default; pick
-  Supervised, Accept edits or Auto to have Claude Code ask before edits and commands.
+  Supervised, Auto-accept edits or Auto to have Claude Code ask before edits and commands.
 - **Secrets are masked.** A password or key the console keeps in the macOS Keychain shows as `[redacted]` on every page,
   in the transcript, the logs, Terminals output and the text the console posts to a Git host
   ([ADR 0004](docs/adr/0004-secrets-in-keychain.md)).
@@ -115,7 +114,7 @@ it at once: `ops-console open "Google Chrome"` signs in a browser other than the
 | `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |
 | `design/` | Claude Design export |
-| `docs/` | Architecture, ADRs, specs, roadmap |
+| `docs/` | Architecture, ADRs, diagrams, specs |
 | `GLOSSARY.md` | Domain terms |
 
 ## Develop
