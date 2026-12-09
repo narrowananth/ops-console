@@ -627,6 +627,9 @@ stops before the model runs.
 **Connector**:
 An outside service the operator signs in to, or a Log folder, an AWS profile, a Loki data source or a New Relic account it reads logs with: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets, Google Drive, OpenTelemetry logs, CloudWatch logs, Loki logs, New Relic logs, Figma, Notion, Shortcut, Render, Terraform. It holds the sign-in, folder, profile, data source or account and registers the service's MCP Server when it has one. Each service is reached through a CLI or an MCP Server, and the daemon reads a Log folder. Loki logs and New Relic logs are read by the daemon through the hosted MCP Servers of Grafana Cloud and New Relic, or, for New Relic logs when the operator gives a User API key, through New Relic's own API. All are connected, checked and disconnected in Integrations, the one place a source is connected.
 
+**Slack app**:
+The Slack app the Slack Connector signs in through: Claude's app, the one Claude Code's Slack plugin uses, or the operator's own, named by its client ID and signed in with PKCE. Connect or Reconnect registers the `slack` MCP Server with the app chosen; the server's name and tools stay the same.
+
 **Google bridge**:
 The stdio MCP Server the console registers for a Google Connector. It keeps nothing on disk: the launcher hands it the Connector's refresh token from the Keychain, and it mints access tokens and answers each tool call from the product's REST API. One Google sign-in serves every Claude account and CLIProxy.
 

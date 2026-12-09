@@ -41,7 +41,7 @@ Monitor needs Datadog to scan, the fix flow needs a Git host, and review request
   | --------- | --- | ------- |
   | `datadog` | `pup` CLI, and the `datadog-pup` MCP Server | OAuth through `pup` |
   | `jira` | Atlassian MCP Server | OAuth through Claude Code |
-  | `slack` | Slack MCP Server | OAuth through Claude Code |
+  | `slack` | Slack MCP Server | OAuth through Claude Code, with the Slack app chosen ([slack-own-app](slack-own-app.md)) |
   | `sentry` | Sentry MCP Server | OAuth through Claude Code |
   | `github` | `gh` CLI, and the `github` MCP Server | OAuth through `gh` |
   | `gitlab` | `glab` CLI | OAuth through `glab` |

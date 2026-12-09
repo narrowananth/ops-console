@@ -27,6 +27,7 @@ import {
   ScanStatus,
   type SignedInCheck,
   SignedInResult,
+  slackOAuthClient,
 } from '@ops-console/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -277,6 +278,7 @@ export class ConnectorsService implements OnModuleDestroy {
     if (LOG_SIGN_INS.includes(id) && this.signIns.has(id)) return;
     if (id === ConnectorId.LokiLogs || id === ConnectorId.NewRelicLogs)
       await this.prepareHosted(id, input, parked !== null);
+    if (id === ConnectorId.Slack) await this.prepareSlack(input);
     // A profile that is already signed in connects before this answers; any other waits on its sign-in below.
     if (id === ConnectorId.CloudWatchLogs && (await this.prepareCloudWatch(input))) return;
     this.signIns.get(id)?.abort();
@@ -465,6 +467,16 @@ export class ConnectorsService implements OnModuleDestroy {
         `${pick} is not a ${id === ConnectorId.LokiLogs ? 'data source' : 'account'} this sign-in can read`,
       );
     }
+  }
+
+  /** Keeps the Slack app the sign-in goes through, and your own app's client ID, before the sign-in starts. */
+  private async prepareSlack(input: ConnectInput): Promise<void> {
+    const { slack_app, client_id } = input;
+    if (slack_app === undefined && client_id === undefined) return;
+    await this.update(ConnectorId.Slack, {
+      ...(slack_app === undefined ? {} : { slack_app }),
+      ...(client_id === undefined ? {} : { client_id }),
+    });
   }
 
   /** The New Relic Region asked for, or undefined when none; 422 for any other value. */
@@ -771,7 +783,10 @@ export class ConnectorsService implements OnModuleDestroy {
         });
       }
       default: {
-        const server = CONNECTOR_SERVERS[id] as McpSpec;
+        const server =
+          id === ConnectorId.Slack
+            ? { ...(CONNECTOR_SERVERS[id] as McpSpec), oauth: slackOAuthClient(slackConfig(this.row(id).config)) }
+            : (CONNECTOR_SERVERS[id] as McpSpec);
         const added = await this.mcp.ensureRegistered(server);
         // A server that lets the console register gets the Daemon sign-in, whose page the pane links to.
         const found = await this.mcp.authenticateAndCheck(server.name, {
@@ -1407,14 +1422,16 @@ export class ConnectorsService implements OnModuleDestroy {
   }
 
   private async view(row: Row): Promise<Connector> {
-    // A row stored before the route existed reads with its default.
+    // A row stored before the route or the Slack app existed reads with its default.
     const stored = JSON.parse(row.config) as Record<string, unknown>;
-    const config =
+    const config: Record<string, unknown> =
       row.id === ConnectorId.NewRelicLogs
         ? { ...stored, route: stored.route ?? 'mcp' }
-        : row.id === ConnectorId.LokiLogs || row.id === ConnectorId.OtelLogs
-          ? withSetups(row.id, stored)
-          : stored;
+        : row.id === ConnectorId.Slack
+          ? slackConfig(row.config)
+          : row.id === ConnectorId.LokiLogs || row.id === ConnectorId.OtelLogs
+            ? withSetups(row.id, stored)
+            : stored;
     const via =
       row.id === ConnectorId.NewRelicLogs && config.route === 'key'
         ? NEW_RELIC_API_VIA
@@ -1422,7 +1439,9 @@ export class ConnectorsService implements OnModuleDestroy {
           ? LOKI_API_VIA
           : row.id === ConnectorId.LokiLogs && config.route === 'grafana_url'
             ? GRAFANA_API_VIA
-            : CONNECTOR_VIA[row.id];
+            : row.id === ConnectorId.Slack && config.slack_app === 'own'
+              ? SLACK_OWN_APP_VIA
+              : CONNECTOR_VIA[row.id];
     return {
       id: row.id,
       name: CONNECTOR_NAMES[row.id],
@@ -1527,6 +1546,10 @@ const NEW_RELIC_SIGN_IN_DETAIL = 'Sign in again to use the New Relic MCP server.
 const NEW_RELIC_API_VIA = 'New Relic API';
 const LOKI_API_VIA = 'Loki HTTP API';
 const GRAFANA_API_VIA = 'Grafana API';
+const SLACK_OWN_APP_VIA = 'Slack MCP · your own Slack app';
+
+/** The Slack Connector's stored config, with the Slack app's defaults for a row kept before the choice existed. */
+const slackConfig = (stored: string) => connectorConfigSchemas[ConnectorId.Slack].parse(JSON.parse(stored));
 
 /** A config stored before the setups existed, with their defaults: Prod active, Local empty. */
 function withSetups(

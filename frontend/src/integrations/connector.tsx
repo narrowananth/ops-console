@@ -30,6 +30,7 @@ import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
+import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
@@ -70,6 +71,8 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     "Stops the console reading Loki, removes the Grafana MCP Server and the console's sign-in from the Keychain. Grafana Cloud and its logs stay as they are, and the data source you picked stays for the next Connect.",
   [ConnectorId.NewRelicLogs]:
     'Stops the console reading New Relic and removes the New Relic MCP Server. New Relic and its logs stay as they are, and the Region and account you picked stay for the next Connect.',
+  [ConnectorId.Slack]:
+    'Signs out and stops Claude from using Slack. Monitor and tasks that rely on it pause. The Slack app you picked stays for the next Connect.',
   [ConnectorId.Figma]:
     'Stops Sessions reading Figma and removes the Figma MCP Server. Your Figma account and files stay as they are.',
   [ConnectorId.Notion]:
@@ -182,6 +185,8 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <RenderStep {...logPane} />
         ) : connector.id === ConnectorId.Terraform ? (
           <TerraformStep {...logPane} />
+        ) : connector.id === ConnectorId.Slack ? (
+          <SlackStep {...logPane} />
         ) : (
           <SignInStep
             connector={connector}

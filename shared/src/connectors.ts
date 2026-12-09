@@ -107,6 +107,28 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
  */
 export type McpOAuthClient = { client_id: string; callback_port: number };
 
+/** The Slack app the Slack Connector signs in through: Claude's, the one Claude Code's Slack plugin uses, or the operator's own. */
+export const SLACK_APPS = ['claude', 'own'] as const;
+export type SlackApp = (typeof SLACK_APPS)[number];
+
+/** A Slack app's client ID. It names the app and is not a secret. */
+export const SLACK_CLIENT_ID = /^\d+\.\d+$/;
+
+/** Both Slack apps allow this redirect: the one Claude Code builds for this callback port. */
+const SLACK_CALLBACK_PORT = 3118;
+export const SLACK_REDIRECT_URL = `http://localhost:${SLACK_CALLBACK_PORT}/callback`;
+
+/** Claude Code's Slack plugin's app. Slack's server takes only internal and Marketplace apps, and this one is listed. */
+const CLAUDE_SLACK_CLIENT_ID = '1601185624273.8899143856786';
+
+/** The OAuth client of the Slack app chosen. The operator's own app signs in with PKCE and its client ID alone. */
+export function slackOAuthClient(config: { slack_app: SlackApp; client_id: string }): McpOAuthClient {
+  return {
+    client_id: config.slack_app === 'own' ? config.client_id : CLAUDE_SLACK_CLIENT_ID,
+    callback_port: SLACK_CALLBACK_PORT,
+  };
+}
+
 /** New Relic's hosted MCP server address in each region. */
 export const NEW_RELIC_MCP_URLS: Record<(typeof NEW_RELIC_REGIONS)[number], string> = {
   US: 'https://mcp.newrelic.com/mcp/',
@@ -129,12 +151,12 @@ export const CONNECTOR_SERVERS: Partial<
     transport: McpTransport.Http,
     target: 'https://mcp.atlassian.com/v2/mcp',
   },
-  // Slack's server takes only its partner apps: this is the one Claude Code's Slack plugin signs in with.
+  // Claude's Slack app until the operator picks their own; Connect registers the one the Connector's config names.
   [ConnectorId.Slack]: {
     name: 'slack',
     transport: McpTransport.Http,
     target: 'https://mcp.slack.com/mcp',
-    oauth: { client_id: '1601185624273.8899143856786', callback_port: 3118 },
+    oauth: slackOAuthClient({ slack_app: 'claude', client_id: '' }),
   },
   [ConnectorId.Sentry]: { name: 'sentry', transport: McpTransport.Http, target: 'https://mcp.sentry.dev/mcp' },
   [ConnectorId.Shopify]: { name: 'shopify', transport: McpTransport.Stdio, target: 'npx -y @shopify/dev-mcp@latest' },
@@ -290,7 +312,22 @@ export const connectorConfigSchemas = {
     ssh_key_path: z.string().min(1),
     pr_target_branch: z.string().min(1),
   }),
-  [ConnectorId.Slack]: z.strictObject({ workspace: z.string(), alert_channel: z.string(), review_dm_to: z.string() }),
+  /**
+   * `slack_app` and `client_id`: the Slack app the sign-in goes through, applied at the next Connect (see `SLACK_APPS`).
+   * Your own app needs its client ID.
+   */
+  [ConnectorId.Slack]: z
+    .strictObject({
+      workspace: z.string(),
+      alert_channel: z.string(),
+      review_dm_to: z.string(),
+      slack_app: z.enum(SLACK_APPS).default('claude'),
+      client_id: z.union([z.literal(''), z.string().regex(SLACK_CLIENT_ID)]).default(''),
+    })
+    .refine((config) => config.slack_app === 'claude' || config.client_id !== '', {
+      path: ['client_id'],
+      message: "your own Slack app's client ID is required",
+    }),
   [ConnectorId.Sentry]: z.strictObject({ org: z.string().nullable() }),
   [ConnectorId.Shopify]: z.strictObject({}),
   /** The slashdocs server to sign in to; blank uses the CLI's active one. */
@@ -383,7 +420,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Github]: { org: null },
   [ConnectorId.Gitlab]: { host: 'gitlab.com' },
   [ConnectorId.Bitbucket]: { workspace: '', ssh_key_path: '~/.ssh/id_ed25519', pr_target_branch: 'main' },
-  [ConnectorId.Slack]: { workspace: '', alert_channel: '', review_dm_to: '' },
+  [ConnectorId.Slack]: { workspace: '', alert_channel: '', review_dm_to: '', slack_app: 'claude', client_id: '' },
   [ConnectorId.Sentry]: { org: null },
   [ConnectorId.Shopify]: {},
   [ConnectorId.Slashdocs]: { server: '' },
@@ -464,6 +501,9 @@ export const connectBodySchema = z.object({
   api_key: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */
   datasource_uid: z.string().optional(),
+  /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
+  slack_app: z.enum(SLACK_APPS).optional(),
+  client_id: z.string().trim().regex(SLACK_CLIENT_ID).optional(),
   /** CloudWatch: the AWS profile to sign in. */
   profile: z.string().optional(),
   log_groups: z.array(logGroupSchema).optional(),
