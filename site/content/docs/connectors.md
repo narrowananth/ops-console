@@ -49,6 +49,12 @@ Press Connect on a Connector. Its sign-in opens in your browser, and when you fi
 
 Slack, Atlassian, Sentry, Figma, Notion, Shortcut and other MCP servers sign in with their own OAuth, through Claude Code. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
 
+### Slack: your own Slack app
+
+Slack signs in through Claude's Slack app, the one Claude Code's Slack plugin uses, unless you pick Your own app in Slack's pane. Your own app takes its client ID from the app's Basic Information page at api.slack.com/apps; the console needs no client secret. In the app's settings, turn on the Slack MCP Server under Agents, turn on PKCE under OAuth & Permissions, and add the redirect URL `http://localhost:3118/callback`. Add the user token scopes for the tools your Sessions use, install the app, and have a workspace admin approve it. Slack's MCP server takes only internal and Marketplace apps.
+
+Connect or Reconnect moves Slack to the app you picked in every Claude account and opens Slack's sign-in. The agent's Slack tools keep their names. Slack ends a PKCE app's sign-in after 30 days: the Connector then reads needs auth, and Reconnect signs in again. Disconnect keeps the app you picked for the next Connect.
+
 ## OpenTelemetry logs
 
 This Connector gives Monitor a log source beside Datadog. It reads a Log folder: OTLP JSON lines that an OpenTelemetry Collector's `file` exporter writes on your Mac. There is no sign-in. Press Choose folder in Integrations to open the macOS folder dialog, the one the Repos page uses. The pane shows the path you chose, and Start reading checks it. The Connector reads connected when the folder exists and the console can read it. A folder with no `.json` or `.jsonl` files connects, and its Scan says "The Log folder has no .json or .jsonl files".

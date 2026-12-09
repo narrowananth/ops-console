@@ -1080,6 +1080,127 @@ describe('Google Connectors', () => {
   });
 });
 
+describe('Slack app', () => {
+  const CLAUDE_APP = { clientId: '1601185624273.8899143856786', callbackPort: 3118 };
+  const OWN_ID = '1234567890.1234567890123';
+  const slackIn = (dir: string) => JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.slack;
+  const connected = (ctx: Ctx) =>
+    until(
+      () => one(ctx, 'slack'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in',
+    );
+
+  it("reads Claude's app for a Slack Connector that never chose", async () => {
+    const ctx = await start();
+    expect(await one(ctx, 'slack')).toMatchObject({
+      via: 'Slack MCP',
+      config: { slack_app: 'claude', client_id: '' },
+    });
+  });
+
+  it("registers Slack with your own app's client ID in every account, and with Claude's again on a switch back", async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+    expect(await connected(ctx)).toMatchObject({
+      via: 'Slack MCP · your own Slack app',
+      config: { slack_app: 'own', client_id: OWN_ID },
+    });
+    for (const dir of ctx.dirs) {
+      expect(slackIn(dir)).toMatchObject({
+        type: 'http',
+        url: 'https://mcp.slack.com/mcp',
+        oauth: { clientId: OWN_ID, callbackPort: 3118 },
+      });
+    }
+
+    await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'claude' });
+    await until(
+      async () => slackIn(ctx.dirs[0] as string),
+      (server) => server?.oauth?.clientId === CLAUDE_APP.clientId,
+      "Claude's app registered again",
+    );
+    // The typed client ID stays for the next switch to your own app.
+    expect(await connected(ctx)).toMatchObject({
+      via: 'Slack MCP',
+      config: { slack_app: 'claude', client_id: OWN_ID },
+    });
+    for (const dir of ctx.dirs) expect(slackIn(dir).oauth).toEqual(CLAUDE_APP);
+  });
+
+  it('refuses your own app with no client ID, or one of another shape, and changes nothing', async () => {
+    const ctx = await start();
+    const none = await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own' });
+    expect(none.status).toBe(400);
+    expect(none.body.error).toMatchObject({ code: ErrorCode.ValidationFailed });
+    expect(none.body.error.message).toContain('client_id');
+    const bad = await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: 'xoxb-1' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatchObject({ code: ErrorCode.ValidationFailed });
+    // Saved config holds the same rule, so a later Connect never registers an app the config does not name.
+    const patched = await api(ctx.daemon).patch('/connectors/slack', { config: { slack_app: 'own' } });
+    expect(patched.status).toBe(400);
+
+    expect(await one(ctx, 'slack')).toMatchObject({ status: 'off', config: { slack_app: 'claude', client_id: '' } });
+    for (const dir of ctx.dirs)
+      expect(existsSync(path.join(dir, '.claude.json')) ? slackIn(dir) : undefined).toBe(undefined);
+  });
+
+  it('registers nothing again when Reconnect keeps the same Slack app', async () => {
+    const ctx = await start();
+    const record = path.join(ctx.daemon.dataDir, 'claude-calls.jsonl');
+    process.env.FAKE_CLAUDE_RECORD = record;
+    try {
+      await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+      await connected(ctx);
+      const calls = () => readFile(record, 'utf8').catch(() => '');
+      const before = await calls();
+      expect(before).toContain('"add"');
+
+      await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+      await connected(ctx);
+      expect(await calls()).toBe(before);
+    } finally {
+      delete process.env.FAKE_CLAUDE_RECORD;
+    }
+  });
+
+  it("keeps your own app when Slack refuses its sign-in, with Claude Code's reason", async () => {
+    const ctx = await start();
+    process.env.FAKE_MCP_LOGIN = 'fail';
+    try {
+      for (const dir of ctx.dirs) ctx.probe.set(dir, 'slack', { status: 'needs-auth' });
+      await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+      const failed = await until(
+        () => one(ctx, 'slack'),
+        (row) => row.status === 'auth' && row.sign_in === null && row.status_detail !== null,
+        'the failure',
+      );
+      expect(failed).toMatchObject({
+        via: 'Slack MCP · your own Slack app',
+        config: { slack_app: 'own', client_id: OWN_ID },
+      });
+      expect(failed.status_detail).toContain('Incompatible auth server');
+    } finally {
+      delete process.env.FAKE_MCP_LOGIN;
+    }
+  });
+
+  it('keeps the Slack app and client ID across a Disconnect, and Connect with no body uses them', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+    await connected(ctx);
+    expect((await api(ctx.daemon).delete('/connectors/slack/credentials')).body.data).toMatchObject({
+      status: 'off',
+      config: { slack_app: 'own', client_id: OWN_ID },
+    });
+
+    await api(ctx.daemon).post('/connectors/slack/connect', {});
+    await connected(ctx);
+    for (const dir of ctx.dirs) expect(slackIn(dir).oauth).toEqual({ clientId: OWN_ID, callbackPort: 3118 });
+  });
+});
+
 describe('Figma Connector', () => {
   const serverIn = (dir: string) => JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.figma;
 
