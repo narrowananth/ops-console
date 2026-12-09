@@ -22,6 +22,8 @@ Open Sessions, pick the Repo and a branch, and write the task. Pick No Repo for 
 
 Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira, and more. Most sign in in your browser. Render and Terraform take a key you paste, and a Log folder is chosen on your Mac. See [Connectors](/docs/connectors/).
 
+To let the agent use a database, ask for it in a Session: name the database and the Access Level you want, and the agent asks for the password in a masked field it never sees. See [Connections](/docs/sessions/#connections).
+
 ## 6. Watch a Service
 
 Once a log source is connected, press Scan in Monitor to read its failing logs, and each kind of failure becomes an Alert. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Triggers](/docs/monitor/).

@@ -1,25 +1,32 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { AccessMode, SessionKind } from '@ops-console/shared';
+import { AccessMode, GitHost, HealthStatus, SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { anonymousToolId } from '../src/agent/anonymous-tools';
 import { AgentRuntime } from '../src/agent/runtime';
-import { AnonymousToolsModule } from '../src/anonymous-tools/anonymous-tools.module';
-import { AnonymousToolsService } from '../src/anonymous-tools/anonymous-tools.service';
-import type { KeychainItem, LocalKeychain } from '../src/anonymous-tools/local-sources';
+import { setupToolId } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
+import { ConnectionsService } from '../src/connections/connections.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { repos } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
+import type { LocalToolsHost } from '../src/machine/local-tools';
+import { MachineModule } from '../src/machine/machine.module';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
+import type { KeychainItem, LocalKeychain } from '../src/setup-tools/local-sources';
+import { SetupToolsModule } from '../src/setup-tools/setup-tools.module';
+import { SetupToolsService } from '../src/setup-tools/setup-tools.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';
 import { FakeKeychain } from './fakes/keychain';
+import { mac } from './fakes/mac-host';
 import { FakeProbe } from './fakes/probe';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
@@ -46,19 +53,21 @@ const SAVE = { ...PG, name: 'pg-orders', env: 'dev' };
 type Answer = { content: { type: string; text?: string }[]; isError?: boolean };
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer>;
 
-async function start() {
+/** `machine` is this Mac as `find_local_databases` scans it. */
+async function start(machine?: LocalToolsHost) {
   const tester = new FakeConnectionTester();
   const keychain = new FakeKeychain();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     keychain,
     modules: [
+      ...(machine ? [MachineModule.forRoot({ localTools: machine })] : []),
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
       ConnectionsModule.forRoot({ tester, launchDir: '/opt/ops-console/app/launch' }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
       ReposModule.forRoot(),
       WorkspaceModule.forRoot({ hosts: new FakeGitHost() }),
-      AnonymousToolsModule.forRoot({
+      SetupToolsModule.forRoot({
         localKeychain: new FakeLocalKeychain([
           { item: { kind: 'generic', service: 'TablePlus', account: 'pg', label: 'TablePlus' }, secret: 'kc-secret' },
         ]),
@@ -87,7 +96,7 @@ async function start() {
   /** Sends a message whose run calls `tool` and holds it open until `callIt` has run the tool. */
   async function call(id: string, tool: string, input: Record<string, unknown>) {
     const hold = gate();
-    daemon.sdk.script({ tool: anonymousToolId(tool as never), input, hold: hold.promise });
+    daemon.sdk.script({ tool: setupToolId(tool as never), input, hold: hold.promise });
     await http.post(`/sessions/${id}/messages`, { text: `do ${tool}` });
     await until(
       () => daemon.sdk.calls.length,
@@ -108,6 +117,26 @@ async function start() {
   return { daemon, http, tester, keychain, session, pending, idle, tools, call };
 }
 
+/** A Repo on a real git folder, so a Session in it can run. */
+async function gitRepo(daemon: AgentDaemon): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'setup-tools-repo-'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync(
+    'git',
+    ['-c', 'user.email=dev@example.com', '-c', 'user.name=Dev', 'commit', '-q', '--allow-empty', '-m', 'first'],
+    {
+      cwd: dir,
+    },
+  );
+  const id = crypto.randomUUID();
+  daemon.app.get<Store>(STORE).write((tx) => {
+    tx.insert(repos)
+      .values({ id, name: 'orders', path: dir, host: GitHost.Local, remoteSlug: null, defaultBranch: 'main' })
+      .run();
+  });
+  return id;
+}
+
 /** Everything the console keeps or sends that the agent, the operator or a log could read. */
 async function everywhere(ctx: Awaited<ReturnType<typeof start>>, id: string, events: unknown[]) {
   const http = ctx.http;
@@ -121,7 +150,7 @@ async function everywhere(ctx: Awaited<ReturnType<typeof start>>, id: string, ev
   ]);
 }
 
-describe('an Anonymous Session gets the setup tools', () => {
+describe("every Session's chat gets the Setup tools", () => {
   it('offers them, and says how to use them, in a run the operator started', async () => {
     const ctx = await start();
     const id = await ctx.session();
@@ -132,6 +161,10 @@ describe('an Anonymous Session gets the setup tools', () => {
       expect.arrayContaining([
         'test_connection',
         'save_connection',
+        'update_connection',
+        'delete_connection',
+        'check_connection',
+        'find_local_databases',
         'connect_connector',
         'authenticate_mcp_server',
         'request_secret',
@@ -150,17 +183,27 @@ describe('an Anonymous Session gets the setup tools', () => {
     expect(prompt).toContain('Never ask the operator to paste');
   });
 
-  it('offers none of them to a run the console starts, and not to a Session in a Repo', async () => {
+  it('offers them in a Session in a Repo too, and none to a run the console starts', async () => {
     const ctx = await start();
     const id = await ctx.session();
     ctx.daemon.sdk.script({ text: 'ok' });
     await ctx.daemon.app.get(AgentRuntime).runFor(id, 'hi').finished;
     expect(ctx.daemon.sdk.calls.at(-1)?.options.mcpServers).toBeUndefined();
 
-    // A Session that moved into a Repo keeps no setup tools.
-    const repo = ctx.daemon.createSession({ kind: SessionKind.Repo });
-    expect(ctx.daemon.app.get(AnonymousToolsService).offers(repo)).toBe(false);
-    expect(ctx.daemon.app.get(AnonymousToolsService).offers(id)).toBe(true);
+    const repo = ctx.daemon.createSession({
+      kind: SessionKind.Repo,
+      repoId: await gitRepo(ctx.daemon),
+      branch: 'main',
+    });
+    ctx.daemon.sdk.script({ text: 'ok' });
+    await ctx.http.post(`/sessions/${repo}/messages`, { text: 'save my orders database' });
+    await ctx.idle(repo);
+    expect(Object.keys(ctx.tools())).toEqual(
+      expect.arrayContaining(['save_connection', 'update_connection', 'delete_connection', 'request_secret']),
+    );
+    expect(JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt)).toContain(
+      'The console has no Connections page',
+    );
   });
 
   it('runs each tool that tests, saves, registers or reads a secret at once, in every Access mode', async () => {
@@ -227,7 +270,7 @@ describe('an Anonymous Session gets the setup tools', () => {
     expect((await ctx.http.get('/connections')).body.data).toEqual([]);
 
     ctx.daemon.sdk.script({
-      tool: anonymousToolId('add_mcp_server'),
+      tool: setupToolId('add_mcp_server'),
       input: { name: 'shell', url: 'touch /tmp/owned', transport: 'stdio' },
     });
     await ctx.http.post(`/sessions/${id}/messages`, { text: 'add it' });
@@ -329,9 +372,7 @@ describe('a secret never reaches the agent', () => {
     const id = await ctx.session();
     const stopped = AbortSignal.abort();
     await expect(
-      ctx.daemon.app
-        .get(AnonymousToolsService)
-        .run(id, { tool: 'request_secret', input: { label: 'Password' } }, stopped),
+      ctx.daemon.app.get(SetupToolsService).run(id, { tool: 'request_secret', input: { label: 'Password' } }, stopped),
     ).rejects.toThrow('stopped');
     expect((await ctx.http.get(`/sessions/${id}/secret-requests`)).body.data).toEqual([]);
   });
@@ -363,13 +404,14 @@ describe('the setup tools read, list and add what the console holds', () => {
     expect(text).not.toContain('mcp-token-1');
   });
 
-  it('cannot change an existing Connection: a saved name is refused', async () => {
+  it('refuses to save a second Connection under a name that is taken', async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
     await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
     const held = await ctx.call(id, 'save_connection', { ...SAVE, access: 'write', secret: 'x' });
     const answer = await held.run();
     expect(answer.isError).toBe(true);
+    expect(answer.content[0]?.text).toContain('update_connection');
     expect((await ctx.http.get('/connections')).body.data[0]).toMatchObject({ access: 'read' });
   });
 
@@ -411,5 +453,227 @@ describe('the setup tools read, list and add what the console holds', () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe('the agent creates, changes and deletes Connections', () => {
+  /** The tool's answer, parsed. */
+  const json = (answer: Answer) => JSON.parse(answer.content[0]?.text ?? 'null');
+  const rows = async (ctx: Awaited<ReturnType<typeof start>>) =>
+    (await ctx.http.get('/connections')).body.data as { id: string; name: string; config: Record<string, unknown> }[];
+
+  it('saves only once a read with the credentials succeeds, and stores nothing when it fails', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'password authentication failed' };
+    const failed = json(await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'wrong-pw' })).run());
+    expect(failed).toMatchObject({ saved: false, check: { status: 'auth', detail: 'password authentication failed' } });
+    expect(await rows(ctx)).toEqual([]);
+    expect(await ctx.keychain.get('connection:x')).toBeNull();
+
+    ctx.tester.next = { status: HealthStatus.Ok, latency_ms: 9, detail: null };
+    const saved = json(await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'right-pw' })).run());
+    expect(saved).toMatchObject({ saved: true, check: { status: 'ok' }, connection: { name: 'pg-orders' } });
+    const [row] = await rows(ctx);
+    expect(await ctx.keychain.get(`connection:${row?.id}`)).toBe('right-pw');
+    expect(JSON.stringify(saved)).not.toContain('right-pw');
+  });
+
+  it('saves at once with check false, though a read would fail', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    ctx.tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'host unreachable' };
+    const before = ctx.tester.runs.length;
+    const saved = json(
+      await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'pw-123456', check: false })).run(),
+    );
+    expect(saved).toMatchObject({ saved: true, connection: { name: 'pg-orders' } });
+    expect(saved.check).toBeUndefined();
+    expect(await rows(ctx)).toHaveLength(1);
+    // No read ran before the save; the usual background check may follow.
+    expect(ctx.tester.runs.slice(before, before + 1).every((run) => run.pool !== undefined)).toBe(true);
+  });
+
+  it('changes a Connection by name only when the changed settings read ok, unless told not to check', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'old-pw-123' });
+    const [{ id: connectionId } = { id: '' }] = await rows(ctx);
+
+    ctx.tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'host unreachable' };
+    const refused = json(
+      await (await ctx.call(id, 'update_connection', { name: 'pg-orders', config: { host: 'db2.example.com' } })).run(),
+    );
+    expect(refused).toMatchObject({ updated: false, check: { status: 'fail' } });
+    expect((await rows(ctx))[0]?.config).toMatchObject({ host: 'db.example.com' });
+    // The check read the new host with the stored password; a scheduled check would carry the Connection's pool.
+    expect(ctx.tester.runs.filter((run) => run.pool === undefined).at(-1)?.launch.env.DSN).toContain(
+      'old-pw-123@db2.example.com',
+    );
+
+    const forced = json(
+      await (
+        await ctx.call(id, 'update_connection', {
+          name: 'pg-orders',
+          config: { host: 'db2.example.com' },
+          check: false,
+        })
+      ).run(),
+    );
+    expect(forced).toMatchObject({
+      updated: true,
+      connection: { config: { host: 'db2.example.com', user: 'reader' } },
+    });
+
+    // A new password from the masked field, and a new name, checked first.
+    ctx.tester.next = { status: HealthStatus.Ok, latency_ms: 7, detail: null };
+    const asking = await ctx.call(id, 'request_secret', { label: 'new orders password' });
+    const placeholder = asking.run();
+    const [request] = await until(
+      async () => (await ctx.http.get(`/sessions/${id}/secret-requests`)).body.data as { request_id: string }[],
+      (list) => list.length === 1,
+      'the masked field',
+    );
+    await ctx.http.post(`/sessions/${id}/secret-requests/${request?.request_id}`, { value: 'new-pw-456' });
+    await placeholder;
+    const renamed = json(
+      await (
+        await ctx.call(id, 'update_connection', { name: 'pg-orders', rename: 'orders-db', secret: '{{secret:1}}' })
+      ).run(),
+    );
+    expect(renamed).toMatchObject({ updated: true, check: { status: 'ok' }, connection: { name: 'orders-db' } });
+    expect(await ctx.keychain.get(`connection:${connectionId}`)).toBe('new-pw-456');
+    expect(JSON.stringify(renamed)).not.toContain('new-pw-456');
+  });
+
+  it('deletes a Connection by name, and names the Connections there are when the name is wrong', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    const [{ id: connectionId } = { id: '' }] = await rows(ctx);
+
+    const wrong = await (await ctx.call(id, 'delete_connection', { name: 'orders' })).run();
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0]?.text).toContain('the Connections are pg-orders');
+
+    const { events, close } = await listen(ctx.daemon);
+    expect(json(await (await ctx.call(id, 'delete_connection', { name: 'pg-orders' })).run())).toEqual({
+      deleted: 'pg-orders',
+    });
+    close();
+    expect(events).toContainEqual(expect.objectContaining({ event: 'connection.removed', data: { id: connectionId } }));
+    expect(await rows(ctx)).toEqual([]);
+    expect(await ctx.keychain.get(`connection:${connectionId}`)).toBeNull();
+    const log = (await ctx.http.get('/action-log')).body.data as { command: string }[];
+    expect(log.map((row) => row.command)).toContain('delete_connection pg-orders');
+  });
+
+  it('finds the databases on this Mac that are not Connections yet', async () => {
+    const { host } = await mac(
+      {
+        'docker context show': 'orbstack\n',
+        'docker ps --format {{.Names}}\\t{{.Image}}\\t{{.Ports}}': 'shop-db\tpostgres:16\t0.0.0.0:55432->5432/tcp\n',
+      },
+      ['docker'],
+    );
+    const ctx = await start(host);
+    const id = await ctx.session(AccessMode.Full);
+    expect(json(await (await ctx.call(id, 'find_local_databases', {})).run())).toEqual([
+      expect.objectContaining({ name: 'shop-db', type: 'postgres', host: 'localhost', port: 55432, source: 'docker' }),
+    ]);
+  });
+
+  it("checks a saved Connection again, and lists each one's status without its secret", async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'password authentication failed' };
+    expect(json(await (await ctx.call(id, 'check_connection', { name: 'pg-orders' })).run())).toMatchObject({
+      name: 'pg-orders',
+      status: 'auth',
+      status_detail: 'password authentication failed',
+    });
+    const listed = await (await ctx.call(id, 'list_connections', {})).run();
+    expect(json(listed)).toEqual([
+      expect.objectContaining({ name: 'pg-orders', status: 'auth', status_detail: 'password authentication failed' }),
+    ]);
+    expect(listed.content[0]?.text).not.toContain('pw-123456');
+  });
+
+  it('checks a Connection again when a call to its server fails, so the Session can show why', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    await until(
+      async () => ((await ctx.http.get('/connections')).body.data[0] as { status: string }).status,
+      (status) => status === 'ok',
+      'the first check',
+    );
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'password authentication failed' };
+    const { events, close } = await listen(ctx.daemon);
+    ctx.daemon.sdk.script({ tool: 'mcp__pg-orders__execute_sql', input: { sql: 'select 1' }, fails: 'auth failed' });
+    await ctx.http.post(`/sessions/${id}/messages`, { text: 'how many orders?' });
+    await ctx.idle(id);
+    const connection = await until(
+      async () => (await ctx.http.get('/connections')).body.data[0] as { status: string; status_detail: string },
+      (row) => row.status === 'auth',
+      'the check after the failed call',
+    );
+    expect(connection.status_detail).toBe('password authentication failed');
+    close();
+    expect(events.some((event) => (event as { event: string }).event === 'connection.checked')).toBe(true);
+
+    // A new password that reads ok clears the failure: the edit checks the Connection again.
+    ctx.tester.next = { status: HealthStatus.Ok, latency_ms: 6, detail: null };
+    expect(
+      json(await (await ctx.call(id, 'update_connection', { name: 'pg-orders', secret: 'new-pw-789' })).run()),
+    ).toMatchObject({ updated: true, check: { status: 'ok' } });
+    await until(
+      async () => ((await ctx.http.get('/connections')).body.data[0] as { status: string }).status,
+      (status) => status === 'ok',
+      'the check after the edit',
+    );
+  });
+
+  it('stores a rename or an Access Level change at once, with no read', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    await ctx.daemon.app.get(ConnectionsService).settled();
+    ctx.tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'host unreachable' };
+    const tests = () => ctx.tester.runs.filter((run) => run.pool === undefined).length;
+    const before = tests();
+    expect(
+      json(
+        await (await ctx.call(id, 'update_connection', { name: 'pg-orders', access: 'none', rename: 'orders' })).run(),
+      ),
+    ).toMatchObject({ updated: true, connection: { name: 'orders', access: 'none' } });
+    expect(tests()).toBe(before);
+  });
+
+  it('stores a kafka Connection unchecked, as no server can check it yet, and refuses a name with a space', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    const kafka = {
+      name: 'events',
+      type: 'kafka',
+      config: {
+        bootstrap_servers: 'kafka.example.com:9092',
+        sasl_mechanism: '',
+        schema_registry_url: '',
+        kafbat_url: '',
+      },
+    };
+    expect(json(await (await ctx.call(id, 'save_connection', kafka)).run())).toMatchObject({
+      saved: true,
+      connection: { name: 'events', type: 'kafka', access: 'none' },
+    });
+    const spaced = await (await ctx.call(id, 'save_connection', { ...SAVE, name: 'orders db', secret: 'pw-1' })).run();
+    expect(spaced.isError).toBe(true);
+    const empty = await (await ctx.call(id, 'update_connection', { name: 'events', rename: '' })).run();
+    expect(empty.isError).toBe(true);
+    expect(((await ctx.http.get('/connections')).body.data as { name: string }[]).map((row) => row.name)).toEqual([
+      'events',
+    ]);
   });
 });

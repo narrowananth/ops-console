@@ -1,9 +1,8 @@
-import { AccessLevel, type FileMenuItem, type Repo, type SkillMenuItem } from '@ops-console/shared';
+import { type FileMenuItem, type Repo, type SkillMenuItem } from '@ops-console/shared';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BrandIcon, CONNECTION_BRAND } from '../components/ui/brand-icon';
 import { FolderIcon } from '../components/ui/icons';
-import { useConnections, useFileMenu, useSkillMenu } from '../lib/queries';
+import { useFileMenu, useSkillMenu } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
 import { filePath, type Token, taggable } from './mentions';
@@ -11,7 +10,7 @@ import { filePath, type Token, taggable } from './mentions';
 /** A Session action the `/` menu runs; the message is cleared when it runs. */
 export type ComposerCommand = { name: string; description: string; run: () => void };
 
-type Mode = 'skills' | 'commands' | 'files' | 'connections' | 'repos';
+type Mode = 'skills' | 'commands' | 'files' | 'repos';
 
 /** `value` after it has held still for `ms`: a menu asks the daemon once the typing pauses, not at each key. */
 function useSettled(value: string, ms: number): string {
@@ -33,7 +32,6 @@ const MODE: Record<Token['trigger'], Mode> = {
   $: 'skills',
   '/': 'commands',
   '@': 'files',
-  '#': 'connections',
   '&': 'repos',
 };
 
@@ -41,7 +39,6 @@ const HINT: Record<Mode, string> = {
   skills: 'Enter picks, Esc closes. What you type after the name is the task.',
   commands: 'Enter runs it, Esc closes.',
   files: 'Enter inserts the path, Esc closes.',
-  connections: 'Enter inserts the name; sending ticks it for this Session. Esc closes.',
   repos: 'Enter inserts the name; sending opens it to this Session. Esc closes.',
 };
 
@@ -49,21 +46,19 @@ const TITLE: Record<Mode, string> = {
   skills: 'Skills',
   commands: 'Commands',
   files: 'Files',
-  connections: 'Connections',
   repos: 'Repos',
 };
 
 /**
  * The menus above a Session's composer: `$` skills (Ops Console, Custom and, in a Repo, Project), `/` commands for the
- * Session, `@` files of the Session's Repo, or of every imported Repo when it has none, and `#` the Connections the
- * Session may tag (none in a PR Session), and `&` the other Repos it may open. Each reads when it opens.
+ * Session, `@` files of the Session's Repo, or of every imported Repo when it has none, and `&` the other Repos it may
+ * open. Each reads when it opens.
  * The word before the cursor opens a menu wherever it sits in the message. Arrows move, Enter or Tab picks, Escape closes until the word changes.
  */
 export function useComposerMenus({
   sessionId,
   token,
   enabled,
-  connectionsEnabled,
   repos,
   reposEnabled,
   ownRepoId,
@@ -72,18 +67,16 @@ export function useComposerMenus({
   onSkill,
 }: {
   sessionId: string;
-  /** The `$`, `@`, `/` or `#` word before the cursor, wherever it is in the message. */
+  /** The `$`, `@`, `/` or `&` word before the cursor, wherever it is in the message. */
   token: Token | null;
   enabled: boolean;
-  /** The Session has a Connection scope, so `#` can tag one. */
-  connectionsEnabled: boolean;
   /** The imported Repos, and whether the Session may open others (not a PR Session). */
   repos: Repo[];
   reposEnabled: boolean;
   /** The Session's own Repo, which `&` does not offer. */
   ownRepoId: string | null;
   commands: ComposerCommand[];
-  /** Puts the mention (`$name`, `@path`, `#name`) in the place of the word, or takes the word out for null. */
+  /** Puts the mention (`$name`, `@path`, `&name`) in the place of the word, or takes the word out for null. */
   replaceToken: (raw: string | null) => void;
   /** A skill was picked: the message may run it. */
   onSkill: (item: SkillMenuItem) => void;
@@ -92,13 +85,11 @@ export function useComposerMenus({
   const [active, setActive] = useState(0);
   const listId = useId();
   const wanted = enabled && token && dismissed !== token.key ? MODE[token.trigger] : null;
-  const mode =
-    (wanted === 'connections' && !connectionsEnabled) || (wanted === 'repos' && !reposEnabled) ? null : wanted;
+  const mode = wanted === 'repos' && !reposEnabled ? null : wanted;
   const q = token?.query ?? '';
   const asked = useSettled(q, 120);
   const skills = useSkillMenu(sessionId, asked, mode === 'skills');
   const files = useFileMenu(sessionId, asked, mode === 'files');
-  const connections = useConnections();
 
   const entries: Entry[] =
     mode === 'skills'
@@ -146,51 +137,34 @@ export function useComposerMenus({
                 </>
               ),
             }))
-          : mode === 'connections'
+          : mode === 'repos'
             ? ascending(
-                (connections.data?.data ?? []).filter(
-                  (connection) =>
-                    connection.access !== AccessLevel.None && connection.name.toLowerCase().startsWith(q.toLowerCase()),
+                repos.filter(
+                  (repo) =>
+                    repo.id !== ownRepoId &&
+                    !repo.missing &&
+                    taggable(repo.name) &&
+                    repo.name.toLowerCase().startsWith(q.toLowerCase()),
                 ),
-                (connection) => connection.name,
-              ).map((connection) => ({
-                key: connection.id,
-                pick: () => replaceToken(`#${connection.name}`),
+                (repo) => repo.name,
+              ).map((repo) => ({
+                key: repo.id,
+                pick: () => replaceToken(`&${repo.name}`),
                 row: (
                   <>
-                    <BrandIcon brand={CONNECTION_BRAND[connection.type]} size="sm" />
-                    <span className="min-w-0 flex-1 truncate font-mono font-semibold">{connection.name}</span>
+                    <span className="flex-none text-neutral-700">
+                      <FolderIcon size={16} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold">{repo.name}</span>
+                    {repo.remote_slug && (
+                      <span className="min-w-0 max-w-[45%] flex-none truncate text-xs text-neutral-700">
+                        {repo.remote_slug}
+                      </span>
+                    )}
                   </>
                 ),
               }))
-            : mode === 'repos'
-              ? ascending(
-                  repos.filter(
-                    (repo) =>
-                      repo.id !== ownRepoId &&
-                      !repo.missing &&
-                      taggable(repo.name) &&
-                      repo.name.toLowerCase().startsWith(q.toLowerCase()),
-                  ),
-                  (repo) => repo.name,
-                ).map((repo) => ({
-                  key: repo.id,
-                  pick: () => replaceToken(`&${repo.name}`),
-                  row: (
-                    <>
-                      <span className="flex-none text-neutral-700">
-                        <FolderIcon size={16} />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-mono font-semibold">{repo.name}</span>
-                      {repo.remote_slug && (
-                        <span className="min-w-0 max-w-[45%] flex-none truncate text-xs text-neutral-700">
-                          {repo.remote_slug}
-                        </span>
-                      )}
-                    </>
-                  ),
-                }))
-              : [];
+            : [];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pick goes back to the first row whenever the word changes
   useEffect(() => setActive(0), [token?.text]);
@@ -212,7 +186,7 @@ export function useComposerMenus({
 
   if (mode === null) return { onKey, menu: null, activeId: undefined };
   const optionId = (index: number) => `${listId}-${index}`;
-  const query = mode === 'skills' ? skills : mode === 'files' ? files : mode === 'connections' ? connections : null;
+  const query = mode === 'skills' ? skills : mode === 'files' ? files : null;
   return {
     onKey,
     activeId: entries.length > 0 ? optionId(Math.min(active, entries.length - 1)) : undefined,
@@ -236,10 +210,6 @@ export function useComposerMenus({
             {mode === 'skills' && q === '' ? (
               <>
                 No skills yet. Install some from <Link to="/skills?tab=discover">Discover</Link>.
-              </>
-            ) : mode === 'connections' && q === '' ? (
-              <>
-                No Connections with access yet. Add one in <Link to="/connections">Connections</Link>.
               </>
             ) : mode === 'repos' && q === '' ? (
               <>

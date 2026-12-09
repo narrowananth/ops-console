@@ -23,17 +23,18 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 - **Browser panel and Terminals.** A Session has a Chrome page you and the agent both drive, with Chrome's DevTools,
   element pick and Local servers, and a Terminals dock for shells and long-running processes.
 - **Connections in a Session.** Ask a question in plain words and have the agent query your databases. Every Session
-  reaches every Connection you added with access, and `#name` names one in a message. Answers come back as
-  Results and a Comparison.
+  reaches every Connection you added with access, so it just uses the one your question needs. Answers come back as
+  Results and a Comparison. To add, change or remove a Connection, ask the agent in any Session: it checks the login
+  before it saves, and asks for a password in a masked field it never sees.
 - **Triggers and Skills.** Each agent button runs the console's own skill for its work, in one run, with nothing to
   set up. Your own skills and the built-in packs run from a Session message with `$name`.
 - **Integrations, Connections and MCP Servers.** Twenty-one Connectors sign in once, for every Claude account through the Console relay (Datadog,
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
   sources besides Datadog, Figma, Notion, Shortcut, Render and Terraform), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled
-  health checks say when any of them breaks.
-- **Anonymous Sessions.** A Session with no Repo can also add Connections, MCP Servers and Connectors from what you type,
-  after you approve each one, and asks for a password in a masked field the agent never sees. Accounts & Privacy shows
-  whether Full Disk Access and Start at login work.
+  health checks say when any of them breaks, and a Session that used a failing Connection says so.
+- **Set up from a Session.** Any Session can add Connections, MCP Servers and Connectors from what you type, or from
+  what it finds in your files, other apps' Keychain items and the databases running on your Mac. Accounts & Privacy
+  shows whether Full Disk Access and Start at login work.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
   made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
   Session. A run cut by a passing failure retries after 5 s, 30 s and 2 min, and one a restart cut off carries on while Auto-switch or Smart

@@ -13,6 +13,7 @@ import {
   type UpdateConnection,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
+import { ConnectionLookup } from '../agent/connection-lookup';
 import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
@@ -49,6 +50,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   private storedRead: Promise<void> | null = null;
   /** Checks and tests the operator started, still running. */
   private operatorWork = 0;
+  /** Connections checked again after a failed call, while that check runs: one at a time each. */
+  private readonly rechecking = new Set<string>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -57,10 +60,39 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     @Inject(McpServersService) private readonly mcp: McpServersService,
     @Inject(ConnectionServers) private readonly servers: ConnectionServers,
     @Inject(LAUNCH_DIR) private readonly launchDir: string,
+    @Inject(ConnectionLookup) private readonly lookup: ConnectionLookup,
   ) {}
 
   onModuleInit(): void {
     this.servers.use(() => this.rows().map((row) => row.name));
+    // The runtime ties an MCP tool call to the Connection whose server it is, and reports a failed one back.
+    this.lookup.use((server) => {
+      const row = this.store.db.select().from(connections).where(eq(connections.name, server)).get();
+      return row ? { id: row.id, name: row.name, type: row.type, access: row.access } : null;
+    });
+    this.lookup.onFailure((id) => this.recheck(id));
+  }
+
+  /** The Connection with this name; a 404 names the ones there are. */
+  named(name: string): Connection {
+    const row = this.rows().find((candidate) => candidate.name === name);
+    if (row) return this.view(row);
+    const names = this.rows().map((candidate) => candidate.name);
+    throw new ApiError(
+      404,
+      ErrorCode.NotFound,
+      `no Connection named ${name}; the Connections are ${names.length > 0 ? names.join(', ') : 'none'}`,
+    );
+  }
+
+  /** A call to the Connection's server failed: the scheduled kind of check runs again, once at a time. */
+  private recheck(id: string): void {
+    if (this.rechecking.has(id) || !this.store.db.select().from(connections).where(eq(connections.id, id)).get())
+      return;
+    this.rechecking.add(id);
+    void this.check(id, { scheduled: true })
+      .catch((error) => this.logger.warn(`checking connection ${id} again failed: ${String(error)}`))
+      .finally(() => this.rechecking.delete(id));
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -150,7 +182,11 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     if (changed) {
       await this.tester.forget?.(id);
       if (name !== row.name) this.leave(row.name);
-      this.sync(id, name, () => this.register(name, { type: row.type, config, secret, access }));
+      // As after a create: the changed Connection is checked again, so an old failure clears once it answers.
+      this.sync(id, name, async () => {
+        await this.register(name, { type: row.type, config, secret, access });
+        void this.check(id).catch((error) => this.logger.warn(`checking ${name} failed: ${String(error)}`));
+      });
     }
     this.store.write((tx) => {
       tx.update(connections)
@@ -166,8 +202,9 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     await this.keychain.delete(secretKey(id));
     this.stored.delete(id);
     await this.tester.forget?.(id);
-    this.store.write((tx) => {
+    this.store.write((tx, emit) => {
       tx.delete(connections).where(eq(connections.id, id)).run();
+      emit('connection.removed', { id });
     });
     this.leave(row.name);
   }
@@ -221,6 +258,16 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const launch = launchFor({ type, config, secret, access: AccessLevel.Read, launchDir: this.launchDir });
     if (!launch) return { status: HealthStatus.Fail, latency_ms: null, detail: `no MCP server for ${type}` };
     return this.tester.run(type, launch, pool);
+  }
+
+  /**
+   * Tests an edit before it is saved: the merged config, and the new secret or else the stored one. Nothing is stored.
+   */
+  async testChange(id: string, body: UpdateConnection): Promise<ConnectionTestResult> {
+    const row = this.row(id);
+    const stored = JSON.parse(row.config) as Record<string, unknown>;
+    const config = body.config === undefined ? stored : mergeConfig(stored, body.config);
+    return this.test(row.type, config, body.secret ?? (await this.keychain.get(secretKey(id))));
   }
 
   /** The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the operator's own work. */

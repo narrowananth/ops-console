@@ -74,94 +74,22 @@ async function mockSession(page: Page, sent: unknown[], overrides: Record<string
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-test('typing # lists the Connections with access A to Z, filters by the typed name, and Enter inserts its chip', async ({
+test("# opens no menu and a Connection's #name stays text: every Session reaches every Connection", async ({
   page,
 }) => {
   const sent: unknown[] = [];
   await mockSession(page, sent);
   const box = page.getByRole('textbox', { name: 'Message' });
-  const menu = page.getByRole('listbox', { name: 'Connections' });
+  await expect(box).toHaveAttribute('aria-placeholder', 'Ask anything. @ files, $ skills, / commands, & repos');
 
   await box.click();
-  await page.keyboard.type('how many shops in #');
-  // redis-local has Access Level none, so it is not offered.
-  await expect(menu.getByRole('option')).toHaveText([/mongo-prod/, /pg-staging/, /pg-tenant/]);
-  // No Connection carries a PROD tag, whatever its name.
-  await expect(menu).not.toContainText('PROD');
-
-  await page.keyboard.type('pg-');
-  await expect(menu.getByRole('option')).toHaveText([/pg-staging/, /pg-tenant/]);
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
-  await expect(menu).toHaveCount(0);
-  // The pick is a chip like a skill's, in the middle of the sentence; the message still reads `#pg-tenant`.
-  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
-  await expect(box).toHaveText('how many shops in pg-tenant ');
-
-  await page.keyboard.type('and #zzz');
-  await expect(menu).toContainText('No connections match');
-  await page.keyboard.press('Escape');
-  await expect(menu).toHaveCount(0);
+  await page.keyboard.type('how many shops in #pg');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await page.keyboard.type('-tenant and ## ');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(box.locator('[data-mention]')).toHaveCount(0);
+  await expect(box).toHaveText('how many shops in #pg-tenant and ## ');
 
   await page.keyboard.press('Enter');
-  await expect.poll(() => sent).toEqual([{ text: 'how many shops in #pg-tenant and #zzz' }]);
-});
-
-test('Tab picks the first Connection and a click picks another', async ({ page }) => {
-  await mockSession(page, []);
-  const box = page.getByRole('textbox', { name: 'Message' });
-  const menu = page.getByRole('listbox', { name: 'Connections' });
-  await box.click();
-  await page.keyboard.type('#m');
-  await page.keyboard.press('Tab');
-  await expect(box.getByRole('img', { name: 'Connection mongo-prod' })).toBeVisible();
-  await page.keyboard.type('#');
-  await menu.getByRole('option', { name: /pg-staging/ }).click();
-  await expect(box.getByRole('img', { name: 'Connection pg-staging' })).toBeVisible();
-  await expect(box).toHaveText('mongo-prod pg-staging ');
-});
-
-test('a #name typed out in full becomes a chip at the space, and a word that is no Connection stays text', async ({
-  page,
-}) => {
-  const sent: unknown[] = [];
-  await mockSession(page, sent);
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.click();
-  await page.keyboard.type('count rows in #pg-tenant ');
-  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
-  // Access Level none is not offered, so it is not drawn as a Connection either.
-  await page.keyboard.type('and #redis-local ');
-  await expect(box.getByRole('img', { name: 'Connection redis-local' })).toHaveCount(0);
-  await page.keyboard.press('Enter');
-  await expect.poll(() => sent).toEqual([{ text: 'count rows in #pg-tenant and #redis-local' }]);
-});
-
-test('a chip in the middle of the message is taken whole by Backspace', async ({ page }) => {
-  await mockSession(page, []);
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.click();
-  await page.keyboard.type('a #pg-tenant ');
-  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toBeVisible();
-  await page.keyboard.press('Backspace');
-  await page.keyboard.press('Backspace');
-  await expect(box.getByRole('img', { name: 'Connection pg-tenant' })).toHaveCount(0);
-});
-
-test('a heading marker or ## opens no menu', async ({ page }) => {
-  await mockSession(page, []);
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.click();
-  await page.keyboard.type('# ');
-  await expect(page.getByRole('listbox', { name: 'Connections' })).toHaveCount(0);
-  await page.keyboard.type('##');
-  await expect(page.getByRole('listbox', { name: 'Connections' })).toHaveCount(0);
-});
-
-test('a PR Session shows no # menu', async ({ page }) => {
-  await mockSession(page, [], { kind: 'repo', repo_id: 'r1', branch: 'feat', pr_number: 7, pr_action: 'review' });
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.click();
-  await page.keyboard.type('look at #pg');
-  await expect(page.getByRole('listbox', { name: 'Connections' })).toHaveCount(0);
+  await expect.poll(() => sent).toEqual([{ text: 'how many shops in #pg-tenant and ##' }]);
 });

@@ -41,7 +41,7 @@ Integrations also lists programs that are already on your Mac, in two groups und
 - On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
 - Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest. This is how you see what a Connect will need before you press it.
 
-The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, show on the Connections page under On this Mac, with a Set up button. Nothing is read from them until you add one as a Connection.
+The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, are listed on no page; On this Mac only says how many Docker holds. Ask the agent in a Session, and it finds them and sets one up as a Connection. Nothing is read from them until it does. See [Connections](/docs/sessions/#connections).
 
 ## Connect
 
@@ -314,13 +314,13 @@ Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise o
 
 ## Checks and Disconnect
 
-The console checks every Connector, MCP Server and Connection on a schedule, with no browser open. Integrations checks every hour and Connections every two hours unless you change it to 30 minutes, 2, 6, 12 or 24 hours, or off. A list read also checks a connected Connector whose last check is older than 10 minutes, and Check now starts a run at once. A failing item shows why and since when, a red count appears on the sidebar entry, and an item that answers again reads Recovered for an hour. A Connector and the MCP Server it rides count as one item, so the count, the problem list and Needs attention agree; when only the server fails, the Connector shows the server's reason. With the alert switch on in Notifications, a desktop alert tells you when one breaks.
+The console checks every Connector, MCP Server and Connection on a schedule, with no browser open. Integrations checks every hour unless you change it to 30 minutes, 2, 6, 12 or 24 hours, or off, and Connections every two hours. A list read also checks a connected Connector whose last check is older than 10 minutes, and Check now starts a run at once. A failing item shows why and since when, a red count appears on the sidebar entry, and an item that answers again reads Recovered for an hour. A Connector and the MCP Server it rides count as one item, so the count, the problem list and Needs attention agree; when only the server fails, the Connector shows the server's reason. A failing Connection also shows in a Session whose runs used it. With the alert switch on in Notifications, a desktop alert tells you when one breaks.
 
 Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off.
 
 ## MCP Servers and Connections
 
-Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account you use, whichever hub you pick. They are separate from Connections, which are the databases the agent may query, each with an Environment and an Access Level.
+Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account you use, whichever hub you pick. They are separate from Connections, which are the databases the agent may query, each with an Access Level. You add and change Connections by asking the agent in a Session. See [Connections](/docs/sessions/#connections).
 
 ## Integration commands
 

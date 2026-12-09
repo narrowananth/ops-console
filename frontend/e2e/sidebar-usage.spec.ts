@@ -147,6 +147,10 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   await expect(ops).toContainText('ACTIVE');
   await expect(ops).toContainText('76% · resets in');
   await expect(ops).toContainText('58% · resets in');
+  // Each bar stops at 15rem, well short of the popover's width, with its percent right after it.
+  const bars = ops.locator('[aria-hidden].h-1\\.5.bg-neutral-200');
+  await expect(bars).toHaveCount(2);
+  for (const bar of await bars.all()) expect((await bar.boundingBox())?.width ?? 0).toBeLessThanOrEqual(240);
   await expect(ops.getByRole('button', { name: 'Use ops@example.com' })).toHaveCount(0);
   await expect(popover.getByRole('listitem', { name: 'sam@example.com' })).toContainText('PICK');
   const dev = popover.getByRole('listitem', { name: 'dev@example.com' });

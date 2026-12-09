@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFile
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { listLocalDir, readLocalFile } from '../src/anonymous-tools/local-sources';
+import { listLocalDir, readLocalFile } from '../src/setup-tools/local-sources';
 
 const keep = () => 1;
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'local-sources-')));

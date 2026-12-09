@@ -414,12 +414,8 @@ export function outputsByMessage(messages: Message[], files: OutputFile[]): Map<
 
 /** Text with a chip for each `$skill` and `@file` mention in it. */
 function MentionedText({ text }: { text: string }) {
-  const connections = useConnections();
   const repos = useRepos();
-  const names: KnownNames = {
-    connections: new Set((connections.data?.data ?? []).map((one) => one.name)),
-    repos: new Set((repos.data?.data ?? []).map((one) => one.name)),
-  };
+  const names: KnownNames = { repos: new Set((repos.data?.data ?? []).map((one) => one.name)) };
   const nodes: ReactNode[] = [];
   let at = 0;
   for (const { raw, start, end } of mentionsIn(text, names)) {

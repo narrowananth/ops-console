@@ -201,7 +201,7 @@ test('a Connector card shows how it connects, its status and one action, and ope
   await expect(main.getByText('Connect Datadog to Ops Console')).toBeVisible();
 });
 
-test('a running Docker with databases in its containers says so and links to Connections', async ({ page }) => {
+test('a running Docker with databases in its containers says so and that the agent sets them up', async ({ page }) => {
   const { main } = await openIntegrations(page, {}, [
     found('docker:postgres:5432:shop-db', 'shop-db'),
     found('docker:redis:6379:cache', 'cache', { type: 'redis', port: 6379 }),
@@ -210,9 +210,9 @@ test('a running Docker with databases in its containers says so and links to Con
   ]);
 
   const callout = main.getByText(/Docker is running and/);
-  await expect(callout).toContainText('Docker is running and 2 databases were found in its containers.');
-  await callout.getByRole('link', { name: /in Connections/ }).click();
-  await expect(page).toHaveURL(/\/connections/);
+  await expect(callout).toHaveText(
+    'Docker is running and 2 databases were found in its containers. Ask the agent in any Session to set them up as Connections.',
+  );
 });
 
 test('no callout when Docker is not running or nothing was found in it', async ({ page }) => {

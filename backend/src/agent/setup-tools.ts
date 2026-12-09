@@ -1,0 +1,193 @@
+import { tool } from '@anthropic-ai/claude-agent-sdk';
+import { AccessLevel, ConnectionType, ConnectorId, createConnectionSchema } from '@ops-console/shared';
+import { z } from 'zod';
+import { validationFailed } from '../common/errors';
+import { CONSOLE_TOOLS_SERVER, guarded, text } from './session-tools';
+
+const secret = z
+  .string()
+  .min(1)
+  .optional()
+  .describe('A `{{secret:<n>}}` placeholder, or a secret the operator already wrote in the chat');
+
+const connectionFields = {
+  type: z.enum(ConnectionType),
+  config: z
+    .record(z.string(), z.unknown())
+    .describe("The type's non-secret fields, such as host, port, database, user"),
+  secret,
+};
+
+const check = z
+  .boolean()
+  .optional()
+  .describe(
+    'true (the default): run one read with these settings first and store them only when it succeeds. false: store them at once, unchecked.',
+  );
+
+/** What each of the Setup tools takes. */
+const setupToolSchemas = {
+  test_connection: z.object(connectionFields),
+  save_connection: z.object({
+    name: createConnectionSchema.shape.name,
+    access: z.enum(AccessLevel).optional(),
+    ...connectionFields,
+    check,
+  }),
+  update_connection: z.object({
+    name: z.string().describe('The Connection to change, as list_connections names it'),
+    rename: createConnectionSchema.shape.name.optional(),
+    config: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe('Only the fields that change, such as host or user; the rest stay'),
+    access: z.enum(AccessLevel).optional(),
+    secret,
+    check,
+  }),
+  delete_connection: z.object({ name: z.string() }),
+  check_connection: z.object({ name: z.string() }),
+  find_local_databases: z.object({}),
+  connect_connector: z.object({ id: z.enum(ConnectorId) }),
+  authenticate_mcp_server: z.object({ name: z.string() }),
+  request_secret: z.object({
+    label: z.string().min(1).describe('What the secret is, such as "Postgres password for orders"'),
+  }),
+  list_connections: z.object({}),
+  list_mcp_servers: z.object({}),
+  read_local_file: z.object({
+    path: z.string().describe('Absolute, or starting at the home folder: `~/.pgpass`'),
+    pick: z
+      .array(z.string())
+      .optional()
+      .describe('Keys down to the part of a JSON file to return: `["mcpServers"]` from `~/.claude.json`'),
+  }),
+  list_local_folder: z.object({ path: z.string().describe('Absolute, or starting at the home folder: `~/Library`') }),
+  fetch_url: z.object({ url: z.string() }),
+  list_keychain_items: z.object({ filter: z.string().describe('Part of the name, such as "TablePlus" or a host') }),
+  read_keychain_secret: z.object({
+    kind: z.enum(['generic', 'internet']).optional(),
+    service: z.string(),
+    account: z.string().optional(),
+  }),
+  add_mcp_server: z.object({
+    name: z.string(),
+    url: z.string(),
+    transport: z.enum(['http', 'sse']).optional(),
+    headers: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe('Such as Authorization; a secret goes in as its `{{secret:<n>}}`'),
+  }),
+} as const;
+
+export type SetupToolName = keyof typeof setupToolSchemas;
+
+const SETUP_TOOL_NAMES = Object.keys(setupToolSchemas) as SetupToolName[];
+
+/** One call of one tool, its input already checked. */
+export type SetupCall = {
+  [Name in SetupToolName]: { tool: Name; input: z.infer<(typeof setupToolSchemas)[Name]> };
+}[SetupToolName];
+
+/** The tool's name as Claude Code reports it, and the name back from it; undefined for any other tool. */
+export const setupToolId = (name: SetupToolName): string => `mcp__${CONSOLE_TOOLS_SERVER}__${name}`;
+
+export function setupToolOf(toolName: string): SetupToolName | undefined {
+  return SETUP_TOOL_NAMES.find((name) => setupToolId(name) === toolName);
+}
+
+/** The call a tool name and its raw input make, or why the input is wrong. */
+export function parseSetupCall(name: SetupToolName, input: unknown): { call: SetupCall } | { error: string } {
+  const parsed = setupToolSchemas[name].safeParse(input);
+  if (!parsed.success) {
+    const where = parsed.error.issues.map((issue) => issue.path.join('.') || 'input').join(', ');
+    return { error: `${name} was not given valid input (${where}).` };
+  }
+  return { call: { tool: name, input: parsed.data } as SetupCall };
+}
+
+/** What the Action Log row records. It holds no secret. */
+export type ToolPlan = {
+  /** Where the call reaches, for the Action Log. */
+  target: string;
+  /** The Action Log's command text. */
+  command: string;
+};
+
+/** What the Setup tools call. The Setup tools module provides it. */
+export interface SetupTools {
+  /** Whether this Session's chat gets the tools. */
+  offers(sessionId: string): boolean;
+  /** Says what the call will do, for its Action Log row. Throws an `ApiError` when it cannot run. */
+  plan(sessionId: string, call: SetupCall): ToolPlan;
+  /** Runs the call. A secret in the answer is a `{{secret:<n>}}` placeholder: only the daemon holds the value. */
+  run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown>;
+}
+
+/**
+ * What the agent is told about the Setup tools, after its Session's instructions. A run that has the tools gets it; no
+ * other run does.
+ */
+export const SETUP_INSTRUCTIONS = `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: the operator creates, changes and deletes Connections by asking you.
+- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user and Access Level from what the operator wrote, and ask for what is missing.
+- Pick the Connection yourself. Call list_connections first. Before saving one, look for a Connection that already reaches the same database (same type, host, port and database) or has the name the operator used, and change that one with update_connection instead of saving a second. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
+- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; say why it failed and ask what to change. When the operator asks to store without a check, or the database cannot be reached from this Mac, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a kafka Connection, which has no server to check with yet, is stored unchecked. test_connection only tries settings and stores nothing.
+- delete_connection removes the Connection, its Keychain item and its MCP Server. check_connection runs a saved Connection's check again and records its status. When a Connection's tools fail with a sign-in or connection error, call check_connection, tell the operator what failed, and offer to change it.
+- A Connection you save or change reaches the operator's next message, not this one.
+- A secret from a file, a page, a Keychain item or a masked field reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value. When the operator already wrote one in the chat, pass it on as it is.
+- find_local_databases lists databases on this Mac, in Docker or installed, that are not Connections yet. To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
+- Places worth a look on macOS when the operator names none: TablePro (~/Library/Application Support/TablePro/connections.json), TablePlus, DBeaver (~/Library/DBeaverData/workspace6/General/.dbeaver/data-sources.json), DataGrip, pgAdmin, MongoDB Compass, RedisInsight, ~/.pgpass, ~/.my.cnf, and .env or docker-compose.yml files in the operator's projects.
+- Many apps keep passwords in the Keychain. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder after macOS asks the operator to allow it. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.
+- List what you found and ask which to bring in, then save them one at a time. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash. For mongodb the secret is the whole connection string; a clickhouse port is its http_port. For firebase the config is project_id, services (any of realtime_database, firestore, auth, storage) and, for realtime_database, database_url (the address Firebase shows on the Realtime Database page, such as https://my-project-default-rtdb.firebaseio.com; ask for it), and the secret is the service-account key, as JSON or base64, for that same project.
+- A database URL (postgres://, mongodb+srv://, redis://) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
+
+const DESCRIPTIONS: Record<SetupToolName, string> = {
+  test_connection: 'Starts the database server with the given secret and runs one read. Stores nothing.',
+  save_connection:
+    'Saves a new Connection: the secret in the Keychain, the rest in the console, and its MCP Server. Checks first unless check is false. Fails if the name is taken: change that Connection with update_connection.',
+  update_connection:
+    'Changes a Connection by name: rename, config fields, Access Level or a new secret. Checks the changed settings first unless check is false; a failed check changes nothing.',
+  delete_connection: 'Deletes a Connection by name: its Keychain item, its settings and its MCP Server.',
+  check_connection: "Runs a saved Connection's check again and records its status and why it failed.",
+  find_local_databases:
+    'Finds databases on this Mac, in Docker or installed, that are not Connections yet: type, host, port and where it was found.',
+  connect_connector: 'Starts the sign-in of a Connector. The operator finishes it in the browser.',
+  authenticate_mcp_server:
+    'Starts the browser sign-in of a registered MCP Server. The operator finishes it in the browser.',
+  request_secret:
+    'Asks the operator for a secret in a masked field in this Session. Returns the `{{secret:<n>}}` placeholder to pass on as a secret. You never see the value. Use it instead of asking the operator to type a password into the chat.',
+  list_connections:
+    'The Connections the console has: name, type, Access Level, non-secret config, and the status of the last check with why it failed.',
+  list_mcp_servers:
+    'The MCP Servers the console has, from every account and Repo: name, scope, transport and URL. No headers.',
+  read_local_file:
+    "Reads a text file on the operator's machine, up to 512 KB. Secrets in it come back as `{{secret:<n>}}`. For a big JSON file, `pick` returns one part of it, from a file of any size.",
+  list_local_folder: "Lists a folder on the operator's machine: each entry's name, kind and size.",
+  fetch_url: 'Fetches an http or https page as text, up to 1 MB. Secrets in it come back as `{{secret:<n>}}`.',
+  list_keychain_items:
+    "Finds the operator's macOS Keychain items by service, account or label. Never returns a secret.",
+  read_keychain_secret:
+    "Reads one Keychain item's secret, after macOS asks the operator to allow it. Returns its `{{secret:<n>}}` placeholder.",
+  add_mcp_server:
+    'Registers a remote MCP Server by URL for every account. Start its sign-in with authenticate_mcp_server.',
+};
+
+/** The tools themselves. The runtime's PreToolUse hook logs each call before it gets here. */
+export function setupSessionTools(tools: SetupTools, sessionId: string, runSignal?: AbortSignal) {
+  const make = <Name extends SetupToolName>(name: Name) =>
+    tool(name, DESCRIPTIONS[name], setupToolSchemas[name].shape, (args, extra) =>
+      guarded(
+        async () => {
+          // The same rules as the console's own routes, whoever calls: a name the REST routes refuse is refused here.
+          const parsed = parseSetupCall(name, args);
+          if ('error' in parsed) throw validationFailed(parsed.error);
+          return text(await tools.run(sessionId, parsed.call, runSignal));
+        },
+        `${name} failed.`,
+        extra,
+        runSignal,
+      ),
+    );
+  return SETUP_TOOL_NAMES.map(make);
+}

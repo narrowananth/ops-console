@@ -27,7 +27,7 @@ src/
 ├── workspace/          # pull requests, PR action Sessions, Agent Reviews
 ├── monitor/            # Services, Scans, Alerts, Verification, Fix
 ├── devtools/           # devtools Sessions scoped to Connections
-├── anonymous-tools/    # the setup tools of an Anonymous Session, masked secrets
+├── setup-tools/        # the Setup tools of every Session's chat: Connections, Connectors, MCP Servers, masked secrets
 ├── machine/            # Full Disk Access and Start at login gates, Local tools
 └── updates/            # newest GitHub release, install, auto-update
 drizzle/                # Drizzle Kit output, never edited once applied

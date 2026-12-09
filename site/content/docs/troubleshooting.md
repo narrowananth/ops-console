@@ -112,7 +112,7 @@ The On this machine section gives a reason, such as `it is not an app bundle` or
 
 ### Full Disk Access is off
 
-`An Anonymous Session's agent cannot read protected folders until you turn this on in System Settings.`
+`The agent cannot read protected folders until you turn this on in System Settings.`
 
 On Accounts & Privacy, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
 

@@ -1,12 +1,22 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { createMcpServerSchema, ErrorCode, type SecretRequest, SessionKind } from '@ops-console/shared';
-import { type AnonymousCall, type AnonymousTools, type ToolPlan } from '../agent/anonymous-tools';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  type Connection,
+  type ConnectionTestResult,
+  createMcpServerSchema,
+  ErrorCode,
+  HealthStatus,
+  type SecretRequest,
+  type UpdateConnection,
+} from '@ops-console/shared';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
+import { type SetupCall, type SetupTools, type ToolPlan } from '../agent/setup-tools';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { ConnectionsService } from '../connections/connections.service';
+import { hasServer } from '../connections/launch';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { STORE, type Store } from '../db/store';
+import { LocalDatabasesService } from '../machine/local-databases';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import { rememberSecret } from '../secrets/secret-values';
 import { fetchUrl, LOCAL_KEYCHAIN, type LocalKeychain, listLocalDir, readLocalFile } from './local-sources';
@@ -17,37 +27,60 @@ type Pending = { sessionId: string; label: string; resolve(placeholder: string):
 const where = (config: Record<string, unknown>) =>
   `${String(config.host ?? '')}${config.port ? `:${String(config.port)}` : ''}${config.database ? `/${String(config.database)}` : ''}`;
 
+/** What the agent reads of a Connection: everything but the secret, which it never gets back. */
+const brief = ({ name, type, access, config, status, status_detail, last_checked_at }: Connection) => ({
+  name,
+  type,
+  access,
+  config,
+  status,
+  status_detail,
+  last_checked_at,
+});
+
+/** A save or a change that waits for its check: it runs only when the check reads ok. */
+async function checked<T>(
+  check: boolean,
+  test: () => Promise<ConnectionTestResult>,
+  store: () => Promise<T>,
+): Promise<{ stored: false; check: ConnectionTestResult } | { stored: true; check?: ConnectionTestResult; result: T }> {
+  if (!check) return { stored: true, result: await store() };
+  const result = await test();
+  if (result.status !== HealthStatus.Ok) return { stored: false, check: result };
+  return { stored: true, check: result, result: await store() };
+}
+
 /**
- * The setup tools of an Anonymous Session, in the daemon. Secrets the tools read or the operator types are kept here in
+ * The Setup tools of a Session's chat, in the daemon. Secrets the tools read or the operator types are kept here in
  * memory, per Session, and the agent gets `{{secret:<n>}}` placeholders: the value is swapped back in only inside a
- * call the console runs (a test, a save, a header), and the Keychain gets it when a Connection is saved.
+ * call the console runs (a test, a save, a header), and the Keychain gets it when a Connection is saved or changed.
  */
 @Injectable()
-export class AnonymousToolsService implements AnonymousTools {
+export class SetupToolsService implements SetupTools {
   /** Placeholder `{{secret:<n>}}` is `secrets.get(session)[n - 1]`. Daemon memory only. */
   private readonly secrets = new Map<string, string[]>();
   private readonly requests = new Map<string, Pending>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(SessionsService) sessions: SessionsService,
     @Inject(ConnectionsService) private readonly connections: ConnectionsService,
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(McpServersService) private readonly mcp: McpServersService,
     @Inject(LOCAL_KEYCHAIN) private readonly keychain: LocalKeychain,
     @Inject(AgentRuntime) runtime: AgentRuntime,
+    @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
   ) {
-    runtime.setAnonymousTools(this);
+    runtime.setSetupTools(this);
     sessions.onRemoved((id) => this.forget(id));
   }
 
-  /** An Anonymous Session no Alert made: a Verification or Fix keeps working in its own clone. */
-  offers(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
-    return session.kind === SessionKind.Anonymous && session.alertId === null;
+  /** Every Session's chat: the operator sets up and looks after Connections by asking the agent. */
+  offers(): boolean {
+    return true;
   }
 
-  plan(sessionId: string, call: AnonymousCall): ToolPlan {
+  plan(sessionId: string, call: SetupCall): ToolPlan {
     switch (call.tool) {
       case 'test_connection': {
         this.resolve(sessionId, call.input.secret);
@@ -63,9 +96,27 @@ export class AnonymousToolsService implements AnonymousTools {
         const at = where(config);
         return {
           target: `connection ${name}`,
-          command: `save_connection ${name} ${type} ${at}`,
+          command: `save_connection ${name} ${type} ${at}${call.input.check === false ? ' (no check)' : ''}`,
         };
       }
+      case 'update_connection': {
+        this.resolve(sessionId, call.input.secret);
+        const { name, rename, config, access, secret } = call.input;
+        const changes = [
+          rename && `name ${rename}`,
+          config && `config ${Object.keys(config).join(', ')}`,
+          access && `access ${access}`,
+          secret && 'secret',
+        ].filter(Boolean);
+        return {
+          target: `connection ${name}`,
+          command: `update_connection ${name}${changes.length > 0 ? ` (${changes.join('; ')})` : ''}${call.input.check === false ? ' (no check)' : ''}`,
+        };
+      }
+      case 'delete_connection':
+        return { target: `connection ${call.input.name}`, command: `delete_connection ${call.input.name}` };
+      case 'check_connection':
+        return { target: `connection ${call.input.name}`, command: `check_connection ${call.input.name}` };
       case 'connect_connector':
         return {
           target: `connector ${call.input.id}`,
@@ -107,10 +158,12 @@ export class AnonymousToolsService implements AnonymousTools {
       case 'list_connections':
       case 'list_mcp_servers':
         return { target: 'console', command: call.tool };
+      case 'find_local_databases':
+        return { target: 'this Mac', command: call.tool };
     }
   }
 
-  async run(sessionId: string, call: AnonymousCall, signal: AbortSignal | undefined): Promise<unknown> {
+  async run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown> {
     const keep = (value: string) => this.keep(sessionId, value);
     switch (call.tool) {
       case 'request_secret':
@@ -118,10 +171,58 @@ export class AnonymousToolsService implements AnonymousTools {
       case 'test_connection':
         return this.connections.test(call.input.type, call.input.config, this.resolve(sessionId, call.input.secret));
       case 'save_connection': {
-        return this.connections.create({
-          ...call.input,
-          secret: this.resolve(sessionId, call.input.secret) ?? undefined,
-        });
+        const { check = true, ...input } = call.input;
+        if ((await this.connections.list()).data.some((connection) => connection.name === input.name)) {
+          throw new ApiError(
+            409,
+            ErrorCode.Duplicate,
+            `${input.name} is already a Connection: change it with update_connection, or save under another name`,
+          );
+        }
+        const body = { ...input, secret: this.resolve(sessionId, input.secret) ?? undefined };
+        // A type with no MCP server yet (kafka) has nothing to check with: it is stored unchecked.
+        const saved = await checked(
+          check && hasServer(body.type),
+          () => this.connections.test(body.type, body.config, body.secret ?? null),
+          () => this.connections.create(body),
+        );
+        return saved.stored
+          ? { saved: true, ...(saved.check ? { check: saved.check } : {}), connection: brief(saved.result) }
+          : { saved: false, check: saved.check, note: 'Nothing was stored.' };
+      }
+      case 'update_connection': {
+        const { name, rename, config, access, check = true } = call.input;
+        const { id, type } = this.connections.named(name);
+        const secret = this.resolve(sessionId, call.input.secret);
+        const patch: UpdateConnection = {
+          ...(rename === undefined ? {} : { name: rename }),
+          ...(config === undefined ? {} : { config }),
+          ...(access === undefined ? {} : { access }),
+          ...(secret === null ? {} : { secret }),
+        };
+        // Only a new config or secret can stop it answering: a rename or an Access Level is stored at once.
+        const reaches = config !== undefined || secret !== null;
+        const changed = await checked(
+          check && reaches && hasServer(type),
+          () => this.connections.testChange(id, patch),
+          () => this.connections.update(id, patch),
+        );
+        return changed.stored
+          ? { updated: true, ...(changed.check ? { check: changed.check } : {}), connection: brief(changed.result) }
+          : { updated: false, check: changed.check, note: `${name} keeps its old settings.` };
+      }
+      case 'delete_connection': {
+        const { id } = this.connections.named(call.input.name);
+        await this.connections.remove(id);
+        return { deleted: call.input.name };
+      }
+      case 'check_connection': {
+        const { id } = this.connections.named(call.input.name);
+        return { name: call.input.name, ...(await this.connections.check(id)) };
+      }
+      case 'find_local_databases': {
+        if (!this.localDatabases) throw new ApiError(503, ErrorCode.UpstreamFailed, 'finding local databases is off');
+        return (await this.localDatabases.scan()).data.filter((found) => !found.ignored);
       }
       case 'connect_connector':
         await this.connectors.connect(call.input.id);
@@ -130,12 +231,7 @@ export class AnonymousToolsService implements AnonymousTools {
         await this.mcp.authenticate(call.input.name);
         return { started: call.input.name };
       case 'list_connections':
-        return (await this.connections.list()).data.map(({ name, type, access, config }) => ({
-          name,
-          type,
-          access,
-          config,
-        }));
+        return (await this.connections.list()).data.map(brief);
       case 'list_mcp_servers':
         return this.mcp.registeredServers();
       case 'read_local_file':
@@ -203,7 +299,7 @@ export class AnonymousToolsService implements AnonymousTools {
   }
 
   /** Remote servers only: a stdio server is a command the daemon would run. */
-  private addMcpBody(sessionId: string, input: Extract<AnonymousCall, { tool: 'add_mcp_server' }>['input']) {
+  private addMcpBody(sessionId: string, input: Extract<SetupCall, { tool: 'add_mcp_server' }>['input']) {
     const headers = Object.fromEntries(
       Object.entries(input.headers ?? {}).map(([name, value]) => [name, this.substitute(sessionId, value)]),
     );

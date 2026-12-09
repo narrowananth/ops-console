@@ -19,17 +19,18 @@ What the console still does in a run, in every Access mode:
 
 - it pushes and opens pull requests, in the daemon, as the operator, when the agent calls its tool
   ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md));
-- a Session reaches only the Connections in its scope, and a Trigger run gets only its skills
+- a Session reaches only the Connections whose Access Level is not none, and a Trigger run gets only its skills
   ([ADR 0010](0010-a-trigger-runs-one-skill.md));
 - every Bash and MCP call writes an Action Log row before it runs;
 - a password or credential the console stores in the Keychain is shown as `[redacted]` wherever it would reach the
   operator, and the call that holds it still runs ([ADR 0004](0004-secrets-in-keychain.md)).
 
-The setup tools of an Anonymous Session run in the daemon. They save Connections, register MCP Servers and Connectors,
-read the operator's Keychain, and read a local file or folder or a web page, each at once. The file and folder reads open
-any path the operator can, the Keychain folder and `~/.ops-console` included, and what they return has its secrets
-swapped for placeholders. A Session process (the Terminals dock) and the Session's browser page run as the operator too,
-outside any agent run ([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)).
+The Setup tools of a Session message, in any Session, run in the daemon. They add, edit and delete Connections,
+register MCP Servers and Connectors, read the operator's Keychain, and read a local file or folder or a web page, each at
+once. The file and folder reads open any path the operator can, the Keychain folder and `~/.ops-console` included, and
+what they return has its secrets swapped for placeholders. A Session process (the Terminals dock) and the Session's
+browser page run as the operator too, outside any agent run
+([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)).
 
 A Session in a Repo works in its own git worktree under the data folder, so Sessions on different branches never share a
 checkout and the operator's folder is never checked out. Its commits, branches and index live in the Repo's git folder,
@@ -111,5 +112,5 @@ file, and Claude Code's transcripts and `state.db` on disk keep it unmasked ([AD
 The safety lines of the system prompt are the one guard against steering, and nothing enforces them. A chat run can run
 any command of the integration CLIs through `run_integration`, as the operator, and see the output; the same CLIs run in
 its own shell, where the Access mode decides what asks. A Linux or Windows port needs no sandbox design. A late `set` may
-still reach the Keychain after its timeout. The Keychain reads of `mcp-exec` and the setup tools of an Anonymous Session
-have their own waits and are not shown.
+still reach the Keychain after its timeout. The Keychain reads of `mcp-exec` and the Setup tools have their own waits
+and are not shown.

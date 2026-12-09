@@ -113,6 +113,7 @@ export function useLiveEvents(): void {
         refetchEvery(queryKeys.connectors, PROBE_MS);
         refetchEvery(queryKeys.connections, PROBE_MS);
       }
+      if (event.event === 'connection.removed') refetch(queryKeys.connections);
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }

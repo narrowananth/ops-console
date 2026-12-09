@@ -83,6 +83,12 @@ export class McpConnectionTester implements ConnectionTester {
   }
 
   private keep(pool: string, kept: Kept): void {
+    // Two checks of one Connection at once each keep a server: the one kept before stops, so none is left running.
+    const before = this.kept.get(pool);
+    if (before && before !== kept) {
+      clearTimeout(before.idle);
+      void before.stop();
+    }
     clearTimeout(kept.idle);
     kept.idle = setTimeout(() => void this.forget(pool), this.idleMs);
     kept.idle.unref();

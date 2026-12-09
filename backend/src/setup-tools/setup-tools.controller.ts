@@ -2,14 +2,14 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/co
 import { answerSecretRequestSchema, type SecretRequest } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { AnonymousToolsService } from './anonymous-tools.service';
+import { SetupToolsService } from './setup-tools.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
 const requestParams = z.object({ id: z.string().min(1), request_id: z.string().min(1) });
 
 @Controller('sessions/:id/secret-requests')
-export class AnonymousToolsController {
-  constructor(@Inject(AnonymousToolsService) private readonly tools: AnonymousToolsService) {}
+export class SetupToolsController {
+  constructor(@Inject(SetupToolsService) private readonly tools: SetupToolsService) {}
 
   /** The masked fields this Session's agent waits on, for a page that opens after one was asked. */
   @Get()

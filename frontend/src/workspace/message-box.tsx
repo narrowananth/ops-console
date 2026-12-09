@@ -1,5 +1,4 @@
 import {
-  AccessLevel,
   type Attachment,
   fileToken,
   namesInText,
@@ -17,7 +16,6 @@ import { consoleRect, consoleWindow } from '../app/ui-store';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { apiBlob } from '../lib/api';
-import { useConnections } from '../lib/queries';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, type useAttachments } from './attachments';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
@@ -238,18 +236,11 @@ export function MessageBox({
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];
-  // A typed `#name` or `&name` is a chip when it names a Connection or a Repo this Session may use, as the menus list them.
-  const connectionList = useConnections();
-  const connectionsEnabled = session.pr_action === null;
+  // A typed `&name` is a chip when it names a Repo this Session may open, as the menu lists them.
   // Another Repo opens to a Repo or an Anonymous Session's own run, not to a pull request's.
   const reposEnabled =
     (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
   const known: KnownNames = {
-    connections: connectionsEnabled
-      ? new Set(
-          (connectionList.data?.data ?? []).filter((one) => one.access !== AccessLevel.None).map((one) => one.name),
-        )
-      : undefined,
     repos: reposEnabled
       ? new Set(repos.filter((repo) => repo.id !== session.repo_id && taggable(repo.name)).map((repo) => repo.name))
       : undefined,
@@ -258,8 +249,6 @@ export function MessageBox({
     sessionId: id,
     token,
     enabled: session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous,
-    // Where the Connections icon is: not in a PR Session, which has no scope to tick.
-    connectionsEnabled,
     repos,
     reposEnabled,
     ownRepoId: session.repo_id,

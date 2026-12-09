@@ -61,13 +61,13 @@ function DiskAccessRow() {
     ? {
         glyph: '● on',
         className: 'bg-ok/12 text-ok',
-        tip: "An Anonymous Session's agent can read the folders it needs.",
+        tip: 'The agent can read the folders it needs.',
       }
     : state.app_path
       ? {
           glyph: '✕ off',
           className: 'bg-accent-100 text-accent-700',
-          tip: "An Anonymous Session's agent cannot read protected folders until you turn this on in System Settings.",
+          tip: 'The agent cannot read protected folders until you turn this on in System Settings.',
         }
       : {
           glyph: '○ off · dev build',

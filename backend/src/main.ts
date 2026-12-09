@@ -7,7 +7,6 @@ import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
 import { ClaudeAgentSdk } from './agent/agent-sdk';
 import { quietShadowedPrompt } from './agent/sdk-warnings';
-import { AnonymousToolsModule } from './anonymous-tools/anonymous-tools.module';
 import { BrowserModule } from './browser/browser.module';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
@@ -31,6 +30,7 @@ import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
+import { SetupToolsModule } from './setup-tools/setup-tools.module';
 import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
 import { UpdatesModule } from './updates/updates.module';
@@ -160,7 +160,7 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
-    AnonymousToolsModule.forRoot(),
+    SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),
     ConnectionsModule.forRoot({ tester: new McpConnectionTester(version), launchDir: path.join(appDir, 'launch') }),

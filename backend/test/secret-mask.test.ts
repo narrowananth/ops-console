@@ -89,6 +89,15 @@ describe('masking stored secrets', () => {
     expect(maskSecrets('type postgres')).toBe('type [redacted]');
   });
 
+  it("never masks a field's name, so a secret such as `secret` leaves `secret_stored` as it is", () => {
+    rememberSecret('secret');
+    expect(maskJsonValue({ secret_stored: true, note: 'my secret', 'odd secret key': 1 })).toEqual({
+      secret_stored: true,
+      note: 'my [redacted]',
+      'odd [redacted] key': 1,
+    });
+  });
+
   it('masks a secret split across pieces of process output', () => {
     rememberSecret('split-secret-example');
     const stream = new SecretStream();

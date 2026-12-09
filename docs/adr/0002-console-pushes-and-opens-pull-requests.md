@@ -49,12 +49,13 @@ services, Notion, Shortcut, Render, Terraform, Figma, Grafana, New Relic and Clo
 the Access mode decides whether Claude Code asks before one. Jobs and a pull request's Session start no Notion,
 Shortcut, Render or Terraform server.
 
-In an Anonymous Session the operator started, the agent also has the console's setup tools: it tests, saves and
-registers Connections, MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
+In a Session message, in any Session, the agent also has the console's Setup tools: it adds, edits, checks and deletes
+Connections, registers MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
 for a secret. Each runs at once and writes an Action Log row. A secret reaches the agent only as a `{{secret:<n>}}`
 placeholder that the daemon swaps back in inside a call it runs ([ADR 0004](0004-secrets-in-keychain.md),
 [ADR 0005](0005-claude-code-is-the-integration-layer.md)), and the operator types one in a masked field of the Session,
-never in the chat. Jobs, Alert Sessions and Repo Sessions do not get these tools.
+never in the chat. Jobs, Rounds and Reply in thread do not get these tools. The operator sets up Connections this way,
+with no page of their own.
 
 Every Session and every run reaches every Connection whose Access Level is not none. There is no scope per Session to
 tick, and no Environment or PROD label holds a Connection back: the Access Level the operator sets is the only limit. A

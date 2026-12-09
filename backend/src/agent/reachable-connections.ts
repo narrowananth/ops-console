@@ -63,7 +63,7 @@ export class ReachableConnections {
       databases.length === 0
         ? ''
         : `\n\nFor a Firebase Connection's realtimedatabase_get_data, always pass databaseUrl, the Realtime Database address (${databases.join('; ')}).`;
-    return `You have these Connections, each an MCP server: ${list}. A #name in the operator's message names one of them. Only read unless the operator asks for a change.${firebase}
+    return `You have these Connections, each an MCP server: ${list}. Only read unless the operator asks for a change.${firebase}
 
 ${RESULT_BLOCK}
 ${COMPARE_BLOCK}

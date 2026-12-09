@@ -20,6 +20,12 @@ const FIXED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['connector', new Set<string>(Object.values(ConnectorId))],
 ]);
 
+/**
+ * A field name such as `secret_stored`: the console's or a tool's own word, never a secret, so it is never masked, as a
+ * stored secret such as `secret` would otherwise turn it into `[redacted]_stored`.
+ */
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 const isFixed = (key: string, value: unknown): boolean =>
   typeof value === 'string' && (FIXED_FIELDS.get(key)?.has(value) ?? false);
 
@@ -161,7 +167,7 @@ function maskStrings(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([key, inner]) => [
-        secrets.mask(key),
+        FIELD_NAME.test(key) ? key : secrets.mask(key),
         isFixed(key, inner) ? inner : maskStrings(inner),
       ]),
     );

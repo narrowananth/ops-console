@@ -114,6 +114,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       recovered: z.boolean(),
     }),
   ),
+  /** A Connection was deleted: a list that shows it reads again. */
+  event('connection.removed', z.object({ id: z.string() })),
   event(
     'connection.checked',
     z.object({
