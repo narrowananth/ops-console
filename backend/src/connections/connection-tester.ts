@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { type ConnectionTestResult, type ConnectionType, HealthStatus } from '@ops-console/shared';
+import { splitCommand } from '../mcp/command-line';
 import { materialize, packagesBase } from '../mcp/launcher';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from '../mcp/npm-packages';
 import { type Launch, pingFor } from './launch';
@@ -108,7 +109,7 @@ export class McpConnectionTester implements ConnectionTester {
     pooled?: { pool: string; hash: string },
   ): Promise<{ result: ConnectionTestResult; broken?: { prepared: Prepared; stderr: string } }> {
     const began = Date.now();
-    const [command = '', ...args] = launch.target.split(' ');
+    const [command = '', ...args] = splitCommand(launch.target);
     const ready = await materialize(launch.env, args);
     const prepared = await this.packages.prepare(command, ready.args);
     const client = new Client({ name: 'ops-console', version: this.version });

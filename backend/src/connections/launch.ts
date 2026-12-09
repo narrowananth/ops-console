@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { AccessLevel, ConnectionType, FirebaseService, READ_ONLY_TYPES, SERVER_TYPES } from '@ops-console/shared';
+import { joinCommand } from '../mcp/command-line';
 import { FILE_PREFIX, FILES_DIR } from '../mcp/launcher';
 
 /** How a Connection's MCP Server starts: a command line, and the env vars the launcher reads from the Keychain. */
@@ -124,7 +125,10 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
     // dbhub dropped its `--readonly` flag; read-only now lives in a TOML file, which fills its DSN from the env.
     build({ config, secret, access, launchDir }) {
       const dsn = `postgres://${encodeURIComponent(str(config, 'user'))}:${encodeURIComponent(secret ?? '')}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}?sslmode=disable`;
-      const readOnly = access === AccessLevel.Write ? '' : ` --config ${path.join(launchDir, 'dbhub-readonly.toml')}`;
+      const readOnly =
+        access === AccessLevel.Write
+          ? ''
+          : ` ${joinCommand(['--config', path.join(launchDir, 'dbhub-readonly.toml')])}`;
       return { target: `npx -y @bytebase/dbhub@latest --transport stdio${readOnly}`, env: { DSN: dsn } };
     },
   },

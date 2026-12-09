@@ -6,6 +6,7 @@ import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { launchFor } from '../src/connections/launch';
 import { KEYCHAIN } from '../src/keychain/keychain';
+import { splitCommand } from '../src/mcp/command-line';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
@@ -146,6 +147,21 @@ describe('creating', () => {
 });
 
 describe('Access Level', () => {
+  it('keeps the read-only config one argument when the app folder has a space, as ~/Library/Application Support does', () => {
+    const launchDir = '/Users/operator/Library/Application Support/ops-console/app/launch';
+    const launch = launchFor({
+      type: ConnectionType.Postgres,
+      config: { host: 'db.example.com', port: 5432, user: 'reader', database: 'orders' },
+      secret: 'pw',
+      access: AccessLevel.Read,
+      launchDir,
+    });
+    expect(splitCommand(launch?.target ?? '').slice(-2)).toEqual([
+      '--config',
+      path.join(launchDir, 'dbhub-readonly.toml'),
+    ]);
+  });
+
   it('ships a Postgres config that reads the DSN from the env and makes every tool read-only', async () => {
     const toml = await readFile(READ_ONLY_PG, 'utf8');
     expect(toml).toContain(`dsn = "\${DSN}"`);
