@@ -11,6 +11,8 @@ export async function mac(
   brew: (bin: string, args: string[]) => Promise<void> = async () => {},
   /** What `lsof` reports as listening; an Error is an `lsof` that fails. */
   listening: Listener[] | Error = [],
+  /** The folders that stand in for Homebrew's nginx log folders; none by default. */
+  nginxLogFolders: string[] = [],
 ) {
   const bin = await tempDir('local-tools-bin');
   await mkdir(bin, { recursive: true });
@@ -25,6 +27,7 @@ export async function mac(
   const brewed: string[][] = [];
   const host: LocalToolsHost = {
     loginPath: async () => bin,
+    nginxLogFolders,
     brew: async (args) => {
       brewed.push(args);
       await brew(bin, args);

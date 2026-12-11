@@ -15,6 +15,7 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   aws: 'aws',
   gcloud: 'googlecloud',
   az: 'azure',
+  nginx: 'nginx',
   pup: 'datadog',
   gh: 'github',
   'github-mcp-server': 'github',

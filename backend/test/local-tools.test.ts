@@ -1,4 +1,4 @@
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, type LocalTool } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { type LocalToolsHost, MacHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
+import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -58,7 +59,7 @@ describe('Local tools on this Mac', () => {
     const byId = Object.fromEntries(body.data.map((tool: { id: string }) => [tool.id, tool]));
     expect(
       body.data.filter((tool: { kind: string }) => tool.kind === 'tool').map((tool: { id: string }) => tool.id),
-    ).toEqual(['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az']);
+    ).toEqual(['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az', 'nginx']);
     expect(byId.docker).toMatchObject({
       found: true,
       version: '27.1.1',
@@ -79,9 +80,102 @@ describe('Local tools on this Mac', () => {
       { name: 'default', note: null },
       { name: 'shop-ro', note: null },
     ]);
-    for (const id of ['helm', 'tofu', 'gcloud', 'az']) {
+    for (const id of ['helm', 'tofu', 'gcloud', 'az', 'nginx']) {
       expect(byId[id], id).toMatchObject({ found: false, version: null, detail: null, items: [] });
     }
+  });
+
+  describe('nginx', () => {
+    /** Stand-ins for Homebrew's two log folders, Apple silicon's then Intel's; `made` says which of them exist. */
+    async function logFolders(made: { silicon?: boolean; intel?: boolean }): Promise<[string, string]> {
+      const root = await tempDir('nginx-logs');
+      const silicon = path.join(root, 'opt/homebrew/var/log/nginx');
+      const intel = path.join(root, 'usr/local/var/log/nginx');
+      if (made.silicon) await mkdir(silicon, { recursive: true });
+      if (made.intel) await mkdir(intel, { recursive: true });
+      return [silicon, intel];
+    }
+    const NGINX = { 'nginx -v': 'nginx version: nginx/1.27.3\n' };
+
+    it('reads its version, and the first of Homebrew’s log folders that exists, asking it nothing else', async () => {
+      const folders = await logFolders({ intel: true });
+      const { host, calls } = await mac(NGINX, ['nginx'], undefined, [], folders);
+      const daemon = await start(host);
+      const { body } = await api(daemon).get('/machine/local-tools');
+      expect(body.data.find((tool: { id: string }) => tool.id === 'nginx')).toEqual({
+        id: 'nginx',
+        name: 'nginx',
+        found: true,
+        version: '1.27.3',
+        detail: null,
+        installing: false,
+        items: [{ name: folders[1], note: 'logs' }],
+        kind: 'tool',
+        used_by: [],
+        installable: true,
+        hint: null,
+      });
+      expect(calls).toEqual(['nginx -v']);
+    });
+
+    it('shows Apple silicon’s log folder when both of Homebrew’s exist', async () => {
+      const folders = await logFolders({ silicon: true, intel: true });
+      const { host } = await mac(NGINX, ['nginx'], undefined, [], folders);
+      const daemon = await start(host);
+      const { body } = await api(daemon).get('/machine/local-tools');
+      expect(body.data.find((tool: { id: string }) => tool.id === 'nginx').items).toEqual([
+        { name: folders[0], note: 'logs' },
+      ]);
+    });
+
+    it('shows no log folder when neither of Homebrew’s exists', async () => {
+      const { host } = await mac(NGINX, ['nginx'], undefined, [], await logFolders({}));
+      const daemon = await start(host);
+      const { body } = await api(daemon).get('/machine/local-tools');
+      expect(body.data.find((tool: { id: string }) => tool.id === 'nginx')).toMatchObject({
+        found: true,
+        version: '1.27.3',
+        items: [],
+      });
+    });
+
+    it('tells a Session’s runs how to test and print the config, and where the logs are', async () => {
+      const folders = await logFolders({ intel: true });
+      const { host } = await mac(NGINX, ['nginx'], undefined, [], folders);
+      const daemon = await start(host);
+      await api(daemon).get('/machine/local-tools');
+      await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'why does /api fail?');
+      const prompt = promptOf(daemon);
+      expect(prompt).toContain('nginx (1.27.3');
+      expect(prompt).toContain('`nginx -t`');
+      expect(prompt).toContain('`nginx -T`');
+      expect(prompt).toContain(`access.log and error.log in ${folders[1]}`);
+    });
+
+    it('tells the runs the version and the two commands when no log folder exists, and nothing on a Mac without it', async () => {
+      const { host } = await mac(NGINX, ['nginx'], undefined, [], await logFolders({}));
+      const daemon = await start(host);
+      await api(daemon).get('/machine/local-tools');
+      await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hello');
+      const prompt = promptOf(daemon);
+      expect(prompt).toContain('nginx (1.27.3');
+      expect(prompt).toContain('`nginx -t`');
+      expect(prompt).toContain('`nginx -T`');
+      expect(prompt).not.toContain('access.log');
+
+      const without = await mac(
+        ANSWERS,
+        ['docker', 'kubectl', 'terraform'],
+        undefined,
+        [],
+        await logFolders({ intel: true }),
+      );
+      const other = await start(without.host);
+      await api(other).get('/machine/local-tools');
+      await converse(other, other.createSession({ access_mode: AccessMode.Full }), 'hello');
+      expect(promptOf(other)).toContain('docker (27.1.1');
+      expect(promptOf(other)).not.toContain('nginx');
+    });
   });
 
   it('reads a Docker that is installed but stopped, and a tool whose check fails, without failing the list', async () => {
@@ -225,11 +319,11 @@ describe('Local tools on this Mac', () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
       await api(daemon).post('/machine/local-tools/install', {
-        ids: ['docker', 'terraform', 'gcloud', 'az', 'aws', 'tofu', 'helm', 'kubectl'],
+        ids: ['docker', 'terraform', 'gcloud', 'az', 'aws', 'tofu', 'helm', 'kubectl', 'nginx'],
       });
       await until(
         async () => brewed.length,
-        (count) => count === 8,
+        (count) => count === 9,
         'every install to run',
       );
       expect(brewed).toEqual([
@@ -241,6 +335,7 @@ describe('Local tools on this Mac', () => {
         ['install', 'opentofu'],
         ['install', 'helm'],
         ['install', 'kubernetes-cli'],
+        ['install', 'nginx'],
       ]);
     });
 
@@ -293,10 +388,10 @@ describe('Local tools on this Mac', () => {
       expect(none.brewed).toEqual([]);
     });
 
-    it('takes only known ids, one to seventeen of them', async () => {
+    it('takes only known ids, one to eighteen of them', async () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
-      const tooMany = { ids: new Array(18).fill('helm') };
+      const tooMany = { ids: new Array(19).fill('helm') };
       for (const body of [
         { ids: [] },
         { ids: ['rm -rf /'] },
@@ -319,7 +414,7 @@ describe('Connector programs on this Mac', () => {
     (await api(daemon).get('/machine/local-tools')).body.data;
   const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
 
-  it('lists the nine after the eight tools, each with its version and the Connectors that use it', async () => {
+  it('lists the nine after the nine tools, each with its version and the Connectors that use it', async () => {
     const { host } = await mac(PROGRAM_ANSWERS, PROGRAMS);
     const daemon = await start(host);
     const list = await listOf(daemon);
@@ -332,11 +427,12 @@ describe('Connector programs on this Mac', () => {
       'aws',
       'gcloud',
       'az',
+      'nginx',
       ...PROGRAMS,
     ]);
-    expect(list.slice(8).every((tool) => tool.kind === 'connector' && tool.found)).toBe(true);
-    expect(list.slice(0, 8).every((tool) => tool.kind === 'tool' && tool.used_by.length === 0)).toBe(true);
-    const seen = Object.fromEntries(list.slice(8).map((tool) => [tool.id, [tool.version, tool.used_by]]));
+    expect(list.slice(9).every((tool) => tool.kind === 'connector' && tool.found)).toBe(true);
+    expect(list.slice(0, 9).every((tool) => tool.kind === 'tool' && tool.used_by.length === 0)).toBe(true);
+    const seen = Object.fromEntries(list.slice(9).map((tool) => [tool.id, [tool.version, tool.used_by]]));
     expect(seen).toEqual({
       pup: ['2.3.5', ['Datadog']],
       gh: ['2.101.0', ['GitHub']],
@@ -379,8 +475,8 @@ describe('Connector programs on this Mac', () => {
     });
     expect(row(list, 'npx')).toMatchObject({ installable: false, hint: expect.stringContaining('Node.js') });
     expect(row(list, 'brew')).toMatchObject({ installable: false, hint: expect.stringContaining('brew.sh') });
-    // The eight tools are all installable, with no hint.
-    expect(list.slice(0, 8).every((tool) => tool.installable && tool.hint === null)).toBe(true);
+    // The nine tools are all installable, with no hint.
+    expect(list.slice(0, 9).every((tool) => tool.installable && tool.hint === null)).toBe(true);
   });
 
   it('reads a program whose check fails without failing the list', async () => {

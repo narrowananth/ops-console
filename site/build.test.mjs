@@ -281,6 +281,24 @@ test('the Connectors page lists twenty-four Connectors and has OpenTelemetry log
   assert.match(newRelic, /from the Keychain if you used one/, 'and that Disconnect removes the key');
 });
 
+test('the home page, the Connectors page and the data-flow page name the nine Local tools, nginx last', async () => {
+  await build();
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  const [chips] = home.match(/<h3>On this Mac, no sign-in<\/h3><ul[^>]*>[\s\S]*?<\/ul>/) ?? [];
+  assert.ok(chips, 'the home page has the On this Mac chips');
+  assert.deepEqual(
+    [...chips.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1]),
+    ['Docker', 'kubectl', 'Helm', 'Terraform', 'OpenTofu', 'AWS', 'gcloud', 'az', 'nginx'],
+  );
+  const connectors = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
+  assert.match(connectors, /On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx,/);
+  assert.match(connectors, /nginx its log folder/);
+  const flow = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
+  const [row] = flow.match(/<tr><td>Program on your Mac<\/td>[\s\S]*?<\/tr>/) ?? [];
+  assert.ok(row, 'the By route table has a Program on your Mac row');
+  assert.match(row, /Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az, nginx</);
+});
+
 test('the data-flow page puts the Log folder on the Mac and its records in a prompt only as Samples', async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
