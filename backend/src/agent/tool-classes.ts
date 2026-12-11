@@ -12,7 +12,10 @@ type ClassedServer = {
   alias: RegExp;
   /** What the agent does when the vendor refuses a call. */
   onRefusal?: string;
-  /** The only inputs a tool's Action Log row shows, in place of its main inputs; null keeps the main inputs. */
+  /**
+   * The only inputs a tool's Action Log row shows, in place of its main inputs; null keeps the main inputs. An object
+   * input shows its keys only.
+   */
   shown?: (tool: string) => string[] | null;
 };
 
@@ -46,6 +49,13 @@ const SERVERS: Record<string, ClassedServer> = {
     // Stripe publishes no list of which tools write, and a write's body can hold customer details: every call shows
     // only what it calls.
     shown: () => ['method', 'path'],
+  },
+  // The plugin's server, also when the operator added it under a name of their own, such as `jenkins-prod`. A build's
+  // parameter values and a pipeline or replay script never show: they can hold secrets and run on Jenkins.
+  [serverOf(ConnectorId.Jenkins)]: {
+    service: 'Jenkins',
+    alias: /(?:^|[_-])jenkins(?:[_-]|$)/i,
+    shown: () => ['jobFullName', 'jobName', 'parentFullName', 'buildNumber', 'id', 'parameters', 'pattern', 'scmUrl'],
   },
 };
 
@@ -117,6 +127,10 @@ export function callSummary(server: string, tool: string, input: Record<string, 
     for (const key of shown) {
       const value = input[key];
       if (typeof value === 'string' || typeof value === 'number') inputs.push(piece(key, value));
+      else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const names = Object.keys(value);
+        if (names.length > 0) inputs.push(`${key} ${cap(redact(names.join(', ')))}`);
+      }
     }
   } else mainInputs(input, '', 0, inputs);
   return [tool, ...inputs].join(', ');

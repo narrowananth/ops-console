@@ -39,6 +39,8 @@ export enum ConnectorId {
   Cloudflare = 'cloudflare',
   /** Stripe's API, through its hosted MCP server and an OAuth sign-in that lasts 14 days. */
   Stripe = 'stripe',
+  /** A Jenkins controller's jobs, builds, logs and tests, through the jenkinsci MCP Server plugin and an API token the operator pastes. */
+  Jenkins = 'jenkins',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -83,6 +85,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Vercel]: 'Vercel',
   [ConnectorId.Cloudflare]: 'Cloudflare',
   [ConnectorId.Stripe]: 'Stripe',
+  [ConnectorId.Jenkins]: 'Jenkins',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -111,6 +114,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Vercel]: 'Vercel MCP',
   [ConnectorId.Cloudflare]: 'Cloudflare MCP',
   [ConnectorId.Stripe]: 'Stripe MCP',
+  [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
 };
 
 /**
@@ -223,6 +227,8 @@ export const CONNECTOR_SERVERS: Partial<
   },
   // Stripe's hosted server signs in with OAuth; it refuses secret keys from 2027-01-11.
   [ConnectorId.Stripe]: { name: 'stripe', transport: McpTransport.Http, target: 'https://mcp.stripe.com' },
+  // The jenkinsci plugin's server, on the operator's own Jenkins: Connect registers `jenkinsServer` with its URL.
+  [ConnectorId.Jenkins]: { name: 'jenkins', transport: McpTransport.Stdio, target: 'npx -y mcp-remote' },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
     name: 'cloudwatch',
@@ -230,6 +236,21 @@ export const CONNECTOR_SERVERS: Partial<
     target: 'uvx awslabs.cloudwatch-mcp-server@latest',
   },
 };
+
+/**
+ * The server the Jenkins Connector registers for the Jenkins at `url` (its root, with any context path, no closing
+ * slash): `mcp-remote` bridges stdio to the plugin's streamable endpoint and expands `${JENKINS_AUTH}`, the
+ * `Basic <base64>` header the launcher hands it from the Keychain. Jenkins has no OAuth, so a refused token ends the
+ * start instead of opening a browser. A plain `http://` Jenkins needs `--allow-http`.
+ */
+export function jenkinsServer(url: string): { name: string; transport: McpTransport; target: string } {
+  const allowHttp = url.startsWith('http://') ? ' --allow-http' : '';
+  return {
+    name: (CONNECTOR_SERVERS[ConnectorId.Jenkins] as { name: string }).name,
+    transport: McpTransport.Stdio,
+    target: `npx -y mcp-remote ${url}/mcp-server/mcp --transport http-only --no-oauth${allowHttp} --header Authorization:\${JENKINS_AUTH}`,
+  };
+}
 
 /**
  * Loki logs and OpenTelemetry logs each keep two setups, Local and Prod, and one is active at a time. The active one is
@@ -428,6 +449,7 @@ export const connectorConfigSchemas = {
   [ConnectorId.Vercel]: z.strictObject({}),
   [ConnectorId.Cloudflare]: z.strictObject({}),
   [ConnectorId.Stripe]: z.strictObject({}),
+  [ConnectorId.Jenkins]: z.strictObject({ url: z.string(), username: z.string() }),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -511,6 +533,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Vercel]: {},
   [ConnectorId.Cloudflare]: {},
   [ConnectorId.Stripe]: {},
+  [ConnectorId.Jenkins]: { url: '', username: '' },
 };
 
 /**
@@ -523,10 +546,12 @@ export const connectBodySchema = z.object({
   /** New Relic: the account to read, when the sign-in can read several. */
   account_id: z.string().optional(),
   /**
-   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render and Terraform: the API key or
-   * token, which Connect requires. Any of them goes to the Keychain.
+   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render, Terraform and Jenkins: the
+   * API key or token, which Connect requires. Any of them goes to the Keychain.
    */
   api_key: z.string().trim().min(1).max(200).optional(),
+  /** Jenkins: the user the API token belongs to. */
+  username: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */
   datasource_uid: z.string().optional(),
   /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
@@ -547,6 +572,7 @@ export const connectBodySchema = z.object({
   /**
    * Loki, `direct` route: the Loki's own address (`http://localhost:3100`), its tenant, and a token when it has one. `grafana_url`
    * route: the Grafana's address, a service account token (required), and `datasource_uid` for its Loki data source.
+   * Jenkins: the root URL of the Jenkins, with its context path if it has one.
    */
   url: z.string().trim().max(500).optional(),
   org_id: z.string().trim().max(200).optional(),

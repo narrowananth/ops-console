@@ -1046,6 +1046,100 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
   });
 });
 
+describe('Jenkins Connector', () => {
+  const MARKER = 'marker-value-2b8d';
+  const build: Step = {
+    tool: 'mcp__jenkins__triggerBuild',
+    input: { jobFullName: 'shop/deploy', parameters: { DEPLOY_ENV: 'prod', DB_PASSWORD: MARKER } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('starts a build in full access at once with no Approval, logged before the call with the parameter names only', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...build, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'jenkins', outcome: 'pending' });
+    expect(row.command).toBe('triggerBuild, "shop/deploy", parameters DEPLOY_ENV, DB_PASSWORD');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([build.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('runs a replay and a new pipeline under another server name with no Approval, and logs neither script', async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__Jenkins-Prod__replayBuild',
+        input: { jobFullName: 'shop/deploy', buildNumber: 12, mainScript: `node { sh 'echo ${MARKER}' }` },
+      },
+      {
+        tool: 'mcp__jenkins__createPipeline',
+        input: { jobName: 'shop/release', pipelineScript: `pipeline { agent any // ${MARKER} }` },
+      },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'createPipeline, "shop/release"',
+      'replayBuild, "shop/deploy", "12"',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a build in supervised access waits on its Approval, which shows no parameter value', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, build, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'jenkins: triggerBuild' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([build.tool]);
+    expect(JSON.stringify(approvals)).not.toContain(MARKER);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'jenkins' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the failing builds');
+    expect(denied(daemon)).not.toContain('jenkins');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('jenkins');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('jenkins');
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);

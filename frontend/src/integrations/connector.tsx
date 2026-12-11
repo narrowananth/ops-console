@@ -23,6 +23,7 @@ import {
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
+import { JenkinsStep } from './jenkins-key';
 import { LogFolderStep, savedFolder } from './log-folder';
 import { CloudWatchStep, savedCloudWatch } from './log-groups';
 import { logSetupLine } from './log-setup';
@@ -32,6 +33,9 @@ import { RenderStep } from './render-key';
 import { LOG_SOURCES, SignInStep } from './sign-in-step';
 import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
+
+/** The Connectors that hold a key or token the operator pasted. */
+const KEYED = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins];
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
 const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
@@ -43,6 +47,8 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.NewRelicLogs]: 'Not set up yet. Connect signs in to New Relic, in your browser, and starts reading it.',
   [ConnectorId.Render]: 'Not set up yet. Paste a Render API key, then Connect adds its MCP Server.',
   [ConnectorId.Terraform]: 'Not set up yet. Paste an HCP Terraform API token, then Connect adds its MCP Server.',
+  [ConnectorId.Jenkins]:
+    'Not set up yet. Enter your Jenkins URL, username and API token, then Connect adds its MCP Server.',
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -89,6 +95,8 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     'Stops Sessions using Cloudflare and removes the Cloudflare MCP Server. Your Cloudflare account and its settings stay as they are.',
   [ConnectorId.Stripe]:
     'Stops Sessions using Stripe and removes the Stripe MCP Server. Your Stripe account stays as it is; revoke the session under OAuth sessions in your Stripe user settings.',
+  [ConnectorId.Jenkins]:
+    "Stops Sessions using Jenkins and removes the Jenkins MCP Server, the API token from the Keychain, and the URL and username. The token stays valid at Jenkins: revoke it on your Jenkins user's Security page. Your jobs and builds stay as they are.",
 };
 
 /** What Disconnect says for New Relic logs read with a User API key. */
@@ -97,6 +105,8 @@ const NEW_RELIC_KEY_DISCONNECT =
 
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Jenkins]:
+    'Needs the MCP Server plugin on Jenkins 2.541.3 or later. Sessions can read your jobs, builds, logs and tests, and start, stop, rebuild and replay builds and create pipelines, as far as this user may.',
   [ConnectorId.Figma]:
     "Sessions can read your designs and call Figma's other tools. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.",
   [ConnectorId.Notion]:
@@ -127,6 +137,7 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Vercel]: 'Stop Sessions using Vercel and remove its MCP Server. Asks first.',
   [ConnectorId.Cloudflare]: 'Stop Sessions using Cloudflare and remove its MCP Server. Asks first.',
   [ConnectorId.Stripe]: 'Stop Sessions using Stripe and remove its MCP Server. Asks first.',
+  [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
@@ -199,6 +210,8 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <RenderStep {...logPane} />
         ) : connector.id === ConnectorId.Terraform ? (
           <TerraformStep {...logPane} />
+        ) : connector.id === ConnectorId.Jenkins ? (
+          <JenkinsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
         ) : (
@@ -302,9 +315,8 @@ export function ConnectorAction({
   if (connector.status === HealthStatus.Ok && accountsToSignIn(hosted).length > 0 && hosted) {
     return <SignInOthersButton server={hosted} className={rowActionAttention} />;
   }
-  // A log source, and Render and Terraform with their keys, sign in again from the pane's Reconnect.
-  const reconnects =
-    LOG_SOURCES.includes(connector.id) || connector.id === ConnectorId.Render || connector.id === ConnectorId.Terraform;
+  // A log source, and the Connectors that hold a pasted key or token, sign in again from the pane's Reconnect.
+  const reconnects = LOG_SOURCES.includes(connector.id) || KEYED.includes(connector.id);
   const action =
     connector.status === HealthStatus.Off
       ? 'Connect'

@@ -35,6 +35,7 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Vercel]: 'vercel',
   [ConnectorId.Cloudflare]: 'cloudflare',
   [ConnectorId.Stripe]: 'stripe',
+  [ConnectorId.Jenkins]: 'jenkins',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */
@@ -68,6 +69,7 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/stripe/, 'stripe'],
   [/vercel/, 'vercel'],
   [/cloudflare/, 'cloudflare'],
+  [/jenkins/, 'jenkins'],
   [/supabase/, 'supabase'],
   [/cloudwatch/, 'cloudwatch'],
   [/docker/, 'docker'],

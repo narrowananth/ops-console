@@ -2,7 +2,7 @@
 
 A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations. In a Session you can also ask the agent to start a Connector's sign-in, which you finish in your browser.
 
-## The twenty-four Connectors
+## The twenty-five Connectors
 
 Integrations lists them in groups. Pick a group in the list on its left, or Needs attention to see only the ones that need you.
 
@@ -27,6 +27,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Docs & design | Google Drive | The console's Google tools, over the Google Drive API |
 | Run & ship | Render | Render MCP, through `npx mcp-remote`, with an API key kept in the Keychain |
 | Run & ship | Terraform | HCP Terraform's MCP server, through `npx mcp-remote`, with an API token kept in the Keychain |
+| Run & ship | Jenkins | The Jenkins MCP Server plugin, through `npx mcp-remote`, with an API token kept in the Keychain |
 | Run & ship | Vercel | Vercel MCP |
 | Run & ship | Cloudflare | Cloudflare's API MCP server, in Code Mode |
 | Run & ship | Stripe | Stripe MCP |
@@ -35,7 +36,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 
 The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
-Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
+Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe and Jenkins reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
 
 ## Programs on your Mac
 
@@ -50,7 +51,7 @@ The console reads each program's own version command and never a config file or 
 
 Press Connect on a Connector. Its sign-in opens in your browser, and when you finish, the Connector reads connected. Cancel stops the wait. Where a CLI needs installing, the console can install it with Homebrew.
 
-Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
+Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render, Terraform and Jenkins take a key or token you paste, and keep it in the Keychain.
 
 ### Slack: your own Slack app
 
@@ -295,11 +296,11 @@ A Verification or a Fix of a New Relic Alert starts with a Recheck that counts t
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
 
-## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe
+## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe and Jenkins
 
-These eight Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These nine Connectors register the service's MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
-Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, and a Cloudflare `execute` shows the first 120 characters of its code. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, a Cloudflare `execute` shows the first 120 characters of its code, and a Jenkins call shows the job, the build, the names of build parameters but not their values, and never a pipeline or replay script. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
 
 ### Figma
 
@@ -332,6 +333,12 @@ Connect opens Cloudflare's sign-in, where you choose the permissions to grant. T
 ### Stripe
 
 Connect opens Stripe's sign-in, where you choose the accounts and sandboxes to grant. There is no key field: from 11 January 2027 Stripe's server refuses secret keys. A Session can read your Stripe account and change it through Stripe's API. Stripe asks you to confirm refunds and money moves in its Dashboard. The sign-in lasts 14 days, after which the Connector reads needs auth and Reconnect signs in again. To revoke it at Stripe, use OAuth sessions in your Stripe user settings.
+
+### Jenkins
+
+Jenkins reads your own Jenkins, on this Mac or on a server, through the jenkinsci MCP Server plugin, which needs Jenkins 2.541.3 or later. Enter the Jenkins URL, with its path if Jenkins is served under one, your username and an API token, created under your user › Security › API Token in Jenkins, and press Connect. The console first reads the plugin's `/mcp-health`, with no sign-in: a Jenkins without the plugin, one that does not answer or one shutting down reads failed with the reason, and nothing is registered. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it; a new username needs a new token. Over plain `http://` to another host the token crosses the network unencrypted, and the pane says so.
+
+A Session can do whatever your Jenkins user may: read jobs, builds, logs, test results and the queue, and start, stop, rebuild and replay builds and create pipelines. A call the user may not make ends with Jenkins's own message. The scheduled check reads `/mcp-health` again. Disconnect removes the token from the Keychain and the URL and username, and revokes nothing at Jenkins, so revoke the token on your user's Security page too.
 
 ## Checks and Disconnect
 

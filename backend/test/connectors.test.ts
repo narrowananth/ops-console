@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { CONNECTOR_ORDER, ConnectorId, ErrorCode, HealthStatus, McpTransport, type WsEvent } from '@ops-console/shared';
@@ -839,13 +841,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(24);
-    expect(rows.slice(-15, -12).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(25);
+    expect(rows.slice(-16, -13).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-16)).toEqual([
+    expect(rows.map((row) => row.id).slice(-17)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -860,6 +862,7 @@ describe('Google Connectors', () => {
       'vercel',
       'cloudflare',
       'stripe',
+      'jenkins',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1209,7 +1212,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-8)).toMatchObject({
+    expect((await list(ctx)).at(-9)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1318,7 +1321,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-7)).toMatchObject({
+    expect((await list(ctx)).at(-8)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1428,7 +1431,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-6)).toMatchObject({
+    expect((await list(ctx)).at(-7)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1563,7 +1566,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-5)).toMatchObject({
+    expect((await list(ctx)).at(-6)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1840,7 +1843,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-5)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2004,9 +2007,9 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
   const serverIn = (dir: string, name: string) =>
     JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.[name];
 
-  it('lists Vercel, Cloudflare and Stripe last, off, each with an empty config that takes no field', async () => {
+  it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-3)).toMatchObject(
+    expect((await list(ctx)).slice(-4, -1)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2115,6 +2118,366 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
   });
 });
 
+describe('Jenkins Connector', () => {
+  const TOKEN = 'jnk_marker7Qz93kLmWp2xVbN8';
+  const NEW_TOKEN = 'jnk_marker4Tj61sDfHq0yCaE5';
+  const ENV_KEY = 'mcp:jenkins';
+  const NO_PLUGIN =
+    'This Jenkins has no MCP Server plugin. Install it from Manage Jenkins › Plugins; it needs Jenkins 2.541.3 or later.';
+  const basic = (user: string, token: string) => `Basic ${Buffer.from(`${user}:${token}`).toString('base64')}`;
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.jenkins : undefined;
+  };
+  const held = (ctx: Ctx) => JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}');
+
+  type Seen = { url: string; authorization: string | undefined };
+  /**
+   * A stand-in Jenkins: `/mcp-health` answers `health` with no sign-in, as the plugin's does; `drop` closes the
+   * connection with no answer. The MCP endpoint itself is the fake Claude Code's to read.
+   */
+  async function standIn(): Promise<{ url: string; health: number | 'drop'; seen: Seen[] }> {
+    const state: { url: string; health: number | 'drop'; seen: Seen[] } = { url: '', health: 200, seen: [] };
+    const server = http.createServer((req, res) => {
+      state.seen.push({ url: req.url ?? '', authorization: req.headers.authorization });
+      if (state.health === 'drop') {
+        req.socket.destroy();
+        return;
+      }
+      if (!req.url?.endsWith('/mcp-health') || state.health === 404) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(state.health, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ mcpServerStatus: state.health === 503 ? 'shutting_down' : 'ok' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    hostedServers.push({ close: () => new Promise((resolve) => server.close(() => resolve())) });
+    state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return state;
+  }
+
+  const connect = (ctx: Ctx, body: Record<string, unknown>) =>
+    api(ctx.daemon).post('/connectors/jenkins/connect', body);
+  const ready = (ctx: Ctx, why: string) =>
+    until(
+      () => one(ctx, 'jenkins'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      why,
+    );
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'jenkins'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  /** Every file under the data folder, the database and its journal included, that holds `text`. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && (await readFile(file)).includes(text)) found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Jenkins last, off, with a URL and username that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'jenkins',
+      name: 'Jenkins',
+      via: 'Jenkins MCP plugin',
+      status: 'off',
+      config: { url: '', username: '' },
+    });
+    for (const config of [{ url: 'https://ci.example.com' }, { username: 'ops' }, { api_key: TOKEN }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/jenkins', { config });
+      expect(bad.status, JSON.stringify(config)).toBe(400);
+      expect(bad.body.error.code).toBe('validation_failed');
+      expect(JSON.stringify(bad.body)).not.toContain(TOKEN);
+    }
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: '', username: '' });
+  });
+
+  it('refuses a URL, username or token of the wrong shape before anything starts', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const good = { url: jenkins.url, username: 'ops', api_key: TOKEN };
+    for (const body of [
+      {},
+      { username: 'ops', api_key: TOKEN },
+      { ...good, url: 'ci.example.com' },
+      { ...good, url: 'ftp://ci.example.com' },
+      { ...good, url: `http://ops:${TOKEN}@ci.example.com` },
+      { ...good, url: 'https://ci.example.com/?view=all' },
+      { ...good, url: 'https://ci.example.com/#jobs' },
+      { url: jenkins.url, api_key: TOKEN },
+      { ...good, username: '  ' },
+      { ...good, username: 'ops:admin' },
+      { ...good, username: 'u'.repeat(201) },
+      { url: jenkins.url, username: 'ops' },
+      { ...good, api_key: '' },
+      { ...good, api_key: 'k'.repeat(7) },
+      { ...good, api_key: 'k'.repeat(201) },
+    ]) {
+      const refused = await connect(ctx, body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(refused.body.error.code).toBe('validation_failed');
+      expect(JSON.stringify(refused.body)).not.toContain(TOKEN);
+    }
+    expect(await one(ctx, 'jenkins')).toMatchObject({
+      status: 'off',
+      sign_in: null,
+      config: { url: '', username: '' },
+    });
+    expect(jenkins.seen).toEqual([]);
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'jenkins')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('reads /mcp-health with no sign-in, then registers the server through the launcher in every account, the header only in the Keychain', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    expect(
+      (await connect(ctx, { url: `${jenkins.url}/jenkins/`, username: 'ops', api_key: `  ${TOKEN}  ` })).status,
+    ).toBe(202);
+    await ready(ctx, 'the connect');
+    expect(jenkins.seen).toEqual([{ url: '/jenkins/mcp-health', authorization: undefined }]);
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: [
+          'mcp-exec',
+          'jenkins',
+          '--',
+          'npx',
+          '-y',
+          'mcp-remote',
+          `${jenkins.url}/jenkins/mcp-server/mcp`,
+          '--transport',
+          'http-only',
+          '--no-oauth',
+          '--allow-http',
+          '--header',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
+          'Authorization:${JENKINS_AUTH}',
+        ],
+      });
+    }
+    // The whole header value is held, so a space is never in an argument.
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+    expect(await one(ctx, 'jenkins')).toMatchObject({ config: { url: `${jenkins.url}/jenkins`, username: 'ops' } });
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'jenkins',
+      env_keys: ['JENKINS_AUTH'],
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/jenkins/checks', {});
+    await settledAs(ctx, 'fail', 'the failed check');
+  });
+
+  it('stops Connect with fail when Jenkins has no plugin, is shutting down or does not answer, and registers nothing', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const body = { url: jenkins.url, username: 'ops', api_key: TOKEN };
+    for (const [health, detail] of [
+      [404, NO_PLUGIN],
+      [503, 'Jenkins is shutting down; try again'],
+      ['drop', /did not answer/],
+    ] as const) {
+      jenkins.health = health;
+      expect((await connect(ctx, body)).status, String(health)).toBe(202);
+      const down = await settledAs(ctx, 'fail', `the ${health} answer`);
+      if (typeof detail === 'string') expect(down.status_detail).toBe(detail);
+      else expect(down.status_detail).toMatch(detail);
+      expect(ctx.keychain.values.has(ENV_KEY), String(health)).toBe(false);
+      expect(await mcpServer(ctx, 'jenkins'), String(health)).toBeUndefined();
+    }
+    // Nothing is held, so a Connect with no token has nothing to use.
+    const refused = await connect(ctx, { url: jenkins.url, username: 'ops' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+
+    const closed = await standIn();
+    const { port } = new URL(closed.url);
+    await hostedServers.pop()?.close();
+    await connect(ctx, { url: `http://127.0.0.1:${port}`, username: 'ops', api_key: TOKEN });
+    const refusedConnection = await settledAs(ctx, 'fail', 'the refused connection');
+    expect(refusedConnection.status_detail).toMatch(/refused/);
+    // The next Health check keeps the reason: nothing was registered and no address was kept to read.
+    const rechecked = (await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data;
+    expect(rechecked).toMatchObject({ status: 'fail', status_detail: refusedConnection.status_detail });
+  });
+
+  it('leaves auth with the reason when Jenkins refuses the token, and Reconnect with a new token recovers', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'jenkins', { status: 'failed', error: 'Error POSTing to endpoint (HTTP 401): Unauthorized' });
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    const refused = await settledAs(ctx, 'auth', 'the refusal');
+    expect(refused.status_detail).toContain('HTTP 401');
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', {});
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: NEW_TOKEN });
+    await ready(ctx, 'the new token');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', NEW_TOKEN) });
+  });
+
+  it('reconnects with the token held, registers again for a new URL, and takes a new username only with a token', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+
+    expect((await connect(ctx, { url: jenkins.url, username: 'ops' })).status).toBe(202);
+    await ready(ctx, 'the reconnect');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+
+    const moved = await standIn();
+    expect((await connect(ctx, { url: `${moved.url}/ci`, username: 'ops' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)?.args?.[6]),
+      (targets) => targets.every((target) => target === `${moved.url}/ci/mcp-server/mcp`),
+      'the server registered at the new address',
+    );
+    await ready(ctx, 'the move');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'ops' });
+
+    // The held header names the old user.
+    const refused = await connect(ctx, { url: `${moved.url}/ci`, username: 'release' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'ops' });
+
+    await connect(ctx, { url: `${moved.url}/ci`, username: 'release', api_key: NEW_TOKEN });
+    await until(
+      async () => held(ctx).JENKINS_AUTH,
+      (header) => header === basic('release', NEW_TOKEN),
+      'the new user',
+    );
+    await ready(ctx, 'the new user');
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'release' });
+  });
+
+  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    const header = basic('ops', TOKEN);
+    // A server that echoes the whole header, its credential or the token alone, in its failure, reads without any.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'jenkins', {
+        status: 'failed',
+        error: `401 for Authorization: ${header} (credential ${header.slice(6)}, token ${TOKEN})`,
+      });
+    }
+    bodies.push((await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN })).body);
+    await settledAs(ctx, 'auth', 'the refused token');
+    bodies.push((await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body);
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).get('/mcp-servers/jenkins')).body);
+    bodies.push((await connect(ctx, { url: jenkins.url, username: 'ops', api_key: 'k'.repeat(201) + TOKEN })).body);
+    bodies.push((await api(ctx.daemon).patch('/connectors/jenkins', { config: { api_key: TOKEN } })).body);
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', {});
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the second connect');
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).delete('/connectors/jenkins/credentials')).body);
+    await ctx.daemon.app.get(McpServersService).settled();
+    close();
+
+    for (const secret of [TOKEN, header.slice(6)]) {
+      expect(JSON.stringify(bodies)).not.toContain(secret);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(ctx.daemon.log.join('\n')).not.toContain(secret);
+      expect(await filesHolding(ctx.daemon.dataDir, secret)).toEqual([]);
+    }
+    // The health read carries no sign-in.
+    expect(jenkins.seen.every((request) => request.authorization === undefined)).toBe(true);
+  });
+
+  it('reads fail when the server is turned off, and Connect turns it back on', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    await api(ctx.daemon).patch('/mcp-servers/jenkins', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'jenkins is turned off in MCP servers',
+    });
+    await connect(ctx, { url: jenkins.url, username: 'ops' });
+    await ready(ctx, 'the connect again');
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({ enabled: true });
+  });
+
+  it('turns fail at the Health check when Jenkins stops answering, and back to connected once it answers', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    const check = async () => (await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data;
+
+    jenkins.health = 'drop';
+    expect(await check()).toMatchObject({ status: 'fail', status_detail: expect.stringMatching(/did not answer/) });
+    jenkins.health = 503;
+    expect(await check()).toMatchObject({ status: 'fail', status_detail: 'Jenkins is shutting down; try again' });
+    // A list read follows the server, which still answers; the Health check's fail stays until the next check.
+    expect((await list(ctx)).find((row) => row.id === 'jenkins')).toMatchObject({
+      status: 'fail',
+      status_detail: 'Jenkins is shutting down; try again',
+    });
+    jenkins.health = 200;
+    expect(await check()).toMatchObject({ status: 'ok', status_detail: null });
+    // Each read of /mcp-health carried no sign-in.
+    expect(jenkins.seen.filter((request) => request.url === '/mcp-health').length).toBeGreaterThanOrEqual(4);
+    expect(jenkins.seen.every((request) => request.authorization === undefined)).toBe(true);
+  });
+
+  it('removes the server, the stored header, the URL and the username on Disconnect, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(true);
+
+    const off = await api(ctx.daemon).delete('/connectors/jenkins/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      status_detail: null,
+      login: null,
+      account_label: null,
+      config: { url: '', username: '' },
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({ registered: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    // Render's key and server stay.
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
+    // Once disconnected, nothing is held and a Connect needs a token again.
+    const refused = await connect(ctx, { url: jenkins.url, username: 'ops' });
+    expect(refused.status).toBe(400);
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -2153,7 +2516,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-12, -8)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-13, -9)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -2951,7 +3314,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-9)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-10)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

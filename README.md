@@ -27,9 +27,9 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   before it saves, and asks for a password in a masked field it never sees.
 - **Triggers and Skills.** Each agent button runs the console's own skill for its work, in one run, with nothing to
   set up. Your own skills and the built-in packs run from a Session message with `$name`.
-- **Integrations, Connections and MCP Servers.** Twenty-four Connectors sign in once, for every Claude account through the Console relay (Datadog,
+- **Integrations, Connections and MCP Servers.** Twenty-five Connectors sign in once, for every Claude account through the Console relay (Datadog,
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets and Drive, the four log
-  sources besides Datadog, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled
+  sources besides Datadog, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe and Jenkins), each with a real signed-in check. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks, and a Session that used a failing Connection says so.
 - **Set up from a Session.** Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from
   what it finds in your files, other apps' Keychain items and the databases running on your Mac. Accounts & Privacy

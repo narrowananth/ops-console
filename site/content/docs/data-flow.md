@@ -27,7 +27,7 @@ Samples and Reports the console stores reach Anthropic only when a Verification 
 
 Secrets stay in your Keychain and are read at the moment of use. Where one would reach you or your Git host, in the console's pages, logs and Terminals or in the pull requests, commits and comments it posts, the console shows `[redacted]` in its place. A command the agent runs itself sends a value it read as it is. See [Safety](/docs/safety/#secrets).
 
-When you ask, the agent finds the databases already running on your Mac: the console reads `docker ps` and the programs listening on local ports, and gives the agent each one's type, name, host and port. It reads nothing from a database and guesses no login. Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe reach the runs your messages start and the Rounds of a PR Session, never a Verification, a Fix or a Reply in thread.
+When you ask, the agent finds the databases already running on your Mac: the console reads `docker ps` and the programs listening on local ports, and gives the agent each one's type, name, host and port. It reads nothing from a database and guesses no login. Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe and Jenkins reach the runs your messages start and the Rounds of a PR Session, never a Verification, a Fix or a Reply in thread.
 
 ## Anthropic's API
 

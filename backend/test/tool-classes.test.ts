@@ -152,6 +152,70 @@ describe('the Action Log summary of a Cloudflare call', () => {
   });
 });
 
+describe('the Action Log summary of a Jenkins call', () => {
+  const MARKER = 'marker-value-5e2a';
+
+  it('shows the job, the build and the names of build parameters, never their values', () => {
+    expect(
+      callSummary('jenkins', 'triggerBuild', {
+        jobFullName: 'shop/deploy',
+        parameters: { DEPLOY_ENV: 'prod', DB_PASSWORD: MARKER },
+      }),
+    ).toBe('triggerBuild, "shop/deploy", parameters DEPLOY_ENV, DB_PASSWORD');
+    expect(callSummary('jenkins', 'cancelBuild', { jobFullName: 'shop/deploy', buildNumber: 42 })).toBe(
+      'cancelBuild, "shop/deploy", "42"',
+    );
+    expect(
+      callSummary('jenkins', 'updateBuild', { jobFullName: 'shop/deploy', buildNumber: 42, description: MARKER }),
+    ).toBe('updateBuild, "shop/deploy", "42"');
+    expect(callSummary('jenkins', 'whoAmI', {})).toBe('whoAmI');
+  });
+
+  it('shows the pattern of a log search and the SCM URL of a job search, capped and redacted', () => {
+    expect(
+      callSummary('jenkins', 'searchBuildLog', { jobFullName: 'shop/api', buildNumber: 7, pattern: 'ERROR.*timeout' }),
+    ).toBe('searchBuildLog, "shop/api", "7", "ERROR.*timeout"');
+    expect(callSummary('jenkins', 'findJobsWithScmUrl', { scmUrl: 'git@example.com:shop/api.git' })).toBe(
+      'findJobsWithScmUrl, "git@example.com:shop/api.git"',
+    );
+    const long = callSummary('jenkins', 'searchBuildLog', { jobFullName: 'shop/api', pattern: 'x'.repeat(5000) });
+    expect(long.length).toBeLessThan(200);
+    expect(long).toContain('…');
+    expect(callSummary('jenkins', 'searchBuildLog', { pattern: 'token=hunter2' })).not.toContain('hunter2');
+  });
+
+  it('shows the job of a new pipeline and of a replay, never the script', () => {
+    expect(
+      callSummary('jenkins', 'createPipeline', { jobName: 'shop/release', pipelineScript: `pipeline { ${MARKER} }` }),
+    ).toBe('createPipeline, "shop/release"');
+    expect(
+      callSummary('jenkins', 'replayBuild', {
+        jobFullName: 'shop/deploy',
+        buildNumber: 9,
+        mainScript: `node { sh 'echo ${MARKER}' }`,
+        loadedScripts: { lib: MARKER },
+      }),
+    ).toBe('replayBuild, "shop/deploy", "9"');
+  });
+
+  it("logs a call to the plugin's server under another name the same way, in any case", () => {
+    const call = { jobName: 'shop/release', pipelineScript: MARKER };
+    for (const server of [
+      'jenkins',
+      'Jenkins',
+      'jenkins-prod',
+      'my_jenkins',
+      'claude_ai_Jenkins',
+      'plugin_jenkins_jenkins',
+    ]) {
+      expect(callSummary(server, 'createPipeline', call), server).toBe('createPipeline, "shop/release"');
+      expect(isClassedTool(`mcp__${server}__createPipeline`), server).toBe(true);
+    }
+    expect(isClassedTool('mcp__myjenkinsish__createPipeline')).toBe(false);
+    expect(toolNote('jenkins')).toBeNull();
+  });
+});
+
 describe('which tools belong to a server with classes', () => {
   it('names a tool of a classed server under any of its names, so the Action Log summarises its call', () => {
     for (const tool of [

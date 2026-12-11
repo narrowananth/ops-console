@@ -13,10 +13,12 @@ import {
   type ConnectorCheck,
   ConnectorId,
   connectorConfigSchemas,
+  DEFAULT_CONNECTOR_CONFIG,
   ErrorCode,
   GOOGLE_SCOPES,
   HealthStatus,
   isGoogleConnector,
+  jenkinsServer,
   type LogGroupPick,
   type LogSetup,
   type McpServer,
@@ -54,6 +56,7 @@ import { GOOGLE_AUTH, type GoogleAuth, GoogleSignInError } from './google-auth';
 import { LOKI_OAUTH_KEY } from './grafana-auth';
 import { HostedAuthError, readFailure } from './hosted-mcp';
 import { HostedServers } from './hosted-servers';
+import { jenkinsHeader, jenkinsHealth, jenkinsUrl } from './jenkins';
 import {
   addressReading,
   addressSetupReading,
@@ -144,6 +147,8 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /** Blank fields keep their value; a bad value names the fields and saves nothing. */
   async update(id: ConnectorId, changes: Record<string, unknown>): Promise<Connector> {
+    // The held header names the user: the URL and the username change only with a Connect.
+    if (id === ConnectorId.Jenkins) throw validationFailed('the Jenkins URL and username change through Connect');
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -259,7 +264,9 @@ export class ConnectorsService implements OnModuleDestroy {
     // The Log folder has no sign-in: choosing it connects, or is refused, before this answers.
     if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder, input.setup);
     // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
-    if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null)) pastedKey(id, input);
+    if (id === ConnectorId.Jenkins) await this.jenkinsSetup(input);
+    else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null))
+      pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
     const parked = id === ConnectorId.LokiLogs ? this.parkedTarget(id, input.setup) : null;
     if (id === ConnectorId.LokiLogs) {
@@ -363,6 +370,7 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.keychain.delete(NEW_RELIC_KEY);
       await this.update(id, { route: 'mcp' });
     }
+    if (id === ConnectorId.Jenkins) this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
@@ -614,6 +622,27 @@ export class ConnectorsService implements OnModuleDestroy {
     return (await this.mcp.envOf(server.name))[keyEnv(id)] ?? null;
   }
 
+  /**
+   * The Jenkins a Connect registers: the URL and username typed, or the ones kept, and the header from the token sent or
+   * the one held. 400 `validation_failed` for a value of the wrong shape, and for no token where none is held or the
+   * username changed, since the held header names the old user.
+   */
+  private async jenkinsSetup(input: ConnectInput): Promise<{ url: string; username: string; header: string }> {
+    const stored = connectorConfigSchemas[ConnectorId.Jenkins].parse(JSON.parse(this.row(ConnectorId.Jenkins).config));
+    const typed = input.url ?? stored.url;
+    if (typed === '') throw validationFailed('a Jenkins URL is required');
+    const url = jenkinsUrl(typed);
+    const username = input.username ?? stored.username;
+    if (username === '') throw validationFailed('a Jenkins username is required');
+    if (username.includes(':')) throw validationFailed('a Jenkins username cannot hold a colon');
+    if (input.api_key !== undefined)
+      return { url, username, header: jenkinsHeader(username, pastedKey(ConnectorId.Jenkins, input)) };
+    const held = await this.heldKey(ConnectorId.Jenkins);
+    if (held === null) throw validationFailed('an API token is required');
+    if (username !== stored.username) throw validationFailed('a new Jenkins username needs its API token');
+    return { url, username, header: held };
+  }
+
   private async signIn(
     id: ConnectorId,
     signal: AbortSignal,
@@ -725,6 +754,28 @@ export class ConnectorsService implements OnModuleDestroy {
         await this.mcp.ensureRegistered(server, { [keyEnv(id)]: held ?? `Bearer ${pastedKey(id, input)}` });
         const found = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(found, config, true));
+        return;
+      }
+      case ConnectorId.Jenkins: {
+        const setup = await this.jenkinsSetup(input);
+        // Read with no sign-in before anything is registered: a Jenkins without the plugin gets no server.
+        const down = await jenkinsHealth(setup.url, signal);
+        if (signal.aborted) return;
+        if (down !== null) {
+          this.record(id, { status: HealthStatus.Fail, detail: down, accountLabel: null, login: null });
+          return;
+        }
+        const server = jenkinsServer(setup.url);
+        // A stdio server registers again only for a new header: one at another URL goes first, as CloudWatch's does.
+        const found = await this.mcp.find(server.name);
+        if (found?.registered && found.target !== server.target) {
+          await this.mcp.remove(server.name).catch(ignoreMissing);
+          await this.mcp.settled();
+        }
+        await this.mcp.ensureRegistered(server, { [keyEnv(id)]: setup.header });
+        this.setConfig(id, { url: setup.url, username: setup.username });
+        const checked = await this.mcp.checkOne(server.name);
+        if (!signal.aborted) this.record(id, serverReading(checked, config, true));
         return;
       }
       case ConnectorId.CloudWatchLogs: {
@@ -1190,6 +1241,23 @@ export class ConnectorsService implements OnModuleDestroy {
             : signedOutDetail(profile),
         );
       }
+      case ConnectorId.Jenkins: {
+        const server = CONNECTOR_SERVERS[id] as McpSpec;
+        const url = config.url ?? '';
+        // The server is read too, so the reading the list follows agrees with this one.
+        const [unhealthy, found] = await Promise.all([
+          url === '' ? Promise.resolve(null) : jenkinsHealth(url),
+          this.mcp.checkOne(server.name).catch(() => null),
+        ]);
+        if (found === null || !found.registered) {
+          // A first Connect that failed registered nothing: its reason stays until the next Connect.
+          if (row.status === HealthStatus.Fail && row.statusDetail) return down(row.statusDetail);
+          return signedOut(`${server.name} is not registered`);
+        }
+        return unhealthy === null
+          ? serverReading(found, config, true)
+          : { ...serverReading(found, config), status: HealthStatus.Fail, detail: unhealthy };
+      }
       case ConnectorId.LokiLogs: {
         const loki = lokiLogsConfig(this.store.db);
         return this.lokiReading(lokiFieldsOf(loki, loki.active_setup), loki.active_setup, row.statusDetail);
@@ -1403,6 +1471,10 @@ export class ConnectorsService implements OnModuleDestroy {
         JSON.parse(row.config) as Record<string, string | null>,
         KEYED.includes(row.id),
       );
+      // Jenkins's /mcp-health can fail while its MCP endpoint still answers: only its own check clears that.
+      if (row.id === ConnectorId.Jenkins && row.status === HealthStatus.Fail && reading.status === HealthStatus.Ok) {
+        continue;
+      }
       // Same status: the stored reason stays, such as why the last sign-in failed.
       if (reading.status !== row.status) this.record(row.id, reading);
     }
@@ -1510,10 +1582,11 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Vercel,
   ConnectorId.Cloudflare,
   ConnectorId.Stripe,
+  ConnectorId.Jenkins,
 ];
 
 /** The Connectors that hold a pasted key or token: a failure that says the service refused it reads `auth`. */
-const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform];
+const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins];
 
 type McpSpec = NonNullable<(typeof CONNECTOR_SERVERS)[ConnectorId]>;
 
@@ -1650,7 +1723,7 @@ const REFUSED_KEY = /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|forbidd
 const keyEnv = (id: ConnectorId): string => `${id.toUpperCase()}_AUTH`;
 
 function pastedKey(id: ConnectorId, input: ConnectInput): string {
-  const noun = id === ConnectorId.Terraform ? 'API token' : 'API key';
+  const noun = id === ConnectorId.Render ? 'API key' : 'API token';
   if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);
   // A shorter value is no key, and scrubbing it from an error would hide every letter it holds.
   if (input.api_key.length < 8) throw validationFailed(`that is too short to be a ${CONNECTOR_NAMES[id]} ${noun}`);

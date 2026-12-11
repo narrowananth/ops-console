@@ -463,6 +463,13 @@
       "when": 1797004034857,
       "tag": "0065_connector_vercel_stripe_cloudflare",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797010577750,
+      "tag": "0066_connector_jenkins",
+      "breakpoints": true
     }
   ]
 }

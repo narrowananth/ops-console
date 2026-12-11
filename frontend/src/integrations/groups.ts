@@ -46,6 +46,7 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
   [ServiceGroup.Run]: [
     ConnectorId.Render,
     ConnectorId.Terraform,
+    ConnectorId.Jenkins,
     ConnectorId.Vercel,
     ConnectorId.Cloudflare,
     ConnectorId.Stripe,
