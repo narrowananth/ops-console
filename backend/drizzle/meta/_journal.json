@@ -456,6 +456,13 @@
       "when": 1796767318565,
       "tag": "0064_trigger_runs_its_own_skill",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797004034857,
+      "tag": "0065_connector_vercel_stripe_cloudflare",
+      "breakpoints": true
     }
   ]
 }

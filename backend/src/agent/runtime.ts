@@ -2150,7 +2150,7 @@ export class AgentRuntime implements OnModuleDestroy {
       this.logCall(run, input.tool_use_id, {
         ...call,
         // A Connector server that carries page content is logged by its tool and main inputs, never the whole call.
-        ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.tool, toolInput) } : {}),
+        ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.server, mcp.tool, toolInput) } : {}),
         ...(connection ? { connectionId: connection.id } : {}),
       });
       return {};

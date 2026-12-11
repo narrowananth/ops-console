@@ -33,6 +33,12 @@ export enum ConnectorId {
   Render = 'render',
   /** HCP Terraform's workspaces, runs, state and registry, through HashiCorp's hosted MCP server and an API token the operator pastes. Tool classes as Render's. */
   Terraform = 'terraform',
+  /** Vercel's teams, projects, deployments and their logs, through its hosted MCP server and Claude Code's sign-in. */
+  Vercel = 'vercel',
+  /** Cloudflare's whole API in Code Mode (search and execute), through its hosted API server and an OAuth sign-in. */
+  Cloudflare = 'cloudflare',
+  /** Stripe's API, through its hosted MCP server and an OAuth sign-in that lasts 14 days. */
+  Stripe = 'stripe',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -74,6 +80,9 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Shortcut]: 'Shortcut',
   [ConnectorId.Render]: 'Render',
   [ConnectorId.Terraform]: 'Terraform',
+  [ConnectorId.Vercel]: 'Vercel',
+  [ConnectorId.Cloudflare]: 'Cloudflare',
+  [ConnectorId.Stripe]: 'Stripe',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -99,6 +108,9 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Shortcut]: 'Shortcut MCP',
   [ConnectorId.Render]: 'Render MCP',
   [ConnectorId.Terraform]: 'Terraform MCP',
+  [ConnectorId.Vercel]: 'Vercel MCP',
+  [ConnectorId.Cloudflare]: 'Cloudflare MCP',
+  [ConnectorId.Stripe]: 'Stripe MCP',
 };
 
 /**
@@ -201,6 +213,16 @@ export const CONNECTOR_SERVERS: Partial<
     // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
     target: 'npx -y mcp-remote https://mcp.terraform.io/mcp --header Authorization:${TERRAFORM_AUTH}',
   },
+  // Vercel's hosted server takes only clients it has reviewed, Claude Code among them, so none is pinned here.
+  [ConnectorId.Vercel]: { name: 'vercel', transport: McpTransport.Http, target: 'https://mcp.vercel.com' },
+  // Cloudflare's API server in Code Mode, its default: two tools over the whole API. Its per-product servers are deprecated.
+  [ConnectorId.Cloudflare]: {
+    name: 'cloudflare',
+    transport: McpTransport.Http,
+    target: 'https://mcp.cloudflare.com/mcp',
+  },
+  // Stripe's hosted server signs in with OAuth; it refuses secret keys from 2027-01-11.
+  [ConnectorId.Stripe]: { name: 'stripe', transport: McpTransport.Http, target: 'https://mcp.stripe.com' },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
     name: 'cloudwatch',
@@ -403,6 +425,9 @@ export const connectorConfigSchemas = {
   [ConnectorId.Shortcut]: z.strictObject({}),
   [ConnectorId.Render]: z.strictObject({}),
   [ConnectorId.Terraform]: z.strictObject({}),
+  [ConnectorId.Vercel]: z.strictObject({}),
+  [ConnectorId.Cloudflare]: z.strictObject({}),
+  [ConnectorId.Stripe]: z.strictObject({}),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -483,6 +508,9 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Shortcut]: {},
   [ConnectorId.Render]: {},
   [ConnectorId.Terraform]: {},
+  [ConnectorId.Vercel]: {},
+  [ConnectorId.Cloudflare]: {},
+  [ConnectorId.Stripe]: {},
 };
 
 /**

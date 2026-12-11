@@ -14,7 +14,7 @@ export const SERVICE_GROUPS: { id: ServiceGroup; title: string; sub: string }[] 
   { id: ServiceGroup.Code, title: 'Code & tickets', sub: 'Repositories, pull requests and tickets' },
   { id: ServiceGroup.Logs, title: 'Logs & monitoring', sub: 'Where the Monitor reads failing requests' },
   { id: ServiceGroup.Docs, title: 'Docs & design', sub: 'Specs, notes and designs for Sessions to read' },
-  { id: ServiceGroup.Run, title: 'Run & ship', sub: 'Hosting, deploys and storefronts' },
+  { id: ServiceGroup.Run, title: 'Run & ship', sub: 'Hosting, deploys, payments and storefronts' },
   { id: ServiceGroup.Chat, title: 'Chat', sub: 'Where your team talks' },
   { id: ServiceGroup.More, title: 'More services', sub: 'Other services you sign in to' },
 ];
@@ -43,7 +43,14 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
     ConnectorId.GoogleSheets,
     ConnectorId.GoogleDrive,
   ],
-  [ServiceGroup.Run]: [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Shopify],
+  [ServiceGroup.Run]: [
+    ConnectorId.Render,
+    ConnectorId.Terraform,
+    ConnectorId.Vercel,
+    ConnectorId.Cloudflare,
+    ConnectorId.Stripe,
+    ConnectorId.Shopify,
+  ],
   [ServiceGroup.Chat]: [ConnectorId.Slack],
 };
 

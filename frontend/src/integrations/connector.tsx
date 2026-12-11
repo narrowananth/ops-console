@@ -83,6 +83,12 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     'Stops Sessions using Render and removes the Render MCP Server and the API key from the Keychain. The key stays valid at Render: delete it in the Render dashboard. Your services and databases stay as they are.',
   [ConnectorId.Terraform]:
     'Stops Sessions using Terraform and removes the Terraform MCP Server and the API token from the Keychain. The token stays valid at HCP Terraform: delete it in your HCP Terraform settings. Your workspaces, runs and state stay as they are.',
+  [ConnectorId.Vercel]:
+    'Stops Sessions using Vercel and removes the Vercel MCP Server. Your Vercel projects and deployments stay as they are.',
+  [ConnectorId.Cloudflare]:
+    'Stops Sessions using Cloudflare and removes the Cloudflare MCP Server. Your Cloudflare account and its settings stay as they are.',
+  [ConnectorId.Stripe]:
+    'Stops Sessions using Stripe and removes the Stripe MCP Server. Your Stripe account stays as it is; revoke the session under OAuth sessions in your Stripe user settings.',
 };
 
 /** What Disconnect says for New Relic logs read with a User API key. */
@@ -101,6 +107,11 @@ const NOTES: Partial<Record<ConnectorId, string>> = {
     'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let them make changes too, deploys and environment changes included.',
   [ConnectorId.Terraform]:
     'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry, and change them: create a workspace, set a variable, start a run.',
+  [ConnectorId.Vercel]: "Sessions can read your teams, projects, deployments and their logs, and search Vercel's docs.",
+  [ConnectorId.Cloudflare]:
+    "Sessions can search Cloudflare's API and call it with the permissions you grant at sign-in. Some features need a paid Workers plan.",
+  [ConnectorId.Stripe]:
+    "Sessions can read your Stripe account and change it through Stripe's API. Stripe asks you to confirm refunds and money moves in its Dashboard. The sign-in lasts 14 days; Reconnect after that.",
 };
 
 const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
@@ -113,6 +124,9 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Shortcut]: 'Stop Sessions using Shortcut and remove its MCP Server. Asks first.',
   [ConnectorId.Render]: 'Stop Sessions using Render and remove its MCP Server and API key. Asks first.',
   [ConnectorId.Terraform]: 'Stop Sessions using Terraform and remove its MCP Server and API token. Asks first.',
+  [ConnectorId.Vercel]: 'Stop Sessions using Vercel and remove its MCP Server. Asks first.',
+  [ConnectorId.Cloudflare]: 'Stop Sessions using Cloudflare and remove its MCP Server. Asks first.',
+  [ConnectorId.Stripe]: 'Stop Sessions using Stripe and remove its MCP Server. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */

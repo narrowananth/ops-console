@@ -968,6 +968,84 @@ describe('Terraform Connector', () => {
   });
 });
 
+describe('Vercel, Cloudflare and Stripe Connectors', () => {
+  const SERVERS = ['vercel', 'cloudflare', 'stripe'];
+  const CUSTOMER = 'customer-marker-5d1e';
+  const stripeWrite: Step = {
+    tool: 'mcp__stripe__stripe_api_write',
+    input: { method: 'POST', path: '/v1/customers', params: { name: CUSTOMER, email: `${CUSTOMER}@example.com` } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('runs a Stripe write in full access with no Approval, logged before the call with its method and path only', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...stripeWrite, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'stripe', outcome: 'pending' });
+    expect(row.command).toBe('stripe_api_write, "POST", "/v1/customers"');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([stripeWrite.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(CUSTOMER);
+  });
+
+  it('logs a call under a longer claude.ai name as the console server, capped and redacted', async () => {
+    const daemon = await start();
+    const step: Step = {
+      tool: 'mcp__claude_ai_Cloudflare_Developer_Platform__execute',
+      input: { code: `async () => cloudflare.request({ path: '/zones' }) ${'x'.repeat(300)}`, account_id: 'acc-9' },
+    };
+    expect((await runTool(daemon, AccessMode.Full, step)).approvals).toEqual([]);
+    const [row] = await actionLog(daemon);
+    const command = String(row?.command);
+    expect(command.startsWith('execute, "async () => cloudflare.request')).toBe(true);
+    expect(command).toContain('…", account_id acc-9');
+    expect(command.length).toBeLessThan(200);
+  });
+
+  it('starts their servers for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      for (const id of SERVERS) {
+        tx.update(connectors)
+          .set({ status: HealthStatus.Ok })
+          .where(eq(connectors.id, id as ConnectorId))
+          .run();
+      }
+    });
+    await converse(daemon, daemon.createSession(), 'list the deployments');
+    for (const name of SERVERS) expect(denied(daemon), name).not.toContain(name);
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      for (const name of SERVERS) expect(denied(daemon), `${purpose} ${name}`).toContain(name);
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    for (const name of SERVERS) expect(denied(daemon), name).not.toContain(name);
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);

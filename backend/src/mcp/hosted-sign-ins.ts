@@ -26,6 +26,7 @@ const signInKey = (server: string) => `mcp-sign-in:${server}`;
 /** Servers known to turn away a client the console registers; their sign-in stays Claude Code's, per account. */
 const PER_ACCOUNT_ONLY: Record<string, string> = {
   newrelic: "New Relic's server takes only clients registered for known MCP hosts",
+  vercel: "Vercel's server takes only clients it has reviewed",
 };
 
 /**

@@ -216,13 +216,13 @@ test('the data-flow docs page sits between Claude accounts and Safety, and the s
   assert.match(home, /href="\/docs\/data-flow\/"/);
 });
 
-test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
+test('the Connectors page lists twenty-four Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
-  assert.match(page, /<h2 id="[^"]+">The twenty-one Connectors<\/h2>/);
+  assert.match(page, /<h2 id="[^"]+">The twenty-four Connectors<\/h2>/);
   const [table] = page.match(/<table>[\s\S]*?<\/table>/) ?? [];
   assert.ok(table, 'the page has the Connector table');
-  assert.equal(table.match(/<tr><td>/g)?.length, 21, 'one row per Connector');
+  assert.equal(table.match(/<tr><td>/g)?.length, 24, 'one row per Connector');
   assert.match(table, /<td>OpenTelemetry logs<\/td>/);
   assert.match(page, /<h2 id="opentelemetry-logs">OpenTelemetry logs<\/h2>/);
   assert.match(page, /<pre><code>[\s\S]*exporters:[\s\S]*<\/code><\/pre>/, 'the section shows a Collector config');

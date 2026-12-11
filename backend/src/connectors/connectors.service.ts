@@ -1507,6 +1507,9 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Shortcut,
   ConnectorId.Render,
   ConnectorId.Terraform,
+  ConnectorId.Vercel,
+  ConnectorId.Cloudflare,
+  ConnectorId.Stripe,
 ];
 
 /** The Connectors that hold a pasted key or token: a failure that says the service refused it reads `auth`. */

@@ -2,7 +2,7 @@
 
 A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations. In a Session you can also ask the agent to start a Connector's sign-in, which you finish in your browser.
 
-## The twenty-one Connectors
+## The twenty-four Connectors
 
 Integrations lists them in groups. Pick a group in the list on its left, or Needs attention to see only the ones that need you.
 
@@ -27,12 +27,15 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Docs & design | Google Drive | The console's Google tools, over the Google Drive API |
 | Run & ship | Render | Render MCP, through `npx mcp-remote`, with an API key kept in the Keychain |
 | Run & ship | Terraform | HCP Terraform's MCP server, through `npx mcp-remote`, with an API token kept in the Keychain |
+| Run & ship | Vercel | Vercel MCP |
+| Run & ship | Cloudflare | Cloudflare's API MCP server, in Code Mode |
+| Run & ship | Stripe | Stripe MCP |
 | Run & ship | Shopify | Shopify Dev MCP |
 | Chat | Slack | Slack MCP |
 
 The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
-Figma, Notion, Shortcut, Render and Terraform reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
+Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
 
 ## Programs on your Mac
 
@@ -47,7 +50,7 @@ The console reads each program's own version command and never a config file or 
 
 Press Connect on a Connector. Its sign-in opens in your browser, and when you finish, the Connector reads connected. Cancel stops the wait. Where a CLI needs installing, the console can install it with Homebrew.
 
-Slack, Atlassian, Sentry, Figma, Notion, Shortcut and other MCP servers sign in with their own OAuth, through Claude Code. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
+Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
 
 ### Slack: your own Slack app
 
@@ -292,11 +295,11 @@ A Verification or a Fix of a New Relic Alert starts with a Recheck that counts t
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
 
-## Figma, Notion, Shortcut, Render and Terraform
+## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare and Stripe
 
-These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These eight Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
-Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, and a Cloudflare `execute` shows the first 120 characters of its code. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
 
 ### Figma
 
@@ -317,6 +320,18 @@ Render signs in with an API key. Create one in the Render dashboard, paste it in
 ### Terraform
 
 Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise or HCP Terraform in Europe, and HashiCorp's server is in beta. Create a user or team API token in HCP Terraform, paste it in the pane and press Connect. An organization token cannot start runs. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it. Sessions can read organizations, projects, workspaces, runs, plans, state versions, variables and the provider and module registry, and change them: create a workspace, set a variable or start a run, whose apply changes real infrastructure. Disconnect removes the token from the Keychain and revokes nothing at HCP Terraform, so delete it there too.
+
+### Vercel
+
+Connect opens Vercel's sign-in through Claude Code. Vercel accepts only clients it has reviewed, so the sign-in is Claude Code's, kept in each Claude account. A Session can read your teams, projects, deployments and their logs, and search Vercel's docs.
+
+### Cloudflare
+
+Connect opens Cloudflare's sign-in, where you choose the permissions to grant. The console registers Cloudflare's API server in Code Mode: two tools, one to search the API and one to run code against it, covering the whole API. Cloudflare's per-product servers are not registered; Cloudflare has deprecated them in favour of this one. Some features need a paid Workers plan.
+
+### Stripe
+
+Connect opens Stripe's sign-in, where you choose the accounts and sandboxes to grant. There is no key field: from 11 January 2027 Stripe's server refuses secret keys. A Session can read your Stripe account and change it through Stripe's API. Stripe asks you to confirm refunds and money moves in its Dashboard. The sign-in lasts 14 days, after which the Connector reads needs auth and Reconnect signs in again. To revoke it at Stripe, use OAuth sessions in your Stripe user settings.
 
 ## Checks and Disconnect
 

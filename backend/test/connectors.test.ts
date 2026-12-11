@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -839,13 +839,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(21);
-    expect(rows.slice(-12, -9).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(24);
+    expect(rows.slice(-15, -12).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-13)).toEqual([
+    expect(rows.map((row) => row.id).slice(-16)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -857,6 +857,9 @@ describe('Google Connectors', () => {
       'shortcut',
       'render',
       'terraform',
+      'vercel',
+      'cloudflare',
+      'stripe',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1206,7 +1209,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-5)).toMatchObject({
+    expect((await list(ctx)).at(-8)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1315,7 +1318,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-7)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1425,7 +1428,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-6)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1560,7 +1563,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-5)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1835,9 +1838,9 @@ describe('Terraform Connector', () => {
     return found;
   };
 
-  it('lists Terraform last, off, with an empty config that takes no field', async () => {
+  it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-4)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -1992,6 +1995,126 @@ describe('Terraform Connector', () => {
   });
 });
 
+describe('Vercel, Cloudflare and Stripe Connectors', () => {
+  const HOSTED = [
+    { id: 'vercel', name: 'Vercel', url: 'https://mcp.vercel.com' },
+    { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp' },
+    { id: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com' },
+  ];
+  const serverIn = (dir: string, name: string) =>
+    JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.[name];
+
+  it('lists Vercel, Cloudflare and Stripe last, off, each with an empty config that takes no field', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).slice(-3)).toMatchObject(
+      HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
+    );
+    for (const { id } of HOSTED) {
+      const bad = await api(ctx.daemon).patch(`/connectors/${id}`, { config: { api_key: 'abc' } });
+      expect(bad.status, id).toBe(400);
+      expect(bad.body.error.code, id).toBe('validation_failed');
+    }
+  });
+
+  it("registers each vendor's hosted server in every account with no body, signs in, and follows the server", async () => {
+    const ctx = await start();
+    for (const { id, url } of HOSTED) {
+      for (const dir of ctx.dirs) ctx.probe.set(dir, id, { status: 'needs-auth' });
+      expect((await api(ctx.daemon).post(`/connectors/${id}/connect`, {})).status, id).toBe(202);
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        `the ${id} sign-in`,
+      );
+      for (const dir of ctx.dirs) {
+        expect(serverIn(dir, id), id).toMatchObject({ type: 'http', url });
+        // Each vendor's server signs in with OAuth on its own terms: nothing is pinned for the sign-in.
+        expect(serverIn(dir, id).oauth, id).toBeUndefined();
+      }
+      expect(await mcpServer(ctx, id), id).toMatchObject({ transport: 'http', used_by: id });
+    }
+    // Vercel takes only clients it has reviewed, so its sign-in stays Claude Code's in each account.
+    expect(await mcpServer(ctx, 'vercel')).toMatchObject({
+      sign_in: {
+        holder: 'per_account',
+        can_share: false,
+        refused: "Vercel's server takes only clients it has reviewed",
+      },
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'cloudflare', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/cloudflare/checks', {});
+    await until(
+      () => one(ctx, 'cloudflare'),
+      (row) => row.status === 'fail',
+      'the failed check',
+    );
+  });
+
+  it('reads auth when the sign-in ends, as Stripe ends it after 14 days, and Reconnect signs in again', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in',
+    );
+    // Stripe ends the sign-in: the server asks for one again and no account holds it any longer.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'stripe', { status: 'needs-auth' });
+      const authFile = path.join(dir, 'fake-mcp-auth.json');
+      if (existsSync(authFile)) {
+        const held: string[] = JSON.parse(readFileSync(authFile, 'utf8'));
+        writeFileSync(authFile, JSON.stringify(held.filter((name) => name !== 'stripe')));
+      }
+    }
+    await api(ctx.daemon).post('/mcp-servers/stripe/checks', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'auth',
+      'the ended sign-in',
+    );
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in again',
+    );
+  });
+
+  it('reads fail when the server is turned off, Connect turns it back on, and Disconnect leaves the others', async () => {
+    const ctx = await start();
+    for (const { id } of HOSTED) await api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+    for (const { id } of HOSTED) {
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        `the ${id} sign-in`,
+      );
+    }
+    await api(ctx.daemon).patch('/mcp-servers/stripe', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/stripe/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'stripe is turned off in MCP servers',
+    });
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in again',
+    );
+    expect(await mcpServer(ctx, 'stripe')).toMatchObject({ enabled: true });
+
+    const off = await api(ctx.daemon).delete('/connectors/cloudflare/credentials');
+    expect(off.body.data).toMatchObject({ status: 'off', login: null, account_label: null });
+    expect(await mcpServer(ctx, 'cloudflare')).toMatchObject({ registered: false });
+    for (const id of ['vercel', 'stripe']) {
+      expect(await mcpServer(ctx, id), id).toMatchObject({ registered: true });
+      expect((await one(ctx, id)).status, id).toBe('ok');
+    }
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -2030,7 +2153,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-9, -5)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-12, -8)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -2828,7 +2951,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-6)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-9)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

@@ -12,6 +12,8 @@ type ClassedServer = {
   alias: RegExp;
   /** What the agent does when the vendor refuses a call. */
   onRefusal?: string;
+  /** The only inputs a tool's Action Log row shows, in place of its main inputs; null keeps the main inputs. */
+  shown?: (tool: string) => string[] | null;
 };
 
 const serverOf = (id: ConnectorId): string => (CONNECTOR_SERVERS[id] as { name: string }).name;
@@ -29,6 +31,21 @@ const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Terraform)]: {
     service: 'Terraform',
     alias: /^(claude_ai_terraform|plugin_terraform_terraform)$/i,
+  },
+  // A claude.ai connector may carry more words after the vendor's, as in `claude_ai_Cloudflare_Developer_Platform`.
+  [serverOf(ConnectorId.Vercel)]: { service: 'Vercel', alias: /^(claude_ai_vercel(_\w+)?|plugin_vercel_vercel)$/i },
+  [serverOf(ConnectorId.Cloudflare)]: {
+    service: 'Cloudflare',
+    alias: /^(claude_ai_cloudflare(_\w+)?|plugin_cloudflare_cloudflare)$/i,
+    // The code says what the call does; it is capped and redacted as any input is.
+    shown: (tool) => (tool === 'execute' ? ['code', 'account_id'] : null),
+  },
+  [serverOf(ConnectorId.Stripe)]: {
+    service: 'Stripe',
+    alias: /^(claude_ai_stripe(_\w+)?|plugin_stripe_stripe)$/i,
+    // Stripe publishes no list of which tools write, and a write's body can hold customer details: every call shows
+    // only what it calls.
+    shown: () => ['method', 'path'],
   },
 };
 
@@ -73,6 +90,10 @@ function pairNames(value: unknown): string[] | null {
   return names;
 }
 
+/** One input as the row shows it: an id with its name, anything else quoted; capped and redacted. */
+const piece = (key: string, value: string | number | boolean): string =>
+  IS_ID.test(key) ? `${key} ${cap(redact(String(value)))}` : `"${cap(redact(String(value)))}"`;
+
 function mainInputs(value: unknown, key: string, depth: number, out: string[]): void {
   if (out.length >= PIECES) return;
   const names = pairNames(value);
@@ -80,8 +101,7 @@ function mainInputs(value: unknown, key: string, depth: number, out: string[]): 
     // A list of pairs shows its names only: the values are the secrets.
     out.push(`${key} ${cap(redact(names.join(', ')))}`);
   } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    if (MAIN_INPUT.test(key))
-      out.push(IS_ID.test(key) ? `${key} ${cap(redact(String(value)))}` : `"${cap(redact(String(value)))}"`);
+    if (MAIN_INPUT.test(key)) out.push(piece(key, value));
   } else if (Array.isArray(value)) {
     for (const item of value.slice(0, PIECES)) mainInputs(item, key, depth, out);
   } else if (value !== null && typeof value === 'object' && depth < 3) {
@@ -90,8 +110,14 @@ function mainInputs(value: unknown, key: string, depth: number, out: string[]): 
 }
 
 /** The tool and its main inputs for the Action Log: capped and redacted, never the whole call. */
-export function callSummary(tool: string, input: Record<string, unknown>): string {
+export function callSummary(server: string, tool: string, input: Record<string, unknown>): string {
+  const shown = serverFor(server)?.shown?.(tool) ?? null;
   const inputs: string[] = [];
-  mainInputs(input, '', 0, inputs);
+  if (shown) {
+    for (const key of shown) {
+      const value = input[key];
+      if (typeof value === 'string' || typeof value === 'number') inputs.push(piece(key, value));
+    }
+  } else mainInputs(input, '', 0, inputs);
   return [tool, ...inputs].join(', ');
 }

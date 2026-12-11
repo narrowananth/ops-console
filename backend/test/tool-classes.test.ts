@@ -8,52 +8,58 @@ describe('what the agent is told about a Connector server', () => {
 
   it('tells nothing of read lists, refusals or asks: no tool of these servers is refused or asks', () => {
     expect(toolNote('figma')).not.toMatch(/read only|is refused|asks/);
-    for (const server of ['notion', 'shortcut', 'render', 'terraform']) expect(toolNote(server), server).toBeNull();
+    for (const server of ['notion', 'shortcut', 'render', 'terraform', 'vercel', 'stripe', 'cloudflare']) {
+      expect(toolNote(server), server).toBeNull();
+    }
   });
 });
 
 describe('the Action Log summary of a Notion call', () => {
   it('summarises a call with its tool and its main inputs, capped and redacted', () => {
     expect(
-      callSummary('notion-update-page', {
+      callSummary('notion', 'notion-update-page', {
         page_id: '1f3a-9',
         command: 'update_properties',
         properties: { title: 'Release notes' },
       }),
     ).toBe('notion-update-page, page_id 1f3a-9, "update_properties", "Release notes"');
-    const long = callSummary('notion-update-page', { page_id: 'p', content: 'x'.repeat(5000) });
+    const long = callSummary('notion', 'notion-update-page', { page_id: 'p', content: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(callSummary('notion-update-page', { page_id: 'p', content: 'use token=hunter2 for it' })).not.toContain(
-      'hunter2',
-    );
-    expect(callSummary('notion-update-page', {})).toBe('notion-update-page');
+    expect(
+      callSummary('notion', 'notion-update-page', { page_id: 'p', content: 'use token=hunter2 for it' }),
+    ).not.toContain('hunter2');
+    expect(callSummary('notion', 'notion-update-page', {})).toBe('notion-update-page');
   });
 
   it('shows what an update does: its command and whether it archives', () => {
-    expect(callSummary('notion-update-page', { page_id: 'p1', command: 'replace_content', new_str: 'x' })).toBe(
-      'notion-update-page, page_id p1, "replace_content", "x"',
+    expect(
+      callSummary('notion', 'notion-update-page', { page_id: 'p1', command: 'replace_content', new_str: 'x' }),
+    ).toBe('notion-update-page, page_id p1, "replace_content", "x"');
+    expect(callSummary('shortcut', 'stories-update', { story_id: 7, archived: true })).toBe(
+      'stories-update, story_id 7, "true"',
     );
-    expect(callSummary('stories-update', { story_id: 7, archived: true })).toBe('stories-update, story_id 7, "true"');
   });
 });
 
 describe('the Action Log summary of a Shortcut call', () => {
   it('summarises a call by the story, epic or iteration it acts on, in either id style', () => {
-    expect(callSummary('stories-update', { story_id: 1234, name: 'Fix the cart', description: 'long body' })).toBe(
-      'stories-update, story_id 1234, "Fix the cart"',
-    );
-    expect(callSummary('stories-update', { storyPublicId: 1234, epicPublicId: 7, text: 'Looks good' })).toBe(
-      'stories-update, storyPublicId 1234, epicPublicId 7, "Looks good"',
-    );
-    expect(callSummary('stories-update', { iteration_id: 9, comment: 'x'.repeat(5000) }).length).toBeLessThan(200);
+    expect(
+      callSummary('shortcut', 'stories-update', { story_id: 1234, name: 'Fix the cart', description: 'long body' }),
+    ).toBe('stories-update, story_id 1234, "Fix the cart"');
+    expect(
+      callSummary('shortcut', 'stories-update', { storyPublicId: 1234, epicPublicId: 7, text: 'Looks good' }),
+    ).toBe('stories-update, storyPublicId 1234, epicPublicId 7, "Looks good"');
+    expect(
+      callSummary('shortcut', 'stories-update', { iteration_id: 9, comment: 'x'.repeat(5000) }).length,
+    ).toBeLessThan(200);
   });
 });
 
 describe('the Action Log summary of a Render call', () => {
   it('summarises an environment change by the variable names and never the values', () => {
     const tool = 'update_environment_variables';
-    const summary = callSummary(tool, {
+    const summary = callSummary('render', tool, {
       serviceId: 'srv-abc123',
       envVars: [
         { key: 'DATABASE_URL', value: 'postgres://u:marker-value-1@db.example.com/app' },
@@ -64,32 +70,32 @@ describe('the Action Log summary of a Render call', () => {
     expect(summary).not.toContain('marker-value');
     // Any array of key and value pairs reads the same, whatever the other fields are called.
     expect(
-      callSummary(tool, { variables: [{ key: 'A', value: 'marker-value-3', name: 'ignored-marker-name' }] }),
+      callSummary('render', tool, { variables: [{ key: 'A', value: 'marker-value-3', name: 'ignored-marker-name' }] }),
     ).not.toContain('marker-value-3');
-    expect(callSummary(tool, { envVars: [{ key: 'A', value: 'marker-value-4' }], replace: true })).not.toContain(
-      'marker-value-4',
-    );
+    expect(
+      callSummary('render', tool, { envVars: [{ key: 'A', value: 'marker-value-4' }], replace: true }),
+    ).not.toContain('marker-value-4');
   });
 
   it('caps the variable names and the SQL, and redacts a secret in the SQL', () => {
     const tool = 'query_render_postgres';
-    const sql = callSummary(tool, {
+    const sql = callSummary('render', tool, {
       postgresId: 'dpg-1',
       sql: `SELECT * FROM users WHERE note = '${'x'.repeat(5000)}'`,
     });
     expect(sql.startsWith('query_render_postgres, postgresId dpg-1, "SELECT * FROM users')).toBe(true);
     expect(sql.length).toBeLessThan(220);
     expect(sql).toContain('…');
-    expect(callSummary(tool, { sql: 'SELECT 1 /* token=hunter2 */' })).not.toContain('hunter2');
+    expect(callSummary('render', tool, { sql: 'SELECT 1 /* token=hunter2 */' })).not.toContain('hunter2');
     const many = Array.from({ length: 200 }, (_, index) => ({ key: `VARIABLE_${index}`, value: 'v' }));
-    expect(callSummary('update_environment_variables', { envVars: many }).length).toBeLessThan(220);
+    expect(callSummary('render', 'update_environment_variables', { envVars: many }).length).toBeLessThan(220);
   });
 });
 
 describe('the Action Log summary of a Terraform call', () => {
   it('shows the organization, workspace and run type of a run in the summary, and no variable value', () => {
     expect(
-      callSummary('create_run', {
+      callSummary('terraform', 'create_run', {
         terraform_org_name: 'example-org',
         workspace_name: 'prod-network',
         run_type: 'plan_and_apply',
@@ -97,12 +103,52 @@ describe('the Action Log summary of a Terraform call', () => {
       }),
     ).toBe('create_run, "example-org", "prod-network", "plan_and_apply"');
     expect(
-      callSummary('create_workspace_variable', {
+      callSummary('terraform', 'create_workspace_variable', {
         workspace_name: 'prod-network',
         key: 'DB_URL',
         value: 'marker-value-9',
       }),
     ).toBe('create_workspace_variable, "prod-network"');
+  });
+});
+
+describe('the Action Log summary of a Stripe call', () => {
+  it('shows the method and path of a write and never its body, under any of the server names', () => {
+    const write = {
+      method: 'POST',
+      path: '/v1/customers/cus_123',
+      params: { email: 'someone@example.com', name: 'Customer Name', description: 'card 4242' },
+    };
+    for (const server of ['stripe', 'claude_ai_Stripe', 'plugin_stripe_stripe']) {
+      expect(callSummary(server, 'stripe_api_write', write), server).toBe(
+        'stripe_api_write, "POST", "/v1/customers/cus_123"',
+      );
+    }
+    expect(callSummary('stripe', 'stripe_api_write', { body: { name: 'x' } })).toBe('stripe_api_write');
+  });
+
+  it('shows no name, email or text of any other Stripe tool, whose writes Stripe does not list', () => {
+    expect(callSummary('stripe', 'setup_recipient', { name: 'Customer Name', email: 'someone@example.com' })).toBe(
+      'setup_recipient',
+    );
+    expect(callSummary('stripe', 'stripe_api_read', { path: '/v1/charges/ch_1' })).toBe(
+      'stripe_api_read, "/v1/charges/ch_1"',
+    );
+  });
+});
+
+describe('the Action Log summary of a Cloudflare call', () => {
+  it('shows the code of an execute capped at 120 characters and redacted, and the account', () => {
+    const code = `async () => cloudflare.request({ path: '/zones' }) // ${'x'.repeat(300)}`;
+    const summary = callSummary('cloudflare', 'execute', { code, account_id: 'acc-9' });
+    expect(summary).toBe(`execute, "${code.slice(0, 120)}…", account_id acc-9`);
+    expect(
+      callSummary('claude_ai_Cloudflare_Developer_Platform', 'execute', { code: 'use token=hunter2 here' }),
+    ).not.toContain('hunter2');
+  });
+
+  it("leaves out the code of another server's execute", () => {
+    expect(callSummary('notion', 'execute', { code: 'rm -rf /' })).toBe('execute');
   });
 });
 
@@ -117,6 +163,17 @@ describe('which tools belong to a server with classes', () => {
       'mcp__plugin_terraform_terraform__list_runs',
       'mcp__figma__whoami',
       'mcp__figma-desktop__get_metadata',
+      'mcp__vercel__list_deployments',
+      'mcp__claude_ai_Vercel__list_projects',
+      'mcp__plugin_vercel_vercel__get_deployment',
+      'mcp__stripe__stripe_api_write',
+      'mcp__claude_ai_Stripe__stripe_api_read',
+      'mcp__plugin_stripe_stripe__stripe_api_search',
+      'mcp__cloudflare__execute',
+      'mcp__claude_ai_Cloudflare__search',
+      'mcp__plugin_cloudflare_cloudflare__execute',
+      'mcp__claude_ai_Cloudflare_Developer_Platform__execute',
+      'mcp__claude_ai_Stripe_Payments__stripe_api_read',
     ]) {
       expect(isClassedTool(tool), tool).toBe(true);
     }
@@ -125,6 +182,9 @@ describe('which tools belong to a server with classes', () => {
       'mcp__my__notion__x',
       'mcp__render-docs__trigger_deploy',
       'mcp__terraformer__create_run',
+      'mcp__stripe-docs__search',
+      'mcp__my_cloudflare__execute',
+      'mcp__vercel2__list_projects',
       'Bash',
       'mcp__github__list_issues',
     ]) {
