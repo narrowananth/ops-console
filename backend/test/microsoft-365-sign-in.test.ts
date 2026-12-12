@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SignInPrompt } from '../src/connectors/connector-tools';
 import { deviceSignInPrompt, loginFailure, verifiedSignIn } from '../src/connectors/microsoft-365';
+import { FakeMicrosoft365 } from './fakes/microsoft-365';
 
 /** What `--login` printed in Softeria's 0.204.1: MSAL's device code message, then the result of `--verify-login`. */
 const RECORDED =
@@ -130,5 +132,53 @@ describe('what `--verify-login` and a failed `--login` say', () => {
       detail:
         "The Microsoft 365 server signed in but could not save the sign-in: Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '[path]'), so the sign-in cannot be confirmed as saved.",
     });
+  });
+});
+
+describe('how long `--login` waits', () => {
+  /** A real wait, for the command to exit, while the console's own timers are faked. */
+  const realSetTimeout = globalThis.setTimeout;
+  const pause = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms));
+  let ms365: FakeMicrosoft365 | undefined;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    for (const pid of ms365?.state().logins ?? []) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    }
+  });
+
+  it("waits as long as Microsoft's code lives, 15 minutes from when it shows, then stops and says the code expired", async () => {
+    ms365 = await FakeMicrosoft365.start();
+    // The code shows a while after the command starts, as when `npx` installs the package first.
+    ms365.set({ split: 0, gap: 300 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let shown!: (prompt: SignInPrompt) => void;
+    const prompted = new Promise<SignInPrompt>((resolve) => {
+      shown = resolve;
+    });
+    let settled = false;
+    const login = ms365.cli
+      .login(new AbortController().signal, (prompt) => {
+        if (prompt.code !== null) shown(prompt);
+      })
+      .finally(() => {
+        settled = true;
+      });
+    login.catch(() => {});
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect((await prompted).code).toBe('FX7Q2M9KD');
+
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    await pause(500);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000 + 3_000);
+    await expect(login).rejects.toThrow(
+      'Microsoft 365 sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.',
+    );
   });
 });

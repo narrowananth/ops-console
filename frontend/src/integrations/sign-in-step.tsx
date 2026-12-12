@@ -10,12 +10,22 @@ const NO_SIGN_IN: ConnectorId[] = [ConnectorId.Shopify];
 const HANDOFF: Partial<
   Record<
     ConnectorId,
-    { label: string; copy: string; idle: string; waiting: string; waitingTitle: string; waitingTip: string }
+    {
+      label: string;
+      copy: string;
+      /** How long the code works, matching how long the daemon waits on it. */
+      valid: string;
+      idle: string;
+      waiting: string;
+      waitingTitle: string;
+      waitingTip: string;
+    }
   >
 > = {
   [ConnectorId.Microsoft365]: {
     label: 'Microsoft',
     copy: 'Enter this code at Microsoft',
+    valid: 'Code valid for about 15 minutes',
     idle: 'Shows a code to enter at Microsoft. Every Claude account uses the one sign-in.',
     waiting: "Open Microsoft's page, enter the code and sign in. This updates on its own.",
     waitingTitle: 'Enter the code at Microsoft to finish signing in',

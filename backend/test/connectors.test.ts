@@ -3030,6 +3030,16 @@ describe('Azure DevOps Connector', () => {
 describe('Microsoft 365 Connector', () => {
   const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode';
   const CONSENT = "Your tenant's admin must grant consent to the app; Connect works once they have.";
+  const EXPIRED =
+    'Microsoft 365 sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const serverIn = (dir: string) => {
     const file = path.join(dir, '.claude.json');
     return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.ms365 : undefined;
@@ -3139,13 +3149,42 @@ describe('Microsoft 365 Connector', () => {
     expect(kept.body.data).toMatchObject({ status: 'ok', account_label: 'operator@example.com', sign_in: null });
   });
 
-  it('stops a sign-in not finished within 5 minutes and reads auth', async () => {
+  it("stops a sign-in not finished while Microsoft's code lives, drops the code and reads auth with Connect for a new one", async () => {
     const ctx = await start({ signInMs: 400 });
     await connect(ctx);
     expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({
-      status_detail: 'Microsoft 365 sign-in did not finish within 5 minutes',
+      status_detail: EXPIRED,
+      sign_in: null,
     });
     expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+  });
+
+  it('a second Connect stops the waiting --login, and only its own code shows', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    const [first] = ctx.ms365.state().logins;
+    ctx.ms365.set({ code: 'NW3R8T6YP' });
+    expect((await connect(ctx)).status).toBe(202);
+    const row = await until(
+      () => one(ctx, 'microsoft_365'),
+      (row) => (row.sign_in as { code: string | null } | null)?.code === 'NW3R8T6YP',
+      'the second code',
+    );
+    expect(row.sign_in).toEqual({ code: 'NW3R8T6YP', url: 'https://microsoft.com/devicelogin' });
+    await until(
+      async () => alive(first as number),
+      (running) => !running,
+      'the first --login stopped',
+    );
+
+    ctx.ms365.set({ finish: 'ok' });
+    await settledAs(ctx, 'ok', 'the second sign-in');
+    expect(flags(ctx)).toEqual([
+      ['--org-mode', '--login'],
+      ['--org-mode', '--login'],
+      ['--org-mode', '--verify-login'],
+    ]);
   });
 
   it("ends auth with Microsoft's reason and the admin's part when the tenant refuses consent, registering nothing", async () => {
@@ -3194,9 +3233,7 @@ describe('Microsoft 365 Connector', () => {
     const ctx = await start({ signInMs: 400 });
     ctx.ms365.set({ ignoreTerm: true });
     await connect(ctx);
-    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({
-      status_detail: 'Microsoft 365 sign-in did not finish within 5 minutes',
-    });
+    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({ status_detail: EXPIRED });
 
     ctx.ms365.set({ ignoreTerm: false, finish: null });
     ctx.daemon.app.get<Store>(STORE).write((tx) => {

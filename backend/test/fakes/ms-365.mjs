@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Softeria's `ms-365-mcp-server` for its `--login`, `--verify-login` and `--logout` commands, over a state file.
 //
-// MS365_FAKE_STATE: a JSON file { signedIn, email, prompt: "msal" | "reordered" | "none", split, gap,
+// MS365_FAKE_STATE: a JSON file { signedIn, email, prompt: "msal" | "reordered" | "none", code, split, gap,
 //   finish: null | "ok" | "refuse" | "unsaved" | "npm", verify: "ok" | "crash" | "graph" | "hang",
-//   logout: "ok" | "fail", ignoreTerm, runs: [[...args]] }. `--login` prints the device code message as `prompt` says,
-//   in two writes cut at `split` characters and `gap` ms apart, then waits until a test sets `finish`. With
-//   `ignoreTerm` the command ignores SIGTERM. Each run's arguments are appended to `runs`.
+//   logout: "ok" | "fail", ignoreTerm, runs: [[...args]], logins: [pid] }. `--login` prints the device code message,
+//   naming `code`, as `prompt` says, in two writes cut at `split` characters and `gap` ms apart, then waits until a
+//   test sets `finish`. With `ignoreTerm` the command ignores SIGTERM. Each run's arguments are appended to `runs`, and
+//   each `--login`'s process id to `logins`.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const file = process.env.MS365_FAKE_STATE;
@@ -15,13 +16,13 @@ const args = process.argv.slice(2);
 write({ runs: [...read().runs, args] });
 if (read().ignoreTerm) process.on('SIGTERM', () => {});
 
-const CODE = 'FX7Q2M9KD';
 const PROMPTS = {
   // MSAL's own message, as `acquireTokenByDeviceCode` prints it.
-  msal: `\nTo sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ${CODE} to authenticate.\n\n`,
+  msal: (code) =>
+    `\nTo sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ${code} to authenticate.\n\n`,
   // Another wording: the code before the link, and the link on login.microsoft.com.
-  reordered: `Your code: ${CODE}\nOpen https://login.microsoft.com/device to sign in.\n`,
-  none: 'Starting...\n',
+  reordered: (code) => `Your code: ${code}\nOpen https://login.microsoft.com/device to sign in.\n`,
+  none: () => 'Starting...\n',
 };
 const UNSAVED =
   "Signed in as 'operator@example.com', but the refresh token was not written to the auth cache, so access would stop working when this access token expires.";
@@ -41,9 +42,10 @@ const fail = (lines) => {
 };
 
 if (args.includes('--login')) {
+  write({ logins: [...read().logins, process.pid] });
   const state = read();
   // The device code message reaches the console in two writes, as a pipe may split it.
-  const prompt = PROMPTS[state.prompt];
+  const prompt = PROMPTS[state.prompt](state.code);
   process.stdout.write(prompt.slice(0, state.split));
   setTimeout(() => process.stdout.write(prompt.slice(state.split)), state.gap);
   const wait = setInterval(() => {

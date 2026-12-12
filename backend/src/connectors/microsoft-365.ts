@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { ErrorCode } from '@ops-console/shared';
 import { z } from 'zod';
-import { LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
 import { ApiError } from '../common/errors';
 import type { SignInPrompt } from './connector-tools';
 
@@ -25,7 +24,7 @@ export class Microsoft365Down extends ApiError {
 /** Softeria's server run as a command: its device code sign-in, its check and its sign-out. Tests run a scripted fake. */
 export interface Microsoft365Cli {
   /**
-   * `--login`: ends when the operator finishes at Microsoft, on `signal`, or after 5 minutes. `onPrompt` gets the code
+   * `--login`: ends when the operator finishes at Microsoft, on `signal`, or once the code expires. `onPrompt` gets the code
    * and the link each time the output names a new one. Throws with Microsoft's reason when the sign-in is refused, and
    * `Microsoft365Down` when the command could not sign in for another reason.
    */
@@ -37,6 +36,12 @@ export interface Microsoft365Cli {
 }
 
 const PACKAGE = ['-y', '@softeria/ms-365-mcp-server', '--org-mode'];
+/**
+ * How long Microsoft's device code lives: the `expires_in` of its device code answer, 900 seconds. `--login` prints only
+ * MSAL's message, which does not say, so the sign-in waits this long.
+ */
+const CODE_LIFETIME_MS = 15 * 60_000;
+const CODE_EXPIRED = `Microsoft 365 sign-in did not finish within ${CODE_LIFETIME_MS / 60_000} minutes. That code has expired. Press Connect for a new code.`;
 /** `npx` may install the package first. */
 const COMMAND_TIMEOUT_MS = 120_000;
 /** How long a stopped command has to exit on SIGTERM before it gets SIGKILL. */
@@ -57,12 +62,10 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
   ) {}
 
   async login(signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void> {
-    const signInMs = this.options.signInMs ?? LOGIN_TIMEOUT_MS;
+    const signInMs = this.options.signInMs ?? CODE_LIFETIME_MS;
     const { code, output, timedOut } = await this.run('--login', { signal, timeoutMs: signInMs, onPrompt });
     if (signal.aborted) throw signal.reason ?? new Error('aborted');
-    if (timedOut) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'Microsoft 365 sign-in did not finish within 5 minutes');
-    }
+    if (timedOut) throw new ApiError(409, ErrorCode.InvalidState, CODE_EXPIRED);
     if (code === 0) return;
     const failure = loginFailure(output.stderr);
     throw failure.down
@@ -85,7 +88,8 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
 
   /**
    * Runs the command to its end; a non-zero exit is the caller's to read, not a throw. At its limit or on `signal` the
-   * command's process group gets SIGTERM, then SIGKILL if it is still there, so `npx` and the server both go.
+   * command's process group gets SIGTERM, then SIGKILL if it is still there, so `npx` and the server both go. With
+   * `onPrompt`, the limit counts again from when the first code shows.
    */
   private run(
     flag: string,
@@ -115,10 +119,12 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
         kill('SIGTERM');
         stopping = setTimeout(() => kill('SIGKILL'), KILL_GRACE_MS);
       };
-      const timer = setTimeout(() => {
-        timedOut = true;
-        stop();
-      }, limit);
+      const expire = () =>
+        setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, limit);
+      let timer = expire();
       if (options.signal?.aborted) stop();
       else options.signal?.addEventListener('abort', stop, { once: true });
       let last: SignInPrompt = { code: null, url: null };
@@ -127,6 +133,11 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
         if (!options.onPrompt) return;
         const prompt = deviceSignInPrompt(output.stdout + output.stderr);
         if (prompt.code === last.code && prompt.url === last.url) return;
+        // Microsoft's code lives from when it is handed out, after `npx` may have spent a while installing.
+        if (last.code === null && prompt.code !== null) {
+          clearTimeout(timer);
+          timer = expire();
+        }
         last = prompt;
         options.onPrompt(prompt);
       };

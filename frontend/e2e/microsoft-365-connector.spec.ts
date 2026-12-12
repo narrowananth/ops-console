@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -97,6 +97,36 @@ test('Connect shows the code in large type with Copy and Open Microsoft, and Can
   await pane.getByRole('button', { name: 'Cancel' }).click();
   await expect(pane.getByText(CODE, { exact: true })).toHaveCount(0);
   await expect(card(main)).toContainText('○ not connected');
+});
+
+test('while waiting the pane says how long the code stays valid; once it expires the code goes and Connect asks for a new one', async ({
+  page,
+}) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws;
+  });
+  const connector = microsoft365({ sign_in: { code: CODE, url: PAGE } });
+  const { main, pane } = await openPane(page, connector, 'Connect');
+  await expect(pane.getByText(CODE, { exact: true })).toBeVisible();
+  await expect(pane.getByText('Code valid for about 15 minutes')).toBeVisible();
+  await expect.poll(() => socket !== undefined).toBe(true);
+
+  const expired =
+    'Microsoft 365 sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
+  Object.assign(connector, { status: 'auth', status_detail: expired, sign_in: null });
+  socket?.send(
+    JSON.stringify({
+      event: 'connection.checked',
+      at: new Date().toISOString(),
+      data: { target: 'connector', id: 'microsoft_365', status: 'auth', detail: expired, latency_ms: null },
+    }),
+  );
+  await expect(pane.getByText(CODE, { exact: true })).toHaveCount(0);
+  await expect(pane.getByText('Code valid for about 15 minutes')).toHaveCount(0);
+  await expect(pane.getByRole('alert')).toHaveText(expired);
+  await expect(connectButton(pane)).toBeEnabled();
+  await expect(card(main)).toContainText('◐ needs auth');
 });
 
 test('connected shows the email, Reconnect, and a Disconnect that says where to remove the access', async ({

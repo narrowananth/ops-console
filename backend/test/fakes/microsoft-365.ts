@@ -8,6 +8,8 @@ export type FakeMicrosoft365State = {
   signedIn: boolean;
   email: string;
   prompt: 'msal' | 'reordered' | 'none';
+  /** The device code the next `--login` prints. */
+  code: string;
   /** Where the device code message is cut in two writes, and how long apart they come. */
   split: number;
   gap: number;
@@ -23,6 +25,8 @@ export type FakeMicrosoft365State = {
   ignoreTerm: boolean;
   /** The arguments of each run of the server's command. */
   runs: string[][];
+  /** The process id of each `--login`. */
+  logins: number[];
 };
 
 /** Softeria's server as `ms-365.mjs` plays it: the real `NpxMicrosoft365` runs that script in place of `npx`. */
@@ -40,6 +44,7 @@ export class FakeMicrosoft365 {
       signedIn: false,
       email: 'operator@example.com',
       prompt: 'msal',
+      code: 'FX7Q2M9KD',
       split: 40,
       gap: 20,
       finish: null,
@@ -47,6 +52,7 @@ export class FakeMicrosoft365 {
       logout: 'ok',
       ignoreTerm: false,
       runs: [],
+      logins: [],
     };
     writeFileSync(file, JSON.stringify(state));
     const cli = new NpxMicrosoft365({

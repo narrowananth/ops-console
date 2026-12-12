@@ -4,16 +4,19 @@ import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
 
 /**
  * The one-time code and the link a browser sign-in waits on, while a Connector signs in. With `copy`, the line above the
- * code and a Copy button, for a sign-in whose CLI does not put the code on the clipboard itself.
+ * code and a Copy button, for a sign-in whose CLI does not put the code on the clipboard itself; with `valid`, a line
+ * under the code saying how long it works.
  */
 export function SignInHandoff({
   signIn,
   label,
   copy,
+  valid,
 }: {
   signIn: NonNullable<Connector['sign_in']>;
   label: string;
   copy?: string;
+  valid?: string;
 }) {
   const [state, copyCode] = useCopy();
   if (!signIn.code && !signIn.url) return null;
@@ -24,6 +27,7 @@ export function SignInHandoff({
         <div className="flex flex-col">
           <span className="text-xs text-neutral-700">{copy ?? 'Enter this code (already copied)'}</span>
           <span className="font-mono text-lg font-semibold tracking-widest">{code}</span>
+          {valid && <span className="text-xs text-neutral-700">{valid}</span>}
         </div>
       )}
       {code && copy && (
