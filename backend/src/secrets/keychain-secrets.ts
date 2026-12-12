@@ -1,4 +1,5 @@
 import type { Keychain } from '../keychain/keychain';
+import { headerSecrets } from './header-secrets';
 import { rememberSecret } from './secret-values';
 
 /** `mcp-argv:<name>` holds the command the console registered for a server, not a secret. */
@@ -14,7 +15,12 @@ export function rememberKeychainValue(key: string, value: string): void {
   try {
     const env: unknown = JSON.parse(value);
     if (env === null || typeof env !== 'object') return;
-    for (const inner of Object.values(env)) if (typeof inner === 'string') rememberSecret(inner);
+    for (const inner of Object.values(env)) {
+      if (typeof inner !== 'string') continue;
+      rememberSecret(inner);
+      // A credential value's token, alone or encoded, is the secret a server may print.
+      for (const part of headerSecrets(inner)) rememberSecret(part);
+    }
   } catch {
     // Not an env object: the launcher reads it as no env vars either.
   }

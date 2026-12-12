@@ -14,7 +14,7 @@ Screenshots and page content in the Browser panel, binary files, and data at res
 Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
 `ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
 registered for that server, the only one the launcher hands the values to, the GitHub
-Connector's `gh` token, the Render and Terraform Connectors' API keys and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
+Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenkins Connector's `Authorization` header with its API token, the Azure DevOps Connector's personal access token on its token route, and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is

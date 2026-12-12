@@ -3,7 +3,7 @@
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
 API when the operator chooses it (below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
-or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`). The operator types no token and fills no form before
+or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
 bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID. The Connector pane offers Connect, Reconnect and Disconnect,
 and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
@@ -81,7 +81,9 @@ every Claude account and CLIProxy, and no Claude config holds a Google token. Th
 unverified, with Google's warning screen and a 100-user cap, and tools the console writes and maintains.
 
 CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`) and AWS Labs' CloudWatch MCP
-server, which Connect registers with the profile and region in its environment. The console holds no AWS secret.
+server, which Connect registers with the profile and region in its environment. The AWS Connector rides the same sign-in:
+its own profile signs AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command.
+The console holds no AWS secret.
 
 A service with no browser sign-in that gives the console a token of its own is reached through
 Claude Code only. Bitbucket has two: Atlassian's MCP server for the agent, and `bkt` for the

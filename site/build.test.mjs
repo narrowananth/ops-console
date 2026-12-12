@@ -216,13 +216,13 @@ test('the data-flow docs page sits between Claude accounts and Safety, and the s
   assert.match(home, /href="\/docs\/data-flow\/"/);
 });
 
-test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
+test('the Connectors page lists twenty-seven Connectors and has OpenTelemetry logs, CloudWatch logs, Loki logs and New Relic logs sections', async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
-  assert.match(page, /<h2 id="[^"]+">The twenty-one Connectors<\/h2>/);
+  assert.match(page, /<h2 id="[^"]+">The twenty-seven Connectors<\/h2>/);
   const [table] = page.match(/<table>[\s\S]*?<\/table>/) ?? [];
   assert.ok(table, 'the page has the Connector table');
-  assert.equal(table.match(/<tr><td>/g)?.length, 21, 'one row per Connector');
+  assert.equal(table.match(/<tr><td>/g)?.length, 27, 'one row per Connector');
   assert.match(table, /<td>OpenTelemetry logs<\/td>/);
   assert.match(page, /<h2 id="opentelemetry-logs">OpenTelemetry logs<\/h2>/);
   assert.match(page, /<pre><code>[\s\S]*exporters:[\s\S]*<\/code><\/pre>/, 'the section shows a Collector config');
@@ -279,6 +279,24 @@ test('the Connectors page lists twenty-one Connectors and has OpenTelemetry logs
   assert.match(newRelic, /Use a User API key instead/, 'the section documents the key route');
   assert.match(newRelic, /<code>query_new_relic<\/code>/, 'and the agent tool that keeps the key in the daemon');
   assert.match(newRelic, /from the Keychain if you used one/, 'and that Disconnect removes the key');
+});
+
+test('the home page, the Connectors page and the data-flow page name the nine Local tools, nginx last', async () => {
+  await build();
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  const [chips] = home.match(/<h3>On this Mac, no sign-in<\/h3><ul[^>]*>[\s\S]*?<\/ul>/) ?? [];
+  assert.ok(chips, 'the home page has the On this Mac chips');
+  assert.deepEqual(
+    [...chips.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1]),
+    ['Docker', 'kubectl', 'Helm', 'Terraform', 'OpenTofu', 'AWS', 'gcloud', 'az', 'nginx'],
+  );
+  const connectors = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
+  assert.match(connectors, /On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx,/);
+  assert.match(connectors, /nginx its log folder/);
+  const flow = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
+  const [row] = flow.match(/<tr><td>Program on your Mac<\/td>[\s\S]*?<\/tr>/) ?? [];
+  assert.ok(row, 'the By route table has a Program on your Mac row');
+  assert.match(row, /Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az, nginx</);
 });
 
 test('the data-flow page puts the Log folder on the Mac and its records in a prompt only as Samples', async () => {

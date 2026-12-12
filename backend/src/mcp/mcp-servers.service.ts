@@ -45,6 +45,7 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
+import { headerSecrets } from '../secrets/header-secrets';
 import {
   configFile,
   type RegisteredServer,
@@ -1890,10 +1891,10 @@ function nonBlank(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
 
-/** The env var values to scrub, and for a `Bearer <token>` value the token alone, which a server may echo by itself. */
+/** The env var values to scrub, and the parts of a credential value a server may echo by itself. */
 function envSecrets(env: Record<string, string>): string[] {
   const values = Object.values(env);
-  return [...values, ...values.map((value) => value.replace(/^Bearer\s+/i, ''))];
+  return [...values, ...values.flatMap(headerSecrets)];
 }
 
 /** No response carries an env var or header value (Behavior 15). */

@@ -20,6 +20,8 @@ export class FakeConnectorTools implements ConnectorTools {
   /** The AWS profiles that are signed in, and the ones that sign in with Identity Center. */
   awsSignedInProfiles = new Set<string>();
   awsSsoProfiles = new Set<string>();
+  /** Who `sts get-caller-identity` says a signed-in profile is; an IAM user in an example account when not set. */
+  awsIdentities = new Map<string, { account: string; arn: string }>();
   /** The log groups the signed-in profile sees. */
   awsGroups: string[] = [];
   /** Each `aws sso login` or `aws login`, by profile, and each `describe-log-groups` call. */
@@ -110,6 +112,13 @@ export class FakeConnectorTools implements ConnectorTools {
 
   async awsSignedIn(profile: string): Promise<boolean> {
     return this.awsSignedInProfiles.has(profile);
+  }
+
+  async awsIdentity(profile: string): Promise<{ account: string; arn: string } | null> {
+    if (!this.awsSignedInProfiles.has(profile)) return null;
+    return (
+      this.awsIdentities.get(profile) ?? { account: '123456789012', arn: `arn:aws:iam::123456789012:user/${profile}` }
+    );
   }
 
   async awsIsSso(profile: string): Promise<boolean> {

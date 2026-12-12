@@ -1,7 +1,17 @@
 import { z } from 'zod';
 
 /** The command line tools the Mac may already have set up, which the console finds and sorts the commands of. */
-export const LOCAL_TOOL_IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az'] as const;
+export const LOCAL_TOOL_IDS = [
+  'docker',
+  'kubectl',
+  'helm',
+  'terraform',
+  'tofu',
+  'aws',
+  'gcloud',
+  'az',
+  'nginx',
+] as const;
 
 /**
  * The programs a Connector runs or installs with. They are listed under On this Mac beside the Local tools, but a run is
@@ -27,10 +37,13 @@ const localToolIdSchema = z.enum(PROGRAM_IDS);
 /** A program the Mac may have: a Local tool, or a program a Connector uses. */
 export type LocalToolId = z.infer<typeof localToolIdSchema>;
 
-/** `tool` is one of the eight Local tools the agent is told about; `connector` is a program a Connector uses. */
+/** `tool` is one of the nine Local tools the agent is told about; `connector` is a program a Connector uses. */
 const localToolKindSchema = z.enum(['tool', 'connector']);
 
-/** One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile. */
+/**
+ * One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile,
+ * nginx's log folder (`note` "logs").
+ */
 const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable() });
 
 export type LocalToolItem = z.infer<typeof localToolItemSchema>;

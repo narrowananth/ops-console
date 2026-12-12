@@ -4,11 +4,11 @@ import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-const IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az'];
+const IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az', 'nginx'];
 
 type Tool = Record<string, unknown>;
 
-/** The eight rows the daemon always returns; each id not in `have` is not installed. */
+/** The nine rows the daemon always returns; each id not in `have` is not installed. */
 function list(have: Record<string, Tool>): Tool[] {
   return IDS.map((id) => ({
     id,
@@ -35,6 +35,7 @@ const FIRST = list({
   aws: {},
   gcloud: {},
   az: {},
+  nginx: { version: '1.27.3', items: [{ name: '/opt/homebrew/var/log/nginx', note: 'logs' }] },
 });
 const MISSING = ['terraform', 'tofu'];
 
@@ -66,12 +67,12 @@ const posted = (page: Page, path: string) =>
     (request) => request.method() === 'POST' && request.url().endsWith(`/api/machine/local-tools${path}`),
   );
 
-test('On this Mac lists all eight tools: what an installed one reports, Install on the rest', async ({ page }) => {
+test('On this Mac lists all nine tools: what an installed one reports, Install on the rest', async ({ page }) => {
   const { section, row } = await openIntegrations(page, () => FIRST);
 
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(row('docker')).toContainText('27.0.1');
   await expect(row('docker')).toContainText('installed, not running');
   await expect(row('docker').getByRole('button')).toHaveCount(0);
@@ -79,9 +80,31 @@ test('On this Mac lists all eight tools: what an installed one reports, Install 
     /^dev-cluster \(current\)/,
     /^prod-cluster/,
   ]);
+  await expect(row('nginx')).toContainText('1.27.3');
+  await expect(row('nginx').getByRole('list', { name: 'nginx items' }).getByRole('listitem')).toHaveText([
+    '/opt/homebrew/var/log/nginx (logs)',
+  ]);
+  await expect(row('nginx').getByTitle('NGINX')).toBeVisible();
   await expect(row('terraform')).toContainText('Not installed');
   await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeEnabled();
   await expect(section.getByRole('button', { name: 'Install 2 missing' })).toBeVisible();
+});
+
+test('nginx not installed shows Install, sends nginx, and counts in Install N missing', async ({ page }) => {
+  const answer = list({ docker: {}, kubectl: {}, helm: {}, terraform: {}, tofu: {}, aws: {}, gcloud: {}, az: {} });
+  await page.route('**/api/machine/local-tools/install', (route) =>
+    route.fulfill({ status: 202, json: { data: answer } }),
+  );
+  const { section, row } = await openIntegrations(page, () => answer);
+
+  await expect(row('nginx')).toContainText('Not installed');
+  await expect(row('nginx').getByRole('list', { name: 'nginx items' })).toHaveCount(0);
+  const one = posted(page, '/install');
+  await row('nginx').getByRole('button', { name: 'Install nginx' }).click();
+  expect((await one).postDataJSON()).toEqual({ ids: ['nginx'] });
+  const all = posted(page, '/install');
+  await section.getByRole('button', { name: 'Install 1 missing' }).click();
+  expect((await all).postDataJSON()).toEqual({ ids: ['nginx'] });
 });
 
 test('Install sends the one tool, shows Installing…, and the polled list shows it installed', async ({ page }) => {
@@ -188,7 +211,7 @@ test('a kube context lists with its note and no PROD mark to set', async ({ page
   await expect(chips.getByText('PROD', { exact: true })).toHaveCount(0);
 });
 
-/** The nine programs a Connector uses, as the daemon lists them after the eight tools. */
+/** The nine programs a Connector uses, as the daemon lists them after the nine tools. */
 const PROGRAMS: [string, string, string[], string | null][] = [
   ['pup', 'Datadog pup', ['Datadog'], 'Get it from github.com/datadog-labs/pup'],
   ['gh', 'GitHub CLI', ['GitHub'], null],
@@ -250,10 +273,10 @@ test('Used by Connectors lists the programs with their version and who uses them
   await expect(tile('Node (npx)').getByTitle('Node.js')).toBeVisible();
   await expect(tile('uv (uvx)').getByTitle('uv')).toBeVisible();
   await expect(tile('Homebrew').getByTitle('Homebrew')).toBeVisible();
-  // The eight tools stay a section of their own.
+  // The nine tools stay a section of their own.
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toHaveCount(0);
 });
 
@@ -303,25 +326,25 @@ test('Install on a program sends that program', async ({ page }) => {
   expect((await request).postDataJSON()).toEqual({ ids: ['uvx'] });
 });
 
-test('a daemon from before Connector programs shows the eight tools and no second section', async ({ page }) => {
+test('a daemon from before Connector programs shows the nine tools and no second section', async ({ page }) => {
   const { section } = await openIntegrations(page, () => FIRST);
-  // The eight tiles by name: kubectl's context chips are list items of the same list.
+  // The nine tiles by name: kubectl's context chips are list items of the same list.
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(programsSection(page)).toHaveCount(0);
   await expect(
     page.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: /^Used by/ }),
   ).toHaveCount(0);
 });
 
-test('the side tab has On this Mac with the eight tools and Used by Connectors with the nine, each showing its own section', async ({
+test('the side tab has On this Mac with the nine tools and Used by Connectors with the nine, each showing its own section', async ({
   page,
 }) => {
   await openIntegrations(page, () => WITH_PROGRAMS);
   const categories = page.getByRole('navigation', { name: 'Categories' });
-  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toContainText('8');
-  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toContainText('9');
+  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toHaveText(/^On this Mac\s*9$/);
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveText(/^Used by Connectors\s*9$/);
 
   await categories.getByRole('button', { name: /^Used by Connectors/ }).click();
   await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveAttribute('aria-current', 'true');

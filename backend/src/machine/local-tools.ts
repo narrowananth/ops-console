@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
@@ -45,6 +45,8 @@ export interface LocalToolsHost {
   brew(args: string[], env: NodeJS.ProcessEnv): Promise<void>;
   /** The programs listening on TCP ports; empty when it cannot be read. */
   listeners(): Promise<Listener[]>;
+  /** Where Homebrew's nginx keeps its logs, Apple silicon's folder first. */
+  nginxLogFolders: readonly string[];
 }
 
 /** Reads `lsof -F pcn`: a `p` line starts a process, `c` names its command, each `n` is `address:port`. */
@@ -66,6 +68,8 @@ export function parseListeners(text: string): Listener[] {
 
 /** Reads the PATH from the operator's login shell, as their terminal builds it. */
 export class MacHost implements LocalToolsHost {
+  readonly nginxLogFolders = ['/opt/homebrew/var/log/nginx', '/usr/local/var/log/nginx'];
+
   async loginPath(): Promise<string> {
     const shell = process.env.SHELL || '/bin/zsh';
     try {
@@ -159,6 +163,7 @@ const BREW: Partial<Record<LocalToolId, string[]>> = {
   aws: ['install', 'awscli'],
   gcloud: ['install', '--cask', 'gcloud-cli'],
   az: ['install', 'azure-cli'],
+  nginx: ['install', 'nginx'],
   gh: ['install', 'gh'],
   'github-mcp-server': ['install', 'github-mcp-server'],
   glab: ['install', 'glab'],
@@ -174,6 +179,7 @@ const PROBES: Record<LocalToolId, Probe> = {
   aws: { name: 'AWS CLI', versionArgs: ['--version'] },
   gcloud: { name: 'Google Cloud CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
   az: { name: 'Azure CLI', versionArgs: ['--version'], limitMs: SLOW_CHECK_MS },
+  nginx: { name: 'nginx', versionArgs: ['-v'] },
   pup: {
     name: 'Datadog pup',
     versionArgs: ['--version'],
@@ -195,11 +201,11 @@ const PROBES: Record<LocalToolId, Probe> = {
     usedBy: [ConnectorId.Slashdocs],
     hint: 'Install the slashdocs CLI',
   },
-  uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.CloudWatchLogs] },
+  uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.CloudWatchLogs, ConnectorId.Aws] },
   npx: {
     name: 'Node (npx)',
     versionArgs: ['--version'],
-    usedBy: [ConnectorId.Render, ConnectorId.Terraform],
+    usedBy: [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps],
     hint: 'It comes with Node.js',
   },
   brew: {
@@ -229,6 +235,18 @@ function blank(id: LocalToolId, found: boolean): LocalTool {
     installable,
     hint: installable ? null : (probe.hint ?? null),
   };
+}
+
+const isFolder = (folder: string) =>
+  stat(folder).then(
+    (found) => found.isDirectory(),
+    () => false,
+  );
+
+/** The first of `folders` that exists; it is only looked at, never opened. */
+async function firstFolder(folders: readonly string[]): Promise<string | null> {
+  for (const folder of folders) if (await isFolder(folder)) return folder;
+  return null;
 }
 
 /** The message of a failed check, one line, so a row says why without a stack. */
@@ -302,6 +320,9 @@ export class LocalToolsScanner {
     } else if (tool.id === 'aws') {
       const profiles = await this.host.exec(bin, ['configure', 'list-profiles'], env, limitMs).catch(() => '');
       tool.items = lines(profiles).map((name) => ({ name, note: null }));
+    } else if (tool.id === 'nginx') {
+      const folder = await firstFolder(this.host.nginxLogFolders);
+      if (folder) tool.items = [{ name: folder, note: 'logs' }];
     }
   }
 }
@@ -415,6 +436,11 @@ function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
       const current = tool.items.find((item) => item.note === 'current');
       const names = tool.items.map((item) => item.name);
       facts.push(`${tool.items.length} contexts${current ? `, current ${current.name}` : ''}: ${names.join(', ')}`);
+    }
+    if (tool.id === 'nginx') {
+      facts.push('run `nginx -t` to test the config and `nginx -T` to test and print it');
+      const logs = tool.items.find((item) => item.note === 'logs');
+      if (logs) facts.push(`access.log and error.log in ${logs.name}`);
     }
     return `${tool.id} (${facts.filter(Boolean).join('; ')})`;
   };

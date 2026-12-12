@@ -33,6 +33,18 @@ export enum ConnectorId {
   Render = 'render',
   /** HCP Terraform's workspaces, runs, state and registry, through HashiCorp's hosted MCP server and an API token the operator pastes. Tool classes as Render's. */
   Terraform = 'terraform',
+  /** Vercel's teams, projects, deployments and their logs, through its hosted MCP server and Claude Code's sign-in. */
+  Vercel = 'vercel',
+  /** Cloudflare's whole API in Code Mode (search and execute), through its hosted API server and an OAuth sign-in. */
+  Cloudflare = 'cloudflare',
+  /** Stripe's API, through its hosted MCP server and an OAuth sign-in that lasts 14 days. */
+  Stripe = 'stripe',
+  /** A Jenkins controller's jobs, builds, logs and tests, through the jenkinsci MCP Server plugin and an API token the operator pastes. */
+  Jenkins = 'jenkins',
+  /** Any AWS API, through AWS's hosted MCP server and the `mcp-proxy-for-aws-cli` proxy signing with an AWS profile. */
+  Aws = 'aws',
+  /** Azure DevOps's repositories, work items, pipelines, wiki and test plans, through Microsoft's local MCP server. */
+  AzureDevOps = 'azure_devops',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -74,6 +86,12 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Shortcut]: 'Shortcut',
   [ConnectorId.Render]: 'Render',
   [ConnectorId.Terraform]: 'Terraform',
+  [ConnectorId.Vercel]: 'Vercel',
+  [ConnectorId.Cloudflare]: 'Cloudflare',
+  [ConnectorId.Stripe]: 'Stripe',
+  [ConnectorId.Jenkins]: 'Jenkins',
+  [ConnectorId.Aws]: 'AWS',
+  [ConnectorId.AzureDevOps]: 'Azure DevOps',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -99,6 +117,12 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Shortcut]: 'Shortcut MCP',
   [ConnectorId.Render]: 'Render MCP',
   [ConnectorId.Terraform]: 'Terraform MCP',
+  [ConnectorId.Vercel]: 'Vercel MCP',
+  [ConnectorId.Cloudflare]: 'Cloudflare MCP',
+  [ConnectorId.Stripe]: 'Stripe MCP',
+  [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
+  [ConnectorId.Aws]: 'aws CLI + AWS MCP',
+  [ConnectorId.AzureDevOps]: 'Azure DevOps MCP',
 };
 
 /**
@@ -201,6 +225,26 @@ export const CONNECTOR_SERVERS: Partial<
     // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
     target: 'npx -y mcp-remote https://mcp.terraform.io/mcp --header Authorization:${TERRAFORM_AUTH}',
   },
+  // Vercel's hosted server takes only clients it has reviewed, Claude Code among them, so none is pinned here.
+  [ConnectorId.Vercel]: { name: 'vercel', transport: McpTransport.Http, target: 'https://mcp.vercel.com' },
+  // Cloudflare's API server in Code Mode, its default: two tools over the whole API. Its per-product servers are deprecated.
+  [ConnectorId.Cloudflare]: {
+    name: 'cloudflare',
+    transport: McpTransport.Http,
+    target: 'https://mcp.cloudflare.com/mcp',
+  },
+  // Stripe's hosted server signs in with OAuth; it refuses secret keys from 2027-01-11.
+  [ConnectorId.Stripe]: { name: 'stripe', transport: McpTransport.Http, target: 'https://mcp.stripe.com' },
+  // The jenkinsci plugin's server, on the operator's own Jenkins: Connect registers `jenkinsServer` with its URL.
+  [ConnectorId.Jenkins]: { name: 'jenkins', transport: McpTransport.Stdio, target: 'npx -y mcp-remote' },
+  // AWS's hosted server through its SigV4 proxy: Connect registers `awsServer` with the profile and regions.
+  [ConnectorId.Aws]: { name: 'aws', transport: McpTransport.Stdio, target: 'uvx mcp-proxy-for-aws-cli@latest' },
+  // Microsoft's local server: Connect registers `azureDevOpsServer` with the organization and the sign-in chosen.
+  [ConnectorId.AzureDevOps]: {
+    name: 'azure-devops',
+    transport: McpTransport.Stdio,
+    target: 'npx -y @azure-devops/mcp',
+  },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
     name: 'cloudwatch',
@@ -208,6 +252,91 @@ export const CONNECTOR_SERVERS: Partial<
     target: 'uvx awslabs.cloudwatch-mcp-server@latest',
   },
 };
+
+/**
+ * The server the Jenkins Connector registers for the Jenkins at `url` (its root, with any context path, no closing
+ * slash): `mcp-remote` bridges stdio to the plugin's streamable endpoint and expands `${JENKINS_AUTH}`, the
+ * `Basic <base64>` header the launcher hands it from the Keychain. Jenkins has no OAuth, so a refused token ends the
+ * start instead of opening a browser. A plain `http://` Jenkins needs `--allow-http`.
+ */
+export function jenkinsServer(url: string): { name: string; transport: McpTransport; target: string } {
+  const allowHttp = url.startsWith('http://') ? ' --allow-http' : '';
+  return {
+    name: (CONNECTOR_SERVERS[ConnectorId.Jenkins] as { name: string }).name,
+    transport: McpTransport.Stdio,
+    target: `npx -y mcp-remote ${url}/mcp-server/mcp --transport http-only --no-oauth${allowHttp} --header Authorization:\${JENKINS_AUTH}`,
+  };
+}
+
+/** The regions AWS's MCP Server runs in; its address must be in one of them. */
+export const AWS_MCP_REGIONS = [
+  'us-east-1',
+  'us-west-2',
+  'ap-southeast-1',
+  'ap-southeast-2',
+  'ap-northeast-1',
+  'eu-central-1',
+  'eu-west-1',
+  'eu-west-2',
+] as const;
+
+export type AwsMcpRegion = (typeof AWS_MCP_REGIONS)[number];
+
+/**
+ * The server the AWS Connector registers: AWS's proxy, started with `uvx`, signs each request to the server in
+ * `server_region` with the profile's SigV4 credentials and asks it to act in `region`. With writes off `--read-only`
+ * hides the tools that do not say they only read. The profile and regions are no secret.
+ */
+export function awsServer(config: { profile: string; server_region: string; region: string; allow_writes: boolean }): {
+  name: string;
+  transport: McpTransport;
+  target: string;
+} {
+  const base = CONNECTOR_SERVERS[ConnectorId.Aws] as { name: string; target: string };
+  const readOnly = config.allow_writes ? '' : ' --read-only';
+  return {
+    name: base.name,
+    transport: McpTransport.Stdio,
+    target: `${base.target} https://aws-mcp.${config.server_region}.api.aws/mcp --profile ${config.profile} --metadata AWS_REGION=${config.region}${readOnly}`,
+  };
+}
+
+/** How the Azure DevOps server signs in: its own Microsoft sign-in on first use, or a personal access token. */
+export const AZURE_DEVOPS_AUTHS = ['interactive', 'pat'] as const;
+
+export type AzureDevOpsAuth = (typeof AZURE_DEVOPS_AUTHS)[number];
+
+/** An Azure DevOps organization name: letters, digits and hyphens, starting and ending with a letter or digit. */
+const AZURE_DEVOPS_ORGANIZATION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?$/;
+// A clone URL carries a user (`https://example-org@dev.azure.com/…`), and an address may carry a port.
+const DEV_AZURE_URL = /^https?:\/\/(?:[^@/?#]+@)?dev\.azure\.com(?::\d+)?\/([^/?#]*)/i;
+const VISUAL_STUDIO_URL = /^https?:\/\/(?:[^@/?#]+@)?([^./?#:@]+)\.visualstudio\.com(?::\d+)?(?:[/?#]|$)/i;
+
+/**
+ * The organization the operator typed: the name, or the name cut from a pasted `https://dev.azure.com/<name>` or
+ * `https://<name>.visualstudio.com` URL; null for any other shape.
+ */
+export function azureDevOpsOrganization(typed: string): string | null {
+  const value = typed.trim();
+  const name = /^https?:\/\//i.test(value)
+    ? (DEV_AZURE_URL.exec(value)?.[1] ?? VISUAL_STUDIO_URL.exec(value)?.[1] ?? '')
+    : value;
+  return AZURE_DEVOPS_ORGANIZATION.test(name) ? name : null;
+}
+
+/**
+ * The server the Azure DevOps Connector registers: Microsoft's, started with `npx` for one organization, every domain
+ * loaded. On the token route `-a pat` has it read `PERSONAL_ACCESS_TOKEN`, which the launcher hands it from the Keychain.
+ */
+export function azureDevOpsServer(config: { organization: string; auth: AzureDevOpsAuth }): {
+  name: string;
+  transport: McpTransport;
+  target: string;
+} {
+  const base = CONNECTOR_SERVERS[ConnectorId.AzureDevOps] as { name: string; target: string };
+  const pat = config.auth === 'pat' ? ' -a pat' : '';
+  return { name: base.name, transport: McpTransport.Stdio, target: `${base.target} ${config.organization}${pat}` };
+}
 
 /**
  * Loki logs and OpenTelemetry logs each keep two setups, Local and Prod, and one is active at a time. The active one is
@@ -270,6 +399,8 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 const count = z.number().int().min(1);
 /** An AWS profile or region name: it goes into the MCP server's command line, so no spaces or quotes. */
 const awsName = z.string().regex(/^(?!-)[A-Za-z0-9_.@+=,-]*$/, 'letters, digits and . _ @ + = , -');
+/** An AWS region name, such as `eu-north-1` or `us-gov-west-1`. */
+export const awsRegion = z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/, 'an AWS region such as eu-north-1');
 
 /** Where a New Relic account lives: its data center. */
 export const NEW_RELIC_REGIONS = ['US', 'EU', 'JP'] as const;
@@ -403,6 +534,26 @@ export const connectorConfigSchemas = {
   [ConnectorId.Shortcut]: z.strictObject({}),
   [ConnectorId.Render]: z.strictObject({}),
   [ConnectorId.Terraform]: z.strictObject({}),
+  [ConnectorId.Vercel]: z.strictObject({}),
+  [ConnectorId.Cloudflare]: z.strictObject({}),
+  [ConnectorId.Stripe]: z.strictObject({}),
+  [ConnectorId.Jenkins]: z.strictObject({ url: z.string(), username: z.string() }),
+  /**
+   * `profile`: the AWS CLI profile the proxy signs with; `server_region`: the AWS MCP Server's own region, one of eight;
+   * `region`: the region its calls act in, any; `allow_writes`: false starts the proxy with `--read-only`. Empty until
+   * the first Connect.
+   */
+  [ConnectorId.Aws]: z.strictObject({
+    profile: awsName,
+    server_region: z.union([z.literal(''), z.enum(AWS_MCP_REGIONS)]),
+    region: z.union([z.literal(''), awsRegion]),
+    allow_writes: z.boolean(),
+  }),
+  /** `organization`: the name, empty until the first Connect; `auth`: the sign-in chosen. Neither is a secret. */
+  [ConnectorId.AzureDevOps]: z.strictObject({
+    organization: z.union([z.literal(''), z.string().regex(AZURE_DEVOPS_ORGANIZATION)]),
+    auth: z.enum(AZURE_DEVOPS_AUTHS),
+  }),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -483,29 +634,47 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Shortcut]: {},
   [ConnectorId.Render]: {},
   [ConnectorId.Terraform]: {},
+  [ConnectorId.Vercel]: {},
+  [ConnectorId.Cloudflare]: {},
+  [ConnectorId.Stripe]: {},
+  [ConnectorId.Jenkins]: { url: '', username: '' },
+  [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: false },
+  [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
 };
 
 /**
  * `POST /connectors/:id/connect`: the choices a pane makes above Connect or after sign-in. Each Connector reads its own
  * and checks the values (422 `validation_failed`); a field left out keeps its stored value. New Relic's `region` is
- * `US`, `EU` or `JP`; CloudWatch's is an AWS region.
+ * `US`, `EU` or `JP`; CloudWatch's is an AWS region, and so is AWS's, the default region its calls act in.
  */
 export const connectBodySchema = z.object({
   region: z.string().optional(),
   /** New Relic: the account to read, when the sign-in can read several. */
   account_id: z.string().optional(),
   /**
-   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render and Terraform: the API key or
-   * token, which Connect requires. Any of them goes to the Keychain.
+   * New Relic: a User API key to read through New Relic's API, in place of the MCP sign-in. Render, Terraform and Jenkins: the
+   * API key or token, which Connect requires. Any of them goes to the Keychain.
    */
   api_key: z.string().trim().min(1).max(200).optional(),
+  /** Jenkins: the user the API token belongs to. */
+  username: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */
   datasource_uid: z.string().optional(),
   /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
   slack_app: z.enum(SLACK_APPS).optional(),
   client_id: z.string().trim().regex(SLACK_CLIENT_ID).optional(),
-  /** CloudWatch: the AWS profile to sign in. */
+  /** CloudWatch and AWS: the AWS profile to sign in. */
   profile: z.string().optional(),
+  /** AWS: the AWS MCP Server's region (one of `AWS_MCP_REGIONS`), and whether Sessions may change AWS. */
+  server_region: z.string().optional(),
+  allow_writes: z.boolean().optional(),
+  /**
+   * Azure DevOps: the organization, its name or a pasted URL; the sign-in, left out keeps the kept one; and on the token
+   * route a personal access token, left out uses the one held. The token goes to the Keychain.
+   */
+  organization: z.string().max(500).optional(),
+  auth: z.enum(AZURE_DEVOPS_AUTHS).optional(),
+  pat: z.string().trim().max(200).optional(),
   log_groups: z.array(logGroupSchema).optional(),
   /** OpenTelemetry: the Log folder, as the folder dialog answered. */
   folder: z.string().optional(),
@@ -519,6 +688,7 @@ export const connectBodySchema = z.object({
   /**
    * Loki, `direct` route: the Loki's own address (`http://localhost:3100`), its tenant, and a token when it has one. `grafana_url`
    * route: the Grafana's address, a service account token (required), and `datasource_uid` for its Loki data source.
+   * Jenkins: the root URL of the Jenkins, with its context path if it has one.
    */
   url: z.string().trim().max(500).optional(),
   org_id: z.string().trim().max(200).optional(),

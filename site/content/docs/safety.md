@@ -31,7 +31,7 @@ The console's own tools run at once in every Access mode, each with an Action Lo
 
 - Every Session and every run reaches every Connection whose Access Level is not none. There is no scope to tick and no PROD or dev label.
 - A Trigger run gets only the skills it is given.
-- Figma, Notion, Shortcut, Render and Terraform reach the runs your messages start and the Rounds of a PR Session, never a Verification, a Fix or a Reply in thread. Their tools run as any other tool does, and the Access mode decides whether Claude Code asks first. See [Connectors](/docs/connectors/).
+- Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS and Azure DevOps reach the runs your messages start and the Rounds of a PR Session, never a Verification, a Fix or a Reply in thread. Their tools run as any other tool does, and the Access mode decides whether Claude Code asks first. See [Connectors](/docs/connectors/).
 - In the messages you send, in any Session other than a PR Session, the agent's setup tools add, change and delete Connections, register Connectors and MCP Servers and read files and Keychain items, each at once. A secret you type in a masked field goes to the Keychain and never to the agent, which gets a placeholder in its place. A Verification, a Fix and anything in a PR Session do not get these tools. See [Connections](/docs/sessions/#connections).
 
 ## Production data

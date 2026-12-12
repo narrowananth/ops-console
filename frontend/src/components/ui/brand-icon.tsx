@@ -32,6 +32,12 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Shortcut]: 'shortcut',
   [ConnectorId.Render]: 'render',
   [ConnectorId.Terraform]: 'terraform',
+  [ConnectorId.Vercel]: 'vercel',
+  [ConnectorId.Cloudflare]: 'cloudflare',
+  [ConnectorId.Stripe]: 'stripe',
+  [ConnectorId.Jenkins]: 'jenkins',
+  [ConnectorId.Aws]: 'aws',
+  [ConnectorId.AzureDevOps]: 'azuredevops',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */
@@ -64,6 +70,9 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/figma/, 'figma'],
   [/stripe/, 'stripe'],
   [/vercel/, 'vercel'],
+  [/cloudflare/, 'cloudflare'],
+  [/jenkins/, 'jenkins'],
+  [/azure-devops|azuredevops/, 'azuredevops'],
   [/supabase/, 'supabase'],
   [/cloudwatch/, 'cloudwatch'],
   [/docker/, 'docker'],
