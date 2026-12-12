@@ -5,7 +5,7 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
 const NOTE =
-  "Sessions can read your AWS account through AWS's MCP server, with this profile's IAM rights. With the switch off, the server's write tools are hidden. Use a role with read-only policies if Sessions should only read.";
+  "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools.";
 const SEPARATE = 'CloudWatch logs is a separate Connector, with its own profile and region.';
 const SERVER_REGIONS = [
   'ap-northeast-1',
@@ -27,12 +27,12 @@ const PROFILES = [
 const aws = (extra: Record<string, unknown> = {}) => ({
   id: 'aws',
   name: 'AWS',
-  via: 'aws CLI + AWS MCP · read-only',
+  via: 'aws CLI + AWS MCP',
   status: 'off',
   status_detail: null as string | null,
   account_label: null as string | null,
   login: null as string | null,
-  config: { profile: '', server_region: '', region: '', allow_writes: false } as Record<string, unknown>,
+  config: { profile: '', server_region: '', region: '', allow_writes: true } as Record<string, unknown>,
   last_checked_at: null,
   sign_in: null as { code: string | null; url: string | null } | null,
   pick: null,
@@ -88,7 +88,7 @@ test('AWS is not connected at first: the profile, both regions, the switch off, 
   });
   const { main, pane } = await openPane(page, connector, 'Connect');
   await expect(pane.getByText('Connect AWS to Ops Console')).toBeVisible();
-  await expect(pane.getByText('Reached through aws CLI + AWS MCP · read-only.')).toBeVisible();
+  await expect(pane.getByText('Reached through aws CLI + AWS MCP.')).toBeVisible();
   await expect(card(main)).toContainText('○ not connected');
   await expect(pane.getByText(NOTE)).toBeVisible();
   await expect(pane.getByText(SEPARATE)).toBeVisible();
@@ -97,7 +97,7 @@ test('AWS is not connected at first: the profile, both regions, the switch off, 
   await expect(picker(pane, 'AWS profile')).toHaveText('default');
   await expect(picker(pane, 'Default region for AWS calls')).toHaveText('us-west-2');
   await expect(picker(pane, 'AWS MCP Server region')).toHaveText('us-west-2');
-  await expect(writes(pane)).toHaveAttribute('aria-checked', 'false');
+  await expect(writes(pane)).toHaveAttribute('aria-checked', 'true');
   await picker(pane, 'AWS profile').click();
   await expect(page.getByRole('option')).toHaveText([/^default/, /^shop-ro/, /^work/]);
   await page.keyboard.press('Escape');
@@ -111,13 +111,13 @@ test('AWS is not connected at first: the profile, both regions, the switch off, 
     profile: 'default',
     server_region: 'us-west-2',
     region: 'us-west-2',
-    allow_writes: false,
+    allow_writes: true,
   });
   await expect(pane.getByText('◌ signing in')).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Cancel' })).toBeVisible();
 });
 
-test('a profile brings its own region, the server region follows it when it is one of the eight and us-east-1 otherwise, and the switch sends writes', async ({
+test('a profile brings its own region, the server region follows it when it is one of the eight and us-east-1 otherwise, and the switch sends read-only', async ({
   page,
 }) => {
   const { pane } = await openPane(page, aws(), 'Connect');
@@ -133,7 +133,7 @@ test('a profile brings its own region, the server region follows it when it is o
   await choose(page, pane, 'AWS MCP Server region', 'eu-central-1');
 
   await writes(pane).click();
-  await expect(writes(pane)).toHaveAttribute('aria-checked', 'true');
+  await expect(writes(pane)).toHaveAttribute('aria-checked', 'false');
   await page.route('**/api/connectors/aws/connect', (route) => route.fulfill({ status: 202 }));
   const sent = sentConnect(page);
   await connectButton(pane).click();
@@ -141,7 +141,7 @@ test('a profile brings its own region, the server region follows it when it is o
     profile: 'work',
     server_region: 'eu-central-1',
     region: 'eu-west-1',
-    allow_writes: true,
+    allow_writes: false,
   });
 });
 

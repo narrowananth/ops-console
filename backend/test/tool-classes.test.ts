@@ -387,9 +387,9 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
     expect(callSummary('ms365', 'send-mail', mail)).toBe(
       'send-mail, "Checkout outage update", to ops@example.com, lead@example.com',
     );
-    expect(
-      callSummary('ms365', 'reply-mail-message', { messageId: 'AAMkAD12', body: { comment: MARKER } }),
-    ).toBe('reply-mail-message, messageId AAMkAD12');
+    expect(callSummary('ms365', 'reply-mail-message', { messageId: 'AAMkAD12', body: { comment: MARKER } })).toBe(
+      'reply-mail-message, messageId AAMkAD12',
+    );
     expect(
       callSummary('ms365', 'list-shared-mailbox-folder-messages', {
         userId: 'support@example.com',
@@ -407,9 +407,9 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
         body: { body: { content: MARKER } },
       }),
     ).toBe('send-channel-message, teamId team-7, channelId 19:abc@thread.tacv2');
-    expect(callSummary('ms365', 'send-chat-message', { chatId: '19:chat-1', body: { body: { content: MARKER } } })).toBe(
-      'send-chat-message, chatId 19:chat-1',
-    );
+    expect(
+      callSummary('ms365', 'send-chat-message', { chatId: '19:chat-1', body: { body: { content: MARKER } } }),
+    ).toBe('send-chat-message, chatId 19:chat-1');
   });
 
   it("shows an event's subject and attendees, a drive item and a site by id, never a file's content", () => {
@@ -429,6 +429,18 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
       'list-sharepoint-site-items, siteId example.sharepoint.com,1,2',
     );
     expect(callSummary('ms365', 'get-my-profile', {})).toBe('get-my-profile');
+    // As many pieces as any other summary shows, however many the call names.
+    expect(
+      callSummary('ms365', 'move-mail-message', {
+        userId: 'support@example.com',
+        mailFolderId: 'inbox',
+        messageId: 'AAMkAD12',
+        teamId: 'team-7',
+        channelId: '19:ops',
+        chatId: '19:chat-1',
+        driveId: 'b!drive',
+      }).split(', '),
+    ).toHaveLength(6);
   });
 
   it("shows a search's text, capped and redacted", () => {
@@ -440,7 +452,13 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
         body: { requests: [{ entityTypes: ['driveItem'], query: { queryString: 'runbook deploy' } }] },
       }),
     ).toBe('search-query, "runbook deploy"');
-    const long = callSummary('ms365', 'search-files', { $search: 'x'.repeat(5000) });
+    expect(callSummary('ms365', 'search-files', { queryString: 'runbook deploy' })).toBe(
+      'search-files, "runbook deploy"',
+    );
+    expect(callSummary('ms365', 'search-onedrive-files', { driveId: 'b!drive', q: 'quarterly report' })).toBe(
+      'search-onedrive-files, driveId b!drive, "quarterly report"',
+    );
+    const long = callSummary('ms365', 'search-files', { queryString: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
     expect(callSummary('ms365', 'list-mail-messages', { $search: 'password=hunter2' })).not.toContain('hunter2');

@@ -292,7 +292,9 @@ describe('the agent connects a Connector', () => {
     const answer = await held.run();
     const prompt = { code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' };
     expect(JSON.parse(answer.content[0]?.text ?? '')).toEqual({ started: 'microsoft_365', sign_in: prompt });
-    const pane = (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'microsoft_365');
+    const pane = (await ctx.http.get('/connectors')).body.data.find(
+      (row: { id: string }) => row.id === 'microsoft_365',
+    );
     expect(pane.sign_in).toEqual(prompt);
     ctx.ms365.set({ finish: 'ok' });
     const done = await until(
@@ -302,6 +304,29 @@ describe('the agent connects a Connector', () => {
       'the sign-in',
     );
     expect(done.account_label).toBe('operator@example.com');
+  });
+});
+
+describe('the agent connects a Connector whose output arrives in pieces', () => {
+  it('answers only once the whole code and the link are read, wherever the output is cut', async () => {
+    const prompt = { code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' };
+    // Cut after the link and mid-code, and mid-code before the link.
+    for (const [kind, split, url] of [
+      ['msal', 104, prompt.url],
+      ['reordered', 15, 'https://login.microsoft.com/device'],
+    ] as const) {
+      const ctx = await start();
+      ctx.ms365.set({ prompt: kind, split, gap: 400 });
+      const id = await ctx.session(AccessMode.Full);
+      const held = await ctx.call(id, 'connect_connector', { id: 'microsoft_365' });
+      const answer = await held.run();
+      expect(JSON.parse(answer.content[0]?.text ?? ''), kind).toEqual({
+        started: 'microsoft_365',
+        sign_in: { code: prompt.code, url },
+      });
+      await ctx.daemon.stop();
+      running.pop();
+    }
   });
 });
 

@@ -15,7 +15,7 @@ export const SERVICE_GROUPS: { id: ServiceGroup; title: string; sub: string }[] 
   { id: ServiceGroup.Logs, title: 'Logs & monitoring', sub: 'Where the Monitor reads failing requests' },
   { id: ServiceGroup.Docs, title: 'Docs & design', sub: 'Specs, notes and designs for Sessions to read' },
   { id: ServiceGroup.Run, title: 'Run & ship', sub: 'Hosting, deploys, payments and storefronts' },
-  { id: ServiceGroup.Chat, title: 'Chat', sub: 'Where your team talks' },
+  { id: ServiceGroup.Chat, title: 'Chat', sub: 'Where your team talks: chat and mail' },
   { id: ServiceGroup.More, title: 'More services', sub: 'Other services you sign in to' },
 ];
 
@@ -54,7 +54,7 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
     ConnectorId.Stripe,
     ConnectorId.Shopify,
   ],
-  [ServiceGroup.Chat]: [ConnectorId.Slack],
+  [ServiceGroup.Chat]: [ConnectorId.Slack, ConnectorId.Microsoft365],
 };
 
 /** The group a Connector is listed in; one the lists do not name goes in More services, so a new one always shows. */

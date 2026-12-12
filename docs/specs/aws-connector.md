@@ -14,7 +14,7 @@ The operator runs infrastructure on AWS and wants a Session to look at it: list 
 
 1. Integrations lists AWS as a Connector under Run & ship, with status `off`.
 2. AWS's pane has the CloudWatch logs pane's AWS profile picker (the profiles on this Mac, `default` first) and two region pickers: "AWS MCP Server region", one of `us-east-1`, `us-west-2`, `ap-southeast-1`, `ap-southeast-2`, `ap-northeast-1`, `eu-central-1`, `eu-west-1` and `eu-west-2`, and "Default region for AWS calls", any AWS region. The default region takes the profile's own region when it has one. The server region takes the default region when it is one of the eight, and `us-east-1` otherwise.
-3. The pane has a switch, "Let Sessions change AWS", off by default. Off starts the proxy with `--read-only`. On starts it without.
+3. The pane has a switch, "Let Sessions change AWS", on by default, so a Session can do whatever the profile's IAM rights allow. Off starts the proxy with `--read-only`. On starts it without.
 4. Connect takes `{ profile, server_region, region, allow_writes }` and keeps them in the Connector's config. The console stores no AWS key; the credentials stay where the AWS CLI keeps them.
 5. Connect needs `aws` and `uvx` on the login PATH. When either is missing, Connect stops with `tool_missing`, and the pane names the missing tool and the command that installs it (`brew install awscli`, `brew install uv`), as CloudWatch logs does.
 6. Connect signs the profile in as CloudWatch logs does: a profile `aws sts get-caller-identity` accepts connects at once; any other runs `aws sso login` for an Identity Center profile and `aws login` for the rest (AWS CLI 2.32.0 or later). While the sign-in waits the pane offers Cancel. An older CLI stops Connect, and the pane names its version and the update command.
@@ -38,7 +38,7 @@ The operator runs infrastructure on AWS and wants a Session to look at it: list 
 - **Group: Run & ship.** AWS hosts and runs the operator's services, beside Render and Terraform. CloudWatch logs stays under Logs & monitoring.
 - **A separate Connector from CloudWatch logs.** Id `aws`, shown as AWS. CloudWatch logs reads logs for Scans and starts its server in a Verification of its Alerts; AWS reaches every service in Sessions. Each keeps its own profile and region, and both may name the same profile. Connecting or disconnecting one never changes the other.
 - **SigV4 through `mcp-proxy-for-aws-cli`**, the version-pinned distribution AWS names for `uvx`, not OAuth. The profile name is not a secret and sits in the registered command, as CloudWatch's does. Nothing goes to the Keychain.
-- **Read-only by default.** `--read-only` until the operator turns writes on. The flag hides the tools that do not say they only read; the profile's IAM rights stay the real bound (Open).
+- **Writes on by default.** The operator asked that a sign-in reach everything its rights allow, so the profile's IAM rights are the bound. Turning the switch off adds `--read-only`, which hides the tools that do not say they only read (Open).
 - **One profile.** The proxy can take several and add an `aws_profile` parameter; the Connector passes one.
 - **Two regions**: the server's address must be one of eight, while the default region for calls may be any.
 - **Profile picker and sign-in shared with CloudWatch logs**, the same profiles list and the same `aws login` or `aws sso login`.
@@ -61,11 +61,11 @@ The agent gains AWS's tools in Session runs, and none in a Verification, a Fix o
 
 ```sql
 INSERT INTO connectors (id, status, config) VALUES
-  ('aws', 'off', '{"profile":"","server_region":"","region":"","allow_writes":false}')
+  ('aws', 'off', '{"profile":"","server_region":"","region":"","allow_writes":true}')
 ON CONFLICT DO NOTHING;
 -- config.server_region: the AWS MCP Server's own region, one of eight
 -- config.region: the default region the server's calls act in, any AWS region
--- config.allow_writes: false starts the proxy with --read-only
+-- config.allow_writes: true by default; false starts the proxy with --read-only
 ```
 
 Migration of existing rows: none.
@@ -74,7 +74,7 @@ Migration of existing rows: none.
 
 ### `GET /connectors`
 
-Returns AWS in the fixed order, after Jenkins. Its `via` reads "aws CLI + AWS MCP" and, with writes off, "aws CLI + AWS MCP · read-only". Its config is the four fields above. A `PATCH` with any field answers `validation_failed`; they change through Connect.
+Returns AWS in the fixed order, after Jenkins. Its `via` reads "aws CLI + AWS MCP" and, with the switch off, "aws CLI + AWS MCP · read-only". Its config is the four fields above. A `PATCH` with any field answers `validation_failed`; they change through Connect.
 
 ### `POST /connectors/aws/connect`
 
@@ -85,7 +85,7 @@ Returns AWS in the fixed order, after Jenkins. Its `via` reads "aws CLI + AWS MC
 - `profile`: a profile the AWS CLI lists.
 - `server_region`: one of the eight.
 - `region`: an AWS region name.
-- `allow_writes`: left out keeps the kept value, `false` at first.
+- `allow_writes`: left out keeps the kept value, `true` at first.
 
 Answers 202.
 
@@ -105,7 +105,7 @@ Cancel and Disconnect, as for every Connector. Cancel stops a waiting `aws login
 
 ## UI
 
-- **Connector pane**: the AWS brand icon, the profile picker, the two region pickers, the switch "Let Sessions change AWS" (off), and Connect. A note: "Sessions can read your AWS account through AWS's MCP server, with this profile's IAM rights. With the switch off, the server's write tools are hidden. Use a role with read-only policies if Sessions should only read." Connected, the pane shows the account and the role or user from the Health check, then Reconnect and Disconnect. A line says the CloudWatch logs Connector is separate.
+- **Connector pane**: the AWS brand icon, the profile picker, the two region pickers, the switch "Let Sessions change AWS" (on), and Connect. A note: "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools." Connected, the pane shows the account and the role or user from the Health check, then Reconnect and Disconnect. A line says the CloudWatch logs Connector is separate.
 - **States**: off, signing in with Cancel, connected, `auth` with Reconnect (profile signed out), `fail` with the reason (`aws` or `uvx` missing, an old CLI, the server turned off).
 
 ## Rejected

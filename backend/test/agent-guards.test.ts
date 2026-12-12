@@ -1428,7 +1428,9 @@ describe('Microsoft 365 Connector', () => {
     const daemon = await start();
     await converse(daemon, daemon.createSession(), 'read my mail');
     const options = daemon.sdk.calls.at(-1)?.options;
-    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/microsoft|ms365|outlook/i);
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(
+      /microsoft|ms365|outlook/i,
+    );
   });
 
   it('starts its server for a chat and a pull request’s Session, and for no job', async () => {

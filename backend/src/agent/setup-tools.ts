@@ -152,7 +152,8 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
   check_connection: "Runs a saved Connection's check again and records its status and why it failed.",
   find_local_databases:
     'Finds databases on this Mac, in Docker or installed, that are not Connections yet: type, host, port and where it was found.',
-  connect_connector: 'Starts the sign-in of a Connector. The operator finishes it in the browser.',
+  connect_connector:
+    'Starts the sign-in of a Connector. The operator finishes it in the browser. Answers with the one-time code and page when the sign-in shows one: give both to the operator.',
   authenticate_mcp_server:
     'Starts the browser sign-in of a registered MCP Server. The operator finishes it in the browser.',
   request_secret:

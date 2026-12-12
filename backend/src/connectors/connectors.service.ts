@@ -81,6 +81,7 @@ import {
   probeGrafana,
   type Reading,
 } from './log-setups';
+import { MICROSOFT_365, type Microsoft365Cli, Microsoft365Down } from './microsoft-365';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
 
@@ -115,6 +116,7 @@ export class ConnectorsService implements OnModuleDestroy {
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(HostedServers) private readonly hosted: HostedServers,
     @Inject(FOLDER_PICKER) private readonly picker: FolderPicker,
+    @Inject(MICROSOFT_365) private readonly microsoft365: Microsoft365Cli,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('remove retired log source Keychain items', () => this.dropRetiredKeys());
@@ -299,6 +301,7 @@ export class ConnectorsService implements OnModuleDestroy {
     // A profile that is already signed in connects before this answers; any other waits on its sign-in below.
     if (id === ConnectorId.CloudWatchLogs && (await this.prepareCloudWatch(input))) return;
     if (id === ConnectorId.Aws && (await this.prepareAws(input))) return;
+    if (id === ConnectorId.Microsoft365) await this.requireTools(['npx']);
     this.signIns.get(id)?.abort();
     const abort = new AbortController();
     this.signIns.set(id, abort);
@@ -315,6 +318,23 @@ export class ConnectorsService implements OnModuleDestroy {
         if (!this.stopping) this.announce(id);
       });
     this.running.add(run);
+  }
+
+  /**
+   * The code and the page of `id`'s sign-in, for a Session to show: both for a device code sign-in, the page or a code
+   * for any other. Null when the sign-in ends, or `waitMs` passes, first.
+   */
+  async signInPrompt(id: ConnectorId, waitMs: number): Promise<SignInPrompt | null> {
+    const until = Date.now() + waitMs;
+    for (;;) {
+      const prompt = this.prompts.get(id);
+      const shown = DEVICE_CODE.includes(id)
+        ? prompt?.code != null && prompt.url !== null
+        : prompt?.code != null || prompt?.url != null;
+      if (prompt && shown) return prompt;
+      if (!this.signIns.has(id) || Date.now() >= until) return null;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   /**
@@ -357,6 +377,13 @@ export class ConnectorsService implements OnModuleDestroy {
     this.signIns.delete(id);
     this.prompts.delete(id);
     const server = CONNECTOR_SERVERS[id];
+    // The server's own saved sign-in goes first; one that will not go does not keep the operator from disconnecting.
+    const signedOutThere =
+      id !== ConnectorId.Microsoft365 ||
+      (await this.microsoft365.logout().then(
+        () => true,
+        () => false,
+      ));
     // Google takes its access back first; a Google that does not answer does not keep the operator from disconnecting.
     // Google ties the grant to the account and the client, so while another Google Connector uses the same account,
     // revoking would sign that one out too.
@@ -388,7 +415,12 @@ export class ConnectorsService implements OnModuleDestroy {
     this.checks.delete(id);
     this.store.write((tx) => {
       tx.update(connectors)
-        .set({ status: HealthStatus.Off, statusDetail: null, accountLabel: null, login: null })
+        .set({
+          status: HealthStatus.Off,
+          statusDetail: signedOutThere ? null : MICROSOFT_365_SIGN_IN_KEPT,
+          accountLabel: null,
+          login: null,
+        })
         .where(eq(connectors.id, id))
         .run();
     });
@@ -898,6 +930,18 @@ export class ConnectorsService implements OnModuleDestroy {
         if (!signal.aborted) this.record(id, serverReading(checked, config, true));
         return;
       }
+      case ConnectorId.Microsoft365: {
+        await this.microsoft365.login(signal, onPrompt);
+        if (signal.aborted) return;
+        const signedIn = await this.microsoft365.verify();
+        if (!signedIn.signedIn) {
+          if (signedIn.down) throw new Microsoft365Down(signedIn.reason);
+          throw new ApiError(409, ErrorCode.InvalidState, MICROSOFT_365_SIGN_IN_AGAIN);
+        }
+        // Registering turns a server the operator turned off back on.
+        await this.mcp.ensureRegistered(CONNECTOR_SERVERS[id] as McpSpec);
+        return this.landed(id, signal, microsoft365Reading(signedIn.email));
+      }
       case ConnectorId.CloudWatchLogs: {
         const settings = cloudWatchLogsConfig(this.store.db);
         // An Identity Center profile signs in with `aws sso login`; any other with `aws login`.
@@ -1329,7 +1373,8 @@ export class ConnectorsService implements OnModuleDestroy {
     }
     // A picked group that is gone, or a server name already used, is a Connector that is down, not one that needs signing in.
     const down =
-      error instanceof ApiError && (error.code === ErrorCode.LogGroupNotFound || error.code === ErrorCode.Duplicate);
+      error instanceof Microsoft365Down ||
+      (error instanceof ApiError && (error.code === ErrorCode.LogGroupNotFound || error.code === ErrorCode.Duplicate));
     this.record(id, { status: down ? HealthStatus.Fail : HealthStatus.Auth, detail, accountLabel: null, login: null });
   }
 
@@ -1382,6 +1427,18 @@ export class ConnectorsService implements OnModuleDestroy {
         const identity = await this.tools.awsIdentity(profile);
         this.keepCheck(id, identity !== null, `the AWS profile ${profile} is not signed in`);
         return identity === null ? signedOut(`The AWS profile ${profile} is signed out.`) : awsReading(identity);
+      }
+      case ConnectorId.Microsoft365: {
+        const name = (CONNECTOR_SERVERS[id] as McpSpec).name;
+        if (!(await this.tools.installed('npx'))) return down(missingToolMessage('npx'));
+        const found = await this.mcp.find(name);
+        if (!found?.registered) return down(`${name} is not registered`);
+        if (!found.enabled) return down(`${name} is turned off in MCP servers`);
+        const signedIn = await this.microsoft365.verify();
+        // Signed in, but Graph did not answer or the sign-in was not saved: the server's own words, read `fail`.
+        if (!signedIn.signedIn && signedIn.down) return down(signedIn.reason);
+        this.keepCheck(id, signedIn.signedIn, MICROSOFT_365_SIGN_IN_AGAIN);
+        return signedIn.signedIn ? microsoft365Reading(signedIn.email) : signedOut(MICROSOFT_365_SIGN_IN_AGAIN);
       }
       case ConnectorId.Jenkins: {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
@@ -1655,7 +1712,7 @@ export class ConnectorsService implements OnModuleDestroy {
             ? GRAFANA_API_VIA
             : row.id === ConnectorId.Slack && config.slack_app === 'own'
               ? SLACK_OWN_APP_VIA
-              : row.id === ConnectorId.Aws && config.allow_writes !== true
+              : row.id === ConnectorId.Aws && config.allow_writes === false
                 ? `${CONNECTOR_VIA[row.id]} · read-only`
                 : row.id === ConnectorId.AzureDevOps && config.auth === 'pat'
                   ? `${CONNECTOR_VIA[row.id]} · token`
@@ -1788,6 +1845,9 @@ function principalOf(arn: string): string {
 /** What the pane's Connect sends. */
 export type ConnectInput = ConnectBody;
 
+/** The Connectors whose sign-in is a device code: a one-time code to enter on the provider's page. */
+const DEVICE_CODE = [ConnectorId.Github, ConnectorId.Microsoft365];
+
 /** The Connectors whose Connect waits on a sign-in that a second Connect during the wait leaves alone. */
 const ONE_SIGN_IN = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs, ConnectorId.Aws];
 
@@ -1854,7 +1914,20 @@ function pickerFailure(error: unknown, who: string, connector: string): ApiError
 const INSTALL = {
   aws: 'the AWS CLI with `brew install awscli`',
   uvx: 'uv with `brew install uv`',
+  npx: 'Node.js from nodejs.org or with `brew install node`',
 };
+
+const MICROSOFT_365_SIGN_IN_AGAIN = 'Microsoft 365 needs signing in again';
+const MICROSOFT_365_SIGN_IN_KEPT =
+  'The server could not sign out, so its saved sign-in may remain on this Mac. Run `npx -y @softeria/ms-365-mcp-server --logout` in a terminal to clear it.';
+
+/** Signed in as the email `--verify-login` names. */
+const microsoft365Reading = (email: string | null): Reading => ({
+  status: HealthStatus.Ok,
+  detail: null,
+  accountLabel: email,
+  login: email,
+});
 
 function missingToolMessage(command: keyof typeof INSTALL): string {
   return `${command} is not installed: install ${INSTALL[command]}, then Connect again`;

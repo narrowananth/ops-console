@@ -6,6 +6,27 @@ import { SignInHandoff } from './sign-in-handoff';
 /** Shopify's Dev MCP has docs only: Connect registers it with no sign-in. */
 const NO_SIGN_IN: ConnectorId[] = [ConnectorId.Shopify];
 
+/** How a device code sign-in names its page, for a Connector whose CLI does not copy the code itself. */
+const HANDOFF: Partial<
+  Record<
+    ConnectorId,
+    { label: string; copy: string; idle: string; waiting: string; waitingTitle: string; waitingTip: string }
+  >
+> = {
+  [ConnectorId.Microsoft365]: {
+    label: 'Microsoft',
+    copy: 'Enter this code at Microsoft',
+    idle: 'Shows a code to enter at Microsoft. Every Claude account uses the one sign-in.',
+    waiting: "Open Microsoft's page, enter the code and sign in. This updates on its own.",
+    waitingTitle: 'Enter the code at Microsoft to finish signing in',
+    waitingTip: 'Waiting for you to enter the code at Microsoft.',
+  },
+};
+
+/** What the row's status says while a Connector's sign-in waits on the operator. */
+export const waitingTip = (id: ConnectorId): string =>
+  HANDOFF[id]?.waitingTip ?? 'Waiting for you to finish signing in, in the browser tab that opened.';
+
 /** The Connectors that read logs. A signed-out one is signed in again with Reconnect. */
 export const LOG_SOURCES: ConnectorId[] = [
   ConnectorId.CloudWatchLogs,
@@ -60,18 +81,21 @@ export function SignInStep(props: {
   const noSignIn = NO_SIGN_IN.includes(connector.id);
   const viaGoogle = isGoogleConnector(connector.id);
   const again = connected || (RECONNECTS.includes(connector.id) && connector.status !== HealthStatus.Off);
+  const handoff = HANDOFF[connector.id];
   const detail = signIn
-    ? 'Finish in the browser tab that opened. This updates on its own.'
+    ? (handoff?.waiting ?? 'Finish in the browser tab that opened. This updates on its own.')
     : (props.detail ??
       (connected && connector.login
         ? `Signed in as ${connector.login}${connector.account_label && connector.account_label !== connector.login ? ` · ${connector.account_label}` : ''}.`
         : connected && connector.account_label
           ? `Signed in to ${connector.account_label}.`
-          : noSignIn
-            ? 'Adds its MCP server. No sign-in needed.'
-            : viaGoogle
-              ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
-              : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
+          : handoff
+            ? handoff.idle
+            : noSignIn
+              ? 'Adds its MCP server. No sign-in needed.'
+              : viaGoogle
+                ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
+                : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
   return (
     <section
       aria-label={props.label ?? 'Sign in'}
@@ -97,7 +121,7 @@ export function SignInStep(props: {
           className="shrink-0"
           title={
             signIn
-              ? 'Finish signing in, in the browser tab that opened'
+              ? (handoff?.waitingTitle ?? 'Finish signing in, in the browser tab that opened')
               : (props.blocked ??
                 (again
                   ? `Sign in to ${connector.name} again, for another account or a sign-in that lapsed`
@@ -119,7 +143,7 @@ export function SignInStep(props: {
           </Button>
         )}
       </div>
-      {signIn && <SignInHandoff signIn={signIn} label={viaGoogle ? 'Google' : connector.name} />}
+      {signIn && <SignInHandoff signIn={signIn} {...(handoff ?? { label: viaGoogle ? 'Google' : connector.name })} />}
     </section>
   );
 }

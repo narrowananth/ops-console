@@ -2,7 +2,7 @@
 
 A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations. In a Session you can also ask the agent to start a Connector's sign-in, which you finish in your browser.
 
-## The twenty-seven Connectors
+## The twenty-eight Connectors
 
 Integrations lists them in groups. Pick a group in the list on its left, or Needs attention to see only the ones that need you.
 
@@ -35,10 +35,11 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Run & ship | Stripe | Stripe MCP |
 | Run & ship | Shopify | Shopify Dev MCP |
 | Chat | Slack | Slack MCP |
+| Chat | Microsoft 365 | Softeria's Microsoft 365 MCP server, started with `npx`, signed in with its own device code sign-in |
 
 The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs and AWS use the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
-Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS and Azure DevOps reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
+Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps and Microsoft 365 reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
 
 ## Programs on your Mac
 
@@ -53,7 +54,7 @@ The console reads each program's own version command and never a config file or 
 
 Press Connect on a Connector. Its sign-in opens in your browser, and when you finish, the Connector reads connected. Cancel stops the wait. Where a CLI needs installing, the console can install it with Homebrew.
 
-Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render, Terraform and Jenkins take a key or token you paste, and keep it in the Keychain, as Azure DevOps does on its token route.
+Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Microsoft 365 does the same with its server's own sign-in. Bitbucket's CLI keeps its own token. Render, Terraform and Jenkins take a key or token you paste, and keep it in the Keychain, as Azure DevOps does on its token route.
 
 ### Slack: your own Slack app
 
@@ -298,11 +299,11 @@ A Verification or a Fix of a New Relic Alert starts with a Recheck that counts t
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
 
-## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS and Azure DevOps
+## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps and Microsoft 365
 
-These eleven Connectors register the service's MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These twelve Connectors register the service's MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
-Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, a Cloudflare `execute` shows the first 120 characters of its code, a Jenkins call shows the job, the build, the names of build parameters but not their values, and never a pipeline or replay script, an AWS `aws___run_script` shows the first 120 characters of its script, and an Azure DevOps call shows the project, the repository, the work item, pull request, pipeline, build, wiki page or test plan, a title, the branches and a query's text, never a description, a comment, a page's content or a variable's value. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, a Cloudflare `execute` shows the first 120 characters of its code, a Jenkins call shows the job, the build, the names of build parameters but not their values, and never a pipeline or replay script, an AWS `aws___run_script` shows the first 120 characters of its script, and an Azure DevOps call shows the project, the repository, the work item, pull request, pipeline, build, wiki page or test plan, a title, the branches and a query's text, never a description, a comment, a page's content or a variable's value. A Microsoft 365 call shows the team, channel or chat, the mailbox and folder, the message, event, drive item or site id, a mail's or event's subject, its recipients or attendees, and a search's text, never a message's body, a chat or channel message's text, an attachment or a file's content. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
 
 ### Figma
 
@@ -356,6 +357,14 @@ Azure DevOps reaches one organization through Microsoft's Azure DevOps MCP serve
 - **Personal access token**, for an organization backed by Microsoft accounts, or to skip the browser. Create one in User settings › Personal access tokens with the scopes Sessions need: Code, Work Items, Build, Wiki and Test Management, read or read and write. It goes to the Keychain and reaches only the server process when it starts. Reconnect with the field empty keeps the token held; a switch to Microsoft sign-in deletes it.
 
 Connected means the server starts. With Microsoft sign-in you have not signed in yet at that point; that happens on the first call. A token Azure DevOps refuses at the start reads needs auth, and Reconnect takes a new one. Disconnect removes the server, the organization and any token, and revokes nothing at Azure DevOps, so revoke the token in User settings › Personal access tokens too. Azure Repos does not join the Pull requests page.
+
+### Microsoft 365
+
+Microsoft 365 reaches your mail, calendars, Teams chats and channels, OneDrive, SharePoint, OneNote, To Do, Planner and contacts through Softeria's open-source server, `@softeria/ms-365-mcp-server`, which runs on your Mac with `npx` in organization mode with every tool loaded. It is meant for work and school accounts. You register no app: the server signs in through its own app, with the permissions that app declares and your tenant allows.
+
+Press Connect. The console runs the server's device code sign-in and shows the code, with Copy, and Open Microsoft. Enter the code on Microsoft's page and sign in; the pane updates on its own, and a sign-in not finished within 5 minutes stops. If your organization blocks apps users add themselves, Microsoft refuses the sign-in, the Connector reads needs auth with Microsoft's reason, and your tenant's admin must grant consent to the app before Connect works. Once signed in, the console registers the `ms365` server in every Claude account, and the Connector shows the account's email. One sign-in serves every Claude account and CLIProxy.
+
+The server keeps its tokens itself, in an encrypted file in `~/Library/Application Support/ms-365-mcp-server/`, with the file's key in your login Keychain, or in a file beside the tokens when the server cannot load its Keychain module. The console stores nothing. The scheduled check runs the server's `--verify-login`: a sign-in Microsoft no longer accepts, or one the agent signed out with the server's own `logout` tool, reads needs auth, and Reconnect shows a new code. Without `npx`, when `npx` cannot fetch the server, when Graph does not answer, or when the server could not save the sign-in, the Connector reads failed with the reason. Disconnect has the server sign out on this Mac and removes it from every account; it revokes nothing at Microsoft, so remove the app's access in My Apps, or ask your admin to remove it under Enterprise applications.
 
 ## Checks and Disconnect
 

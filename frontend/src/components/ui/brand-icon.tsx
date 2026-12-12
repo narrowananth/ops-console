@@ -38,6 +38,7 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Jenkins]: 'jenkins',
   [ConnectorId.Aws]: 'aws',
   [ConnectorId.AzureDevOps]: 'azuredevops',
+  [ConnectorId.Microsoft365]: 'microsoft',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */
@@ -73,6 +74,7 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/cloudflare/, 'cloudflare'],
   [/jenkins/, 'jenkins'],
   [/azure-devops|azuredevops/, 'azuredevops'],
+  [/ms-?365|microsoft-?365/, 'microsoft'],
   [/supabase/, 'supabase'],
   [/cloudwatch/, 'cloudwatch'],
   [/docker/, 'docker'],

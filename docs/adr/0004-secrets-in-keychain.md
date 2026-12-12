@@ -62,8 +62,9 @@ so a run can read the copy while the server runs.
 A server that signs in by itself keeps its own sign-in, and the console stores nothing for it. Softeria's Microsoft 365
 server, the one the Microsoft 365 Connector registers, runs its own device code sign-in and keeps the tokens in an
 encrypted file (AES-256-GCM) in its own folder, `~/Library/Application Support/ms-365-mcp-server/`. Only the file's
-32-byte key sits in the login Keychain, in an item the server owns; if the server cannot load `keytar`, the key is a
-file beside the tokens instead. Microsoft hands out a new refresh token at each refresh and the server writes it to its
+32-byte key sits in the login Keychain, in an item the server owns. `keytar` is optional for the server: when it does
+not load, the key sits in a `.cache-key` file beside the tokens, and anything that reads that folder reads both. The
+console accepts this and adds no guard for it. Microsoft hands out a new refresh token at each refresh and the server writes it to its
 file, so that file is the one copy that stays current. A run's commands can read the file and the key as the operator
 ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 

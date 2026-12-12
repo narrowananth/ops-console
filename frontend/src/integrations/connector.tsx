@@ -32,7 +32,7 @@ import { logSetupLine } from './log-setup';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
-import { RECONNECTS, SignInStep } from './sign-in-step';
+import { RECONNECTS, SignInStep, waitingTip } from './sign-in-step';
 import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
 
@@ -54,6 +54,8 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Aws]: "Not set up yet. Connect signs the AWS profile in, in your browser, and adds AWS's MCP Server.",
   [ConnectorId.AzureDevOps]:
     "Not set up yet. Enter your organization and choose a sign-in, then Connect adds Microsoft's MCP Server.",
+  [ConnectorId.Microsoft365]:
+    'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Microsoft 365 MCP Server.',
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -62,7 +64,7 @@ function connectorStatus(connector: Connector): StatusLook {
     return {
       glyph: '◌ signing in',
       className: 'text-neutral-700',
-      tip: 'Waiting for you to finish signing in, in the browser tab that opened.',
+      tip: waitingTip(connector.id),
     };
   if (connector.status === HealthStatus.Off)
     return {
@@ -75,6 +77,8 @@ function connectorStatus(connector: Connector): StatusLook {
 
 /** What Disconnect says for a Connector that reads logs. */
 const DISCONNECT: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Microsoft365]:
+    'Signs the server out on this Mac. Remove its access in My Apps to revoke it at Microsoft.',
   [ConnectorId.AzureDevOps]:
     "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
@@ -114,10 +118,12 @@ const NEW_RELIC_KEY_DISCONNECT =
 
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Microsoft365]:
+    "Uses Softeria's open-source server and its sign-in app. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and send mail, read and post in Teams, manage your calendar, and read and change files in OneDrive and SharePoint.",
   [ConnectorId.AzureDevOps]:
     'Sessions can read and change your repositories, pull requests, work items, pipelines, wiki and test plans, as far as the sign-in allows.',
   [ConnectorId.Aws]:
-    "Sessions can read your AWS account through AWS's MCP server, with this profile's IAM rights. With the switch off, the server's write tools are hidden. Use a role with read-only policies if Sessions should only read.",
+    "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools.",
   [ConnectorId.Jenkins]:
     'Needs the MCP Server plugin on Jenkins 2.541.3 or later. Sessions can read your jobs, builds, logs and tests, and start, stop, rebuild and replay builds and create pipelines, as far as this user may.',
   [ConnectorId.Figma]:
@@ -153,6 +159,7 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
   [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
   [ConnectorId.AzureDevOps]: 'Stop Sessions using Azure DevOps and remove its MCP Server and any token. Asks first.',
+  [ConnectorId.Microsoft365]: 'Sign the Microsoft 365 server out on this Mac and remove it. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */

@@ -17,6 +17,8 @@ type ClassedServer = {
    * input shows its keys only.
    */
   shown?: (tool: string) => string[] | null;
+  /** The row's pieces read from anywhere in the call, in place of `shown` and the main inputs. */
+  pieces?: (input: Record<string, unknown>) => string[];
 };
 
 const serverOf = (id: ConnectorId): string => (CONNECTOR_SERVERS[id] as { name: string }).name;
@@ -56,6 +58,72 @@ const AZURE_DEVOPS_SHOWN = [
   'searchText',
   'query',
 ];
+
+/** The ids a Microsoft 365 call's row shows: the team, channel or chat, the mailbox and folder, the item or site. */
+const MICROSOFT_365_IDS = [
+  'teamId',
+  'channelId',
+  'chatId',
+  'chatMessageId',
+  'userId',
+  'mailFolderId',
+  'messageId',
+  'calendarId',
+  'eventId',
+  'driveId',
+  'driveItemId',
+  'siteId',
+  'listId',
+  'listItemId',
+  'baseSitePageId',
+];
+
+/** `value`'s field `name`, in any case: Graph takes `Message` and `message` alike. */
+function fieldOf(value: unknown, name: string): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const key = Object.keys(value).find((one) => one.toLowerCase() === name.toLowerCase());
+  return key === undefined ? undefined : (value as Record<string, unknown>)[key];
+}
+
+/** The addresses of a list of recipients or attendees. */
+const addressesOf = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.flatMap((item) => {
+        const address = fieldOf(fieldOf(item, 'emailAddress'), 'address');
+        return typeof address === 'string' ? [address] : [];
+      })
+    : [];
+
+/**
+ * A Microsoft 365 call's row: the ids, a mail's or event's subject, its recipients or attendees, and a search's text.
+ * Never a message's body, a chat or channel message's text, an attachment or a file's content.
+ */
+function microsoft365Pieces(input: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const key of MICROSOFT_365_IDS) {
+    const value = input[key];
+    if (typeof value === 'string' || typeof value === 'number') out.push(piece(key, value));
+  }
+  const body = input.body;
+  const message = fieldOf(body, 'message') ?? body;
+  const subject = fieldOf(message, 'subject');
+  if (typeof subject === 'string') out.push(piece('subject', subject));
+  const to = ['toRecipients', 'ccRecipients', 'bccRecipients', 'attendees'].flatMap((key) =>
+    addressesOf(fieldOf(message, key)),
+  );
+  if (to.length > 0) out.push(`to ${cap(redact(to.join(', ')))}`);
+  const requests = fieldOf(body, 'requests');
+  const searches = [
+    input.$search,
+    input.search,
+    // `search-files` takes `queryString`, `search-onedrive-files` takes `q`.
+    input.queryString,
+    input.q,
+    ...(Array.isArray(requests) ? requests.map((request) => fieldOf(fieldOf(request, 'query'), 'queryString')) : []),
+  ];
+  for (const text of searches) if (typeof text === 'string') out.push(piece('search', text));
+  return out.slice(0, PIECES);
+}
 
 const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Figma)]: {
@@ -106,6 +174,13 @@ const SERVERS: Record<string, ClassedServer> = {
     alias:
       /^(?:ado(?:[_-]\w+)?|azure[_-]?devops(?:[_-]mcp)?|claude_ai_azure[_-]?devops(?:_\w+)?|plugin_[\w-]*_(?:ado|azure[_-]?devops))$/i,
     shown: () => AZURE_DEVOPS_SHOWN,
+  },
+  // Softeria's server, also when added by hand as `ms-365`, `microsoft365` and the like, or through a plugin.
+  [serverOf(ConnectorId.Microsoft365)]: {
+    service: 'Microsoft 365',
+    alias:
+      /^(?:(?:softeria[_-])?ms[_-]?365(?:[_-][\w-]+)?|microsoft[_-]?365(?:[_-]mcp(?:[_-]server)?)?|plugin_[\w-]*_(?:ms[_-]?365|microsoft[_-]?365)(?:[_-]mcp(?:[_-]server)?)?)$/i,
+    pieces: microsoft365Pieces,
   },
 };
 
@@ -171,7 +246,9 @@ function mainInputs(value: unknown, key: string, depth: number, out: string[]): 
 
 /** The tool and its main inputs for the Action Log: capped and redacted, never the whole call. */
 export function callSummary(server: string, tool: string, input: Record<string, unknown>): string {
-  const shown = serverFor(server)?.shown?.(tool) ?? null;
+  const classed = serverFor(server);
+  if (classed?.pieces) return [tool, ...classed.pieces(input)].join(', ');
+  const shown = classed?.shown?.(tool) ?? null;
   const inputs: string[] = [];
   if (shown) {
     for (const key of shown) {

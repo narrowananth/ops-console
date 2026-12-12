@@ -8,10 +8,19 @@ export type FakeMicrosoft365State = {
   signedIn: boolean;
   email: string;
   prompt: 'msal' | 'reordered' | 'none';
-  /** Set by a test to end a waiting `--login`: signed in, or refused by the tenant. */
-  finish: null | 'ok' | 'refuse';
-  verify: 'ok' | 'crash';
+  /** Where the device code message is cut in two writes, and how long apart they come. */
+  split: number;
+  gap: number;
+  /**
+   * Set by a test to end a waiting `--login`: signed in, refused by the tenant, signed in but not saved, or `npx`
+   * failing to fetch the package.
+   */
+  finish: null | 'ok' | 'refuse' | 'unsaved' | 'npm';
+  /** `graph`: signed in, but Graph did not answer. */
+  verify: 'ok' | 'crash' | 'graph' | 'hang';
   logout: 'ok' | 'fail';
+  /** Every command ignores SIGTERM. */
+  ignoreTerm: boolean;
   /** The arguments of each run of the server's command. */
   runs: string[][];
 };
@@ -23,17 +32,20 @@ export class FakeMicrosoft365 {
     readonly cli: NpxMicrosoft365,
   ) {}
 
-  /** `signInMs` shortens how long a `--login` may wait. */
-  static async start(signInMs?: number): Promise<FakeMicrosoft365> {
+  /** `signInMs` shortens how long a `--login` may wait, `commandMs` any other command. */
+  static async start(signInMs?: number, commandMs?: number): Promise<FakeMicrosoft365> {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'fake-ms365-'));
     const file = path.join(dir, 'state.json');
     const state: FakeMicrosoft365State = {
       signedIn: false,
       email: 'operator@example.com',
       prompt: 'msal',
+      split: 40,
+      gap: 20,
       finish: null,
       verify: 'ok',
       logout: 'ok',
+      ignoreTerm: false,
       runs: [],
     };
     writeFileSync(file, JSON.stringify(state));
@@ -42,6 +54,7 @@ export class FakeMicrosoft365 {
       args: [path.join(import.meta.dirname, 'ms-365.mjs')],
       env: { MS365_FAKE_STATE: file },
       ...(signInMs === undefined ? {} : { signInMs }),
+      ...(commandMs === undefined ? {} : { commandMs }),
     });
     return new FakeMicrosoft365(file, cli);
   }

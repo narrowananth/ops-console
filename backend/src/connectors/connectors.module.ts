@@ -9,6 +9,7 @@ import { ConnectorsService } from './connectors.service';
 import { GOOGLE_AUTH, type GoogleAuth, LoopbackGoogleAuth } from './google-auth';
 import { GRAFANA_AUTH, type GrafanaAuth, LoopbackGrafanaAuth } from './grafana-auth';
 import { HOSTED_HOSTS, type HostedHosts, HostedServers } from './hosted-servers';
+import { MICROSOFT_365, type Microsoft365Cli, NpxMicrosoft365 } from './microsoft-365';
 
 /** The Connectors in Settings › Integrations. Other specs call `ConnectorsService.require` before an action that needs a Connector. */
 @Module({})
@@ -23,6 +24,8 @@ export class ConnectorsModule {
     hosts?: HostedHosts;
     /** The folder dialog of the OpenTelemetry pane. */
     folderPicker?: FolderPicker;
+    /** Softeria's Microsoft 365 server, run for its sign-in, check and sign-out. */
+    microsoft365?: Microsoft365Cli;
   }): DynamicModule {
     const hosts = config.hosts ?? {};
     return {
@@ -45,6 +48,7 @@ export class ConnectorsModule {
         { provide: CLAUDE_CREDENTIALS, useValue: config.claudeCredentials ?? new MacClaudeCredentials() },
         { provide: HOSTED_HOSTS, useValue: hosts },
         { provide: FOLDER_PICKER, useValue: config.folderPicker ?? new MacFolderPicker() },
+        { provide: MICROSOFT_365, useValue: config.microsoft365 ?? new NpxMicrosoft365() },
         HostedServers,
         ConnectorsService,
       ],

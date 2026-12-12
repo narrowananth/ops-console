@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deviceSignInPrompt, refusedSignIn, verifiedSignIn } from '../src/connectors/microsoft-365';
+import { deviceSignInPrompt, loginFailure, verifiedSignIn } from '../src/connectors/microsoft-365';
 
 /** What `--login` printed in Softeria's 0.204.1: MSAL's device code message, then the result of `--verify-login`. */
 const RECORDED =
@@ -34,11 +34,21 @@ describe("reading the code and the link from `--login`'s output", () => {
   });
 
   it('shows a link with no code, and neither while the output names none yet', () => {
-    expect(deviceSignInPrompt('To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the')).toEqual({
+    expect(
+      deviceSignInPrompt(
+        'To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the',
+      ),
+    ).toEqual({
       code: null,
       url: 'https://microsoft.com/devicelogin',
     });
     expect(deviceSignInPrompt('')).toEqual({ code: null, url: null });
+    // A code cut off mid-way is not read until a character after it shows it is whole.
+    expect(deviceSignInPrompt('Your code: FX7Q2M')).toEqual({ code: null, url: null });
+    expect(deviceSignInPrompt('Open https://login.microsoft.com/device then enter the code FX7Q2M9K')).toEqual({
+      code: null,
+      url: 'https://login.microsoft.com/device',
+    });
     // A part of the message cut mid-way names nothing that is not there.
     expect(deviceSignInPrompt('\nTo sign in, use a web browser to open the page https://microsoft.com/devi')).toEqual({
       code: null,
@@ -51,33 +61,74 @@ describe("reading the code and the link from `--login`'s output", () => {
   });
 });
 
-describe("what `--verify-login` and a failed `--login` say", () => {
-  it('reads the signed-in email, or why not, from the JSON line after any other output', () => {
+describe('what `--verify-login` and a failed `--login` say', () => {
+  it('reads the signed-in email, signed out, or a server that could not reach Graph or save the sign-in', () => {
     expect(verifiedSignIn(RECORDED)).toEqual({ signedIn: true, email: 'operator@example.com' });
-    expect(verifiedSignIn('npm warn exec installing\n{"success":false,"message":"Login failed: No valid token found"}\n')).toEqual({
-      signedIn: false,
-      reason: 'Login failed: No valid token found',
-    });
-    expect(verifiedSignIn('{"success":true,"message":"Login successful","userData":{"displayName":"Operator"}}')).toEqual({
-      signedIn: true,
-      email: null,
-    });
+    expect(
+      verifiedSignIn('{"success":true,"message":"Login successful","userData":{"displayName":"Operator"}}'),
+    ).toEqual({ signedIn: true, email: null });
+    for (const message of [
+      'Login failed: No valid token found',
+      'Login failed: Silent token acquisition failed',
+      'Login failed - no token received',
+    ]) {
+      expect(
+        verifiedSignIn(`npm warn exec installing\n${JSON.stringify({ success: false, message })}\n`),
+        message,
+      ).toEqual({
+        signedIn: false,
+        down: false,
+        reason: message,
+      });
+    }
+    // Graph offline, throttled or failing, and a sign-in the server could not save, are not a sign-in to redo.
+    for (const message of [
+      'Login successful but Graph API access failed: 429',
+      'Login successful but Graph API access failed: fetch failed',
+      "Signed in as 'operator@example.com', but the refresh token was not written to the auth cache, so access would stop working when this access token expires.",
+    ]) {
+      expect(verifiedSignIn(JSON.stringify({ success: false, message })), message).toEqual({
+        signedIn: false,
+        down: true,
+        reason: message,
+      });
+    }
     expect(verifiedSignIn('nothing that parses')).toBeNull();
   });
 
-  it("keeps Microsoft's reason, and tells an operator whose tenant refused consent what to do", () => {
+  it("keeps Microsoft's reason as a refusal, and tells an operator whose tenant refused consent what to do", () => {
     const consent =
       "npm warn exec The following package was not found and will be installed\nAADSTS65001: The user or administrator has not consented to use the application with ID '084a3e9f-a9f4-43f7-89f9-d229cf97853e' named 'ms-365-mcp-server'. Send an interactive authorization request for this user and resource. Trace ID: 1f0c Correlation ID: 9d2e Timestamp: 2026-12-12 10:00:00Z\n";
-    expect(refusedSignIn(consent)).toBe(
-      "Microsoft refused the sign-in: AADSTS65001: The user or administrator has not consented to use the application with ID '084a3e9f-a9f4-43f7-89f9-d229cf97853e' named 'ms-365-mcp-server'. Send an interactive authorization request for this user and resource. Your tenant's admin must grant consent to the app; Connect works once they have.",
-    );
-    expect(refusedSignIn('AADSTS90094: An administrator of Example has set a policy that requires admin approval.')).toContain(
-      "Your tenant's admin must grant consent to the app",
-    );
-    expect(refusedSignIn('Error in device code flow: AADSTS70016: The device code expired.\n')).toBe(
-      'Microsoft refused the sign-in: Error in device code flow: AADSTS70016: The device code expired.',
-    );
-    expect(refusedSignIn('')).toBe('Microsoft 365 sign-in did not finish');
-    expect(refusedSignIn(`AADSTS50020: ${'x'.repeat(2000)}`).length).toBeLessThan(400);
+    expect(loginFailure(consent)).toEqual({
+      down: false,
+      detail:
+        "Microsoft refused the sign-in: AADSTS65001: The user or administrator has not consented to use the application with ID '084a3e9f-a9f4-43f7-89f9-d229cf97853e' named 'ms-365-mcp-server'. Send an interactive authorization request for this user and resource. Your tenant's admin must grant consent to the app; Connect works once they have.",
+    });
+    expect(
+      loginFailure('AADSTS90094: An administrator of Example has set a policy that requires admin approval.').detail,
+    ).toContain("Your tenant's admin must grant consent to the app");
+    expect(loginFailure('Error in device code flow: AADSTS70016: The device code expired.\n')).toEqual({
+      down: false,
+      detail: 'Microsoft refused the sign-in: Error in device code flow: AADSTS70016: The device code expired.',
+    });
+    expect(loginFailure(`AADSTS50020: ${'x'.repeat(2000)}`).detail.length).toBeLessThan(400);
+  });
+
+  it('reads an npx that could not start the server, or a sign-in the server could not save, as down, with no local path', () => {
+    expect(
+      loginFailure(
+        'npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/@softeria%2fms-365-mcp-server failed\nnpm error A complete log of this run can be found in: /Users/operator/.npm/_logs/2026-12-12-debug-0.log\n',
+      ),
+    ).toEqual({ down: true, detail: 'npx could not start the Microsoft 365 server: npm error code ENOTFOUND' });
+    expect(loginFailure('')).toEqual({ down: true, detail: 'npx could not start the Microsoft 365 server' });
+    expect(
+      loginFailure(
+        "Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '/Users/operator/Library/Application Support/ms-365-mcp-server/.token-cache.json'), so the sign-in cannot be confirmed as saved.\n",
+      ),
+    ).toEqual({
+      down: true,
+      detail:
+        "The Microsoft 365 server signed in but could not save the sign-in: Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '[path]'), so the sign-in cannot be confirmed as saved.",
+    });
   });
 });

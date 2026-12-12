@@ -550,8 +550,8 @@ export const connectorConfigSchemas = {
   [ConnectorId.Jenkins]: z.strictObject({ url: z.string(), username: z.string() }),
   /**
    * `profile`: the AWS CLI profile the proxy signs with; `server_region`: the AWS MCP Server's own region, one of eight;
-   * `region`: the region its calls act in, any; `allow_writes`: false starts the proxy with `--read-only`. Empty until
-   * the first Connect.
+   * `region`: the region its calls act in, any; `allow_writes`: true by default, so the profile's IAM rights are the
+   * only bound; false starts the proxy with `--read-only`. The rest is empty until the first Connect.
    */
   [ConnectorId.Aws]: z.strictObject({
     profile: awsName,
@@ -649,7 +649,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Cloudflare]: {},
   [ConnectorId.Stripe]: {},
   [ConnectorId.Jenkins]: { url: '', username: '' },
-  [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: false },
+  [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: true },
   [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
   [ConnectorId.Microsoft365]: {},
 };

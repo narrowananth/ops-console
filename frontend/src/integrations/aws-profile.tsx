@@ -12,7 +12,7 @@ const savedSchema = z.object({
   profile: z.string().catch(''),
   server_region: z.string().catch(''),
   region: z.string().catch(''),
-  allow_writes: z.boolean().catch(false),
+  allow_writes: z.boolean().catch(true),
 });
 
 /** The server's region for calls in `region`: the same one when AWS's MCP Server runs there, else `us-east-1`. */

@@ -77,7 +77,7 @@ async function start(
   const newrelic = await FakeNewRelic.start();
   const nerdgraph = await FakeNerdGraph.start();
   hostedServers.push(grafana, newrelic, nerdgraph);
-  const ms365 = await FakeMicrosoft365.start(options.signInMs);
+  const ms365 = await FakeMicrosoft365.start(options.signInMs, options.signInMs);
   const daemon = await startAgentDaemon({
     ...(options.keychain ? { keychain: options.keychain } : {}),
     modules: [
@@ -1221,7 +1221,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-11)).toMatchObject({
+    expect((await list(ctx)).at(-12)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1330,7 +1330,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-10)).toMatchObject({
+    expect((await list(ctx)).at(-11)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1440,7 +1440,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-9)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1575,7 +1575,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-8)).toMatchObject({
+    expect((await list(ctx)).at(-9)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1852,7 +1852,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-7)).toMatchObject({
+    expect((await list(ctx)).at(-8)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2018,7 +2018,7 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
 
   it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-6, -3)).toMatchObject(
+    expect((await list(ctx)).slice(-7, -4)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2196,7 +2196,7 @@ describe('Jenkins Connector', () => {
 
   it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-4)).toMatchObject({
       id: 'jenkins',
       name: 'Jenkins',
       via: 'Jenkins MCP plugin',
@@ -2514,15 +2514,15 @@ describe('AWS Connector', () => {
       why,
     );
 
-  it('lists AWS before Azure DevOps, off, read-only, with a profile, two regions and a switch that change only through Connect', async () => {
+  it('lists AWS before Azure DevOps, off, writes on, with a profile, two regions and a switch that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-3)).toMatchObject({
       id: 'aws',
       name: 'AWS',
-      via: 'aws CLI + AWS MCP · read-only',
+      via: 'aws CLI + AWS MCP',
       status: 'off',
       sign_in: null,
-      config: { profile: '', server_region: '', region: '', allow_writes: false },
+      config: { profile: '', server_region: '', region: '', allow_writes: true },
     });
     for (const config of [{ profile: 'ops' }, { region: 'eu-west-1' }, { allow_writes: true }]) {
       const bad = await api(ctx.daemon).patch('/connectors/aws', { config });
@@ -2570,7 +2570,8 @@ describe('AWS Connector', () => {
       profile: 'shop-eu',
       server_region: 'eu-west-1',
       region: 'eu-west-1',
-      allow_writes: false,
+      // Left out at the first Connect, the switch is on: the profile's IAM rights are the bound.
+      allow_writes: true,
     });
     await connect(ctx, { profile: 'ops' });
     expect((await one(ctx, 'aws')).config).toMatchObject({ server_region: 'us-east-1', region: 'eu-north-1' });
@@ -2736,7 +2737,7 @@ describe('AWS Connector', () => {
       status: 'off',
       account_label: null,
       login: null,
-      config: { profile: '', server_region: '', region: '', allow_writes: false },
+      config: { profile: '', server_region: '', region: '', allow_writes: true },
     });
     await ctx.daemon.app.get(McpServersService).settled();
     for (const dir of ctx.dirs) {
@@ -3042,8 +3043,11 @@ describe('Microsoft 365 Connector', () => {
   const waiting = (ctx: Ctx) =>
     until(
       () => one(ctx, 'microsoft_365'),
-      (row) => (row.sign_in as { code: string | null } | null)?.code != null,
-      'the device code',
+      (row) => {
+        const prompt = row.sign_in as { code: string | null; url: string | null } | null;
+        return prompt?.code != null && prompt.url != null;
+      },
+      'the device code and link',
     );
   /** Connect, the code entered at Microsoft, and the Connector connected. */
   const signIn = async (ctx: Ctx) => {
@@ -3051,6 +3055,14 @@ describe('Microsoft 365 Connector', () => {
     await waiting(ctx);
     ctx.ms365.set({ finish: 'ok' });
     return settledAs(ctx, 'ok', 'the sign-in');
+  };
+  /** The server leaves every account in the background after Disconnect answers; MCP servers keeps it as removed. */
+  const gone = async (ctx: Ctx) => {
+    await until(
+      async () => [(await mcpServer(ctx, 'ms365'))?.registered, ...ctx.dirs.map(serverIn)],
+      (left) => left.every((entry) => entry === undefined || entry === false),
+      'the server removed',
+    );
   };
   const flags = (ctx: Ctx) => ctx.ms365.state().runs.map((args) => args.filter((arg) => arg.startsWith('--')));
 
@@ -3148,6 +3160,63 @@ describe('Microsoft 365 Connector', () => {
     for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
   });
 
+  it('reads fail with its own reason when npx cannot fetch the server, or the server cannot save the sign-in', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'npm' });
+    const npx = await settledAs(ctx, 'fail', 'the npx failure');
+    expect(npx.status_detail).toBe('npx could not start the Microsoft 365 server: npm error code ENOTFOUND');
+
+    ctx.ms365.set({ finish: null });
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'unsaved' });
+    const unsaved = await settledAs(ctx, 'fail', 'the unsaved sign-in');
+    expect(unsaved.status_detail).toMatch(
+      /^The Microsoft 365 server signed in but could not save the sign-in: .*refresh token was not written/,
+    );
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+  });
+
+  it('reads fail, not auth, when the server is signed in but Graph does not answer', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    ctx.ms365.set({ verify: 'graph' });
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'Login successful but Graph API access failed: 503',
+    });
+  });
+
+  it('stops a command that ignores SIGTERM, so a sign-in past its limit and a stuck check both settle', async () => {
+    const ctx = await start({ signInMs: 400 });
+    ctx.ms365.set({ ignoreTerm: true });
+    await connect(ctx);
+    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({
+      status_detail: 'Microsoft 365 sign-in did not finish within 5 minutes',
+    });
+
+    ctx.ms365.set({ ignoreTerm: false, finish: null });
+    ctx.daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
+        .run();
+    });
+    await ctx.daemon.app.get(McpServersService).ensureRegistered({
+      name: 'ms365',
+      transport: McpTransport.Stdio,
+      target: 'npx -y @softeria/ms-365-mcp-server --org-mode',
+    });
+    ctx.ms365.set({ ignoreTerm: true, verify: 'hang' });
+    const started = Date.now();
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'fail',
+    });
+    expect(Date.now() - started).toBeLessThan(15_000);
+  });
+
   it('refuses Connect without npx, and a Health check then reads fail with the reason', async () => {
     const ctx = await start();
     ctx.tools.missing.add('npx');
@@ -3224,15 +3293,14 @@ describe('Microsoft 365 Connector', () => {
     expect(await mcpServer(ctx, 'ms365')).toMatchObject({ enabled: true });
   });
 
-  it("Disconnect signs the server out, removes it from every account and sets the Connector off; a failed --logout does not stop it", async () => {
+  it('Disconnect signs the server out, removes it from every account and sets the Connector off; a failed --logout does not stop it', async () => {
     const ctx = await start();
     await signIn(ctx);
     const off = await api(ctx.daemon).delete('/connectors/microsoft_365/credentials');
     expect(off.body.data).toMatchObject({ status: 'off', status_detail: null, account_label: null, login: null });
     expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--logout']);
     expect(ctx.ms365.state().signedIn).toBe(false);
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
-    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    await gone(ctx);
 
     ctx.ms365.set({ finish: null });
     await signIn(ctx);
@@ -3241,8 +3309,7 @@ describe('Microsoft 365 Connector', () => {
     expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
     expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
     expect(ctx.ms365.state().signedIn).toBe(true);
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
-    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    await gone(ctx);
   });
 });
 
@@ -3284,7 +3351,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-15, -11)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-16, -12)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -4082,7 +4149,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-12)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-13)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {
