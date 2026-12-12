@@ -1,6 +1,6 @@
 /**
- * A small Markdown reader for the Viewer. It makes a tree of text and never of HTML: raw HTML stays text, an image is
- * its alt text and address, and a link keeps its address only when it is http, https or mailto.
+ * The console's Markdown reader, GitHub flavoured. It makes a tree of text and elements; raw HTML in it stays an `html`
+ * node for the renderer to sanitise, and a link keeps its address only when it is http, https or mailto.
  */
 
 export type Inline =
@@ -10,7 +10,8 @@ export type Inline =
   | { t: 'em'; children: Inline[] }
   | { t: 'del'; children: Inline[] }
   | { t: 'link'; href: string; children: Inline[] }
-  | { t: 'image'; alt: string; src: string };
+  | { t: 'image'; alt: string; src: string }
+  | { t: 'html'; html: string };
 
 type ListItem = { checked: boolean | null; children: Block[] };
 export type Block =
@@ -20,7 +21,8 @@ export type Block =
   | { t: 'table'; head: Inline[][]; rows: Inline[][][] }
   | { t: 'quote'; children: Block[] }
   | { t: 'code'; lang: string; text: string }
-  | { t: 'rule' };
+  | { t: 'rule' }
+  | { t: 'html'; html: string };
 
 /** Quotes and lists inside each other read this deep; deeper lines stay text, so a hostile file cannot exhaust the stack. */
 const MAX_NESTING = 8;
@@ -29,13 +31,23 @@ const SPAN_WINDOW = 1000;
 
 const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
 
-/** The address when it is an absolute http, https or mailto one; null for anything else, `javascript:` included. */
+/**
+ * The address, written out in full, when it is an absolute http, https or mailto one; null for anything else,
+ * `javascript:` included. Written out, `http:api` is `http://api/` and cannot resolve against the console's own page.
+ */
 export function safeHref(href: string): string | null {
   try {
-    return LINK_SCHEMES.has(new URL(href).protocol) ? href : null;
+    const url = new URL(href);
+    return LINK_SCHEMES.has(url.protocol) ? url.href : null;
   } catch {
     return null;
   }
+}
+
+/** An image's address, written out in full, when it is http or https; null for anything else, `data:` included. */
+export function safeImageSrc(src: string): string | null {
+  const href = safeHref(src);
+  return href?.startsWith('http') ? href : null;
 }
 
 const IMAGE = /!\[([^\]]*)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"]*")?\s*\)/y;
@@ -46,6 +58,21 @@ const DEL = /~~([\s\S]*?\S)~~/y;
 const EM_STAR = /\*([\s\S]*?[^\s*])\*/y;
 const EM_UNDERSCORE = /_([\s\S]*?[^\s_])_(?![A-Za-z0-9])/y;
 const URL_TEXT = /https?:\/\/[^\s<>`]+/y;
+/** An open tag's attributes, by CommonMark's grammar: a quoted value may hold `>`. */
+const ATTRIBUTES = String.raw`(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+))?)*\s*\/?`;
+const TAG_SOURCE = String.raw`<(?:([A-Za-z][A-Za-z0-9-]*)${ATTRIBUTES}|\/([A-Za-z][A-Za-z0-9-]*)\s*)>`;
+const TAG = new RegExp(TAG_SOURCE, 'y');
+/**
+ * Names HTML knows, and any custom element's (it has a `-`). Another name, as in `Promise<void>` or `Vec<u8>`, stays
+ * text.
+ */
+const HTML_NAMES = new Set(
+  'a abbr address applet area article aside audio b base basefont bdi bdo big blink blockquote body br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark marquee math menu menuitem meta meter nav noembed noframes noscript object ol optgroup option output p param picture plaintext pre progress q rp rt ruby s samp script search section select slot small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr xmp'.split(
+    ' ',
+  ),
+);
+const isHtmlName = (name: string) => name.includes('-') || HTML_NAMES.has(name.toLowerCase());
+const AUTOLINK = /<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/y;
 const TRAILING = new Set('.,;:!?)]\'"');
 
 function sticky(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
@@ -63,6 +90,8 @@ type Scan = {
   middle: number | null;
   /** Where the last address that is no link ends: the `h` of another `http` inside it starts no new one. */
   addressSkip: number;
+  /** The next `-->` found, or -1 when no more follow. */
+  commentEnd: number | null;
 };
 
 /** The span that opens at `at`, searched to its closer once per kind until a search finds none. */
@@ -114,10 +143,31 @@ function codeAt(text: string, at: number, scan: Scan): [Inline[], number] {
   return [[{ t: 'code', text: text.slice(end, close).trim() }], close + size - at];
 }
 
+/** Inline HTML at `at`: a comment, an autolink `<https://…>` or one open or closing tag. */
+function htmlAt(text: string, at: number, scan: Scan): [Inline[], number] | null {
+  if (text.startsWith('<!--', at)) {
+    if (scan.commentEnd === null || (scan.commentEnd !== -1 && scan.commentEnd < at + 4))
+      scan.commentEnd = text.indexOf('-->', at + 4);
+    if (scan.commentEnd === -1) return null;
+    const end = scan.commentEnd + 3;
+    return [[{ t: 'html', html: text.slice(at, end) }], end - at];
+  }
+  const autolink = sticky(AUTOLINK, text, at);
+  if (autolink) {
+    const href = safeHref(autolink[1] ?? '');
+    const children: Inline[] = [{ t: 'text', text: autolink[1] ?? '' }];
+    return href ? [[{ t: 'link', href, children }], autolink[0].length] : null;
+  }
+  const tag = sticky(TAG, text, at);
+  if (!tag || !isHtmlName(tag[1] ?? tag[2] ?? '')) return null;
+  return [[{ t: 'html', html: tag[0] }], tag[0].length];
+}
+
 /** One inline element read at `at`: the node and the length it took, or null when none starts there. */
 function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | null {
   const char = text[at];
   if (char === '`') return codeAt(text, at, scan);
+  if (char === '<') return htmlAt(text, at, scan);
   if (char === '!') {
     const image = linkAt(IMAGE, text, at, scan);
     return image ? [[{ t: 'image', alt: image[1] ?? '', src: image[2] ?? '' }], image[0].length] : null;
@@ -157,10 +207,13 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
   return null;
 }
 
-/** Text with `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, images and bare addresses read out of it. */
+/**
+ * Text with `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, images, bare addresses and inline HTML read out
+ * of it.
+ */
 function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
-  const scan: Scan = { failed: new Map(), runs: null, middle: null, addressSkip: 0 };
+  const scan: Scan = { failed: new Map(), runs: null, middle: null, addressSkip: 0, commentEnd: null };
   const push = (node: Inline) => {
     const last = out.at(-1);
     if (node.t === 'text' && last?.t === 'text') last.text += node.text;
@@ -195,6 +248,52 @@ const TABLE_RULE = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
 const tableRule = (line: string) => TABLE_RULE.test(line.trim());
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 
+/** Elements whose tag opens an HTML block at the start of a line (GFM's sixth kind). */
+const BLOCK_TAGS = new Set(
+  'address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul'.split(
+    ' ',
+  ),
+);
+const RAW_OPEN = /^ {0,3}<(script|pre|style|textarea)(?=[\s>]|$)/i;
+const COMMENT_OPEN = /^ {0,3}<!--/;
+const TAG_OPEN = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/;
+const LONE_TAG = new RegExp(String.raw`^ {0,3}${TAG_SOURCE}\s*$`);
+
+/**
+ * The kind of HTML block a line opens, by GFM's rules: `raw` (script, pre, style, textarea) runs to its closing tag,
+ * `comment` to `-->`, `block` (a known block tag) and `lone` (any other tag alone on its line) to a blank line. Only
+ * `lone` cannot interrupt a paragraph.
+ */
+function htmlBlock(line: string): 'raw' | 'comment' | 'block' | 'lone' | null {
+  if (RAW_OPEN.test(line)) return 'raw';
+  if (COMMENT_OPEN.test(line)) return 'comment';
+  const name = TAG_OPEN.exec(line)?.[1]?.toLowerCase();
+  if (name === undefined) return null;
+  if (BLOCK_TAGS.has(name)) return 'block';
+  return isHtmlName(name) && LONE_TAG.test(line) ? 'lone' : null;
+}
+
+const RAW_CLOSE = /<\/(?:script|pre|style|textarea)>/i;
+
+/** Reads the HTML block that starts at `lines[from]`; returns its text and the index after it. */
+function readHtml(lines: string[], from: number, kind: 'raw' | 'comment' | 'block' | 'lone'): [string, number] {
+  if (kind === 'raw' || kind === 'comment') {
+    const ends = (line: string) => (kind === 'raw' ? RAW_CLOSE.test(line) : line.includes('-->'));
+    const first = lines[from] ?? '';
+    let end = from;
+    // The opener's own line can close it: `<!-- note -->`. With no closer the block runs to the end.
+    if (!ends(kind === 'comment' ? first.slice(first.indexOf('<!--') + 4) : first)) {
+      end = from + 1;
+      while (end < lines.length && !ends(lines[end] ?? '')) end++;
+      end = Math.min(end, lines.length - 1);
+    }
+    return [lines.slice(from, end + 1).join('\n'), end + 1];
+  }
+  let end = from;
+  while (end < lines.length && (lines[end] ?? '').trim() !== '') end++;
+  return [lines.slice(from, end).join('\n'), end];
+}
+
 /** A heading's text without its closing `#`s: `Title ##` reads as `Title`. */
 function headingText(raw: string): string {
   const text = raw.trimEnd();
@@ -213,6 +312,7 @@ const cells = (line: string) =>
 
 const opensBlock = (line: string, next: string) =>
   HEADING.test(line) ||
+  (line.trimStart().startsWith('<') && (htmlBlock(line) ?? 'lone') !== 'lone') ||
   RULE.test(line) ||
   FENCE.test(line) ||
   QUOTE.test(line) ||
@@ -285,6 +385,13 @@ function parseLines(lines: string[], depth = 0): Block[] {
       out.push({ t: 'code', lang: fence[2] ?? '', text: text.join('\n') });
       continue;
     }
+    const html = line.trimStart().startsWith('<') ? htmlBlock(line) : null;
+    if (html) {
+      const [text, next] = readHtml(lines, at, html);
+      out.push({ t: 'html', html: text });
+      at = next;
+      continue;
+    }
     const heading = HEADING.exec(line);
     if (heading) {
       out.push({ t: 'heading', level: heading[1]?.length ?? 1, children: parseInline(headingText(heading[2] ?? '')) });
@@ -326,7 +433,7 @@ function parseLines(lines: string[], depth = 0): Block[] {
   return out;
 }
 
-/** Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code and rules. */
+/** Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code, rules and HTML. */
 export function parseMarkdown(source: string): Block[] {
   return parseLines(source.replace(/\r\n?/g, '\n').split('\n'));
 }

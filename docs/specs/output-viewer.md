@@ -16,8 +16,9 @@ opened at all.
    with a Source toggle for every type that has one, plus Copy, Download and Close. Escape, Close and a click on the
    dimmed page close it.
 2. **Markdown** (`.md`, `.markdown`): headings, paragraphs, lists, tables, task lists, block quotes, code blocks and
-   inline code, bold, italic, strike and links. Raw HTML in it shows as text. A remote image is not loaded: it shows as
-   its alt text and address. A link opens in a new tab with no referrer on the operator's click.
+   inline code, bold, italic, strike and links, drawn by the console's one Markdown renderer
+   ([pr-html-rendering](pr-html-rendering.md)). The HTML GitHub allows draws; a script never runs. An http or https
+   image loads with no referrer. A link opens in a new tab with no referrer on the operator's click.
 3. **JSON** (`.json`, and `.jsonl` as one entry per line): a collapsible tree, first level open, with Expand all and
    Collapse all, and keys, strings, numbers and nulls told apart by colour. JSON that does not parse shows its source with
    the parse error and its line.
@@ -52,8 +53,8 @@ opened at all.
 
 - **Rendered by the page, shown as an image**: Mermaid and Graphviz output becomes an SVG that shows in an `<img>`, which
   runs no script, as an SVG file does.
-- **Markdown by our own renderer**: no raw HTML, no remote loads. A library that passes HTML through would need a
-  sanitiser to match.
+- **Markdown by the console's one renderer**: the same as pull requests and messages, sanitised by DOMPurify
+  ([pr-html-rendering](pr-html-rendering.md)).
 - **Strict Mermaid**: its strict security level, no click handlers and no HTML labels.
 - **One Viewer**: attachments, Output files and code blocks share it, so a new type works in all three.
 - **JSON and CSV need no library**: parsed in the page; the 2 MB cap bounds the work.
@@ -69,10 +70,10 @@ opened at all.
 ## Safety
 
 The Viewer renders only what the daemon serves from the Session's output folder, or text already in a message. Nothing it
-draws runs the file's script or loads a remote address: the HTML frame allows script only through a CSP that admits the
-console's own pinch forwarder (`viewer-pinch-zoom`) and blocks every request, Markdown drops raw HTML and remote images,
-Mermaid and Graphviz draw to an image. A link needs the operator's click. No change to the agent's reach, the daemon's
-routes or any Connection.
+draws runs the file's script. The HTML frame allows script only through a CSP that admits the console's own pinch
+forwarder (`viewer-pinch-zoom`) and blocks every request. Markdown keeps only GitHub's safe HTML and loads only http and
+https images. Mermaid and Graphviz draw to an image. A link needs the operator's click. No change to the agent's reach,
+the daemon's routes or any Connection.
 
 ## API
 
@@ -90,7 +91,6 @@ None. The file list and download are `agent-output-files`' `GET /sessions/:id/ou
 ## Rejected
 
 - **Script in an opaque frame, for interactive charts**: the agent could run script in the console's tab.
-- **A Markdown library that allows HTML**: an extra sanitiser to keep correct for a small gain.
 - **Converting files on the daemon**: a render path in the daemon that reads agent-written files; the page can do it with no
   new route.
 

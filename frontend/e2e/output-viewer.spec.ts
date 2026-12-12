@@ -29,6 +29,12 @@ const REPORT = [
   '',
   '<script>window.__ran = 1</script>',
   '',
+  '<details><summary>More</summary>',
+  '',
+  'Folded <kbd>⌘</kbd> text.',
+  '',
+  '</details>',
+  '',
   '```ts',
   'const total = 1;',
   '```',
@@ -271,11 +277,15 @@ async function shot(page: Page, name: string) {
   if (SHOTS) await page.getByRole('dialog').screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-test('Markdown draws as elements, shows raw HTML as text, loads no image and drops a javascript link', async ({
+test('Markdown draws as elements with GitHub’s HTML, runs no script, loads an http image and drops a javascript link', async ({
   page,
 }) => {
-  const requests: string[] = [];
-  page.on('request', (request) => requests.push(request.url()));
+  await page.route('https://example.com/chart.png', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>',
+    }),
+  );
   await open(page);
   await chip(page, 'report.md').click();
   const viewer = page.getByRole('dialog', { name: 'report.md' });
@@ -287,14 +297,17 @@ test('Markdown draws as elements, shows raw HTML as text, loads no image and dro
   await expect(viewer.getByRole('checkbox', { name: 'Not done' })).not.toBeChecked();
   await expect(viewer.getByRole('cell', { name: '/orders' })).toBeVisible();
   await expect(viewer.locator('blockquote')).toHaveText('a quoted line');
-  // Raw HTML is text, and nothing ran.
-  await expect(viewer).toContainText('<script>window.__ran = 1</script>');
+  // The script is gone and did not run; the fold is drawn and opens.
+  await expect(viewer).not.toContainText('window.__ran');
   expect(await page.evaluate(() => (window as unknown as { __ran?: number }).__ran)).toBeUndefined();
-  // The remote image shows as alt text and address and is never requested.
-  await expect(viewer).toContainText('[image: chart]');
-  await expect(viewer).toContainText('https://example.com/chart.png');
-  await expect(viewer.locator('img')).toHaveCount(0);
-  expect(requests.filter((url) => url.includes('example.com'))).toEqual([]);
+  await expect(viewer.getByText('Folded')).toBeHidden();
+  await viewer.getByText('More', { exact: true }).click();
+  await expect(viewer.locator('kbd')).toHaveText('⌘');
+  // The http image loads, with no referrer.
+  const image = viewer.getByRole('img', { name: 'chart' });
+  await expect(image).toHaveAttribute('src', 'https://example.com/chart.png');
+  await expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
   // A good link opens a new tab with no referrer; the javascript one is plain text.
   const link = viewer.getByRole('link', { name: 'documented' });
   await expect(link).toHaveAttribute('href', 'https://example.com/docs');
