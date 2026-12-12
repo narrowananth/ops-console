@@ -24,6 +24,7 @@ import { FakeFolderPicker } from './fakes/folder-picker';
 import { FakeGoogle } from './fakes/google';
 import { FakeKeychain } from './fakes/keychain';
 import { FakeGrafana } from './fakes/loki-logs';
+import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
@@ -54,6 +55,8 @@ type Ctx = {
   newrelic: FakeNewRelic;
   /** New Relic's regular API, for the User API key route. */
   nerdgraph: FakeNerdGraph;
+  /** Softeria's Microsoft 365 server, for its `--login`, `--verify-login` and `--logout`. */
+  ms365: FakeMicrosoft365;
 };
 type Row = Record<string, unknown> & { id: string; status: string };
 
@@ -74,6 +77,7 @@ async function start(
   const newrelic = await FakeNewRelic.start();
   const nerdgraph = await FakeNerdGraph.start();
   hostedServers.push(grafana, newrelic, nerdgraph);
+  const ms365 = await FakeMicrosoft365.start(options.signInMs);
   const daemon = await startAgentDaemon({
     ...(options.keychain ? { keychain: options.keychain } : {}),
     modules: [
@@ -89,6 +93,7 @@ async function start(
           newRelicApi: { US: nerdgraph.url, EU: nerdgraph.url, JP: nerdgraph.url },
         },
         grafanaSignInMs: options.signInMs,
+        microsoft365: ms365.cli,
       }),
     ],
   });
@@ -109,6 +114,7 @@ async function start(
     grafana,
     newrelic,
     nerdgraph,
+    ms365,
   };
 }
 
@@ -841,13 +847,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(27);
-    expect(rows.slice(-18, -15).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(28);
+    expect(rows.slice(-19, -16).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-19)).toEqual([
+    expect(rows.map((row) => row.id).slice(-20)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -865,6 +871,7 @@ describe('Google Connectors', () => {
       'jenkins',
       'aws',
       'azure_devops',
+      'microsoft_365',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -2776,9 +2783,9 @@ describe('Azure DevOps Connector', () => {
     return found;
   };
 
-  it('lists Azure DevOps last, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
+  it('lists Azure DevOps last but one, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-2)).toMatchObject({
       id: 'azure_devops',
       name: 'Azure DevOps',
       via: 'Azure DevOps MCP',
@@ -3015,6 +3022,227 @@ describe('Azure DevOps Connector', () => {
     // Once disconnected, nothing is held and the token route needs a token again.
     const refused = await connect(ctx, { organization: 'example-org', auth: 'pat' });
     expect(refused.status).toBe(400);
+  });
+});
+
+describe('Microsoft 365 Connector', () => {
+  const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode';
+  const CONSENT = "Your tenant's admin must grant consent to the app; Connect works once they have.";
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.ms365 : undefined;
+  };
+  const connect = (ctx: Ctx) => api(ctx.daemon).post('/connectors/microsoft_365/connect', {});
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'microsoft_365'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  const waiting = (ctx: Ctx) =>
+    until(
+      () => one(ctx, 'microsoft_365'),
+      (row) => (row.sign_in as { code: string | null } | null)?.code != null,
+      'the device code',
+    );
+  /** Connect, the code entered at Microsoft, and the Connector connected. */
+  const signIn = async (ctx: Ctx) => {
+    expect((await connect(ctx)).status).toBe(202);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'ok' });
+    return settledAs(ctx, 'ok', 'the sign-in');
+  };
+  const flags = (ctx: Ctx) => ctx.ms365.state().runs.map((args) => args.filter((arg) => arg.startsWith('--')));
+
+  it('lists Microsoft 365 last, off, with an empty config any field of which is refused', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'microsoft_365',
+      name: 'Microsoft 365',
+      via: 'Microsoft 365 MCP (Softeria)',
+      status: 'off',
+      account_label: null,
+      sign_in: null,
+      config: {},
+    });
+    const bad = await api(ctx.daemon).patch('/connectors/microsoft_365', { config: { client_id: 'x' } });
+    expect([bad.status, bad.body.error.code]).toEqual([400, 'validation_failed']);
+    expect(ctx.ms365.state().runs).toEqual([]);
+  });
+
+  it("shows the device code and Microsoft's link while the sign-in waits, then registers ms365 in every account and reads connected as the email", async () => {
+    const ctx = await start();
+    expect((await connect(ctx)).status).toBe(202);
+    expect((await waiting(ctx)).sign_in).toEqual({ code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' });
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+
+    ctx.ms365.set({ finish: 'ok' });
+    const row = await settledAs(ctx, 'ok', 'the sign-in');
+    expect(row).toMatchObject({
+      account_label: 'operator@example.com',
+      login: 'operator@example.com',
+      status_detail: null,
+      config: {},
+    });
+    expect(flags(ctx)).toEqual([
+      ['--org-mode', '--login'],
+      ['--org-mode', '--verify-login'],
+    ]);
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: 'npx',
+        args: ['-y', '@softeria/ms-365-mcp-server', '--org-mode'],
+      });
+    }
+    expect(await mcpServer(ctx, 'ms365')).toMatchObject({ target: TARGET, used_by: 'microsoft_365', env_keys: [] });
+    // The console stores nothing of the sign-in.
+    expect([...ctx.keychain.values.keys()].filter((key) => /ms365|microsoft/i.test(key))).toEqual([]);
+  });
+
+  it('reads the code and link when the output words them another way', async () => {
+    const ctx = await start();
+    ctx.ms365.set({ prompt: 'reordered' });
+    await connect(ctx);
+    expect((await waiting(ctx)).sign_in).toEqual({ code: 'FX7Q2M9KD', url: 'https://login.microsoft.com/device' });
+  });
+
+  it('Cancel stops a waiting sign-in and keeps the status the Connector had', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    const cancelled = await api(ctx.daemon).delete('/connectors/microsoft_365/sign-in');
+    expect(cancelled.body.data).toMatchObject({ status: 'off', status_detail: null, sign_in: null });
+    // The stopped command signs nobody in when Microsoft finishes afterwards.
+    ctx.ms365.set({ finish: 'ok' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(ctx.ms365.state().signedIn).toBe(false);
+    expect(await one(ctx, 'microsoft_365')).toMatchObject({ status: 'off', sign_in: null });
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    await connect(ctx);
+    await waiting(ctx);
+    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365/sign-in');
+    expect(kept.body.data).toMatchObject({ status: 'ok', account_label: 'operator@example.com', sign_in: null });
+  });
+
+  it('stops a sign-in not finished within 5 minutes and reads auth', async () => {
+    const ctx = await start({ signInMs: 400 });
+    await connect(ctx);
+    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({
+      status_detail: 'Microsoft 365 sign-in did not finish within 5 minutes',
+    });
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+  });
+
+  it("ends auth with Microsoft's reason and the admin's part when the tenant refuses consent, registering nothing", async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'refuse' });
+    const row = await settledAs(ctx, 'auth', 'the refusal');
+    expect(row.status_detail).toContain('AADSTS65001: The user or administrator has not consented');
+    expect(row.status_detail).toContain(CONSENT);
+    expect(row.status_detail).not.toContain('npm warn');
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('refuses Connect without npx, and a Health check then reads fail with the reason', async () => {
+    const ctx = await start();
+    ctx.tools.missing.add('npx');
+    const refused = await connect(ctx);
+    expect([refused.status, refused.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(refused.body.error.message).toMatch(/^npx is not installed: install Node\.js/);
+    expect(ctx.ms365.state().runs).toEqual([]);
+
+    ctx.tools.missing.delete('npx');
+    await signIn(ctx);
+    ctx.tools.missing.add('npx');
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: refused.body.error.message,
+    });
+  });
+
+  it('checks with --verify-login: signed out by the agent, or refused at Microsoft, reads auth, and Reconnect starts a new code', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'ok',
+      account_label: 'operator@example.com',
+    });
+    // The agent called the server's `logout` tool: the server's store is empty.
+    ctx.ms365.set({ signedIn: false });
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'auth',
+      status_detail: 'Microsoft 365 needs signing in again',
+      account_label: null,
+    });
+    // A command that cannot run reads fail with what failed.
+    ctx.ms365.set({ verify: 'crash' });
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'fail',
+    });
+    ctx.ms365.set({ verify: 'ok' });
+
+    await connect(ctx);
+    expect((await waiting(ctx)).sign_in).toMatchObject({ code: 'FX7Q2M9KD' });
+    ctx.ms365.set({ finish: 'ok' });
+    await settledAs(ctx, 'ok', 'the new sign-in');
+  });
+
+  it('checks a connected Microsoft 365 again in the background when its last check is older than 10 minutes', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    ctx.ms365.set({ signedIn: false });
+    const age = (minutes: number) =>
+      ctx.daemon.app.get<Store>(STORE).write((tx) => {
+        tx.update(connectors)
+          .set({ lastCheckedAt: new Date(Date.now() - minutes * 60_000).toISOString() })
+          .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
+          .run();
+      });
+    age(5);
+    await list(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await one(ctx, 'microsoft_365')).status).toBe('ok');
+    age(11);
+    await list(ctx);
+    await settledAs(ctx, 'auth', 'the background check');
+  });
+
+  it('reads fail while ms365 is turned off in MCP servers, and Connect turns it back on', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    await api(ctx.daemon).patch('/mcp-servers/ms365', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'ms365 is turned off in MCP servers',
+    });
+    await signIn(ctx);
+    expect(await mcpServer(ctx, 'ms365')).toMatchObject({ enabled: true });
+  });
+
+  it("Disconnect signs the server out, removes it from every account and sets the Connector off; a failed --logout does not stop it", async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    const off = await api(ctx.daemon).delete('/connectors/microsoft_365/credentials');
+    expect(off.body.data).toMatchObject({ status: 'off', status_detail: null, account_label: null, login: null });
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--logout']);
+    expect(ctx.ms365.state().signedIn).toBe(false);
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    ctx.ms365.set({ logout: 'fail' });
+    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365/credentials');
+    expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
+    expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
+    expect(ctx.ms365.state().signedIn).toBe(true);
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
   });
 });
 

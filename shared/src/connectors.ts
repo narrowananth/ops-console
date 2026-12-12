@@ -45,6 +45,8 @@ export enum ConnectorId {
   Aws = 'aws',
   /** Azure DevOps's repositories, work items, pipelines, wiki and test plans, through Microsoft's local MCP server. */
   AzureDevOps = 'azure_devops',
+  /** Mail, calendars, Teams, OneDrive and SharePoint, through Softeria's local MCP server and its own sign-in. */
+  Microsoft365 = 'microsoft_365',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -92,6 +94,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Jenkins]: 'Jenkins',
   [ConnectorId.Aws]: 'AWS',
   [ConnectorId.AzureDevOps]: 'Azure DevOps',
+  [ConnectorId.Microsoft365]: 'Microsoft 365',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -123,6 +126,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
   [ConnectorId.Aws]: 'aws CLI + AWS MCP',
   [ConnectorId.AzureDevOps]: 'Azure DevOps MCP',
+  [ConnectorId.Microsoft365]: 'Microsoft 365 MCP (Softeria)',
 };
 
 /**
@@ -244,6 +248,12 @@ export const CONNECTOR_SERVERS: Partial<
     name: 'azure-devops',
     transport: McpTransport.Stdio,
     target: 'npx -y @azure-devops/mcp',
+  },
+  // Softeria's server in org mode, every tool loaded. It keeps its own sign-in, which the daemon starts with `--login`.
+  [ConnectorId.Microsoft365]: {
+    name: 'ms365',
+    transport: McpTransport.Stdio,
+    target: 'npx -y @softeria/ms-365-mcp-server --org-mode',
   },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
@@ -554,6 +564,7 @@ export const connectorConfigSchemas = {
     organization: z.union([z.literal(''), z.string().regex(AZURE_DEVOPS_ORGANIZATION)]),
     auth: z.enum(AZURE_DEVOPS_AUTHS),
   }),
+  [ConnectorId.Microsoft365]: z.strictObject({}),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -640,6 +651,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Jenkins]: { url: '', username: '' },
   [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: false },
   [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
+  [ConnectorId.Microsoft365]: {},
 };
 
 /**

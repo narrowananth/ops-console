@@ -59,6 +59,14 @@ folder when the server exits. The Keychain stays the only lasting copy; a launch
 the folder in `mcp-files`. The data folder is readable to a run's commands ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)),
 so a run can read the copy while the server runs.
 
+A server that signs in by itself keeps its own sign-in, and the console stores nothing for it. Softeria's Microsoft 365
+server, the one the Microsoft 365 Connector registers, runs its own device code sign-in and keeps the tokens in an
+encrypted file (AES-256-GCM) in its own folder, `~/Library/Application Support/ms-365-mcp-server/`. Only the file's
+32-byte key sits in the login Keychain, in an item the server owns; if the server cannot load `keytar`, the key is a
+file beside the tokens instead. Microsoft hands out a new refresh token at each refresh and the server writes it to its
+file, so that file is the one copy that stays current. A run's commands can read the file and the key as the operator
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
+
 ## Considered Options
 
 - **A command that prints a Keychain password asks first**: the previous design, part of the Crucial operation check,
@@ -70,6 +78,9 @@ so a run can read the copy while the server runs.
 - **Files in `~/.ops-console/secrets` with mode 600**, as the design shows: simple, but any process
   running as the operator can read them, and they end up in backups.
 - **Encrypted column in `state.db`**: puts the key next to the data it protects.
+- **The Microsoft 365 server's tokens copied into the console's Keychain**, as every other Connector's credential is:
+  one store for every secret. It lost because the server reads only its own store, and two copies of a refresh token
+  Microsoft replaces at each refresh drift apart at the first one, leaving the console's copy dead.
 - **Keeping file-only servers out of the console**: no key ever on disk, but Firebase could only be
   reached through servers set up by hand outside the console.
 - **Refusing secret headers on MCP Servers**: keeps every secret in the Keychain, but blocks servers

@@ -368,6 +368,109 @@ describe('the Action Log summary of an Azure DevOps call', () => {
   });
 });
 
+describe('the Action Log summary of a Microsoft 365 call', () => {
+  const MARKER = 'marker-value-7c2d';
+  const mail = {
+    body: {
+      Message: {
+        subject: 'Checkout outage update',
+        body: { contentType: 'Text', content: MARKER },
+        toRecipients: [{ emailAddress: { address: 'ops@example.com', name: 'Ops' } }],
+        ccRecipients: [{ emailAddress: { address: 'lead@example.com' } }],
+        attachments: [{ name: 'notes.txt', contentBytes: MARKER }],
+      },
+      SaveToSentItems: true,
+    },
+  };
+
+  it("shows a mail's subject and recipients, never its body or attachment", () => {
+    expect(callSummary('ms365', 'send-mail', mail)).toBe(
+      'send-mail, "Checkout outage update", to ops@example.com, lead@example.com',
+    );
+    expect(
+      callSummary('ms365', 'reply-mail-message', { messageId: 'AAMkAD12', body: { comment: MARKER } }),
+    ).toBe('reply-mail-message, messageId AAMkAD12');
+    expect(
+      callSummary('ms365', 'list-shared-mailbox-folder-messages', {
+        userId: 'support@example.com',
+        mailFolderId: 'inbox',
+        $top: 10,
+      }),
+    ).toBe('list-shared-mailbox-folder-messages, userId support@example.com, mailFolderId inbox');
+  });
+
+  it('shows the team, channel or chat of a Teams message, never its text', () => {
+    expect(
+      callSummary('ms365', 'send-channel-message', {
+        teamId: 'team-7',
+        channelId: '19:abc@thread.tacv2',
+        body: { body: { content: MARKER } },
+      }),
+    ).toBe('send-channel-message, teamId team-7, channelId 19:abc@thread.tacv2');
+    expect(callSummary('ms365', 'send-chat-message', { chatId: '19:chat-1', body: { body: { content: MARKER } } })).toBe(
+      'send-chat-message, chatId 19:chat-1',
+    );
+  });
+
+  it("shows an event's subject and attendees, a drive item and a site by id, never a file's content", () => {
+    expect(
+      callSummary('ms365', 'create-calendar-event', {
+        body: {
+          subject: 'Incident review',
+          body: { content: MARKER },
+          attendees: [{ emailAddress: { address: 'ops@example.com' }, type: 'required' }],
+        },
+      }),
+    ).toBe('create-calendar-event, "Incident review", to ops@example.com');
+    expect(
+      callSummary('ms365', 'upload-file-content', { driveId: 'b!drive', driveItemId: '01ITEM', body: MARKER }),
+    ).toBe('upload-file-content, driveId b!drive, driveItemId 01ITEM');
+    expect(callSummary('ms365', 'list-sharepoint-site-items', { siteId: 'example.sharepoint.com,1,2' })).toBe(
+      'list-sharepoint-site-items, siteId example.sharepoint.com,1,2',
+    );
+    expect(callSummary('ms365', 'get-my-profile', {})).toBe('get-my-profile');
+  });
+
+  it("shows a search's text, capped and redacted", () => {
+    expect(callSummary('ms365', 'list-mail-messages', { $search: '"checkout timeout"', $top: 5 })).toBe(
+      'list-mail-messages, ""checkout timeout""',
+    );
+    expect(
+      callSummary('ms365', 'search-query', {
+        body: { requests: [{ entityTypes: ['driveItem'], query: { queryString: 'runbook deploy' } }] },
+      }),
+    ).toBe('search-query, "runbook deploy"');
+    const long = callSummary('ms365', 'search-files', { $search: 'x'.repeat(5000) });
+    expect(long.length).toBeLessThan(200);
+    expect(long).toContain('…');
+    expect(callSummary('ms365', 'list-mail-messages', { $search: 'password=hunter2' })).not.toContain('hunter2');
+  });
+
+  it("logs a call to Softeria's server under another name the same way, in any case", () => {
+    for (const server of [
+      'ms365',
+      'MS365',
+      'ms-365',
+      'ms_365',
+      'ms365-work',
+      'ms-365-mcp-server',
+      'microsoft365',
+      'Microsoft-365',
+      'softeria-ms-365',
+      'plugin_ms365_ms365',
+    ]) {
+      expect(callSummary(server, 'send-mail', mail), server).toBe(
+        'send-mail, "Checkout outage update", to ops@example.com, lead@example.com',
+      );
+      expect(isClassedTool(`mcp__${server}__send-mail`), server).toBe(true);
+    }
+    for (const server of ['claude_ai_Microsoft_365', 'ms3650', 'my-ms365', 'outlook', 'teams']) {
+      expect(isClassedTool(`mcp__${server}__send-mail`), server).toBe(false);
+    }
+    expect(toolNote('ms365')).toBeNull();
+  });
+});
+
 describe('which tools belong to a server with classes', () => {
   it('names a tool of a classed server under any of its names, so the Action Log summarises its call', () => {
     for (const tool of [

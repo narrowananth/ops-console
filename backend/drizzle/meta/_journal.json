@@ -484,6 +484,13 @@
       "when": 1797066269085,
       "tag": "0068_connector_azure_devops",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1797068743867,
+      "tag": "0069_connector_microsoft_365",
+      "breakpoints": true
     }
   ]
 }

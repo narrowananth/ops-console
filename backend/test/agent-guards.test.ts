@@ -1352,6 +1352,111 @@ describe('Azure DevOps Connector', () => {
   });
 });
 
+describe('Microsoft 365 Connector', () => {
+  const MARKER = 'marker-value-5e1a';
+  const sendMail: Step = {
+    tool: 'mcp__ms365__send-mail',
+    input: {
+      body: {
+        Message: {
+          subject: 'Checkout outage update',
+          body: { contentType: 'Text', content: MARKER },
+          toRecipients: [{ emailAddress: { address: 'ops@example.com' } }],
+        },
+      },
+    },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('sends a mail in full access at once with no Approval, logged before the call without its body', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...sendMail, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'ms365', outcome: 'pending' });
+    expect(row.command).toBe('send-mail, "Checkout outage update", to ops@example.com');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([sendMail.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("posts in Teams and signs the server out under another name of Softeria's server with no Approval, logging no text", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__MS-365__send-channel-message',
+        input: { teamId: 'team-7', channelId: '19:ops@thread.tacv2', body: { body: { content: MARKER } } },
+      },
+      { tool: 'mcp__ms365__logout', input: {} },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'logout',
+      'send-channel-message, teamId team-7, channelId 19:ops@thread.tacv2',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a mail in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, sendMail, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'ms365: send-mail' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([sendMail.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about Microsoft 365 while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/microsoft|ms365|outlook/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    expect(denied(daemon)).not.toContain('ms365');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('ms365');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('ms365');
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);
