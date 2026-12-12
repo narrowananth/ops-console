@@ -3695,7 +3695,9 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-16, -12)).toEqual([
+    // Found by name, so a Connector added later does not move the window.
+    const ids = (await list(ctx)).map((row) => row.id);
+    expect(ids.slice(ids.indexOf('otel_logs'), ids.indexOf('otel_logs') + 4)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
