@@ -216,6 +216,66 @@ describe('the Action Log summary of a Jenkins call', () => {
   });
 });
 
+describe('the Action Log summary of an AWS call', () => {
+  const MARKER = 'marker-value-8c1f';
+
+  it('shows the first 120 characters of a script, redacted, and the profile, and nothing else of the call', () => {
+    const script = `import boto3\ns3 = boto3.client('s3')\nprint(s3.list_buckets())\n# ${'x'.repeat(200)}`;
+    const summary = callSummary('aws', 'aws___run_script', {
+      script,
+      aws_profile: 'shop-ro',
+      variables: { DB_PASSWORD: MARKER },
+    });
+    expect(summary).toBe(`aws___run_script, "${script.slice(0, 120)}…", "shop-ro"`);
+    expect(summary).not.toContain(MARKER);
+    expect(callSummary('aws', 'aws___run_script', { script: "token='hunter2'\nprint(1)" })).not.toContain('hunter2');
+    expect(callSummary('aws', 'aws___run_script', { script: 'print(1)' })).toBe('aws___run_script, "print(1)"');
+  });
+
+  it('shows the bucket, key and method of a presigned URL, the id of a task, and the query or page of the docs', () => {
+    expect(
+      callSummary('aws', 'aws___get_presigned_url', {
+        bucket: 'shop-exports',
+        key: 'orders/2026-12.csv',
+        method: 'GET',
+        expires_in: 900,
+      }),
+    ).toBe('aws___get_presigned_url, "shop-exports", "orders/2026-12.csv", "GET"');
+    expect(callSummary('aws', 'aws___get_tasks', { task_id: 'tsk-41f2' })).toBe('aws___get_tasks, task_id tsk-41f2');
+    expect(callSummary('aws', 'aws___search_documentation', { search_phrase: 'S3 lifecycle rules', limit: 5 })).toBe(
+      'aws___search_documentation, "S3 lifecycle rules"',
+    );
+    expect(
+      callSummary('aws', 'aws___read_documentation', {
+        url: 'https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle.html',
+        max_length: 5000,
+      }),
+    ).toBe('aws___read_documentation, "https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle.html"');
+    expect(callSummary('aws', 'aws___list_regions', {})).toBe('aws___list_regions');
+  });
+
+  it("logs a call to AWS's server under another name the same way, in any case, and leaves CloudWatch's alone", () => {
+    const call = { script: 'print(1)', aws_profile: 'ops', secret: MARKER };
+    for (const server of [
+      'aws',
+      'AWS',
+      'aws-mcp',
+      'AWS_MCP',
+      'claude_ai_AWS',
+      'plugin_aws_aws-mcp',
+      'plugin_aws-core_aws-mcp',
+      'plugin_deploy-on-aws_aws-mcp',
+    ]) {
+      expect(callSummary(server, 'aws___run_script', call), server).toBe('aws___run_script, "print(1)", "ops"');
+      expect(isClassedTool(`mcp__${server}__aws___run_script`), server).toBe(true);
+    }
+    for (const server of ['cloudwatch', 'aws-cloudwatch', 'awslabs', 'my-aws-tools']) {
+      expect(isClassedTool(`mcp__${server}__aws___run_script`), server).toBe(false);
+    }
+    expect(toolNote('aws')).toBeNull();
+  });
+});
+
 describe('which tools belong to a server with classes', () => {
   it('names a tool of a classed server under any of its names, so the Action Log summarises its call', () => {
     for (const tool of [

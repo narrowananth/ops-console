@@ -470,6 +470,13 @@
       "when": 1797010577750,
       "tag": "0066_connector_jenkins",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797061525394,
+      "tag": "0067_connector_aws",
+      "breakpoints": true
     }
   ]
 }

@@ -41,6 +41,8 @@ export enum ConnectorId {
   Stripe = 'stripe',
   /** A Jenkins controller's jobs, builds, logs and tests, through the jenkinsci MCP Server plugin and an API token the operator pastes. */
   Jenkins = 'jenkins',
+  /** Any AWS API, through AWS's hosted MCP server and the `mcp-proxy-for-aws-cli` proxy signing with an AWS profile. */
+  Aws = 'aws',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -86,6 +88,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Cloudflare]: 'Cloudflare',
   [ConnectorId.Stripe]: 'Stripe',
   [ConnectorId.Jenkins]: 'Jenkins',
+  [ConnectorId.Aws]: 'AWS',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -115,6 +118,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Cloudflare]: 'Cloudflare MCP',
   [ConnectorId.Stripe]: 'Stripe MCP',
   [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
+  [ConnectorId.Aws]: 'aws CLI + AWS MCP',
 };
 
 /**
@@ -229,6 +233,8 @@ export const CONNECTOR_SERVERS: Partial<
   [ConnectorId.Stripe]: { name: 'stripe', transport: McpTransport.Http, target: 'https://mcp.stripe.com' },
   // The jenkinsci plugin's server, on the operator's own Jenkins: Connect registers `jenkinsServer` with its URL.
   [ConnectorId.Jenkins]: { name: 'jenkins', transport: McpTransport.Stdio, target: 'npx -y mcp-remote' },
+  // AWS's hosted server through its SigV4 proxy: Connect registers `awsServer` with the profile and regions.
+  [ConnectorId.Aws]: { name: 'aws', transport: McpTransport.Stdio, target: 'uvx mcp-proxy-for-aws-cli@latest' },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
     name: 'cloudwatch',
@@ -249,6 +255,39 @@ export function jenkinsServer(url: string): { name: string; transport: McpTransp
     name: (CONNECTOR_SERVERS[ConnectorId.Jenkins] as { name: string }).name,
     transport: McpTransport.Stdio,
     target: `npx -y mcp-remote ${url}/mcp-server/mcp --transport http-only --no-oauth${allowHttp} --header Authorization:\${JENKINS_AUTH}`,
+  };
+}
+
+/** The regions AWS's MCP Server runs in; its address must be in one of them. */
+export const AWS_MCP_REGIONS = [
+  'us-east-1',
+  'us-west-2',
+  'ap-southeast-1',
+  'ap-southeast-2',
+  'ap-northeast-1',
+  'eu-central-1',
+  'eu-west-1',
+  'eu-west-2',
+] as const;
+
+export type AwsMcpRegion = (typeof AWS_MCP_REGIONS)[number];
+
+/**
+ * The server the AWS Connector registers: AWS's proxy, started with `uvx`, signs each request to the server in
+ * `server_region` with the profile's SigV4 credentials and asks it to act in `region`. With writes off `--read-only`
+ * hides the tools that do not say they only read. The profile and regions are no secret.
+ */
+export function awsServer(config: { profile: string; server_region: string; region: string; allow_writes: boolean }): {
+  name: string;
+  transport: McpTransport;
+  target: string;
+} {
+  const base = CONNECTOR_SERVERS[ConnectorId.Aws] as { name: string; target: string };
+  const readOnly = config.allow_writes ? '' : ' --read-only';
+  return {
+    name: base.name,
+    transport: McpTransport.Stdio,
+    target: `${base.target} https://aws-mcp.${config.server_region}.api.aws/mcp --profile ${config.profile} --metadata AWS_REGION=${config.region}${readOnly}`,
   };
 }
 
@@ -313,6 +352,8 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 const count = z.number().int().min(1);
 /** An AWS profile or region name: it goes into the MCP server's command line, so no spaces or quotes. */
 const awsName = z.string().regex(/^(?!-)[A-Za-z0-9_.@+=,-]*$/, 'letters, digits and . _ @ + = , -');
+/** An AWS region name, such as `eu-north-1` or `us-gov-west-1`. */
+export const awsRegion = z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/, 'an AWS region such as eu-north-1');
 
 /** Where a New Relic account lives: its data center. */
 export const NEW_RELIC_REGIONS = ['US', 'EU', 'JP'] as const;
@@ -450,6 +491,17 @@ export const connectorConfigSchemas = {
   [ConnectorId.Cloudflare]: z.strictObject({}),
   [ConnectorId.Stripe]: z.strictObject({}),
   [ConnectorId.Jenkins]: z.strictObject({ url: z.string(), username: z.string() }),
+  /**
+   * `profile`: the AWS CLI profile the proxy signs with; `server_region`: the AWS MCP Server's own region, one of eight;
+   * `region`: the region its calls act in, any; `allow_writes`: false starts the proxy with `--read-only`. Empty until
+   * the first Connect.
+   */
+  [ConnectorId.Aws]: z.strictObject({
+    profile: awsName,
+    server_region: z.union([z.literal(''), z.enum(AWS_MCP_REGIONS)]),
+    region: z.union([z.literal(''), awsRegion]),
+    allow_writes: z.boolean(),
+  }),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -534,12 +586,13 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Cloudflare]: {},
   [ConnectorId.Stripe]: {},
   [ConnectorId.Jenkins]: { url: '', username: '' },
+  [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: false },
 };
 
 /**
  * `POST /connectors/:id/connect`: the choices a pane makes above Connect or after sign-in. Each Connector reads its own
  * and checks the values (422 `validation_failed`); a field left out keeps its stored value. New Relic's `region` is
- * `US`, `EU` or `JP`; CloudWatch's is an AWS region.
+ * `US`, `EU` or `JP`; CloudWatch's is an AWS region, and so is AWS's, the default region its calls act in.
  */
 export const connectBodySchema = z.object({
   region: z.string().optional(),
@@ -557,8 +610,11 @@ export const connectBodySchema = z.object({
   /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
   slack_app: z.enum(SLACK_APPS).optional(),
   client_id: z.string().trim().regex(SLACK_CLIENT_ID).optional(),
-  /** CloudWatch: the AWS profile to sign in. */
+  /** CloudWatch and AWS: the AWS profile to sign in. */
   profile: z.string().optional(),
+  /** AWS: the AWS MCP Server's region (one of `AWS_MCP_REGIONS`), and whether Sessions may change AWS. */
+  server_region: z.string().optional(),
+  allow_writes: z.boolean().optional(),
   log_groups: z.array(logGroupSchema).optional(),
   /** OpenTelemetry: the Log folder, as the folder dialog answered. */
   folder: z.string().optional(),

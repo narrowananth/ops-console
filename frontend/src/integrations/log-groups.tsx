@@ -52,7 +52,7 @@ const trimmed = (pick: LogGroupPick): LogGroupPick => ({
 const FIELD = 'w-full border border-divider bg-card px-2 py-1.5 font-mono text-[13px] text-text';
 
 /** The profiles on this Mac for the picker: `default` first, the rest A to Z. */
-const profileOrder = (profiles: AwsProfile[]): AwsProfile[] => [
+export const profileOrder = (profiles: AwsProfile[]): AwsProfile[] => [
   ...profiles.filter((profile) => profile.name === 'default'),
   ...ascending(
     profiles.filter((profile) => profile.name !== 'default'),

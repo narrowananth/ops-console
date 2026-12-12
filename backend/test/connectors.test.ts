@@ -841,13 +841,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(25);
-    expect(rows.slice(-16, -13).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(26);
+    expect(rows.slice(-17, -14).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-17)).toEqual([
+    expect(rows.map((row) => row.id).slice(-18)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -863,6 +863,7 @@ describe('Google Connectors', () => {
       'cloudflare',
       'stripe',
       'jenkins',
+      'aws',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1212,7 +1213,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-9)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1321,7 +1322,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-8)).toMatchObject({
+    expect((await list(ctx)).at(-9)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1431,7 +1432,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-7)).toMatchObject({
+    expect((await list(ctx)).at(-8)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1566,7 +1567,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-6)).toMatchObject({
+    expect((await list(ctx)).at(-7)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1843,7 +1844,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-5)).toMatchObject({
+    expect((await list(ctx)).at(-6)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2009,7 +2010,7 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
 
   it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-4, -1)).toMatchObject(
+    expect((await list(ctx)).slice(-5, -2)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2185,9 +2186,9 @@ describe('Jenkins Connector', () => {
     return found;
   };
 
-  it('lists Jenkins last, off, with a URL and username that change only through Connect', async () => {
+  it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-2)).toMatchObject({
       id: 'jenkins',
       name: 'Jenkins',
       via: 'Jenkins MCP plugin',
@@ -2478,6 +2479,267 @@ describe('Jenkins Connector', () => {
   });
 });
 
+describe('AWS Connector', () => {
+  const PROXY = ['mcp-proxy-for-aws-cli@latest'];
+  const ROLE_ARN = 'arn:aws:sts::123456789012:assumed-role/ShopReadOnly/ops-session';
+  const body = { profile: 'ops', server_region: 'us-east-1', region: 'eu-north-1', allow_writes: false };
+  const connect = (ctx: Ctx, sent: Record<string, unknown>) => api(ctx.daemon).post('/connectors/aws/connect', sent);
+  const check = async (ctx: Ctx) => (await api(ctx.daemon).post('/connectors/aws/checks')).body.data;
+  /** The profiles on this Mac, `ops` signed in. */
+  const onThisMac = (ctx: Ctx, signedIn = true) => {
+    ctx.tools.awsConfigured = [
+      { name: 'default', region: null },
+      { name: 'ops', region: 'eu-north-1' },
+      { name: 'shop-eu', region: 'eu-west-1' },
+    ];
+    if (signedIn) ctx.tools.awsSignedInProfiles.add('ops');
+    ctx.tools.awsIdentities.set('ops', { account: '123456789012', arn: ROLE_ARN });
+  };
+  const serverIn = (dir: string, name = 'aws') => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.[name] : undefined;
+  };
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'aws'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+
+  it('lists AWS last, off, read-only, with a profile, two regions and a switch that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'aws',
+      name: 'AWS',
+      via: 'aws CLI + AWS MCP · read-only',
+      status: 'off',
+      sign_in: null,
+      config: { profile: '', server_region: '', region: '', allow_writes: false },
+    });
+    for (const config of [{ profile: 'ops' }, { region: 'eu-west-1' }, { allow_writes: true }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/aws', { config });
+      expect([bad.status, bad.body.error.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
+    }
+  });
+
+  it('connects at once to a signed-in profile and registers the proxy, read-only, in every Claude account, with no AWS key kept', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    expect((await connect(ctx, body)).status).toBe(202);
+    expect(await one(ctx, 'aws')).toMatchObject({
+      status: 'ok',
+      status_detail: null,
+      account_label: '123456789012',
+      login: 'role ShopReadOnly',
+      sign_in: null,
+      config: body,
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: 'uvx',
+        args: [
+          ...PROXY,
+          'https://aws-mcp.us-east-1.api.aws/mcp',
+          '--profile',
+          'ops',
+          '--metadata',
+          'AWS_REGION=eu-north-1',
+          '--read-only',
+        ],
+      });
+    }
+    expect(await mcpServer(ctx, 'aws')).toMatchObject({ transport: 'stdio', used_by: 'aws' });
+    expect(ctx.tools.awsLogins).toEqual([]);
+    expect(ctx.keychain.values.size).toBe(0);
+  });
+
+  it("takes the profile's own region, and the server region from it when it is one of the eight, us-east-1 otherwise", async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsSignedInProfiles.add('shop-eu');
+    await connect(ctx, { profile: 'shop-eu' });
+    expect((await one(ctx, 'aws')).config).toEqual({
+      profile: 'shop-eu',
+      server_region: 'eu-west-1',
+      region: 'eu-west-1',
+      allow_writes: false,
+    });
+    await connect(ctx, { profile: 'ops' });
+    expect((await one(ctx, 'aws')).config).toMatchObject({ server_region: 'us-east-1', region: 'eu-north-1' });
+  });
+
+  it('lets Sessions change AWS with the switch on, keeps it on a Reconnect that leaves it out, and registers again for a change', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    await connect(ctx, { ...body, allow_writes: true });
+    expect(await one(ctx, 'aws')).toMatchObject({ via: 'aws CLI + AWS MCP', config: { allow_writes: true } });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).not.toContain('--read-only');
+
+    await connect(ctx, { profile: 'ops', server_region: 'eu-west-1', region: 'eu-west-1' });
+    expect((await one(ctx, 'aws')).config).toEqual({
+      profile: 'ops',
+      server_region: 'eu-west-1',
+      region: 'eu-west-1',
+      allow_writes: true,
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir).args).toEqual([
+        ...PROXY,
+        'https://aws-mcp.eu-west-1.api.aws/mcp',
+        '--profile',
+        'ops',
+        '--metadata',
+        'AWS_REGION=eu-west-1',
+      ]);
+    }
+    await connect(ctx, { allow_writes: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args.at(-1)).toBe('--read-only');
+    expect((await one(ctx, 'aws')).via).toBe('aws CLI + AWS MCP · read-only');
+  });
+
+  it('refuses a profile the CLI does not list, a server region not of the eight and a malformed region, storing nothing', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    for (const sent of [
+      { ...body, profile: 'nobody' },
+      { ...body, server_region: 'eu-north-1' },
+      { ...body, region: 'Europe North' },
+      { ...body, region: 'eu-north-1; rm -rf' },
+    ]) {
+      const refused = await connect(ctx, sent);
+      expect([refused.status, refused.body.error.code], JSON.stringify(sent)).toEqual([400, 'validation_failed']);
+    }
+    expect(await one(ctx, 'aws')).toMatchObject({ status: 'off', config: { profile: '', region: '' } });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('stops and names the missing tool and its install command when aws or uvx is not on the PATH', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.missing = new Set(['aws']);
+    const noAws = await connect(ctx, body);
+    expect([noAws.status, noAws.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(noAws.body.error.message).toContain('brew install awscli');
+    ctx.tools.missing = new Set(['uvx']);
+    const noUvx = await connect(ctx, body);
+    expect([noUvx.status, noUvx.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(noUvx.body.error.message).toContain('brew install uv');
+    expect(await one(ctx, 'aws')).toMatchObject({ status: 'off', config: { profile: '' } });
+    expect(ctx.tools.brewed).toEqual([]);
+  });
+
+  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after', async () => {
+    const ctx = await start();
+    onThisMac(ctx, false);
+    ctx.tools.awsSsoProfiles.add('ops');
+    ctx.tools.next = 'hang';
+    expect((await connect(ctx, body)).status).toBe(202);
+    await until(
+      () => one(ctx, 'aws'),
+      (row) => row.sign_in !== null,
+      'the waiting sign-in',
+    );
+    expect(ctx.tools.awsLoginKinds).toEqual(['sso']);
+    // A second Connect during the wait changes nothing.
+    await connect(ctx, body);
+    expect(ctx.tools.awsLogins).toEqual(['ops']);
+    const cancelled = await api(ctx.daemon).delete('/connectors/aws/sign-in');
+    expect(cancelled.body.data).toMatchObject({ status: 'off', sign_in: null });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+
+    ctx.tools.next = 'ok';
+    await connect(ctx, body);
+    await settledAs(ctx, 'ok', 'the sign-in');
+    expect(await one(ctx, 'aws')).toMatchObject({ account_label: '123456789012', login: 'role ShopReadOnly' });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ command: 'uvx' });
+  });
+
+  it('signs any other profile in with aws login, and stops on a CLI too old for it, naming the version and the update', async () => {
+    const ctx = await start();
+    onThisMac(ctx, false);
+    ctx.tools.awsCliVersion = '2.31.9';
+    const refused = await connect(ctx, body);
+    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.InvalidState]);
+    expect(refused.body.error.message).toContain('2.31.9');
+    expect(refused.body.error.message).toContain('brew upgrade awscli');
+    expect(ctx.tools.awsLogins).toEqual([]);
+    expect((await one(ctx, 'aws')).status).toBe('off');
+
+    ctx.tools.awsCliVersion = '2.32.1';
+    await connect(ctx, body);
+    await settledAs(ctx, 'ok', 'the sign-in');
+    expect(ctx.tools.awsLoginKinds).toEqual(['console']);
+    expect(ctx.tools.awsLoginRegions).toEqual(['eu-north-1']);
+  });
+
+  it('reads the account and the role or user, auth once the profile is signed out, and Reconnect signs in again', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsIdentities.set('ops', { account: '123456789012', arn: 'arn:aws:iam::123456789012:user/ops-bot' });
+    await connect(ctx, body);
+    expect(await check(ctx)).toMatchObject({ status: 'ok', account_label: '123456789012', login: 'user ops-bot' });
+    ctx.tools.awsSignedInProfiles.clear();
+    expect(await check(ctx)).toMatchObject({ status: 'auth', status_detail: 'The AWS profile ops is signed out.' });
+    await connect(ctx, {});
+    await settledAs(ctx, 'ok', 'the sign-in again');
+    expect(ctx.tools.awsLogins).toEqual(['ops']);
+    ctx.tools.missing = new Set(['aws']);
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: expect.stringContaining('aws') });
+  });
+
+  it('reads fail when the server is turned off or gone, and Connect turns it back on', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    await connect(ctx, body);
+    await api(ctx.daemon).delete('/mcp-servers/aws/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: 'aws is not registered' });
+    await connect(ctx, {});
+    await api(ctx.daemon).patch('/mcp-servers/aws', { enabled: false });
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: 'aws is turned off in MCP servers' });
+    await connect(ctx, {});
+    expect(await mcpServer(ctx, 'aws')).toMatchObject({ enabled: true });
+    expect((await one(ctx, 'aws')).status).toBe('ok');
+  });
+
+  it('refuses to connect over an MCP server the operator registered as aws, and leaves it as it was', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    const own = { name: 'aws', transport: 'stdio', target: 'node /opt/mine/aws.js', scope: 'user' };
+    expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
+    const refused = await connect(ctx, body);
+    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.Duplicate]);
+    expect(refused.body.error.message).toContain('aws');
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['/opt/mine/aws.js']);
+  });
+
+  it('removes the server and the config on Disconnect, and leaves the profile signed in and CloudWatch logs as it was', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsGroups = ['/ecs/shop-api'];
+    await api(ctx.daemon).post('/connectors/cloudwatch_logs/connect', {
+      profile: 'ops',
+      region: 'eu-north-1',
+      log_groups: [{ name: '/ecs/shop-api', service: 'shop-api', env: 'prod' }],
+    });
+    await connect(ctx, body);
+    const off = await api(ctx.daemon).delete('/connectors/aws/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      account_label: null,
+      login: null,
+      config: { profile: '', server_region: '', region: '', allow_writes: false },
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toBeUndefined();
+      expect(serverIn(dir, 'cloudwatch')).toMatchObject({ command: 'env' });
+    }
+    expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', config: { profile: 'ops' } });
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -2516,7 +2778,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-13, -9)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-14, -10)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -3314,7 +3576,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-10)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-11)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

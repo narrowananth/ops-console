@@ -14,6 +14,9 @@ export const LOG_SOURCES: ConnectorId[] = [
   ConnectorId.OtelLogs,
 ];
 
+/** The Connectors whose pane signs in again with Reconnect once set up: the log sources, and AWS with its profile. */
+export const RECONNECTS: ConnectorId[] = [...LOG_SOURCES, ConnectorId.Aws];
+
 /** What a log pane gets from the drawer: Connect with the pane's choices, and Cancel while a sign-in waits. */
 export type ConnectPane = {
   connector: Connector;
@@ -56,7 +59,7 @@ export function SignInStep(props: {
   const checking = connector.status === HealthStatus.Checking;
   const noSignIn = NO_SIGN_IN.includes(connector.id);
   const viaGoogle = isGoogleConnector(connector.id);
-  const again = connected || (LOG_SOURCES.includes(connector.id) && connector.status !== HealthStatus.Off);
+  const again = connected || (RECONNECTS.includes(connector.id) && connector.status !== HealthStatus.Off);
   const detail = signIn
     ? 'Finish in the browser tab that opened. This updates on its own.'
     : (props.detail ??

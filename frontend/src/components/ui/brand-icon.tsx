@@ -36,6 +36,7 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Cloudflare]: 'cloudflare',
   [ConnectorId.Stripe]: 'stripe',
   [ConnectorId.Jenkins]: 'jenkins',
+  [ConnectorId.Aws]: 'aws',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */

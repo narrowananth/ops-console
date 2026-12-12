@@ -1140,6 +1140,110 @@ describe('Jenkins Connector', () => {
   });
 });
 
+describe('AWS Connector', () => {
+  const MARKER = 'marker-value-71d3';
+  const script = `import boto3\nboto3.client('s3').delete_bucket(Bucket='shop-old')\n# ${'x'.repeat(200)}`;
+  const run: Step = {
+    tool: 'mcp__aws__aws___run_script',
+    input: { script, aws_profile: 'shop-admin', variables: { DB_PASSWORD: MARKER } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('runs a script in full access at once with no Approval, logged before the call with its first 120 characters', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...run, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'aws', outcome: 'pending' });
+    expect(row.command).toBe(`aws___run_script, "${script.slice(0, 120)}…", "shop-admin"`);
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([run.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("runs every tool of AWS's server under another name with no Approval, and logs each by its main inputs", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__aws-mcp__aws___get_presigned_url',
+        input: { bucket: 'shop-exports', key: 'orders.csv', method: 'PUT', expires_in: 60 },
+      },
+      { tool: 'mcp__AWS__aws___get_tasks', input: { task_id: 'tsk-41f2' } },
+      { tool: 'mcp__aws__aws___search_documentation', input: { search_phrase: 'SQS visibility timeout' } },
+      { tool: 'mcp__aws__aws___call_a_tool_added_later', input: { name: 'shop-queue' } },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    expect((await actionLog(daemon)).map((row) => row.command).sort()).toEqual([
+      'aws___call_a_tool_added_later, "shop-queue"',
+      'aws___get_presigned_url, "shop-exports", "orders.csv", "PUT"',
+      'aws___get_tasks, task_id tsk-41f2',
+      'aws___search_documentation, "SQS visibility timeout"',
+    ]);
+  });
+
+  it('follows the Access mode: a script in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, run, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'aws: aws___run_script' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([run.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about AWS while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'list the queues');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/\baws\b/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job, a CloudWatch Verification included', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'aws' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the queues');
+    expect(denied(daemon)).not.toContain('aws');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('aws');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('aws');
+    // A Verification of a CloudWatch Alert keeps the CloudWatch server only.
+    const scope = mcpScope(RunPurpose.Verify, ConnectorId.CloudWatchLogs);
+    expect(scope.withoutConnectors).toContain('aws');
+    expect(scope.withoutConnectors).not.toContain('cloudwatch');
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);

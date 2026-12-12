@@ -440,7 +440,7 @@ describe('Connector programs on this Mac', () => {
       glab: ['1.131.0', ['GitLab']],
       bkt: ['0.36.0', ['Bitbucket']],
       slashdocs: ['v0.4.0', ['slashdocs']],
-      uvx: ['0.13.6', ['CloudWatch logs']],
+      uvx: ['0.13.6', ['CloudWatch logs', 'AWS']],
       npx: ['11.17.0', ['Render', 'Terraform', 'Jenkins']],
       brew: ['7.0.15', ['GitHub', 'GitLab']],
     });

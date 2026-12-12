@@ -51,6 +51,8 @@ export interface ConnectorTools {
   slashdocsLogin(server: string | null, signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
   /** Whether `aws` answers `sts get-caller-identity` for the profile. Any failure reads as signed out. */
   awsSignedIn(profile: string): Promise<boolean>;
+  /** The account and ARN `sts get-caller-identity` answers for the profile; null for any failure, as `awsSignedIn`. */
+  awsIdentity(profile: string): Promise<{ account: string; arn: string } | null>;
   /** Whether the profile is an IAM Identity Center one, which `aws sso login` can sign in. */
   awsIsSso(profile: string): Promise<boolean>;
   /** The AWS CLI's version such as `2.32.0`; null when `aws` prints none. */
@@ -85,6 +87,8 @@ export type ToolBins = {
   slashdocs: string;
   aws: string;
 };
+
+const callerIdentitySchema = z.object({ Account: z.string(), Arn: z.string() }).loose();
 
 const logGroupsSchema = z.object({ logGroups: z.array(z.object({ logGroupName: z.string() }).loose()) }).loose();
 
@@ -256,6 +260,18 @@ export class CliConnectorTools implements ConnectorTools {
     } catch {
       // The CLI documents no exit code for an expired session, so any failure reads as signed out.
       return false;
+    }
+  }
+
+  async awsIdentity(profile: string): Promise<{ account: string; arn: string } | null> {
+    try {
+      const args = ['sts', 'get-caller-identity', '--profile', profile, '--output', 'json'];
+      const { stdout } = await run(this.bins.aws, args, { timeout: 30_000 });
+      const identity = callerIdentitySchema.parse(JSON.parse(stdout));
+      return { account: identity.Account, arn: identity.Arn };
+    } catch {
+      // Any failure reads as signed out, as `awsSignedIn` does.
+      return null;
     }
   }
 

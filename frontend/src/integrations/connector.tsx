@@ -22,6 +22,7 @@ import {
 } from '../lib/queries';
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
+import { AwsStep } from './aws-profile';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { JenkinsStep } from './jenkins-key';
 import { LogFolderStep, savedFolder } from './log-folder';
@@ -30,7 +31,7 @@ import { logSetupLine } from './log-setup';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
-import { LOG_SOURCES, SignInStep } from './sign-in-step';
+import { RECONNECTS, SignInStep } from './sign-in-step';
 import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
 
@@ -49,6 +50,7 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Terraform]: 'Not set up yet. Paste an HCP Terraform API token, then Connect adds its MCP Server.',
   [ConnectorId.Jenkins]:
     'Not set up yet. Enter your Jenkins URL, username and API token, then Connect adds its MCP Server.',
+  [ConnectorId.Aws]: "Not set up yet. Connect signs the AWS profile in, in your browser, and adds AWS's MCP Server.",
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -97,6 +99,8 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     'Stops Sessions using Stripe and removes the Stripe MCP Server. Your Stripe account stays as it is; revoke the session under OAuth sessions in your Stripe user settings.',
   [ConnectorId.Jenkins]:
     "Stops Sessions using Jenkins and removes the Jenkins MCP Server, the API token from the Keychain, and the URL and username. The token stays valid at Jenkins: revoke it on your Jenkins user's Security page. Your jobs and builds stay as they are.",
+  [ConnectorId.Aws]:
+    "Stops Sessions using AWS and removes AWS's MCP Server and the profile and regions chosen. The AWS profile stays signed in, and CloudWatch logs stays as it is.",
 };
 
 /** What Disconnect says for New Relic logs read with a User API key. */
@@ -105,6 +109,8 @@ const NEW_RELIC_KEY_DISCONNECT =
 
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Aws]:
+    "Sessions can read your AWS account through AWS's MCP server, with this profile's IAM rights. With the switch off, the server's write tools are hidden. Use a role with read-only policies if Sessions should only read.",
   [ConnectorId.Jenkins]:
     'Needs the MCP Server plugin on Jenkins 2.541.3 or later. Sessions can read your jobs, builds, logs and tests, and start, stop, rebuild and replay builds and create pipelines, as far as this user may.',
   [ConnectorId.Figma]:
@@ -138,6 +144,7 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Cloudflare]: 'Stop Sessions using Cloudflare and remove its MCP Server. Asks first.',
   [ConnectorId.Stripe]: 'Stop Sessions using Stripe and remove its MCP Server. Asks first.',
   [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
+  [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
@@ -212,6 +219,8 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <TerraformStep {...logPane} />
         ) : connector.id === ConnectorId.Jenkins ? (
           <JenkinsStep {...logPane} />
+        ) : connector.id === ConnectorId.Aws ? (
+          <AwsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
         ) : (
@@ -315,8 +324,8 @@ export function ConnectorAction({
   if (connector.status === HealthStatus.Ok && accountsToSignIn(hosted).length > 0 && hosted) {
     return <SignInOthersButton server={hosted} className={rowActionAttention} />;
   }
-  // A log source, and the Connectors that hold a pasted key or token, sign in again from the pane's Reconnect.
-  const reconnects = LOG_SOURCES.includes(connector.id) || KEYED.includes(connector.id);
+  // A log source, AWS, and the Connectors that hold a pasted key or token, sign in again from the pane's Reconnect.
+  const reconnects = RECONNECTS.includes(connector.id) || KEYED.includes(connector.id);
   const action =
     connector.status === HealthStatus.Off
       ? 'Connect'

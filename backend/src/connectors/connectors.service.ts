@@ -2,7 +2,9 @@ import { opendir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  AWS_MCP_REGIONS,
   type AwsProfile,
+  awsServer,
   CheckTarget,
   CONNECTOR_NAMES,
   CONNECTOR_ORDER,
@@ -149,6 +151,7 @@ export class ConnectorsService implements OnModuleDestroy {
   async update(id: ConnectorId, changes: Record<string, unknown>): Promise<Connector> {
     // The held header names the user: the URL and the username change only with a Connect.
     if (id === ConnectorId.Jenkins) throw validationFailed('the Jenkins URL and username change through Connect');
+    if (id === ConnectorId.Aws) throw validationFailed('the AWS profile, regions and switch change through Connect');
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -281,13 +284,14 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.NewRelicLogs && input.account_id && newRelicLogsConfig(this.store.db).route === 'key') {
       return this.pickWithKey(input);
     }
-    // A second Connect during the wait of a log source's sign-in changes nothing.
-    if (LOG_SIGN_INS.includes(id) && this.signIns.has(id)) return;
+    // A second Connect during the wait of an AWS profile's or a log source's sign-in changes nothing.
+    if (ONE_SIGN_IN.includes(id) && this.signIns.has(id)) return;
     if (id === ConnectorId.LokiLogs || id === ConnectorId.NewRelicLogs)
       await this.prepareHosted(id, input, parked !== null);
     if (id === ConnectorId.Slack) await this.prepareSlack(input);
     // A profile that is already signed in connects before this answers; any other waits on its sign-in below.
     if (id === ConnectorId.CloudWatchLogs && (await this.prepareCloudWatch(input))) return;
+    if (id === ConnectorId.Aws && (await this.prepareAws(input))) return;
     this.signIns.get(id)?.abort();
     const abort = new AbortController();
     this.signIns.set(id, abort);
@@ -370,7 +374,7 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.keychain.delete(NEW_RELIC_KEY);
       await this.update(id, { route: 'mcp' });
     }
-    if (id === ConnectorId.Jenkins) this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
+    if (id === ConnectorId.Jenkins || id === ConnectorId.Aws) this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
@@ -448,6 +452,64 @@ export class ConnectorsService implements OnModuleDestroy {
     await this.registerCloudWatch({ profile, region });
     this.record(ConnectorId.CloudWatchLogs, cloudWatchReading(profile));
     return true;
+  }
+
+  /**
+   * Stores the AWS pane's profile, regions and switch once the checks that need no sign-in pass, and connects at once
+   * when the profile is already signed in. True when connected; false leaves the sign-in to Connect. A field left out
+   * keeps its stored value; with none stored the regions come from the profile (see `defaultServerRegion`).
+   */
+  private async prepareAws(input: ConnectInput): Promise<boolean> {
+    await this.requireTools(['aws', 'uvx']);
+    const stored = this.awsConfig();
+    const profile = input.profile?.trim() || stored.profile;
+    if (profile === '') throw validationFailed('an AWS profile is required');
+    const listed = (await this.tools.awsProfiles()).find((found) => found.name === profile);
+    if (!listed) throw validationFailed(`the AWS CLI lists no profile ${profile}`);
+    const sameProfile = profile === stored.profile;
+    const region = input.region?.trim() || (sameProfile ? stored.region : '') || listed.region || '';
+    if (region === '') throw validationFailed('an AWS region is required');
+    const serverRegion =
+      input.server_region?.trim() ||
+      (sameProfile && region === stored.region ? stored.server_region : '') ||
+      defaultServerRegion(region);
+    const parsed = connectorConfigSchemas[ConnectorId.Aws].safeParse({
+      profile,
+      server_region: serverRegion,
+      region,
+      allow_writes: input.allow_writes ?? stored.allow_writes,
+    });
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))];
+      throw validationFailed(`invalid ${fields.join(', ')}`);
+    }
+    const identity = await this.tools.awsIdentity(profile);
+    if (identity === null && !(await this.tools.awsIsSso(profile))) await this.assertLoginCli();
+    this.setConfig(ConnectorId.Aws, parsed.data);
+    if (identity === null) return false;
+    await this.registerAws(parsed.data);
+    this.record(ConnectorId.Aws, awsReading(identity));
+    return true;
+  }
+
+  /** Registers AWS's proxy with the Connector's profile, regions and switch; again, in place, when any changed. */
+  private async registerAws(config: AwsConfig): Promise<void> {
+    const server = awsServer(config);
+    const proxy = (CONNECTOR_SERVERS[ConnectorId.Aws] as McpSpec).target;
+    const found = await this.mcp.find(server.name);
+    // A server of this name that is not AWS's proxy is the operator's own: never replaced.
+    if (found?.registered && !found.target.startsWith(`${proxy} `)) {
+      throw new ApiError(409, ErrorCode.Duplicate, `${server.name} is already used`);
+    }
+    if (found?.registered && found.target !== server.target) {
+      await this.mcp.remove(server.name).catch(ignoreMissing);
+      await this.mcp.settled();
+    }
+    await this.mcp.ensureRegistered(server);
+  }
+
+  private awsConfig(): AwsConfig {
+    return connectorConfigSchemas[ConnectorId.Aws].parse(JSON.parse(this.row(ConnectorId.Aws).config));
   }
 
   /**
@@ -791,6 +853,16 @@ export class ConnectorsService implements OnModuleDestroy {
         if (signal.aborted) return;
         await this.registerCloudWatch(settings);
         return this.landed(id, signal, cloudWatchReading(settings.profile));
+      }
+      case ConnectorId.Aws: {
+        const settings = this.awsConfig();
+        const kind = (await this.tools.awsIsSso(settings.profile)) ? 'sso' : 'console';
+        await this.tools.awsLogin(settings.profile, settings.region, kind, signal, onPrompt);
+        if (signal.aborted) return;
+        const identity = await this.tools.awsIdentity(settings.profile);
+        if (identity === null) throw new ApiError(409, ErrorCode.InvalidState, 'AWS did not finish signing in');
+        await this.registerAws(settings);
+        return this.landed(id, signal, awsReading(identity));
       }
       case ConnectorId.LokiLogs:
         return this.signInLoki(signal, onPrompt, input, parked);
@@ -1241,6 +1313,18 @@ export class ConnectorsService implements OnModuleDestroy {
             : signedOutDetail(profile),
         );
       }
+      case ConnectorId.Aws: {
+        // Who the profile is, not whether the proxy starts: a profile signed out between checks shows in the run.
+        const profile = config.profile ?? '';
+        if (!(await this.tools.installed('aws'))) return down(missingToolMessage('aws'));
+        if (profile === '') return down('No AWS profile chosen');
+        const found = await this.mcp.find((CONNECTOR_SERVERS[id] as McpSpec).name);
+        if (!found?.registered) return down(`${(CONNECTOR_SERVERS[id] as McpSpec).name} is not registered`);
+        if (!found.enabled) return down(`${found.name} is turned off in MCP servers`);
+        const identity = await this.tools.awsIdentity(profile);
+        this.keepCheck(id, identity !== null, `the AWS profile ${profile} is not signed in`);
+        return identity === null ? signedOut(`The AWS profile ${profile} is signed out.`) : awsReading(identity);
+      }
       case ConnectorId.Jenkins: {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         const url = config.url ?? '';
@@ -1513,7 +1597,9 @@ export class ConnectorsService implements OnModuleDestroy {
             ? GRAFANA_API_VIA
             : row.id === ConnectorId.Slack && config.slack_app === 'own'
               ? SLACK_OWN_APP_VIA
-              : CONNECTOR_VIA[row.id];
+              : row.id === ConnectorId.Aws && config.allow_writes !== true
+                ? `${CONNECTOR_VIA[row.id]} · read-only`
+                : CONNECTOR_VIA[row.id];
     return {
       id: row.id,
       name: CONNECTOR_NAMES[row.id],
@@ -1611,11 +1697,32 @@ async function folderReading(folder: string): Promise<Reading> {
 
 type CloudWatchConfig = ReturnType<typeof cloudWatchLogsConfig>;
 
+type AwsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId.Aws]>;
+
+/** The AWS MCP Server's region for calls acting in `region`: the same one when the server runs there, else `us-east-1`. */
+function defaultServerRegion(region: string): string {
+  return AWS_MCP_REGIONS.find((one) => one === region) ?? 'us-east-1';
+}
+
+/** A signed-in AWS profile reads as its account, and the role or user the ARN names. */
+function awsReading(identity: { account: string; arn: string }): Reading {
+  return { status: HealthStatus.Ok, detail: null, accountLabel: identity.account, login: principalOf(identity.arn) };
+}
+
+/** `role ShopReadOnly` for an assumed role, `user ops-bot` for an IAM user, `root`, or the ARN's resource as it is. */
+function principalOf(arn: string): string {
+  const resource = arn.split(':').slice(5).join(':');
+  const [kind, ...rest] = resource.split('/');
+  if (kind === 'assumed-role' && rest[0]) return `role ${rest[0]}`;
+  if (kind === 'user' && rest.length > 0) return `user ${rest.at(-1)}`;
+  return resource;
+}
+
 /** What the pane's Connect sends. */
 export type ConnectInput = ConnectBody;
 
-/** The log Connectors whose Connect waits on a sign-in; a second Connect during the wait changes nothing. */
-const LOG_SIGN_INS = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs];
+/** The Connectors whose Connect waits on a sign-in that a second Connect during the wait leaves alone. */
+const ONE_SIGN_IN = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs, ConnectorId.Aws];
 
 const NEW_RELIC_PICK_DETAIL = 'Choose a New Relic account to finish connecting.';
 const NEW_RELIC_SIGN_IN_DETAIL = 'Sign in again to use the New Relic MCP server.';

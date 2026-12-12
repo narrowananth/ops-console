@@ -81,7 +81,9 @@ every Claude account and CLIProxy, and no Claude config holds a Google token. Th
 unverified, with Google's warning screen and a 100-user cap, and tools the console writes and maintains.
 
 CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`) and AWS Labs' CloudWatch MCP
-server, which Connect registers with the profile and region in its environment. The console holds no AWS secret.
+server, which Connect registers with the profile and region in its environment. The AWS Connector rides the same sign-in:
+its own profile signs AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command.
+The console holds no AWS secret.
 
 A service with no browser sign-in that gives the console a token of its own is reached through
 Claude Code only. Bitbucket has two: Atlassian's MCP server for the agent, and `bkt` for the

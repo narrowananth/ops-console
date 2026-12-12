@@ -201,7 +201,7 @@ const PROBES: Record<LocalToolId, Probe> = {
     usedBy: [ConnectorId.Slashdocs],
     hint: 'Install the slashdocs CLI',
   },
-  uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.CloudWatchLogs] },
+  uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.CloudWatchLogs, ConnectorId.Aws] },
   npx: {
     name: 'Node (npx)',
     versionArgs: ['--version'],

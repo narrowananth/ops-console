@@ -21,6 +21,15 @@ type ClassedServer = {
 
 const serverOf = (id: ConnectorId): string => (CONNECTOR_SERVERS[id] as { name: string }).name;
 
+/** The inputs an AWS tool's row shows; any other tool shows its main inputs. */
+const AWS_SHOWN: Record<string, string[]> = {
+  aws___run_script: ['script', 'aws_profile'],
+  aws___get_presigned_url: ['bucket', 'key', 'method'],
+  aws___get_tasks: ['task_id'],
+  aws___search_documentation: ['search_phrase', 'query'],
+  aws___read_documentation: ['url'],
+};
+
 const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Figma)]: {
     service: 'Figma',
@@ -56,6 +65,13 @@ const SERVERS: Record<string, ClassedServer> = {
     service: 'Jenkins',
     alias: /(?:^|[_-])jenkins(?:[_-]|$)/i,
     shown: () => ['jobFullName', 'jobName', 'parentFullName', 'buildNumber', 'id', 'parameters', 'pattern', 'scmUrl'],
+  },
+  // AWS's hosted server, also when added by hand as `aws-mcp` or through a plugin. A script shows its first 120
+  // characters, capped and redacted as any input is; its other inputs never show, as they can hold secrets.
+  [serverOf(ConnectorId.Aws)]: {
+    service: 'AWS',
+    alias: /^(?:aws[_-]mcp|claude_ai_aws(?:_\w+)?|plugin_[\w-]*_aws(?:[_-]mcp)?)$/i,
+    shown: (tool) => AWS_SHOWN[tool] ?? null,
   },
 };
 
