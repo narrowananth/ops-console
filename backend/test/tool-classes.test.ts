@@ -276,6 +276,98 @@ describe('the Action Log summary of an AWS call', () => {
   });
 });
 
+describe('the Action Log summary of an Azure DevOps call', () => {
+  const MARKER = 'marker-value-3a9e';
+
+  it('shows the project, the repository, the pull request, its title and branches, never its description', () => {
+    expect(
+      callSummary('azure-devops', 'repo_create_pull_request', {
+        project: 'Shop',
+        repositoryId: 'shop-api',
+        sourceRefName: 'refs/heads/fix/checkout',
+        targetRefName: 'refs/heads/main',
+        title: 'Fix checkout totals',
+        description: MARKER,
+      }),
+    ).toBe(
+      'repo_create_pull_request, "Shop", repositoryId shop-api, "Fix checkout totals", "refs/heads/fix/checkout", "refs/heads/main"',
+    );
+    expect(
+      callSummary('azure-devops', 'repo_reply_to_comment', {
+        repositoryId: 'shop-api',
+        pullRequestId: 118,
+        threadId: 4,
+        content: MARKER,
+      }),
+    ).toBe('repo_reply_to_comment, repositoryId shop-api, pullRequestId 118');
+  });
+
+  it('shows a work item, a pipeline, a build, a wiki page and a test plan by id, never a comment, page or variable value', () => {
+    expect(callSummary('azure-devops', 'wit_get_work_item', { id: 4821, project: 'Shop', expand: 'all' })).toBe(
+      'wit_get_work_item, "Shop", id 4821',
+    );
+    expect(
+      callSummary('azure-devops', 'wit_add_work_item_comment', { project: 'Shop', workItemId: 4821, comment: MARKER }),
+    ).toBe('wit_add_work_item_comment, "Shop", workItemId 4821');
+    expect(
+      callSummary('azure-devops', 'pipelines_run_pipeline', {
+        project: 'Shop',
+        pipelineId: 12,
+        variables: { DB_PASSWORD: { value: MARKER, isSecret: true } },
+      }),
+    ).toBe('pipelines_run_pipeline, "Shop", pipelineId 12');
+    expect(callSummary('azure-devops', 'pipelines_get_build_log', { project: 'Shop', buildId: 9031 })).toBe(
+      'pipelines_get_build_log, "Shop", buildId 9031',
+    );
+    expect(
+      callSummary('azure-devops', 'wiki_create_or_update_page', {
+        wikiIdentifier: 'Shop.wiki',
+        project: 'Shop',
+        path: '/Runbooks/Deploy',
+        content: MARKER,
+      }),
+    ).toBe('wiki_create_or_update_page, "Shop", "Shop.wiki", "/Runbooks/Deploy"');
+    expect(callSummary('azure-devops', 'testplan_list_test_cases', { project: 'Shop', planId: 7, suiteId: 3 })).toBe(
+      'testplan_list_test_cases, "Shop", planId 7',
+    );
+    expect(callSummary('azure-devops', 'core_list_projects', {})).toBe('core_list_projects');
+  });
+
+  it("shows a query's text, capped and redacted", () => {
+    expect(callSummary('azure-devops', 'search_code', { searchText: 'CheckoutTotals', top: 10 })).toBe(
+      'search_code, "CheckoutTotals"',
+    );
+    const long = callSummary('azure-devops', 'search_workitem', { searchText: 'x'.repeat(5000) });
+    expect(long.length).toBeLessThan(200);
+    expect(long).toContain('…');
+    expect(callSummary('azure-devops', 'search_code', { searchText: 'token=hunter2' })).not.toContain('hunter2');
+  });
+
+  it("logs a call to Microsoft's server under another name the same way, in any case", () => {
+    const call = { project: 'Shop', workItemId: 7, comment: MARKER };
+    for (const server of [
+      'azure-devops',
+      'Azure-DevOps',
+      'azure_devops',
+      'azuredevops',
+      'ado',
+      'ADO',
+      'ado-prod',
+      'claude_ai_Azure_DevOps',
+      'plugin_azure-devops_ado',
+    ]) {
+      expect(callSummary(server, 'wit_add_work_item_comment', call), server).toBe(
+        'wit_add_work_item_comment, "Shop", workItemId 7',
+      );
+      expect(isClassedTool(`mcp__${server}__wit_add_work_item_comment`), server).toBe(true);
+    }
+    for (const server of ['adobe', 'shadow', 'azure', 'azure-mcp', 'prod_ado', 'my-ado-tools', 'shadow-ado']) {
+      expect(isClassedTool(`mcp__${server}__wit_add_work_item_comment`), server).toBe(false);
+    }
+    expect(toolNote('azure-devops')).toBeNull();
+  });
+});
+
 describe('which tools belong to a server with classes', () => {
   it('names a tool of a classed server under any of its names, so the Action Log summarises its call', () => {
     for (const tool of [

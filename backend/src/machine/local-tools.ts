@@ -205,7 +205,7 @@ const PROBES: Record<LocalToolId, Probe> = {
   npx: {
     name: 'Node (npx)',
     versionArgs: ['--version'],
-    usedBy: [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins],
+    usedBy: [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps],
     hint: 'It comes with Node.js',
   },
   brew: {

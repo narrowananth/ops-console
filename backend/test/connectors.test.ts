@@ -841,13 +841,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(26);
-    expect(rows.slice(-17, -14).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(27);
+    expect(rows.slice(-18, -15).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-18)).toEqual([
+    expect(rows.map((row) => row.id).slice(-19)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -864,6 +864,7 @@ describe('Google Connectors', () => {
       'stripe',
       'jenkins',
       'aws',
+      'azure_devops',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1213,7 +1214,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-10)).toMatchObject({
+    expect((await list(ctx)).at(-11)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1322,7 +1323,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-9)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1432,7 +1433,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-8)).toMatchObject({
+    expect((await list(ctx)).at(-9)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1567,7 +1568,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-7)).toMatchObject({
+    expect((await list(ctx)).at(-8)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1844,7 +1845,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-6)).toMatchObject({
+    expect((await list(ctx)).at(-7)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2010,7 +2011,7 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
 
   it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-5, -2)).toMatchObject(
+    expect((await list(ctx)).slice(-6, -3)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2188,7 +2189,7 @@ describe('Jenkins Connector', () => {
 
   it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-3)).toMatchObject({
       id: 'jenkins',
       name: 'Jenkins',
       via: 'Jenkins MCP plugin',
@@ -2506,9 +2507,9 @@ describe('AWS Connector', () => {
       why,
     );
 
-  it('lists AWS last, off, read-only, with a profile, two regions and a switch that change only through Connect', async () => {
+  it('lists AWS before Azure DevOps, off, read-only, with a profile, two regions and a switch that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-2)).toMatchObject({
       id: 'aws',
       name: 'AWS',
       via: 'aws CLI + AWS MCP · read-only',
@@ -2740,6 +2741,283 @@ describe('AWS Connector', () => {
   });
 });
 
+describe('Azure DevOps Connector', () => {
+  const PAT = 'adopat7Qz93kLmWp2xVbN8marker';
+  const NEW_PAT = 'adopat4Tj61sDfHq0yCaE5marker';
+  const ENV_KEY = 'mcp:azure-devops';
+  const DEFAULT = { organization: '', auth: 'interactive' };
+  /** What the server's `PERSONAL_ACCESS_TOKEN` holds: the base64 of a label, a colon and the token. */
+  const encoded = (pat: string) => Buffer.from(`ops-console:${pat}`).toString('base64');
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.['azure-devops'] : undefined;
+  };
+  const held = (ctx: Ctx) => JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}');
+  const connect = (ctx: Ctx, body: Record<string, unknown>) =>
+    api(ctx.daemon).post('/connectors/azure_devops/connect', body);
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'azure_devops'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  const ready = (ctx: Ctx, why: string) => settledAs(ctx, 'ok', why);
+  /** Every file under the data folder, the database and its journal included, that holds `text`. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && (await readFile(file)).includes(text)) found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Azure DevOps last, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'azure_devops',
+      name: 'Azure DevOps',
+      via: 'Azure DevOps MCP',
+      status: 'off',
+      sign_in: null,
+      config: DEFAULT,
+    });
+    for (const config of [{ organization: 'example-org' }, { auth: 'pat' }, { pat: PAT }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/azure_devops', { config });
+      expect([bad.status, bad.body.error.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
+      expect(JSON.stringify(bad.body)).not.toContain(PAT);
+    }
+    expect((await one(ctx, 'azure_devops')).config).toEqual(DEFAULT);
+  });
+
+  it('refuses an organization, a sign-in choice or a token of the wrong shape before anything starts', async () => {
+    const ctx = await start();
+    const org = 'example-org';
+    for (const body of [
+      {},
+      { organization: '' },
+      { organization: '-a' },
+      { organization: 'example_org' },
+      { organization: 'https://github.com/example-org' },
+      { organization: 'x'.repeat(51) },
+      { organization: org, auth: 'azcli' },
+      { organization: org, auth: 'pat' },
+      { organization: org, auth: 'pat', pat: '' },
+      { organization: org, auth: 'pat', pat: 'p'.repeat(19) },
+      { organization: org, auth: 'pat', pat: 'p'.repeat(201) },
+      { organization: org, auth: 'interactive', pat: PAT },
+      // Left out, the sign-in choice is the kept one: the Microsoft sign-in, which takes no token.
+      { organization: org, pat: PAT },
+    ]) {
+      const refused = await connect(ctx, body);
+      expect([refused.status, refused.body.error?.code], JSON.stringify(body)).toEqual([400, 'validation_failed']);
+      expect(JSON.stringify(refused.body)).not.toContain(PAT);
+    }
+    expect(await one(ctx, 'azure_devops')).toMatchObject({ status: 'off', sign_in: null, config: DEFAULT });
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'azure-devops')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it("registers Microsoft's server for the organization in every account on the Microsoft sign-in, holding no credential, and follows it", async () => {
+    const ctx = await start();
+    expect((await connect(ctx, { organization: 'https://dev.azure.com/example-org/Shop/_git/api' })).status).toBe(202);
+    const row = await ready(ctx, 'the connect');
+    expect(row).toMatchObject({
+      via: 'Azure DevOps MCP',
+      config: { organization: 'example-org', auth: 'interactive' },
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({ command: 'npx', args: ['-y', '@azure-devops/mcp', 'example-org'] });
+    }
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'azure_devops',
+      env_keys: [],
+      target: 'npx -y @azure-devops/mcp example-org',
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/azure-devops/checks', {});
+    const down = await settledAs(ctx, 'fail', 'the failed check');
+    expect(down.status_detail).toContain('connection refused');
+  });
+
+  it('registers it through the launcher on the token route, the token only in the Keychain as the base64 of a label and the token', async () => {
+    const ctx = await start();
+    const body = { organization: 'https://example-org.visualstudio.com/', auth: 'pat', pat: `  ${PAT}  ` };
+    expect((await connect(ctx, body)).status).toBe(202);
+    const row = await ready(ctx, 'the connect');
+    expect(row).toMatchObject({
+      via: 'Azure DevOps MCP · token',
+      config: { organization: 'example-org', auth: 'pat' },
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: ['mcp-exec', 'azure-devops', '--', 'npx', '-y', '@azure-devops/mcp', 'example-org', '-a', 'pat'],
+      });
+    }
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+    expect(Buffer.from(held(ctx).PERSONAL_ACCESS_TOKEN, 'base64').toString('utf8')).toBe(`ops-console:${PAT}`);
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'azure_devops',
+      env_keys: ['PERSONAL_ACCESS_TOKEN'],
+    });
+  });
+
+  it('leaves auth with the reason when Azure DevOps refuses the token or the sign-in, and Reconnect recovers', async () => {
+    const ctx = await start();
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'TF400813: 401 Unauthorized' });
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    const refused = await settledAs(ctx, 'auth', 'the refused token');
+    expect(refused.status_detail).toContain('TF400813: 401 Unauthorized');
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: NEW_PAT });
+    await ready(ctx, 'the new token');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(NEW_PAT) });
+
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'Request failed with status 403 Forbidden' });
+    await connect(ctx, { organization: 'example-org', auth: 'interactive' });
+    const declined = await settledAs(ctx, 'auth', 'the refused sign-in');
+    expect(declined.status_detail).toContain('403 Forbidden');
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the sign-in again');
+  });
+
+  it('reconnects with the token held, registers again for a new organization, and drops the token on a switch to the Microsoft sign-in', async () => {
+    const ctx = await start();
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    await ready(ctx, 'the connect');
+
+    expect((await connect(ctx, { organization: 'example-org', auth: 'pat' })).status).toBe(202);
+    await ready(ctx, 'the reconnect');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+
+    // Left out, the sign-in choice is the kept one, and so is the token.
+    expect((await connect(ctx, { organization: 'other-org' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)?.args?.slice(6)),
+      (args) => args.every((words) => JSON.stringify(words) === JSON.stringify(['other-org', '-a', 'pat'])),
+      'the server registered for the new organization',
+    );
+    await ready(ctx, 'the move');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+    expect((await one(ctx, 'azure_devops')).config).toEqual({ organization: 'other-org', auth: 'pat' });
+
+    expect((await connect(ctx, { organization: 'other-org', auth: 'interactive' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)),
+      (entries) => entries.every((entry) => entry?.command === 'npx'),
+      'the server registered for the Microsoft sign-in',
+    );
+    const signedIn = await ready(ctx, 'the switch');
+    expect(signedIn).toMatchObject({
+      via: 'Azure DevOps MCP',
+      config: { organization: 'other-org', auth: 'interactive' },
+    });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['-y', '@azure-devops/mcp', 'other-org']);
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+
+    // The token went with the switch: the token route needs one again.
+    const refused = await connect(ctx, { organization: 'other-org', auth: 'pat' });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+  });
+
+  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+    const ctx = await start();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    // A server that echoes the variable's value, or the token alone, in its failure reads without either.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'azure-devops', {
+        status: 'failed',
+        error: `401 for PERSONAL_ACCESS_TOKEN=${encoded(PAT)} (token ${PAT})`,
+      });
+    }
+    const body = { organization: 'example-org', auth: 'pat', pat: PAT };
+    bodies.push((await connect(ctx, body)).body);
+    await settledAs(ctx, 'auth', 'the refused token');
+    bodies.push((await api(ctx.daemon).post('/connectors/azure_devops/checks', {})).body);
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).get('/mcp-servers/azure-devops')).body);
+    bodies.push((await connect(ctx, { ...body, pat: 'p'.repeat(201) + PAT })).body);
+    bodies.push((await connect(ctx, { organization: 'example-org', auth: 'interactive', pat: PAT })).body);
+    bodies.push((await api(ctx.daemon).patch('/connectors/azure_devops', { config: { pat: PAT } })).body);
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, body);
+    await ready(ctx, 'the second connect');
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).delete('/connectors/azure_devops/credentials')).body);
+    await ctx.daemon.app.get(McpServersService).settled();
+    close();
+
+    for (const secret of [PAT, encoded(PAT)]) {
+      expect(JSON.stringify(bodies)).not.toContain(secret);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(ctx.daemon.log.join('\n')).not.toContain(secret);
+      expect(await filesHolding(ctx.daemon.dataDir, secret)).toEqual([]);
+    }
+  });
+
+  it('reads fail when the server is turned off, and Connect turns it back on', async () => {
+    const ctx = await start();
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the connect');
+    await api(ctx.daemon).patch('/mcp-servers/azure-devops', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/azure_devops/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'azure-devops is turned off in MCP servers',
+    });
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the connect again');
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({ enabled: true });
+  });
+
+  it('removes the server, the held token and the organization on Disconnect, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    await ready(ctx, 'the connect');
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(true);
+
+    const off = await api(ctx.daemon).delete('/connectors/azure_devops/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      status_detail: null,
+      login: null,
+      account_label: null,
+      via: 'Azure DevOps MCP',
+      config: DEFAULT,
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({ registered: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    // Render's key and server stay.
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
+    // Once disconnected, nothing is held and the token route needs a token again.
+    const refused = await connect(ctx, { organization: 'example-org', auth: 'pat' });
+    expect(refused.status).toBe(400);
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -2778,7 +3056,7 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-14, -10)).toEqual([
+    expect((await list(ctx)).map((row) => row.id).slice(-15, -11)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -3576,7 +3854,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-11)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-12)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

@@ -441,7 +441,7 @@ describe('Connector programs on this Mac', () => {
       bkt: ['0.36.0', ['Bitbucket']],
       slashdocs: ['v0.4.0', ['slashdocs']],
       uvx: ['0.13.6', ['CloudWatch logs', 'AWS']],
-      npx: ['11.17.0', ['Render', 'Terraform', 'Jenkins']],
+      npx: ['11.17.0', ['Render', 'Terraform', 'Jenkins', 'Azure DevOps']],
       brew: ['7.0.15', ['GitHub', 'GitLab']],
     });
   });

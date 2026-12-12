@@ -1891,7 +1891,7 @@ function nonBlank(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
 
-/** The env var values to scrub, and the parts of a header value a server may echo by itself. */
+/** The env var values to scrub, and the parts of a credential value a server may echo by itself. */
 function envSecrets(env: Record<string, string>): string[] {
   const values = Object.values(env);
   return [...values, ...values.flatMap(headerSecrets)];

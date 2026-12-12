@@ -18,7 +18,7 @@ export function rememberKeychainValue(key: string, value: string): void {
     for (const inner of Object.values(env)) {
       if (typeof inner !== 'string') continue;
       rememberSecret(inner);
-      // A header value's token, alone or encoded, is the secret a server may print.
+      // A credential value's token, alone or encoded, is the secret a server may print.
       for (const part of headerSecrets(inner)) rememberSecret(part);
     }
   } catch {

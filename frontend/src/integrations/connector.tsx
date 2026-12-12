@@ -23,6 +23,7 @@ import {
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { AwsStep } from './aws-profile';
+import { AzureDevOpsStep } from './azure-devops-sign-in';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { JenkinsStep } from './jenkins-key';
 import { LogFolderStep, savedFolder } from './log-folder';
@@ -35,8 +36,8 @@ import { RECONNECTS, SignInStep } from './sign-in-step';
 import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
 
-/** The Connectors that hold a key or token the operator pasted. */
-const KEYED = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins];
+/** The Connectors that hold a key or token the operator pasted, or may: Azure DevOps on its token route. */
+const KEYED = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps];
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
 const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
@@ -51,6 +52,8 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Jenkins]:
     'Not set up yet. Enter your Jenkins URL, username and API token, then Connect adds its MCP Server.',
   [ConnectorId.Aws]: "Not set up yet. Connect signs the AWS profile in, in your browser, and adds AWS's MCP Server.",
+  [ConnectorId.AzureDevOps]:
+    "Not set up yet. Enter your organization and choose a sign-in, then Connect adds Microsoft's MCP Server.",
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -72,6 +75,8 @@ function connectorStatus(connector: Connector): StatusLook {
 
 /** What Disconnect says for a Connector that reads logs. */
 const DISCONNECT: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.AzureDevOps]:
+    "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
   [ConnectorId.CloudWatchLogs]:
     'Stops the console reading the log groups and removes the CloudWatch MCP Server. Your AWS profile and account stay as they are.',
@@ -109,6 +114,8 @@ const NEW_RELIC_KEY_DISCONNECT =
 
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.AzureDevOps]:
+    'Sessions can read and change your repositories, pull requests, work items, pipelines, wiki and test plans, as far as the sign-in allows.',
   [ConnectorId.Aws]:
     "Sessions can read your AWS account through AWS's MCP server, with this profile's IAM rights. With the switch off, the server's write tools are hidden. Use a role with read-only policies if Sessions should only read.",
   [ConnectorId.Jenkins]:
@@ -145,6 +152,7 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Stripe]: 'Stop Sessions using Stripe and remove its MCP Server. Asks first.',
   [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
   [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
+  [ConnectorId.AzureDevOps]: 'Stop Sessions using Azure DevOps and remove its MCP Server and any token. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
@@ -221,6 +229,8 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <JenkinsStep {...logPane} />
         ) : connector.id === ConnectorId.Aws ? (
           <AwsStep {...logPane} />
+        ) : connector.id === ConnectorId.AzureDevOps ? (
+          <AzureDevOpsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
         ) : (

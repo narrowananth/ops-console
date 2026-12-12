@@ -43,6 +43,8 @@ export enum ConnectorId {
   Jenkins = 'jenkins',
   /** Any AWS API, through AWS's hosted MCP server and the `mcp-proxy-for-aws-cli` proxy signing with an AWS profile. */
   Aws = 'aws',
+  /** Azure DevOps's repositories, work items, pipelines, wiki and test plans, through Microsoft's local MCP server. */
+  AzureDevOps = 'azure_devops',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -89,6 +91,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Stripe]: 'Stripe',
   [ConnectorId.Jenkins]: 'Jenkins',
   [ConnectorId.Aws]: 'AWS',
+  [ConnectorId.AzureDevOps]: 'Azure DevOps',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -119,6 +122,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Stripe]: 'Stripe MCP',
   [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
   [ConnectorId.Aws]: 'aws CLI + AWS MCP',
+  [ConnectorId.AzureDevOps]: 'Azure DevOps MCP',
 };
 
 /**
@@ -235,6 +239,12 @@ export const CONNECTOR_SERVERS: Partial<
   [ConnectorId.Jenkins]: { name: 'jenkins', transport: McpTransport.Stdio, target: 'npx -y mcp-remote' },
   // AWS's hosted server through its SigV4 proxy: Connect registers `awsServer` with the profile and regions.
   [ConnectorId.Aws]: { name: 'aws', transport: McpTransport.Stdio, target: 'uvx mcp-proxy-for-aws-cli@latest' },
+  // Microsoft's local server: Connect registers `azureDevOpsServer` with the organization and the sign-in chosen.
+  [ConnectorId.AzureDevOps]: {
+    name: 'azure-devops',
+    transport: McpTransport.Stdio,
+    target: 'npx -y @azure-devops/mcp',
+  },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
     name: 'cloudwatch',
@@ -289,6 +299,43 @@ export function awsServer(config: { profile: string; server_region: string; regi
     transport: McpTransport.Stdio,
     target: `${base.target} https://aws-mcp.${config.server_region}.api.aws/mcp --profile ${config.profile} --metadata AWS_REGION=${config.region}${readOnly}`,
   };
+}
+
+/** How the Azure DevOps server signs in: its own Microsoft sign-in on first use, or a personal access token. */
+export const AZURE_DEVOPS_AUTHS = ['interactive', 'pat'] as const;
+
+export type AzureDevOpsAuth = (typeof AZURE_DEVOPS_AUTHS)[number];
+
+/** An Azure DevOps organization name: letters, digits and hyphens, starting and ending with a letter or digit. */
+const AZURE_DEVOPS_ORGANIZATION = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,48}[A-Za-z0-9])?$/;
+// A clone URL carries a user (`https://example-org@dev.azure.com/…`), and an address may carry a port.
+const DEV_AZURE_URL = /^https?:\/\/(?:[^@/?#]+@)?dev\.azure\.com(?::\d+)?\/([^/?#]*)/i;
+const VISUAL_STUDIO_URL = /^https?:\/\/(?:[^@/?#]+@)?([^./?#:@]+)\.visualstudio\.com(?::\d+)?(?:[/?#]|$)/i;
+
+/**
+ * The organization the operator typed: the name, or the name cut from a pasted `https://dev.azure.com/<name>` or
+ * `https://<name>.visualstudio.com` URL; null for any other shape.
+ */
+export function azureDevOpsOrganization(typed: string): string | null {
+  const value = typed.trim();
+  const name = /^https?:\/\//i.test(value)
+    ? (DEV_AZURE_URL.exec(value)?.[1] ?? VISUAL_STUDIO_URL.exec(value)?.[1] ?? '')
+    : value;
+  return AZURE_DEVOPS_ORGANIZATION.test(name) ? name : null;
+}
+
+/**
+ * The server the Azure DevOps Connector registers: Microsoft's, started with `npx` for one organization, every domain
+ * loaded. On the token route `-a pat` has it read `PERSONAL_ACCESS_TOKEN`, which the launcher hands it from the Keychain.
+ */
+export function azureDevOpsServer(config: { organization: string; auth: AzureDevOpsAuth }): {
+  name: string;
+  transport: McpTransport;
+  target: string;
+} {
+  const base = CONNECTOR_SERVERS[ConnectorId.AzureDevOps] as { name: string; target: string };
+  const pat = config.auth === 'pat' ? ' -a pat' : '';
+  return { name: base.name, transport: McpTransport.Stdio, target: `${base.target} ${config.organization}${pat}` };
 }
 
 /**
@@ -502,6 +549,11 @@ export const connectorConfigSchemas = {
     region: z.union([z.literal(''), awsRegion]),
     allow_writes: z.boolean(),
   }),
+  /** `organization`: the name, empty until the first Connect; `auth`: the sign-in chosen. Neither is a secret. */
+  [ConnectorId.AzureDevOps]: z.strictObject({
+    organization: z.union([z.literal(''), z.string().regex(AZURE_DEVOPS_ORGANIZATION)]),
+    auth: z.enum(AZURE_DEVOPS_AUTHS),
+  }),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -587,6 +639,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Stripe]: {},
   [ConnectorId.Jenkins]: { url: '', username: '' },
   [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: false },
+  [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
 };
 
 /**
@@ -615,6 +668,13 @@ export const connectBodySchema = z.object({
   /** AWS: the AWS MCP Server's region (one of `AWS_MCP_REGIONS`), and whether Sessions may change AWS. */
   server_region: z.string().optional(),
   allow_writes: z.boolean().optional(),
+  /**
+   * Azure DevOps: the organization, its name or a pasted URL; the sign-in, left out keeps the kept one; and on the token
+   * route a personal access token, left out uses the one held. The token goes to the Keychain.
+   */
+  organization: z.string().max(500).optional(),
+  auth: z.enum(AZURE_DEVOPS_AUTHS).optional(),
+  pat: z.string().trim().max(200).optional(),
   log_groups: z.array(logGroupSchema).optional(),
   /** OpenTelemetry: the Log folder, as the folder dialog answered. */
   folder: z.string().optional(),

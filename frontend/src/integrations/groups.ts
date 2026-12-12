@@ -24,6 +24,7 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
     ConnectorId.Github,
     ConnectorId.Gitlab,
     ConnectorId.Bitbucket,
+    ConnectorId.AzureDevOps,
     ConnectorId.Jira,
     ConnectorId.Shortcut,
   ],

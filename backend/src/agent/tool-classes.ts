@@ -30,6 +30,33 @@ const AWS_SHOWN: Record<string, string[]> = {
   aws___read_documentation: ['url'],
 };
 
+/**
+ * The inputs an Azure DevOps call's row shows, whatever the tool: the project, the repository, the work item, pull
+ * request, pipeline, build, wiki page or test plan, a title, the branches and a query. Never a description, a comment,
+ * a page's content or a variable's value.
+ */
+const AZURE_DEVOPS_SHOWN = [
+  'project',
+  'repositoryId',
+  'repository',
+  'workItemId',
+  'id',
+  'pullRequestId',
+  'pipelineId',
+  'definitionId',
+  'buildId',
+  'wikiIdentifier',
+  'path',
+  'planId',
+  'testPlanId',
+  'title',
+  'sourceRefName',
+  'targetRefName',
+  'branchName',
+  'searchText',
+  'query',
+];
+
 const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Figma)]: {
     service: 'Figma',
@@ -72,6 +99,13 @@ const SERVERS: Record<string, ClassedServer> = {
     service: 'AWS',
     alias: /^(?:aws[_-]mcp|claude_ai_aws(?:_\w+)?|plugin_[\w-]*_aws(?:[_-]mcp)?)$/i,
     shown: (tool) => AWS_SHOWN[tool] ?? null,
+  },
+  // Microsoft's server, also when added by hand as `ado`, through a plugin or as a claude.ai connector.
+  [serverOf(ConnectorId.AzureDevOps)]: {
+    service: 'Azure DevOps',
+    alias:
+      /^(?:ado(?:[_-]\w+)?|azure[_-]?devops(?:[_-]mcp)?|claude_ai_azure[_-]?devops(?:_\w+)?|plugin_[\w-]*_(?:ado|azure[_-]?devops))$/i,
+    shown: () => AZURE_DEVOPS_SHOWN,
   },
 };
 

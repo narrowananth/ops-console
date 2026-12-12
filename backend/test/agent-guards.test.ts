@@ -1244,6 +1244,114 @@ describe('AWS Connector', () => {
   });
 });
 
+describe('Azure DevOps Connector', () => {
+  const MARKER = 'marker-value-4f6b';
+  const pullRequest: Step = {
+    tool: 'mcp__azure-devops__repo_create_pull_request',
+    input: {
+      repositoryId: 'shop-api',
+      sourceRefName: 'refs/heads/fix/checkout',
+      targetRefName: 'refs/heads/main',
+      title: 'Fix checkout totals',
+      description: MARKER,
+    },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('opens a pull request in full access at once with no Approval, logged before the call without its description', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...pullRequest, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'azure-devops', outcome: 'pending' });
+    expect(row.command).toBe(
+      'repo_create_pull_request, repositoryId shop-api, "Fix checkout totals", "refs/heads/fix/checkout", "refs/heads/main"',
+    );
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([pullRequest.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("runs a pipeline and writes a wiki page under another name of Microsoft's server with no Approval, logging no value", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__ado__pipelines_run_pipeline',
+        input: { project: 'Shop', pipelineId: 12, variables: { DB_PASSWORD: { value: MARKER, isSecret: true } } },
+      },
+      {
+        tool: 'mcp__Azure-DevOps__wiki_create_or_update_page',
+        input: { project: 'Shop', wikiIdentifier: 'Shop.wiki', path: '/Runbooks/Deploy', content: MARKER },
+      },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'pipelines_run_pipeline, "Shop", pipelineId 12',
+      'wiki_create_or_update_page, "Shop", "Shop.wiki", "/Runbooks/Deploy"',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a pull request in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, pullRequest, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'azure-devops: repo_create_pull_request' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([pullRequest.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about Azure DevOps while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'list the work items');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/azure|devops/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'azure_devops' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the work items');
+    expect(denied(daemon)).not.toContain('azure-devops');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('azure-devops');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('azure-devops');
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);

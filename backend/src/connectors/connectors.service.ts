@@ -4,7 +4,10 @@ import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common
 import {
   AWS_MCP_REGIONS,
   type AwsProfile,
+  type AzureDevOpsAuth,
   awsServer,
+  azureDevOpsOrganization,
+  azureDevOpsServer,
   CheckTarget,
   CONNECTOR_NAMES,
   CONNECTOR_ORDER,
@@ -152,6 +155,9 @@ export class ConnectorsService implements OnModuleDestroy {
     // The held header names the user: the URL and the username change only with a Connect.
     if (id === ConnectorId.Jenkins) throw validationFailed('the Jenkins URL and username change through Connect');
     if (id === ConnectorId.Aws) throw validationFailed('the AWS profile, regions and switch change through Connect');
+    if (id === ConnectorId.AzureDevOps) {
+      throw validationFailed('the Azure DevOps organization and sign-in change through Connect');
+    }
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -268,6 +274,7 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder, input.setup);
     // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
     if (id === ConnectorId.Jenkins) await this.jenkinsSetup(input);
+    else if (id === ConnectorId.AzureDevOps) await this.azureDevOpsSetup(input);
     else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null))
       pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
@@ -374,7 +381,9 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.keychain.delete(NEW_RELIC_KEY);
       await this.update(id, { route: 'mcp' });
     }
-    if (id === ConnectorId.Jenkins || id === ConnectorId.Aws) this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
+    if (id === ConnectorId.Jenkins || id === ConnectorId.Aws || id === ConnectorId.AzureDevOps) {
+      this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
+    }
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
@@ -705,6 +714,39 @@ export class ConnectorsService implements OnModuleDestroy {
     return { url, username, header: held };
   }
 
+  /**
+   * The Azure DevOps server a Connect registers: the organization typed or kept, the sign-in sent or kept, and on the
+   * token route the variable value from the token sent or the one held. 400 `validation_failed` for a value of the
+   * wrong shape, a token sent with the Microsoft sign-in, and the token route with no token sent and none held.
+   */
+  private async azureDevOpsSetup(
+    input: ConnectInput,
+  ): Promise<{ organization: string; auth: AzureDevOpsAuth; token: string | null }> {
+    const id = ConnectorId.AzureDevOps;
+    const stored = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config));
+    const typed = input.organization ?? stored.organization;
+    if (typed.trim() === '') throw validationFailed('an Azure DevOps organization is required');
+    const organization = azureDevOpsOrganization(typed);
+    if (organization === null) throw validationFailed('that is not an Azure DevOps organization name');
+    const auth = input.auth ?? stored.auth;
+    if (auth === 'interactive') {
+      if (input.pat !== undefined) throw validationFailed('a personal access token goes with the token sign-in only');
+      return { organization, auth, token: null };
+    }
+    if (input.pat !== undefined) {
+      if (input.pat.length < 20)
+        throw validationFailed('that is too short to be an Azure DevOps personal access token');
+      // Microsoft's server takes the base64 of `<email>:<token>`, and any non-empty email.
+      return { organization, auth, token: Buffer.from(`ops-console:${input.pat}`).toString('base64') };
+    }
+    const held =
+      this.row(id).status === HealthStatus.Off
+        ? null
+        : ((await this.mcp.envOf(azureDevOpsServer({ organization, auth }).name))[AZURE_DEVOPS_TOKEN_ENV] ?? null);
+    if (held === null) throw validationFailed('a personal access token is required');
+    return { organization, auth, token: held };
+  }
+
   private async signIn(
     id: ConnectorId,
     signal: AbortSignal,
@@ -836,6 +878,22 @@ export class ConnectorsService implements OnModuleDestroy {
         }
         await this.mcp.ensureRegistered(server, { [keyEnv(id)]: setup.header });
         this.setConfig(id, { url: setup.url, username: setup.username });
+        const checked = await this.mcp.checkOne(server.name);
+        if (!signal.aborted) this.record(id, serverReading(checked, config, true));
+        return;
+      }
+      case ConnectorId.AzureDevOps: {
+        const setup = await this.azureDevOpsSetup(input);
+        const server = azureDevOpsServer(setup);
+        // A stdio server registers again only for a new env: one for another organization or sign-in goes first.
+        const found = await this.mcp.find(server.name);
+        if (found?.registered && found.target !== server.target) {
+          await this.mcp.remove(server.name).catch(ignoreMissing);
+          await this.mcp.settled();
+        }
+        // The Microsoft sign-in is the server's own: an empty env holds nothing, and drops a token held before.
+        await this.mcp.ensureRegistered(server, setup.token === null ? {} : { [AZURE_DEVOPS_TOKEN_ENV]: setup.token });
+        this.setConfig(id, { organization: setup.organization, auth: setup.auth });
         const checked = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(checked, config, true));
         return;
@@ -1599,7 +1657,9 @@ export class ConnectorsService implements OnModuleDestroy {
               ? SLACK_OWN_APP_VIA
               : row.id === ConnectorId.Aws && config.allow_writes !== true
                 ? `${CONNECTOR_VIA[row.id]} · read-only`
-                : CONNECTOR_VIA[row.id];
+                : row.id === ConnectorId.AzureDevOps && config.auth === 'pat'
+                  ? `${CONNECTOR_VIA[row.id]} · token`
+                  : CONNECTOR_VIA[row.id];
     return {
       id: row.id,
       name: CONNECTOR_NAMES[row.id],
@@ -1669,10 +1729,17 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Cloudflare,
   ConnectorId.Stripe,
   ConnectorId.Jenkins,
+  ConnectorId.AzureDevOps,
 ];
 
-/** The Connectors that hold a pasted key or token: a failure that says the service refused it reads `auth`. */
-const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins];
+/**
+ * The Connectors whose server holds a pasted key or token, or runs a sign-in of its own: a failure that says the
+ * service refused it reads `auth`.
+ */
+const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps];
+
+/** The env var Microsoft's Azure DevOps server reads its token from on the token route. */
+const AZURE_DEVOPS_TOKEN_ENV = 'PERSONAL_ACCESS_TOKEN';
 
 type McpSpec = NonNullable<(typeof CONNECTOR_SERVERS)[ConnectorId]>;
 
