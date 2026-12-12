@@ -118,7 +118,36 @@ export class ClaudeCli {
     );
   }
 
-  async mcpAdd(server: McpServerToAdd, target: McpTarget): Promise<void> {
+  /**
+   * With `clientSecret`, an http or sse server is added with `claude mcp add-json --client-secret`: the secret reaches
+   * the CLI only through `MCP_CLIENT_SECRET` in this one command's environment, and Claude Code keeps it in its own
+   * Keychain item for the folder. `add-json` also carries the OAuth scopes, which `add` has no flag for.
+   */
+  async mcpAdd(server: McpServerToAdd, target: McpTarget, clientSecret?: string): Promise<void> {
+    if (clientSecret !== undefined && server.transport !== 'stdio') {
+      const entry = {
+        type: server.transport,
+        url: server.url,
+        ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+        ...(server.oauth
+          ? {
+              oauth: {
+                clientId: server.oauth.client_id,
+                callbackPort: server.oauth.callback_port,
+                ...(server.oauth.scopes ? { scopes: server.oauth.scopes } : {}),
+              },
+            }
+          : {}),
+      };
+      await this.exec(
+        ['mcp', 'add-json', '--scope', server.scope, '--client-secret', server.name, JSON.stringify(entry)],
+        'mcp add-json',
+        target,
+        [0],
+        { MCP_CLIENT_SECRET: clientSecret },
+      );
+      return;
+    }
     const args =
       server.transport === 'stdio'
         ? [server.name, '--', server.command, ...server.args]
@@ -230,11 +259,12 @@ export class ClaudeCli {
     subcommand: string,
     { configDir, cwd }: McpTarget,
     exitCodes = [0],
+    env: Record<string, string> = {},
   ): Promise<string> {
     try {
       const { stdout } = await run(this.bin, args, {
         maxBuffer: 10 * 1024 * 1024,
-        env: claudeEnv(configDir),
+        env: { ...claudeEnv(configDir), ...env },
         cwd,
         signal: this.stopping.signal,
       });

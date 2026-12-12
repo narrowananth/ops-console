@@ -5,7 +5,7 @@ API when the operator chooses it (below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
 or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login`. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
-bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID. The Connector pane offers Connect, Reconnect and Disconnect,
+bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID, or the provider's scopes keep a public repo from shipping a client, as Gmail's do and the operator brings their own. The Connector pane offers Connect, Reconnect and Disconnect,
 and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
 the Keychain. The console registers servers with `claude mcp add`. Fixed reads, such as a pull
 request list or a health check, call the same servers and CLIs directly, with no model turn.
@@ -80,6 +80,17 @@ refresh token in the Keychain; the server mints each call's access token from it
 every Claude account and CLIProxy, and no Claude config holds a Google token. The cost is a client the project owns, which runs
 unverified, with Google's warning screen and a 100-user cap, and tools the console writes and maintains.
 
+Gmail is reached through Google's hosted Gmail MCP server, at its full address with the send tools,
+registered with Claude Code in every Claude account and the Claude Code home with the operator's own Google OAuth client.
+Gmail's scopes are restricted, so a client the build shipped would need Google's verification and possibly a security
+assessment. The operator creates a Web application client in their own Cloud project and pastes its ID and secret. The
+console keeps the secret in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)) and hands it to `claude mcp add-json
+--client-secret` through `MCP_CLIENT_SECRET` in that one command's environment, once per folder: Claude Code keeps a
+client secret in its own Keychain item per folder and takes one only when a server is added. The sign-in is Claude
+Code's, per folder, as Slack's is; one in the Claude Code home serves every run through the Console relay. Google keeps
+the tools, so the console writes none. The cost is a Cloud project, two APIs and a form for the operator before the
+first Connect, and a sign-in Google may end every 7 days while the client is External and in Testing.
+
 CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`) and AWS Labs' CloudWatch MCP
 server, which Connect registers with the profile and region in its environment. The AWS Connector rides the same sign-in:
 its own profile signs AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command.
@@ -102,14 +113,20 @@ console shows.
 - **`gws`, Google's Workspace CLI, for Docs, Sheets and Drive**: one CLI and one sign-in for all three. The operator would
   still bring a Cloud project and `gcloud`, the console would need a `run_integration` entry, and the three could not be
   connected apart.
-- **The operator brings their own Google OAuth client**: a Cloud project, two APIs and a form before the first Connect.
+- **The operator brings their own Google OAuth client for Docs, Sheets and Drive**: a Cloud project, two APIs and a form
+  before the first Connect. Gmail takes it, since its restricted scopes leave no client the build could ship.
+- **One route for every Google product, the console's bridge with the shipped client**, which Gmail was to join: one
+  sign-in and one client for all of Google. It lost for Gmail because `gmail.readonly`, `gmail.compose` and
+  `gmail.modify` are restricted scopes, so the shipped client would need Google's verification and possibly a CASA
+  assessment, and the console would write Gmail's tools where Google's server already has them.
 - **claude.ai's Google connectors**: no client for the project to own, but each belongs to one Claude account, so Auto-switch to
   another account loses the tools, and Claude Code turns them off whenever CLIProxy sends a token.
 - **Claude Code's own OAuth for Google's servers, with the shipped client**: the sign-in is kept per Claude account, so each
-  account signs in again.
+  account signs in again. Gmail takes Claude Code's sign-in with the operator's client, and the Claude Code home's one
+  serves every run through the Console relay.
 - **Google's remote MCP servers for Docs, Sheets and Drive, behind the console's bridge**: Google maintains the tools, but the
   servers are in Developer Preview and Google asks a billing account on the Cloud project before the API can be enabled, which
-  an open-source project cannot ask of everyone who runs it.
+  an open-source project cannot ask of everyone who runs it. Gmail takes this route without the bridge (above).
 - **A typed URL and key for Loki and New Relic, read with `logcli` and `newrelic`**: each needed an install and a key the
   operator had to create and paste in. The hosted servers' browser sign-ins replaced them, and the two CLIs left the
   `run_integration` allowlist.

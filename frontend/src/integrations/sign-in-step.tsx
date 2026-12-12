@@ -73,6 +73,8 @@ export function SignInStep(props: {
   detail?: string;
   /** Why Connect cannot be pressed yet. */
   blocked?: string;
+  /** Whose sign-in page opens, when it is not the Connector's own: Google's for Gmail. */
+  provider?: string;
 }) {
   const { connector } = props;
   const signIn = connector.sign_in;
@@ -95,7 +97,7 @@ export function SignInStep(props: {
               ? 'Adds its MCP server. No sign-in needed.'
               : viaGoogle
                 ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
-                : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
+                : `Opens ${props.provider ?? connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
   return (
     <section
       aria-label={props.label ?? 'Sign in'}
@@ -143,7 +145,12 @@ export function SignInStep(props: {
           </Button>
         )}
       </div>
-      {signIn && <SignInHandoff signIn={signIn} {...(handoff ?? { label: viaGoogle ? 'Google' : connector.name })} />}
+      {signIn && (
+        <SignInHandoff
+          signIn={signIn}
+          {...(handoff ?? { label: props.provider ?? (viaGoogle ? 'Google' : connector.name) })}
+        />
+      )}
     </section>
   );
 }

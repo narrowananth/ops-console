@@ -1459,6 +1459,113 @@ describe('Microsoft 365 Connector', () => {
   });
 });
 
+describe('Gmail Connector', () => {
+  const MARKER = 'marker-value-2b8e';
+  const send: Step = {
+    tool: 'mcp__gmail__send_message',
+    input: {
+      to: ['ops@example.com'],
+      cc: ['lead@example.com'],
+      subject: 'Checkout outage update',
+      body: MARKER,
+      htmlBody: `<p>${MARKER}</p>`,
+      attachments: [{ filename: 'notes.txt', content: Buffer.from(MARKER).toString('base64') }],
+    },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('sends a mail in full access at once with no Approval, logged before the call without its body or attachment', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...send, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'gmail', outcome: 'pending' });
+    expect(row.command).toBe('send_message, "Checkout outage update", to ops@example.com, lead@example.com');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([send.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    const log = JSON.stringify(await actionLog(daemon));
+    expect(log).not.toContain(MARKER);
+    expect(log).not.toContain(Buffer.from(MARKER).toString('base64'));
+  });
+
+  it("trashes a thread and creates a filter under another name of Google's server with no Approval, logging each by its inputs", async () => {
+    const daemon = await start();
+    const steps = [
+      { tool: 'mcp__claude_ai_Gmail__trash_thread', input: { threadId: '18c2f0a9b1d4e5f6' } },
+      {
+        tool: 'mcp__plugin_gmail_gmail__create_filter',
+        input: {
+          criteria: { from: 'alerts@example.com' },
+          action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] },
+        },
+      },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    expect((await actionLog(daemon)).map((row) => row.command).sort()).toEqual([
+      'create_filter, addLabelIds Label_7, removeLabelIds INBOX, from alerts@example.com',
+      'trash_thread, threadId 18c2f0a9b1d4e5f6',
+    ]);
+  });
+
+  it('follows the Access mode: a send in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, send, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'gmail: send_message' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([send.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about Gmail while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/gmail/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'gmail' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    expect(denied(daemon)).not.toContain('gmail');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('gmail');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('gmail');
+  });
+});
+
 describe('Loki and New Relic MCP servers', () => {
   const kept = (purpose: RunPurpose, source: LogSource | null) => {
     const scope = mcpScope(purpose, source);

@@ -125,6 +125,50 @@ function microsoft365Pieces(input: Record<string, unknown>): string[] {
   return out.slice(0, PIECES);
 }
 
+/** The ids a Gmail call's row shows: the thread, message, draft or label it acts on, and the mail it replies to. */
+const GMAIL_IDS = ['threadId', 'messageId', 'draftId', 'labelId', 'replyToMessageId', 'replyThreadId'];
+
+/** A list of strings, or one string as a list of one. */
+const strings = (value: unknown): string[] =>
+  typeof value === 'string'
+    ? [value]
+    : Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string')
+      : [];
+
+/**
+ * A Gmail call's row: the ids, a sensitive label's option, the label ids added or removed, a search's or filter's
+ * query, a new label's name, a mail's or filter's subject, the recipients and a filter's sender. Labels come before the
+ * text, so the cap never cuts what a filter does. Never a mail's body, HTML body or forwarded text, or an attachment.
+ */
+function gmailPieces(input: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const criteria = fieldOf(input, 'criteria');
+  const action = fieldOf(input, 'action');
+  for (const key of GMAIL_IDS) {
+    const value = input[key];
+    if (typeof value === 'string' || typeof value === 'number') out.push(piece(key, value));
+  }
+  if (typeof input.labelOption === 'string') out.push(`labelOption ${cap(redact(input.labelOption))}`);
+  for (const key of ['labelIds', 'addLabelIds', 'removeLabelIds']) {
+    const ids = [...strings(input[key]), ...strings(fieldOf(action, key))];
+    if (ids.length > 0) out.push(`${key} ${cap(redact(ids.join(', ')))}`);
+  }
+  for (const text of [
+    input.query,
+    fieldOf(criteria, 'query'),
+    input.displayName,
+    input.subject,
+    fieldOf(criteria, 'subject'),
+  ])
+    if (typeof text === 'string') out.push(piece('text', text));
+  const to = [...['to', 'cc', 'bcc'].flatMap((key) => strings(input[key])), ...strings(fieldOf(criteria, 'to'))];
+  if (to.length > 0) out.push(`to ${cap(redact(to.join(', ')))}`);
+  const from = fieldOf(criteria, 'from');
+  if (typeof from === 'string') out.push(`from ${cap(redact(from))}`);
+  return out.slice(0, PIECES);
+}
+
 const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Figma)]: {
     service: 'Figma',
@@ -181,6 +225,13 @@ const SERVERS: Record<string, ClassedServer> = {
     alias:
       /^(?:(?:softeria[_-])?ms[_-]?365(?:[_-][\w-]+)?|microsoft[_-]?365(?:[_-]mcp(?:[_-]server)?)?|plugin_[\w-]*_(?:ms[_-]?365|microsoft[_-]?365)(?:[_-]mcp(?:[_-]server)?)?)$/i,
     pieces: microsoft365Pieces,
+  },
+  // Google's server, also as a claude.ai connector, through a plugin, or added by hand as `gmail-work` or `google-gmail`.
+  [serverOf(ConnectorId.Gmail)]: {
+    service: 'Gmail',
+    alias:
+      /^(?:gmail(?:[_-][\w-]+)?|google[_-]?gmail(?:[_-]mcp)?|claude_ai_gmail(?:_\w+)?|plugin_[\w-]*_gmail(?:[_-]mcp)?)$/i,
+    pieces: gmailPieces,
   },
 };
 

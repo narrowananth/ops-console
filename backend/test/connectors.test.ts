@@ -847,13 +847,13 @@ describe('Google Connectors', () => {
   it('lists the three after slashdocs, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(28);
-    expect(rows.slice(-19, -16).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(29);
+    expect(rows.slice(-20, -17).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-20)).toEqual([
+    expect(rows.map((row) => row.id).slice(-21)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -872,6 +872,7 @@ describe('Google Connectors', () => {
       'aws',
       'azure_devops',
       'microsoft_365',
+      'gmail',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -1221,7 +1222,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-12)).toMatchObject({
+    expect((await list(ctx)).at(-13)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1330,7 +1331,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-11)).toMatchObject({
+    expect((await list(ctx)).at(-12)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1440,7 +1441,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-10)).toMatchObject({
+    expect((await list(ctx)).at(-11)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1575,7 +1576,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-9)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1852,7 +1853,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-8)).toMatchObject({
+    expect((await list(ctx)).at(-9)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2018,7 +2019,7 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
 
   it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-7, -4)).toMatchObject(
+    expect((await list(ctx)).slice(-8, -5)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2196,7 +2197,7 @@ describe('Jenkins Connector', () => {
 
   it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-5)).toMatchObject({
       id: 'jenkins',
       name: 'Jenkins',
       via: 'Jenkins MCP plugin',
@@ -2516,7 +2517,7 @@ describe('AWS Connector', () => {
 
   it('lists AWS before Azure DevOps, off, writes on, with a profile, two regions and a switch that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-4)).toMatchObject({
       id: 'aws',
       name: 'AWS',
       via: 'aws CLI + AWS MCP',
@@ -2784,9 +2785,9 @@ describe('Azure DevOps Connector', () => {
     return found;
   };
 
-  it('lists Azure DevOps last but one, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
+  it('lists Azure DevOps before Microsoft 365, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-3)).toMatchObject({
       id: 'azure_devops',
       name: 'Azure DevOps',
       via: 'Azure DevOps MCP',
@@ -3066,9 +3067,9 @@ describe('Microsoft 365 Connector', () => {
   };
   const flags = (ctx: Ctx) => ctx.ms365.state().runs.map((args) => args.filter((arg) => arg.startsWith('--')));
 
-  it('lists Microsoft 365 last, off, with an empty config any field of which is refused', async () => {
+  it('lists Microsoft 365 last but one, off, with an empty config any field of which is refused', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-2)).toMatchObject({
       id: 'microsoft_365',
       name: 'Microsoft 365',
       via: 'Microsoft 365 MCP (Softeria)',
@@ -3310,6 +3311,312 @@ describe('Microsoft 365 Connector', () => {
     expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
     expect(ctx.ms365.state().signedIn).toBe(true);
     await gone(ctx);
+  });
+});
+
+describe('Gmail Connector', () => {
+  const CLIENT_ID = '123456789012-abc123def456.apps.googleusercontent.com';
+  const OTHER_ID = '210987654321-zyx987.apps.googleusercontent.com';
+  const SECRET = 'GOCSPX-marker9Hq2Lx7Vb4Tn';
+  const NEW_SECRET = 'GOCSPX-marker3Kd8Wm1Zr6Pe';
+  const SECRET_KEY = 'mcp-client-secret:gmail';
+  const SCOPES = [
+    'https://www.googleapis.com/auth/gmail.readonly',
+    'https://www.googleapis.com/auth/gmail.compose',
+    'https://www.googleapis.com/auth/gmail.modify',
+    'https://www.googleapis.com/auth/gmail.settings.basic',
+  ].join(' ');
+  const read = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined);
+  const serverIn = (dir: string) => read(path.join(dir, '.claude.json'))?.mcpServers?.gmail;
+  /** The secret Claude Code keeps for the folder's `gmail` server, in the fake's stand-in for its Keychain item. */
+  const secretIn = (dir: string) => read(path.join(dir, 'fake-mcp-client-secrets.json'))?.gmail;
+  const connect = (ctx: Ctx, body: Record<string, unknown>) => api(ctx.daemon).post('/connectors/gmail/connect', body);
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'gmail'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  /** Runs `work` with the fake Claude CLI writing each call's arguments to a file under the data folder. */
+  const recording = async (ctx: Ctx, work: (calls: () => Promise<string[][]>) => Promise<void>) => {
+    const record = path.join(ctx.daemon.dataDir, 'claude-calls.jsonl');
+    process.env.FAKE_CLAUDE_RECORD = record;
+    try {
+      await work(async () =>
+        (await readFile(record, 'utf8').catch(() => ''))
+          .split('\n')
+          .filter((line) => line !== '')
+          .map((line) => JSON.parse(line) as string[]),
+      );
+    } finally {
+      delete process.env.FAKE_CLAUDE_RECORD;
+    }
+  };
+  /** Every file under the data folder that holds `text`, but Claude Code's own Keychain item as the fake keeps it. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (
+          entry.isFile() &&
+          entry.name !== 'fake-mcp-client-secrets.json' &&
+          (await readFile(file)).includes(text)
+        )
+          found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Gmail last, off, with no client ID and no secret held, and a config no PATCH changes', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-1)).toMatchObject({
+      id: 'gmail',
+      name: 'Gmail',
+      via: 'Gmail MCP · your own Google client',
+      status: 'off',
+      sign_in: null,
+      config: { client_id: '', secret_stored: false },
+    });
+    for (const config of [{ client_id: CLIENT_ID }, { client_secret: SECRET }, {}]) {
+      const bad = await api(ctx.daemon).patch('/connectors/gmail', { config });
+      expect([bad.status, bad.body.error?.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
+      expect(JSON.stringify(bad.body)).not.toContain(SECRET);
+    }
+    expect((await one(ctx, 'gmail')).config).toEqual({ client_id: '', secret_stored: false });
+  });
+
+  it('refuses a client ID or secret of the wrong shape, or none, before anything starts', async () => {
+    const ctx = await start();
+    const good = { client_id: CLIENT_ID, client_secret: SECRET };
+    for (const body of [
+      {},
+      { client_id: CLIENT_ID },
+      { client_secret: SECRET },
+      { ...good, client_id: '1234567890.1234567890123' },
+      { ...good, client_id: 'abc.apps.googleusercontent.com.example.com' },
+      { ...good, client_id: `${'1'.repeat(180)}.apps.googleusercontent.com` },
+      { ...good, client_secret: 'k'.repeat(7) },
+      { ...good, client_secret: `${'k'.repeat(201)}${SECRET}` },
+    ]) {
+      const refused = await connect(ctx, body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(refused.body.error.code).toBe('validation_failed');
+      expect(JSON.stringify(refused.body)).not.toContain(SECRET);
+    }
+    expect(await one(ctx, 'gmail')).toMatchObject({
+      status: 'off',
+      sign_in: null,
+      config: { client_id: '', secret_stored: false },
+    });
+    expect(ctx.keychain.values.has(SECRET_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'gmail')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it("registers Google's server in every folder with add-json, the secret in that command's environment only, and connects once signed in", async () => {
+    const ctx = await start();
+    await recording(ctx, async (calls) => {
+      expect((await connect(ctx, { client_id: ` ${CLIENT_ID} `, client_secret: ` ${SECRET} ` })).status).toBe(202);
+      expect(await settledAs(ctx, 'ok', 'the sign-in')).toMatchObject({
+        via: 'Gmail MCP · your own Google client',
+        config: { client_id: CLIENT_ID, secret_stored: true },
+      });
+      for (const dir of ctx.dirs) {
+        expect(serverIn(dir)).toEqual({
+          type: 'http',
+          url: 'https://gmailmcp.googleapis.com/mcp/v1',
+          oauth: { clientId: CLIENT_ID, callbackPort: 3119, scopes: SCOPES },
+        });
+        // Claude Code keeps its own copy, out of its config.
+        expect(secretIn(dir)).toBe(SECRET);
+      }
+      const adds = (await calls()).filter(([command]) => command === 'add-json');
+      expect(adds).toHaveLength(ctx.dirs.length);
+      for (const add of adds) expect(add).toContain('--client-secret');
+      expect(JSON.stringify(await calls())).not.toContain(SECRET);
+    });
+    expect(ctx.keychain.values.get(SECRET_KEY)).toBe(SECRET);
+    expect(await mcpServer(ctx, 'gmail')).toMatchObject({ transport: 'http', used_by: 'gmail' });
+  });
+
+  it('signs in again and registers nothing when Reconnect keeps the client; a new secret or client ID adds the server again in every folder', async () => {
+    const ctx = await start();
+    await recording(ctx, async (calls) => {
+      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+      await settledAs(ctx, 'ok', 'the sign-in');
+      const before = await calls();
+      await connect(ctx, {});
+      await settledAs(ctx, 'ok', 'Reconnect');
+      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+      await settledAs(ctx, 'ok', 'Reconnect with the same client');
+      expect(await calls()).toEqual(before);
+
+      await connect(ctx, { client_secret: NEW_SECRET });
+      await until(
+        async () => ctx.dirs.map(secretIn),
+        (held) => held.every((secret) => secret === NEW_SECRET),
+        'the new secret in every folder',
+      );
+      await settledAs(ctx, 'ok', 'the new secret');
+      const removed = (await calls()).slice(before.length).filter(([command]) => command === 'remove');
+      expect(removed.length).toBeGreaterThanOrEqual(ctx.dirs.length);
+      expect(ctx.keychain.values.get(SECRET_KEY)).toBe(NEW_SECRET);
+
+      await connect(ctx, { client_id: OTHER_ID });
+      await until(
+        async () => ctx.dirs.map((dir) => serverIn(dir)?.oauth?.clientId),
+        (ids) => ids.every((id) => id === OTHER_ID),
+        'the new client in every folder',
+      );
+      expect(await settledAs(ctx, 'ok', 'the new client')).toMatchObject({
+        config: { client_id: OTHER_ID, secret_stored: true },
+      });
+      for (const dir of ctx.dirs) expect(secretIn(dir)).toBe(NEW_SECRET);
+    });
+  });
+
+  it("keeps the client when Google refuses the sign-in, with Claude Code's reason, and Reconnect tries again", async () => {
+    const ctx = await start();
+    process.env.FAKE_MCP_LOGIN = 'fail';
+    try {
+      for (const dir of ctx.dirs) ctx.probe.set(dir, 'gmail', { status: 'needs-auth' });
+      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+      const failed = await until(
+        () => one(ctx, 'gmail'),
+        (row) => row.status === 'auth' && row.sign_in === null && row.status_detail !== null,
+        'the refusal',
+      );
+      expect(failed.status_detail).toContain('Incompatible auth server');
+      expect(failed.config).toEqual({ client_id: CLIENT_ID, secret_stored: true });
+    } finally {
+      delete process.env.FAKE_MCP_LOGIN;
+    }
+    await connect(ctx, {});
+    await settledAs(ctx, 'ok', 'Reconnect');
+  });
+
+  it('reads auth once the sign-in ends, fail while the server is turned off, and Connect recovers both', async () => {
+    const ctx = await start();
+    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+    await settledAs(ctx, 'ok', 'the sign-in');
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'gmail', { status: 'needs-auth' });
+      writeFileSync(path.join(dir, 'fake-mcp-auth.json'), '[]');
+    }
+    expect((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body.data).toMatchObject({
+      status: 'auth',
+      status_detail: 'Gmail needs signing in again',
+    });
+    await connect(ctx, {});
+    await settledAs(ctx, 'ok', 'Reconnect');
+
+    await api(ctx.daemon).patch('/mcp-servers/gmail', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'gmail is turned off in MCP servers',
+    });
+    await connect(ctx, {});
+    await settledAs(ctx, 'ok', 'the connect again');
+    expect(await mcpServer(ctx, 'gmail')).toMatchObject({ enabled: true });
+  });
+
+  it('Disconnect removes the server from every folder and the held secret, and keeps the client ID', async () => {
+    const ctx = await start();
+    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+    await settledAs(ctx, 'ok', 'the sign-in');
+    expect((await api(ctx.daemon).delete('/connectors/gmail/credentials')).body.data).toMatchObject({
+      status: 'off',
+      config: { client_id: CLIENT_ID, secret_stored: false },
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toBeUndefined();
+      expect(secretIn(dir)).toBeUndefined();
+    }
+    expect(ctx.keychain.values.has(SECRET_KEY)).toBe(false);
+
+    const none = await connect(ctx, {});
+    expect([none.status, none.body.error.code]).toEqual([400, 'validation_failed']);
+    await connect(ctx, { client_secret: SECRET });
+    await settledAs(ctx, 'ok', 'Connect with the kept client ID');
+    for (const dir of ctx.dirs) expect(serverIn(dir).oauth.clientId).toBe(CLIENT_ID);
+  });
+
+  it('leaves a gmail server added by hand as any other: registered in every folder with no secret, and copied to one that lacks it', async () => {
+    const ctx = await start();
+    const added = await api(ctx.daemon).post('/mcp-servers', {
+      name: 'gmail',
+      transport: 'http',
+      target: 'https://mcp.example.com/gmail',
+      scope: 'user',
+    });
+    expect(added.status).toBe(201);
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ url: 'https://mcp.example.com/gmail' });
+    const more = await api(ctx.daemon).post('/agent-accounts');
+    const third = path.join(ctx.daemon.dataDir, 'accounts', more.body.data.account.id);
+    await signIn(third, 'third@example.com', 'pro');
+    await api(ctx.daemon).post(`/agent-accounts/${more.body.data.account.id}/checks`);
+    await until(
+      async () => serverIn(third),
+      (server) => server?.url === 'https://mcp.example.com/gmail',
+      'the hand-added server copied to the new account',
+    );
+  });
+
+  it('adds the server, with its secret, to a Claude account added after Connect', async () => {
+    const ctx = await start();
+    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+    await settledAs(ctx, 'ok', 'the sign-in');
+    const added = await api(ctx.daemon).post('/agent-accounts');
+    const third = path.join(ctx.daemon.dataDir, 'accounts', added.body.data.account.id);
+    await signIn(third, 'third@example.com', 'pro');
+    await api(ctx.daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
+    await until(
+      async () => [serverIn(third), secretIn(third)],
+      ([server, secret]) => server?.oauth?.clientId === CLIENT_ID && secret === SECRET,
+      'the server in the new account',
+    );
+  });
+
+  it('never lets the client secret out: not in a response, an event, the log, a row, a config file or an argument', async () => {
+    const ctx = await start();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    await recording(ctx, async () => {
+      // A server that echoes the secret in its failure reads without it.
+      for (const dir of ctx.dirs) {
+        ctx.probe.set(dir, 'gmail', { status: 'failed', error: `invalid_client for client_secret=${SECRET}` });
+      }
+      bodies.push((await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET })).body);
+      await until(
+        () => one(ctx, 'gmail'),
+        (row) => row.status !== 'off' && row.sign_in === null,
+        'the failed sign-in',
+      );
+      bodies.push((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body);
+      bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+      bodies.push((await api(ctx.daemon).get('/mcp-servers/gmail')).body);
+      bodies.push((await connect(ctx, { client_id: CLIENT_ID, client_secret: `${'k'.repeat(201)}${SECRET}` })).body);
+      bodies.push((await api(ctx.daemon).patch('/connectors/gmail', { config: { client_secret: SECRET } })).body);
+      for (const dir of ctx.dirs) ctx.probe.set(dir, 'gmail', {});
+      bodies.push((await api(ctx.daemon).post('/mcp-servers/gmail/checks', {})).body);
+      await connect(ctx, { client_secret: SECRET });
+      await settledAs(ctx, 'ok', 'the second connect');
+      bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+      bodies.push((await api(ctx.daemon).delete('/connectors/gmail/credentials')).body);
+      await ctx.daemon.app.get(McpServersService).settled();
+    });
+    close();
+
+    expect(JSON.stringify(bodies)).not.toContain(SECRET);
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    expect(ctx.daemon.log.join('\n')).not.toContain(SECRET);
+    // The rows, the Claude Code configs and the record of every `claude` argument.
+    expect(await filesHolding(ctx.daemon.dataDir, SECRET)).toEqual([]);
   });
 });
 
@@ -4149,7 +4456,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-13)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-14)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

@@ -20,7 +20,10 @@ import {
   connectorConfigSchemas,
   DEFAULT_CONNECTOR_CONFIG,
   ErrorCode,
+  GMAIL_CLIENT_ID,
+  GMAIL_SIGN_IN_AGAIN,
   GOOGLE_SCOPES,
+  gmailServer,
   HealthStatus,
   isGoogleConnector,
   jenkinsServer,
@@ -45,6 +48,7 @@ import { StartupRecovery } from '../common/recovery';
 import { connectors, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
+import { clientSecretKey } from '../mcp/client-secrets';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import {
@@ -106,6 +110,8 @@ export class ConnectorsService implements OnModuleDestroy {
   private readonly picks = new Map<ConnectorId, 'data source' | 'account'>();
   /** The last Signed-in check of a Connector read through its own CLI or the console's sign-in, not an MCP server. */
   private readonly checks = new Map<ConnectorId, SignedInCheck>();
+  /** Whether the Keychain holds Gmail's client secret; read once, then kept as Connect and Disconnect change it. */
+  private gmailSecretHeld: boolean | null = null;
   private stopping = false;
 
   constructor(
@@ -160,6 +166,7 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.AzureDevOps) {
       throw validationFailed('the Azure DevOps organization and sign-in change through Connect');
     }
+    if (id === ConnectorId.Gmail) throw validationFailed('the Google client changes through Connect');
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -277,6 +284,7 @@ export class ConnectorsService implements OnModuleDestroy {
     // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
     if (id === ConnectorId.Jenkins) await this.jenkinsSetup(input);
     else if (id === ConnectorId.AzureDevOps) await this.azureDevOpsSetup(input);
+    else if (id === ConnectorId.Gmail) await this.gmailSetup(input);
     else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null))
       pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
@@ -411,6 +419,8 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.Jenkins || id === ConnectorId.Aws || id === ConnectorId.AzureDevOps) {
       this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
     }
+    // The client ID stays for the next Connect; the secret goes. Google keeps its grant until the operator removes it.
+    if (id === ConnectorId.Gmail) await this.holdGmailSecret(null);
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
@@ -779,6 +789,40 @@ export class ConnectorsService implements OnModuleDestroy {
     return { organization, auth, token: held };
   }
 
+  /**
+   * The Google client a Gmail Connect registers: the client ID typed or kept, and the secret typed or held. `changed`
+   * when either differs from what the server was added with. 400 `validation_failed` for a client ID of another shape,
+   * and for no client ID or secret where none is kept.
+   */
+  private async gmailSetup(input: ConnectInput): Promise<{ clientId: string; secret: string; changed: boolean }> {
+    const id = ConnectorId.Gmail;
+    const stored = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config)).client_id;
+    const clientId = input.client_id ?? stored;
+    if (clientId === '') throw validationFailed('a Google client ID is required');
+    if (!GMAIL_CLIENT_ID.test(clientId))
+      throw validationFailed('a Google client ID ends in .apps.googleusercontent.com');
+    const held = await this.keychain.get(clientSecretKey(gmailServer(clientId).name));
+    const secret = input.client_secret ?? held;
+    if (secret === null) throw validationFailed('a client secret is required');
+    return { clientId, secret, changed: clientId !== stored || secret !== held };
+  }
+
+  /** Keeps Gmail's client secret in the Keychain, or removes it with `null`. */
+  private async holdGmailSecret(secret: string | null): Promise<void> {
+    const key = clientSecretKey((CONNECTOR_SERVERS[ConnectorId.Gmail] as McpSpec).name);
+    if (secret === null) await this.keychain.delete(key);
+    else await this.keychain.set(key, secret);
+    this.gmailSecretHeld = secret !== null;
+  }
+
+  private async gmailSecretStored(): Promise<boolean> {
+    if (this.gmailSecretHeld === null) {
+      const key = clientSecretKey((CONNECTOR_SERVERS[ConnectorId.Gmail] as McpSpec).name);
+      this.gmailSecretHeld = (await this.keychain.get(key).catch(() => null)) !== null;
+    }
+    return this.gmailSecretHeld;
+  }
+
   private async signIn(
     id: ConnectorId,
     signal: AbortSignal,
@@ -928,6 +972,26 @@ export class ConnectorsService implements OnModuleDestroy {
         this.setConfig(id, { organization: setup.organization, auth: setup.auth });
         const checked = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(checked, config, true));
+        return;
+      }
+      case ConnectorId.Gmail: {
+        const setup = await this.gmailSetup(input);
+        const server = gmailServer(setup.clientId);
+        // Claude Code takes a secret only as a server is added: a new client or secret adds it again in every folder.
+        const found = await this.mcp.find(server.name);
+        if (found?.registered && setup.changed) {
+          await this.mcp.remove(server.name).catch(ignoreMissing);
+          await this.mcp.settled();
+        }
+        await this.holdGmailSecret(setup.secret);
+        this.setConfig(id, { client_id: setup.clientId });
+        const added = await this.mcp.ensureRegistered(server);
+        const checked = await this.mcp.authenticateAndCheck(server.name, {
+          signal,
+          added,
+          onUrl: (url) => onPrompt({ code: null, url }),
+        });
+        if (!signal.aborted) this.record(id, gmailReading(serverReading(checked, config)));
         return;
       }
       case ConnectorId.Microsoft365: {
@@ -1521,7 +1585,8 @@ export class ConnectorsService implements OnModuleDestroy {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         const found = await this.mcp.checkOne(server.name).catch(() => null);
         if (found === null || !found.registered) return signedOut(`${server.name} is not registered`);
-        return serverReading(found, config, KEYED.includes(id));
+        const reading = serverReading(found, config, KEYED.includes(id));
+        return id === ConnectorId.Gmail ? gmailReading(reading) : reading;
       }
     }
   }
@@ -1665,11 +1730,12 @@ export class ConnectorsService implements OnModuleDestroy {
     for (const row of riders) {
       const found = servers?.data.find((server) => server.name === CONNECTOR_SERVERS[row.id]?.name);
       if (!found?.registered || found.status === HealthStatus.Checking) continue;
-      const reading = serverReading(
+      const read = serverReading(
         found,
         JSON.parse(row.config) as Record<string, string | null>,
         KEYED.includes(row.id),
       );
+      const reading = row.id === ConnectorId.Gmail ? gmailReading(read) : read;
       // Jenkins's /mcp-health can fail while its MCP endpoint still answers: only its own check clears that.
       if (row.id === ConnectorId.Jenkins && row.status === HealthStatus.Fail && reading.status === HealthStatus.Ok) {
         continue;
@@ -1702,7 +1768,9 @@ export class ConnectorsService implements OnModuleDestroy {
           ? slackConfig(row.config)
           : row.id === ConnectorId.LokiLogs || row.id === ConnectorId.OtelLogs
             ? withSetups(row.id, stored)
-            : stored;
+            : row.id === ConnectorId.Gmail
+              ? { ...stored, secret_stored: await this.gmailSecretStored() }
+              : stored;
     const via =
       row.id === ConnectorId.NewRelicLogs && config.route === 'key'
         ? NEW_RELIC_API_VIA
@@ -1787,6 +1855,7 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Stripe,
   ConnectorId.Jenkins,
   ConnectorId.AzureDevOps,
+  ConnectorId.Gmail,
 ];
 
 /**
@@ -1918,6 +1987,10 @@ const INSTALL = {
 };
 
 const MICROSOFT_365_SIGN_IN_AGAIN = 'Microsoft 365 needs signing in again';
+
+/** Gmail's server reads `auth` once Claude Code's sign-in has ended, whatever the server said. */
+const gmailReading = (reading: Reading): Reading =>
+  reading.status === HealthStatus.Auth ? { ...reading, detail: GMAIL_SIGN_IN_AGAIN } : reading;
 const MICROSOFT_365_SIGN_IN_KEPT =
   'The server could not sign out, so its saved sign-in may remain on this Mac. Run `npx -y @softeria/ms-365-mcp-server --logout` in a terminal to clear it.';
 

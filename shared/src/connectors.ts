@@ -47,6 +47,8 @@ export enum ConnectorId {
   AzureDevOps = 'azure_devops',
   /** Mail, calendars, Teams, OneDrive and SharePoint, through Softeria's local MCP server and its own sign-in. */
   Microsoft365 = 'microsoft_365',
+  /** Gmail, through Google's hosted Gmail MCP server, the operator's own Google OAuth client and Claude Code's sign-in. */
+  Gmail = 'gmail',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
@@ -95,6 +97,7 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Aws]: 'AWS',
   [ConnectorId.AzureDevOps]: 'Azure DevOps',
   [ConnectorId.Microsoft365]: 'Microsoft 365',
+  [ConnectorId.Gmail]: 'Gmail',
 };
 
 /** How the console reaches the service (ADR 0005). */
@@ -127,13 +130,15 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Aws]: 'aws CLI + AWS MCP',
   [ConnectorId.AzureDevOps]: 'Azure DevOps MCP',
   [ConnectorId.Microsoft365]: 'Microsoft 365 MCP (Softeria)',
+  [ConnectorId.Gmail]: 'Gmail MCP · your own Google client',
 };
 
 /**
  * An OAuth app the service registered for MCP clients, for a server that offers no dynamic client registration. Its
- * one allowed redirect is `http://localhost:<callback_port>/callback`.
+ * one allowed redirect is `http://localhost:<callback_port>/callback`. `scopes`, space-separated, pins what the sign-in
+ * asks for.
  */
-export type McpOAuthClient = { client_id: string; callback_port: number };
+export type McpOAuthClient = { client_id: string; callback_port: number; scopes?: string };
 
 /** The Slack app the Slack Connector signs in through: Claude's, the one Claude Code's Slack plugin uses, or the operator's own. */
 export const SLACK_APPS = ['claude', 'own'] as const;
@@ -154,6 +159,43 @@ export function slackOAuthClient(config: { slack_app: SlackApp; client_id: strin
   return {
     client_id: config.slack_app === 'own' ? config.client_id : CLAUDE_SLACK_CLIENT_ID,
     callback_port: SLACK_CALLBACK_PORT,
+  };
+}
+
+/** A Google OAuth client's ID. It names the client and is not a secret. */
+export const GMAIL_CLIENT_ID = /^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/;
+
+/** How long a Google client secret Connect takes may be, trimmed. */
+export const GMAIL_SECRET_LENGTH = { min: 8, max: 200 } as const;
+
+/** What Gmail reads once a sign-in that worked has ended. */
+export const GMAIL_SIGN_IN_AGAIN = 'Gmail needs signing in again';
+
+/** The redirect the operator's Google client must allow: the one Claude Code builds for this callback port. */
+const GMAIL_CALLBACK_PORT = 3119;
+export const GMAIL_REDIRECT_URL = `http://localhost:${GMAIL_CALLBACK_PORT}/callback`;
+
+/** Read, compose and send, modify, and basic settings (filters): everything the operator's rights allow. */
+const GMAIL_SCOPES = ['gmail.readonly', 'gmail.compose', 'gmail.modify', 'gmail.settings.basic']
+  .map((scope) => `https://www.googleapis.com/auth/${scope}`)
+  .join(' ');
+
+/**
+ * The server the Gmail Connector registers: Google's, at the address with the send tools, signed in by Claude Code with
+ * the operator's own client. Its secret reaches Claude Code only when the server is added (`mcp-client-secret:gmail`).
+ */
+export function gmailServer(clientId: string): {
+  name: string;
+  transport: McpTransport;
+  target: string;
+  oauth: McpOAuthClient;
+} {
+  const base = CONNECTOR_SERVERS[ConnectorId.Gmail] as { name: string; target: string };
+  return {
+    name: base.name,
+    transport: McpTransport.Http,
+    target: base.target,
+    oauth: { client_id: clientId, callback_port: GMAIL_CALLBACK_PORT, scopes: GMAIL_SCOPES },
   };
 }
 
@@ -254,6 +296,12 @@ export const CONNECTOR_SERVERS: Partial<
     name: 'ms365',
     transport: McpTransport.Stdio,
     target: 'npx -y @softeria/ms-365-mcp-server --org-mode',
+  },
+  // Google's hosted server; Connect registers `gmailServer` with the operator's client.
+  [ConnectorId.Gmail]: {
+    name: 'gmail',
+    transport: McpTransport.Http,
+    target: 'https://gmailmcp.googleapis.com/mcp/v1',
   },
   // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
   [ConnectorId.CloudWatchLogs]: {
@@ -565,6 +613,8 @@ export const connectorConfigSchemas = {
     auth: z.enum(AZURE_DEVOPS_AUTHS),
   }),
   [ConnectorId.Microsoft365]: z.strictObject({}),
+  /** `client_id`: the operator's Google OAuth client, empty until the first Connect; its secret is in the Keychain. */
+  [ConnectorId.Gmail]: z.strictObject({ client_id: z.union([z.literal(''), z.string().regex(GMAIL_CLIENT_ID)]) }),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -652,6 +702,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: true },
   [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
   [ConnectorId.Microsoft365]: {},
+  [ConnectorId.Gmail]: { client_id: '' },
 };
 
 /**
@@ -672,9 +723,15 @@ export const connectBodySchema = z.object({
   username: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */
   datasource_uid: z.string().optional(),
-  /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
+  /** Slack: the Slack app to sign in through. Left out keeps the one kept. */
   slack_app: z.enum(SLACK_APPS).optional(),
-  client_id: z.string().trim().regex(SLACK_CLIENT_ID).optional(),
+  /**
+   * Slack: the operator's own app's client ID (`SLACK_CLIENT_ID`). Gmail: the operator's Google client ID
+   * (`GMAIL_CLIENT_ID`). Each Connector checks its own shape; left out keeps the one kept.
+   */
+  client_id: z.string().trim().max(200).optional(),
+  /** Gmail: the Google client's secret, which goes to the Keychain; left out keeps the one held. */
+  client_secret: z.string().trim().min(GMAIL_SECRET_LENGTH.min).max(GMAIL_SECRET_LENGTH.max).optional(),
   /** CloudWatch and AWS: the AWS profile to sign in. */
   profile: z.string().optional(),
   /** AWS: the AWS MCP Server's region (one of `AWS_MCP_REGIONS`), and whether Sessions may change AWS. */

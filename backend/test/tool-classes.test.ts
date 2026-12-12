@@ -489,6 +489,127 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
   });
 });
 
+describe('the Action Log summary of a Gmail call', () => {
+  const MARKER = 'marker-value-9a3f';
+  const mail = {
+    to: ['ops@example.com'],
+    cc: ['lead@example.com'],
+    bcc: ['audit@example.com'],
+    subject: 'Checkout outage update',
+    body: MARKER,
+    htmlBody: `<p>${MARKER}</p>`,
+    attachments: [{ filename: 'notes.txt', content: MARKER, mimeType: 'text/plain' }],
+  };
+
+  it("shows a draft's subject and recipients, never its body or attachment", () => {
+    expect(callSummary('gmail', 'create_draft', mail)).toBe(
+      'create_draft, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
+    );
+    expect(callSummary('gmail', 'update_draft', { draftId: 'r-4417', ...mail })).toBe(
+      'update_draft, draftId r-4417, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
+    );
+    expect(callSummary('gmail', 'create_draft', { replyToMessageId: '18c2f0a9', body: MARKER })).toBe(
+      'create_draft, replyToMessageId 18c2f0a9',
+    );
+    for (const tool of ['create_draft', 'update_draft']) {
+      expect(callSummary('gmail', tool, { draftId: 'r-1', ...mail }), tool).not.toContain(MARKER);
+    }
+  });
+
+  it('shows a send, reply or forward by its message, subject and recipients, never its text or attachment', () => {
+    expect(callSummary('gmail', 'send_message', { ...mail, replyThreadId: '18c2f0a9' })).toBe(
+      'send_message, replyThreadId 18c2f0a9, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
+    );
+    expect(callSummary('gmail', 'send_message', { draftId: 'r-4417' })).toBe('send_message, draftId r-4417');
+    // A recipient sent as one string is logged as a list of one is.
+    expect(callSummary('gmail', 'send_message', { to: 'ops@example.com', cc: 'lead@example.com', body: MARKER })).toBe(
+      'send_message, to ops@example.com, lead@example.com',
+    );
+    expect(
+      callSummary('gmail', 'reply', {
+        messageId: '18c3',
+        replyAll: true,
+        body: MARKER,
+        htmlBody: MARKER,
+        cc: ['lead@example.com'],
+      }),
+    ).toBe('reply, messageId 18c3, to lead@example.com');
+    expect(
+      callSummary('gmail', 'forward', {
+        messageId: '18c3',
+        to: ['vendor@example.com'],
+        forwardText: MARKER,
+        attachments: mail.attachments,
+      }),
+    ).toBe('forward, messageId 18c3, to vendor@example.com');
+    expect(
+      callSummary('gmail', 'apply_sensitive_thread_label', { threadId: '18c2', labelOption: 'CONFIDENTIAL' }),
+    ).toBe('apply_sensitive_thread_label, threadId 18c2, labelOption CONFIDENTIAL');
+    for (const tool of ['send_message', 'reply', 'forward']) {
+      expect(callSummary('gmail', tool, { messageId: 'm', forwardText: MARKER, ...mail }), tool).not.toContain(MARKER);
+    }
+  });
+
+  it('shows the thread, message or draft by id, a search by its query, capped and redacted', () => {
+    expect(callSummary('gmail', 'get_thread', { threadId: '18c2f0a9b1d4e5f6', messageFormat: 'FULL' })).toBe(
+      'get_thread, threadId 18c2f0a9b1d4e5f6',
+    );
+    expect(callSummary('gmail', 'trash_message', { messageId: '18c2f0a9' })).toBe('trash_message, messageId 18c2f0a9');
+    expect(callSummary('gmail', 'get_draft', { draftId: 'r-4417' })).toBe('get_draft, draftId r-4417');
+    expect(
+      callSummary('gmail', 'search_threads', { query: 'from:alerts@example.com newer_than:1d', pageSize: 20 }),
+    ).toBe('search_threads, "from:alerts@example.com newer_than:1d"');
+    const long = callSummary('gmail', 'search_threads', { query: 'x'.repeat(5000) });
+    expect(long.length).toBeLessThan(200);
+    expect(long).toContain('…');
+    expect(callSummary('gmail', 'search_threads', { query: 'password=hunter2' })).not.toContain('hunter2');
+    expect(callSummary('gmail', 'list_labels', {})).toBe('list_labels');
+  });
+
+  it('shows the labels a call adds or removes, a new label by name, and a filter by its criteria and labels', () => {
+    expect(callSummary('gmail', 'label_thread', { threadId: '18c2', labelIds: ['Label_7', 'STARRED'] })).toBe(
+      'label_thread, threadId 18c2, labelIds Label_7, STARRED',
+    );
+    expect(
+      callSummary('gmail', 'update_message_labels', {
+        messageId: '18c3',
+        addLabelIds: ['Label_7'],
+        removeLabelIds: ['INBOX', 'UNREAD'],
+      }),
+    ).toBe('update_message_labels, messageId 18c3, addLabelIds Label_7, removeLabelIds INBOX, UNREAD');
+    expect(callSummary('gmail', 'create_label', { displayName: 'Outages', colorPreset: 'red' })).toBe(
+      'create_label, "Outages"',
+    );
+    expect(
+      callSummary('gmail', 'create_filter', {
+        criteria: { from: 'alerts@example.com', to: 'ops@example.com', subject: 'Down', query: 'has:attachment' },
+        action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] },
+      }),
+    ).toBe('create_filter, addLabelIds Label_7, removeLabelIds INBOX, "has:attachment", "Down", to ops@example.com');
+  });
+
+  it("logs a call to Google's Gmail server under another name the same way, in any case", () => {
+    for (const server of [
+      'gmail',
+      'Gmail',
+      'GMAIL',
+      'gmail-work',
+      'google-gmail',
+      'claude_ai_Gmail',
+      'plugin_gmail_gmail',
+    ]) {
+      expect(callSummary(server, 'create_draft', mail), server).toBe(
+        'create_draft, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
+      );
+      expect(isClassedTool(`mcp__${server}__create_draft`), server).toBe(true);
+    }
+    for (const server of ['gmailer', 'my-gmail', 'google-docs', 'mail']) {
+      expect(isClassedTool(`mcp__${server}__create_draft`), server).toBe(false);
+    }
+    expect(toolNote('gmail')).toBeNull();
+  });
+});
+
 describe('which tools belong to a server with classes', () => {
   it('names a tool of a classed server under any of its names, so the Action Log summarises its call', () => {
     for (const tool of [

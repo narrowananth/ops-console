@@ -39,6 +39,7 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Aws]: 'aws',
   [ConnectorId.AzureDevOps]: 'azuredevops',
   [ConnectorId.Microsoft365]: 'microsoft',
+  [ConnectorId.Gmail]: 'gmail',
 };
 
 /** Words in an MCP Server's name or command that say whose it is; the first match wins. */
@@ -53,6 +54,7 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/sentry/, 'sentry'],
   [/shopify/, 'shopify'],
   [/slashdocs/, 'slashdocs'],
+  [/gmail/, 'gmail'],
   [/google-docs/, 'googledocs'],
   [/google-sheets/, 'googlesheets'],
   [/google-drive/, 'googledrive'],
