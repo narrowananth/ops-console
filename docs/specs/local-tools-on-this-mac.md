@@ -47,12 +47,25 @@ wants a Session to use them with no setup in the console, as their own terminal 
     `opentofu`, AWS `awscli`, `gcloud` the `gcloud-cli` cask, `az` `azure-cli`. The command is fixed per tool. The
     operator's click starts it; the agent has no tool to start it.
 5b. `POST /machine/local-tools/install` takes `{ ids }`, one or more program ids, answers 202 with the list at once and
-    installs one at a time in the background. A tile being installed shows a spinner and "Installing…" and the list
-    reads again every 3 seconds until none is. A finished install looks at that tool again and shows what it found. A
-    failed one shows "install failed: <reason>" on its tile until the next try or Sync. A second request while one runs is
-    refused with `invalid_state`, and an id that is already installed is skipped.
-5c. Homebrew missing is refused with "Homebrew is missing: install it from brew.sh", and nothing runs. A tool installed
-    this way that is stopped (Docker without `colima start`) reads "installed, not running", as in 2.
+    installs one at a time in the background. A request while an install runs queues behind it; an id that is already
+    installed, or already installing, is skipped.
+5c. While Homebrew installs a program, its tile's button reads "Installing…" with a spinner and is disabled, and under it
+    are Homebrew's last 8 lines, out and error together, each cut at 300 characters. Each new line reaches the page over
+    the socket (`local_tool.changed`) as Homebrew prints it, with secret values masked as everywhere else; the list also
+    reads again every 3 seconds while one installs. The lines are kept in the daemon's memory, so a page that loads
+    mid-install shows the same. Other tiles, Sync and "Install N missing" stay usable.
+5d. When Homebrew ends well, the daemon looks at that program alone again, on the login PATH as it is then, before its
+    tile stops reading as installing, and sends the row: the tile shows it installed with its version, with no Sync. A
+    Sync whose scan began before the install ended keeps that newer row.
+5e. When Homebrew exits non-zero, runs past 10 minutes or is gone when the install starts, the tile shows "install
+    failed: <reason>", where the reason is Homebrew's last `Error:` line, even when more lines follow it, else what went
+    wrong ("brew exited with code 1", "brew stopped (signal SIGKILL)", "took longer than 10 min", "Homebrew is missing").
+    Running out of time stops Homebrew and everything it started (SIGTERM, then SIGKILL after 2 seconds), and the next
+    queued install starts once they have all stopped. Homebrew's last lines stay under it, and the button reads "Try
+    again". The failure stays until the next install of it or Sync.
+5f. Homebrew missing when the operator presses Install is refused with "Homebrew is missing: install it from brew.sh",
+    shown under the section title, and nothing runs. A tool installed this way that is stopped (Docker without `colima
+    start`) reads "installed, not running", as in 2.
 
 ### Telling the agent
 
@@ -100,18 +113,25 @@ None.
 ```json
 { "data": [ { "id": "kubectl", "name": "kubectl", "found": true, "version": "v1.31.0",
   "detail": null, "installing": false, "items": [ { "name": "dev-cluster", "note": "current" }, { "name": "prod-cluster", "note": null } ],
-  "kind": "tool", "used_by": [], "installable": true, "hint": null } ] }
+  "kind": "tool", "used_by": [], "installable": true, "hint": null, "output": [], "install_failed": false } ] }
 ```
 
 `id` is one of `docker`, `kubectl`, `helm`, `terraform`, `tofu`, `aws`, `gcloud`, `az`, then the Connector programs.
-`installing` is true while Homebrew runs for it. `items` are names only. No field holds a token, a path to a credential or
-a certificate.
+`installing` is true while Homebrew runs for it or it waits its turn. `output` holds Homebrew's last 8 lines while it
+installs the program and after its install failed, and is empty otherwise. `install_failed` is true after a failed
+install, with the reason in `detail`, until the next install or Sync. `items` are names only. No field holds a token, a
+path to a credential or a certificate.
 
 ### `POST /machine/local-tools/install`
 
 Body `{ "ids": ["kubectl", "helm"] }`. Answers 202 with the list. `validation_failed` for an empty list, an unknown id or
-a program the console cannot install; `invalid_state` while an install runs or when Homebrew is missing; a failed install
-is shown on its tile, not returned.
+a program the console cannot install; `invalid_state` when Homebrew is missing. A failed install is shown on its tile,
+not returned.
+
+### `local_tool.changed` (WebSocket)
+
+`{ "tool": <one row as above> }`, sent on each new line of Homebrew's output, when an install ends and when it fails.
+The page puts the row into its list in place.
 
 ## UI
 
@@ -119,9 +139,10 @@ is shown on its tile, not returned.
   in to."), with Sync and, when tools are missing, "Install N missing". Eight tiles, each with the tool's brand icon and
   name. Installed: the version and its facts as small chips, the current kube context first; a stopped Docker shows
   "installed, not running". Not installed: "Not installed" and an Install button.
-- **States**: reading ("Reading…" on first start), listed, installing (spinner, "Installing…"), install failed (reason on
-  the tile), a list that does not load ("Could not read: <reason>"), and a tool whose check failed, which shows the
-  reason.
+- **States**: reading ("Reading…" on first start), listed, installing (the button reads "Installing…" with a spinner and
+  is disabled; Homebrew's last lines below, in small monospace), installed (version and facts, as soon as Homebrew ends),
+  install failed ("install failed: <reason>" in the warning colour, Homebrew's last lines below, and "Try again"), a list
+  that does not load ("Could not read: <reason>"), and a tool whose check failed, which shows the reason.
 
 ## Rejected
 
@@ -139,9 +160,10 @@ is shown on its tile, not returned.
 ## Seams
 
 - **Detection** (backend, fake binaries on PATH, `backend/test/local-tools.test.ts`): 1 to 4.
-- **Install** (backend, fake Homebrew): 5a to 5c.
+- **Install** (backend, fake Homebrew): 5a to 5f.
+- **`brew` itself** (backend, a `brew` script on the PATH): what it prints, a non-zero exit, a missing `brew`, a timeout.
 - **Prompt note** (backend, fake agent runtime): 6.
-- **Section** (frontend e2e, API mocked, `frontend/e2e/local-tools.spec.ts`): 5, 5b, UI states.
+- **Section** (frontend e2e, API and socket mocked, `frontend/e2e/local-tools.spec.ts`): 5, 5b to 5e, UI states.
 - **A real Docker, kubectl and Terraform** (by hand): 2.
 
 ## Out of scope

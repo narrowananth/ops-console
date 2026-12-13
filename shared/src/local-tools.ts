@@ -52,16 +52,16 @@ export type LocalToolItem = z.infer<typeof localToolItemSchema>;
  * A tool found on the operator's login PATH. `detail` is a short state ("installed, not running", the reason a check
  * failed); `items` hold names only, never a token, a certificate or a path to a credential.
  */
-const localToolSchema = z.object({
+export const localToolSchema = z.object({
   id: localToolIdSchema,
   name: z.string(),
   found: z.boolean(),
   version: z.string().nullable(),
   detail: z.string().nullable(),
-  /** True while Homebrew installs it. */
+  /** True while Homebrew installs it, or waits to. */
   installing: z.boolean(),
   items: z.array(localToolItemSchema),
-  /** The fields below default, so a daemon from before Connector programs still parses. */
+  /** The fields below default, so an older daemon still parses. */
   kind: localToolKindSchema.default('tool'),
   /** The Connectors that use it, by name; empty for a Local tool. */
   used_by: z.array(z.string()).default([]),
@@ -69,6 +69,10 @@ const localToolSchema = z.object({
   installable: z.boolean().default(true),
   /** Where to get a program the console cannot install; null otherwise. */
   hint: z.string().nullable().default(null),
+  /** Homebrew's last lines while it installs this program and after its install failed; empty otherwise. */
+  output: z.array(z.string()).default([]),
+  /** Its last install failed; `detail` says why. Stays until the next install or Sync. */
+  install_failed: z.boolean().default(false),
 });
 
 export type LocalTool = z.infer<typeof localToolSchema>;

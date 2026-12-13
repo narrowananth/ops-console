@@ -1,10 +1,11 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, type LocalTool } from '@ops-console/shared';
+import { AccessMode, type LocalTool, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type LocalToolsHost, MacHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
-import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { rememberSecret } from '../src/secrets/secret-values';
+import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
 import { tempDir } from './helpers';
 
@@ -114,6 +115,8 @@ describe('Local tools on this Mac', () => {
         used_by: [],
         installable: true,
         hint: null,
+        output: [],
+        install_failed: false,
       });
       expect(calls).toEqual(['nginx -v']);
     });
@@ -339,19 +342,74 @@ describe('Local tools on this Mac', () => {
       ]);
     });
 
-    it('shows the row as installing while Homebrew runs, and refuses a second request meanwhile', async () => {
-      let release: () => void = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const { host } = await mac({}, ['brew'], () => gate);
+    /** The rows the socket sent for `id`, in order. */
+    const sent = (events: WsEvent[], id: string): LocalTool[] =>
+      events.flatMap((event) =>
+        event.event === 'local_tool.changed' && event.data.tool.id === id ? [event.data.tool] : [],
+      );
+
+    it('shows the row as installing while Homebrew runs, and queues a second request behind it', async () => {
+      const held = gate();
+      const { host, brewed } = await mac({}, ['brew'], (_bin, args) =>
+        args.includes('helm') ? held.promise : Promise.resolve(),
+      );
       const daemon = await start(host);
       await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
       expect(row(await listOf(daemon), 'helm')).toMatchObject({ found: false, installing: true });
       const second = await api(daemon).post('/machine/local-tools/install', { ids: ['az'] });
-      expect(second.status).toBe(409);
-      expect(second.body.error.code).toBe('invalid_state');
-      release();
+      expect(second.status).toBe(202);
+      expect(row(second.body.data, 'az')).toMatchObject({ installing: true });
+      // Only one Homebrew runs: the second waits for the first.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(brewed).toEqual([['install', 'helm']]);
+      held.open();
+      await until(
+        async () => await listOf(daemon),
+        (list) => !row(list, 'helm')?.installing && !row(list, 'az')?.installing,
+        'both installs to end',
+      );
+      expect(brewed).toEqual([
+        ['install', 'helm'],
+        ['install', 'azure-cli'],
+      ]);
+    });
+
+    it('streams Homebrew’s last lines, masked, to the row while it installs, over the socket and in the list', async () => {
+      rememberSecret('ghp_installsecret0123456789');
+      const held = gate();
+      const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
+        say('==> Fetching helm\nusing token ghp_installsecret0123456789\n');
+        for (let n = 1; n <= 20; n++) say(`line ${n}\n`);
+        say('==> Pouring helm');
+        say('--3.16.0.bottle.tar.gz\n');
+        await held.promise;
+      });
+      const daemon = await start(host);
+      const socket = await listen(daemon);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
+      const running = await until(
+        async () => row(await listOf(daemon), 'helm'),
+        (tool) => tool?.output.at(-1) === '==> Pouring helm--3.16.0.bottle.tar.gz',
+        'the last line',
+      );
+      expect(running).toMatchObject({ found: false, installing: true, install_failed: false });
+      // The last eight lines, with a line Homebrew printed in two pieces joined.
+      expect(running?.output).toEqual([
+        'line 14',
+        'line 15',
+        'line 16',
+        'line 17',
+        'line 18',
+        'line 19',
+        'line 20',
+        '==> Pouring helm--3.16.0.bottle.tar.gz',
+      ]);
+      const live = sent(socket.events, 'helm');
+      expect(live.every((tool) => tool.installing)).toBe(true);
+      expect(live.some((tool) => tool.output.includes('==> Fetching helm'))).toBe(true);
+      expect(live.some((tool) => tool.output.includes('using token [redacted]'))).toBe(true);
+      expect(JSON.stringify(live)).not.toContain('ghp_installsecret');
+      held.open();
       await until(
         async () => row(await listOf(daemon), 'helm'),
         (tool) => tool?.installing === false,
@@ -359,7 +417,145 @@ describe('Local tools on this Mac', () => {
       );
     });
 
-    it('shows why an install failed on its row, until the next try', async () => {
+    it('shows an installed program with its version the moment its install ends, asking only it again', async () => {
+      // az answers at once on the first scan and hangs after: a full scan once Homebrew ends would wait on it.
+      const slow = gate();
+      let azAsked = 0;
+      const answers: Record<string, string | (() => Promise<string>)> = {
+        'az --version': async () => {
+          if (azAsked++ > 0) await slow.promise;
+          return 'azure-cli 2.93.0';
+        },
+      };
+      const { host, calls } = await mac(answers, ['brew', 'az'], async (bin) => {
+        const file = path.join(bin, 'kubectl');
+        await writeFile(file, '#!/bin/sh\n');
+        await chmod(file, 0o755);
+        Object.assign(answers, {
+          'kubectl version --client': 'Client Version: v1.31.0',
+          'kubectl config get-contexts -o name': 'dev\n',
+          'kubectl config current-context': 'dev\n',
+        });
+      });
+      const daemon = await start(host);
+      await listOf(daemon);
+      const before = calls.length;
+      const socket = await listen(daemon);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['kubectl'] });
+      const done = await until(
+        async () => row(await listOf(daemon), 'kubectl'),
+        (tool) => tool?.installing === false,
+        'the install to end',
+      );
+      expect(done).toMatchObject({ found: true, version: 'v1.31.0', install_failed: false, output: [] });
+      expect(calls.slice(before).every((call) => call.startsWith('kubectl '))).toBe(true);
+      // The socket brings the installed row, so a page shows it without a Sync.
+      const last = await until(
+        () => sent(socket.events, 'kubectl').at(-1),
+        (tool) => tool?.found === true,
+        'the installed row on the socket',
+      );
+      expect(last).toMatchObject({ installing: false, version: 'v1.31.0' });
+      slow.open();
+    });
+
+    it('keeps an install that ended during a Sync, whose scan looked before it', async () => {
+      // az hangs from the second scan on, so the Sync's scan ends only when the test says.
+      const slow = gate();
+      const held = gate();
+      let azAsked = 0;
+      const answers: Record<string, string | (() => Promise<string>)> = {
+        'az --version': async () => {
+          if (azAsked++ > 0) await slow.promise;
+          return 'azure-cli 2.93.0';
+        },
+      };
+      const { host } = await mac(answers, ['brew', 'az'], async (bin) => {
+        await held.promise;
+        const file = path.join(bin, 'kubectl');
+        await writeFile(file, '#!/bin/sh\n');
+        await chmod(file, 0o755);
+        Object.assign(answers, {
+          'kubectl version --client': 'Client Version: v1.31.0',
+          'kubectl config get-contexts -o name': 'dev\n',
+          'kubectl config current-context': 'dev\n',
+        });
+      });
+      const daemon = await start(host);
+      await listOf(daemon);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['kubectl'] });
+      const synced = api(daemon)
+        .post('/machine/local-tools/refresh', {})
+        .then((res) => res);
+      await until(
+        () => azAsked,
+        (count) => count === 2,
+        'the Sync to look at az',
+      );
+      held.open();
+      await until(
+        async () => row(await listOf(daemon), 'kubectl'),
+        (tool) => tool?.installing === false,
+        'the install to end',
+      );
+      slow.open();
+      expect(row((await synced).body.data, 'kubectl')).toMatchObject({ found: true, version: 'v1.31.0' });
+      expect(row(await listOf(daemon), 'kubectl')).toMatchObject({ found: true, version: 'v1.31.0' });
+    });
+
+    it('keeps a failed install on its row, with Homebrew’s error and last lines, until Sync', async () => {
+      const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
+        say('==> Fetching helm\nError: helm: no bottle available!\n');
+        say('You can try to install from source with:\n  brew install --build-from-source helm\n');
+        // A line printed after the install ended is not kept.
+        setTimeout(() => say('printed late\n'), 0);
+        throw new Error('brew exited with code 1');
+      });
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
+      const failed = await until(
+        async () => row(await listOf(daemon), 'helm'),
+        (tool) => tool?.installing === false,
+        'the failure',
+      );
+      expect(failed).toMatchObject({
+        found: false,
+        install_failed: true,
+        detail: 'install failed: Error: helm: no bottle available!',
+        output: [
+          '==> Fetching helm',
+          'Error: helm: no bottle available!',
+          'You can try to install from source with:',
+          '  brew install --build-from-source helm',
+        ],
+      });
+      // A read later still shows it, with no line printed after the end; Sync clears it.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(row(await listOf(daemon), 'helm')).toMatchObject({ install_failed: true });
+      expect(row(await listOf(daemon), 'helm')?.output).not.toContain('printed late');
+      const synced = await api(daemon).post('/machine/local-tools/refresh', {});
+      expect(row(synced.body.data, 'helm')).toMatchObject({ install_failed: false, detail: null, output: [] });
+    });
+
+    it('names Homebrew’s last Error line even when more than eight lines follow it', async () => {
+      const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
+        say('Error: first problem\n==> Cleaning up\nError: hashicorp/tap is not reachable\n');
+        for (let n = 1; n <= 10; n++) say(`hint ${n}\n`);
+        throw new Error('brew exited with code 1');
+      });
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['terraform'] });
+      const failed = await until(
+        async () => row(await listOf(daemon), 'terraform'),
+        (tool) => tool?.installing === false,
+        'the failure',
+      );
+      expect(failed?.detail).toBe('install failed: Error: hashicorp/tap is not reachable');
+      expect(failed?.output).toHaveLength(8);
+      expect(failed?.output.at(-1)).toBe('hint 10');
+    });
+
+    it('shows Homebrew’s own message when it printed no error line', async () => {
       const { host } = await mac({}, ['brew'], async () => {
         throw new Error('Error: No available formula\nsecond line');
       });
@@ -370,7 +566,65 @@ describe('Local tools on this Mac', () => {
         (tool) => tool?.installing === false && tool.detail !== null,
         'the failure',
       );
-      expect(failed).toMatchObject({ found: false, detail: 'install failed: Error: No available formula' });
+      expect(failed).toMatchObject({
+        found: false,
+        install_failed: true,
+        detail: 'install failed: Error: No available formula',
+      });
+    });
+
+    describe('Homebrew on the Mac', () => {
+      /** A folder at the head of the PATH, holding a `brew` that runs `script`. */
+      async function brewOnPath(script: string): Promise<NodeJS.ProcessEnv> {
+        const bin = await tempDir('fake-brew');
+        await writeFile(path.join(bin, 'brew'), `#!/bin/sh\n${script}\n`);
+        await chmod(path.join(bin, 'brew'), 0o755);
+        return { ...process.env, PATH: `${bin}:/bin:/usr/bin` };
+      }
+
+      it('hands on what Homebrew prints, out and error, as it prints it', async () => {
+        const env = await brewOnPath('echo "==> Fetching $2"; echo "==> Pouring $2" >&2');
+        let printed = '';
+        await new MacHost().brew(['install', 'helm'], env, (text) => {
+          printed += text;
+        });
+        expect(printed).toContain('==> Fetching helm\n');
+        expect(printed).toContain('==> Pouring helm\n');
+      });
+
+      it('fails on a non-zero exit, a Homebrew that is missing, and one that runs out of time', async () => {
+        const failing = await brewOnPath('echo "Error: $2: no bottle available!" >&2; exit 1');
+        let printed = '';
+        await expect(
+          new MacHost().brew(['install', 'helm'], failing, (text) => {
+            printed += text;
+          }),
+        ).rejects.toThrow('brew exited with code 1');
+        expect(printed).toContain('Error: helm: no bottle available!');
+
+        const empty = await tempDir('no-brew');
+        await expect(
+          new MacHost().brew(['install', 'helm'], { ...process.env, PATH: empty }, () => {}),
+        ).rejects.toThrow('Homebrew is missing');
+
+        const killed = await brewOnPath('kill -KILL $$');
+        await expect(new MacHost().brew(['install', 'helm'], killed, () => {})).rejects.toThrow(
+          'brew stopped (signal SIGKILL)',
+        );
+      });
+
+      it('stops a Homebrew that runs out of time with everything it started, one that ignores SIGTERM too', async () => {
+        const pidFile = path.join(await tempDir('brew-pid'), 'child');
+        // `trap '' TERM` is inherited: neither brew nor its child stops on SIGTERM.
+        const stuck = await brewOnPath(`trap '' TERM\nsleep 30 &\necho $! > "${pidFile}"\nwait`);
+        // Long enough for a shell to start on a busy Mac, which can take most of a second.
+        await expect(new MacHost().brew(['install', 'helm'], stuck, () => {}, 3000)).rejects.toThrow(
+          'took longer than 3 s',
+        );
+        const child = Number(await readFile(pidFile, 'utf8'));
+        // By the time it rejects, the child is gone, so the next install starts on a quiet Mac.
+        expect(() => process.kill(child, 0)).toThrow();
+      });
     });
 
     it('skips a tool that is already installed, and refuses when Homebrew is missing', async () => {

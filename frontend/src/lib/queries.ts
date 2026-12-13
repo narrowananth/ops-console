@@ -54,6 +54,7 @@ import {
   healthSchema,
   keychainHandoverSchema,
   keychainWaitSchema,
+  type LocalTool,
   type LocalToolInstall,
   type LogSetup,
   type LogSource,
@@ -816,6 +817,13 @@ export function useRefreshLocalTools() {
     mutationFn: () => apiSend('POST', '/machine/local-tools/refresh', undefined, localToolListSchema),
     onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
   });
+}
+
+/** Puts a program's row from `local_tool.changed` into the cached list: Homebrew's newest lines, the end, the failure. */
+export function patchLocalTool(client: ReturnType<typeof useQueryClient>, tool: LocalTool): void {
+  client.setQueryData<LocalTool[]>(queryKeys.localTools, (list) =>
+    list?.map((one) => (one.id === tool.id ? tool : one)),
+  );
 }
 
 /** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */

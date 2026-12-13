@@ -19,6 +19,7 @@ On this Mac lists eight tools: Docker, kubectl, Helm, Terraform, OpenTofu, AWS, 
    - `hint`: for a program that is not installable, where to get it. Null otherwise.
 4. Integrations shows the eight Local tool tiles under On this Mac. The nine are their own section, "Used by Connectors", after it: name, version, and "Used by GitHub". The side tab lists both under PROGRAMS: **On this Mac** counts the eight tools, **Used by Connectors** counts the nine, and each shows only its own section when picked; All shows both. A program that is missing shows "Not installed" and an Install button when it is installable, else its hint. Each section has its own Sync, which looks at both, and its own "Install N missing", which counts only its missing installable programs. A daemon from before this change lists none of the nine, so the section and its side tab entry do not show.
 5. Installing runs a fixed Homebrew command: `gh` is `brew install gh`, `github-mcp-server` is `brew install github-mcp-server`, `glab` is `brew install glab`, `uvx` is `brew install uv`. `pup`, `bkt`, `slashdocs`, `npx` and `brew` are not installable: `POST /machine/local-tools/install` with one of them is `validation_failed` and names its hint, and nothing runs. Their hints: `pup` at github.com/datadog-labs/pup; `bkt` at github.com/avivsinai/bitbucket-cli; `slashdocs` as "the slashdocs CLI"; `npx` as "comes with Node.js"; `brew` at brew.sh.
+5a. An install shows on the program's tile in Used by Connectors as on a Local tool's ([local-tools-on-this-mac](local-tools-on-this-mac.md) 5b to 5e): "Installing…" on a disabled button with Homebrew's last lines below while it runs; the program's version and "Used by …" as soon as it ends, with no Sync; on failure, "install failed: <reason>", Homebrew's last lines and "Try again", until the next install or Sync. The program is one row in the list, so the tile updates wherever it shows.
 6. These programs are not Local tools in the agent's sense. A run's prompt note lists only the eight. A `gh` or `pup` command runs in the run's shell or as an Integration command (`run_integration`). Connect and Disconnect do not change.
 
 ## Settled
@@ -43,7 +44,7 @@ None.
 
 ## Seams
 
-- **Scan and install** (backend over HTTP, a fake Mac and a fake Homebrew, `backend/test/local-tools.test.ts`): 1 to 3, 5, 6.
+- **Scan and install** (backend over HTTP, a fake Mac and a fake Homebrew, `backend/test/local-tools.test.ts`): 1 to 3, 5, 5a, 6.
 - **Sections and side tab** (frontend e2e, API mocked, `frontend/e2e/local-tools.spec.ts`): 4.
 - **A real Mac and Homebrew** (by hand): 5.
 

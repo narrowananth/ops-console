@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -15,6 +15,7 @@ import {
 } from '@ops-console/shared';
 import { LocalToolsNote } from '../agent/local-tools-note';
 import { ApiError, validationFailed } from '../common/errors';
+import { STORE, type Store } from '../db/store';
 
 const run = promisify(execFile);
 
@@ -23,6 +24,44 @@ const CHECK_MS = 8_000;
 /** The Python CLIs (`az`, `gcloud`) start slowly: `az --version` took 12 s cold on an M-series Mac. */
 const SLOW_CHECK_MS = 45_000;
 const INSTALL_MS = 10 * 60_000;
+/** How many of Homebrew's last lines a row keeps, and how long each may be. */
+const OUTPUT_LINES = 8;
+const OUTPUT_LINE_CHARS = 300;
+const HOMEBREW_MISSING = 'Homebrew is missing: install it from brew.sh, then try again';
+
+/** How long a process group has to stop after SIGTERM before SIGKILL, and again after SIGKILL. */
+const STOP_GRACE_MS = 2_000;
+
+const took = (ms: number) =>
+  `took longer than ${ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${ms / 1000} s` : `${ms / 60_000} min`}`;
+
+/** Sends `signal` to every process in the group; a group with none left is already stopped. */
+function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-group, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits up to `ms` for the group to have no process left. */
+async function groupGone(group: number, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (signalGroup(group, 0)) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return true;
+}
+
+/** SIGTERM to the group, then SIGKILL to what is left; answers once none of it runs. */
+async function stopGroup(group: number): Promise<void> {
+  signalGroup(group, 'SIGTERM');
+  if (await groupGone(group, STOP_GRACE_MS)) return;
+  signalGroup(group, 'SIGKILL');
+  await groupGone(group, STOP_GRACE_MS);
+}
 
 /** Runs a tool and answers what it printed; `timeoutMs` is how long it may take, 8 seconds when left out. */
 type Exec = (file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<string>;
@@ -41,8 +80,8 @@ export interface LocalToolsHost {
   /** The PATH a terminal of the operator has, which the daemon's own, from launchd, does not. */
   loginPath(): Promise<string>;
   exec: Exec;
-  /** Runs `brew <args>`; rejects with Homebrew's own message. */
-  brew(args: string[], env: NodeJS.ProcessEnv): Promise<void>;
+  /** Runs `brew <args>`, handing on what it prints as it prints it; rejects when it fails, is missing or runs too long. */
+  brew(args: string[], env: NodeJS.ProcessEnv, onOutput: (text: string) => void): Promise<void>;
   /** The programs listening on TCP ports; empty when it cannot be read. */
   listeners(): Promise<Listener[]>;
   /** Where Homebrew's nginx keeps its logs, Apple silicon's folder first. */
@@ -88,18 +127,45 @@ export class MacHost implements LocalToolsHost {
       return `${stdout}${stderr}`;
     } catch (error) {
       // A tool that ran out of time reads as that, not as "Command failed" with the tool's path.
-      if ((error as { killed?: boolean }).killed) {
-        throw new Error(`took longer than ${timeoutMs < 1000 ? `${timeoutMs} ms` : `${timeoutMs / 1000} s`}`);
-      }
+      if ((error as { killed?: boolean }).killed) throw new Error(took(timeoutMs));
       throw error;
     }
   }
 
-  async brew(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
-    await run('brew', args, {
-      env: { ...env, HOMEBREW_NO_AUTO_UPDATE: '1', NONINTERACTIVE: '1' },
-      timeout: INSTALL_MS,
-      maxBuffer: 10 * 1024 * 1024,
+  brew(
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    onOutput: (text: string) => void,
+    timeoutMs = INSTALL_MS,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      // Its own process group, so running out of time stops what it started (a download, a build) as well.
+      const child = spawn('brew', args, {
+        env: { ...env, HOMEBREW_NO_AUTO_UPDATE: '1', NONINTERACTIVE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+      });
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        const group = child.pid;
+        if (group === undefined) return;
+        void stopGroup(group).then(() => reject(new Error(took(timeoutMs))));
+      }, timeoutMs);
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding('utf8');
+        stream.on('data', onOutput);
+      }
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        reject(error.code === 'ENOENT' ? new Error(HOMEBREW_MISSING) : error);
+      });
+      child.once('close', (code, signal) => {
+        clearTimeout(timer);
+        if (timedOut) return;
+        if (code === 0) resolve();
+        else reject(new Error(signal ? `brew stopped (signal ${signal})` : `brew exited with code ${code}`));
+      });
     });
   }
 
@@ -240,6 +306,8 @@ function blank(id: LocalToolId, found: boolean): LocalTool {
     used_by: (probe.usedBy ?? []).map((connector) => CONNECTOR_NAMES[connector]),
     installable,
     hint: installable ? null : (probe.hint ?? null),
+    output: [],
+    install_failed: false,
   };
 }
 
@@ -266,12 +334,18 @@ const reason = (error: unknown) =>
 export class LocalToolsScanner {
   constructor(private readonly host: LocalToolsHost) {}
 
-  /** Installs one tool with Homebrew, found on the login PATH; rejects with Homebrew's reason. */
-  async install(id: LocalToolId): Promise<void> {
+  /** Installs one tool with Homebrew, found on the login PATH, handing on what it prints; rejects when it fails. */
+  async install(id: LocalToolId, onOutput: (text: string) => void): Promise<void> {
     const formula = BREW[id];
     if (formula === undefined) throw new Error(`${PROBES[id].name} has no Homebrew command`);
     const searchPath = await this.host.loginPath();
-    await this.host.brew(formula, { ...process.env, PATH: searchPath });
+    await this.host.brew(formula, { ...process.env, PATH: searchPath }, onOutput);
+  }
+
+  /** Looks at one program again, on the login PATH as it is now. */
+  async probe(id: LocalToolId): Promise<LocalTool> {
+    const searchPath = await this.host.loginPath();
+    return this.one(id, searchPath, { ...process.env, PATH: searchPath });
   }
 
   async hasHomebrew(): Promise<boolean> {
@@ -338,12 +412,19 @@ export class LocalToolsScanner {
 export class LocalToolsService implements OnApplicationBootstrap {
   private tools: LocalTool[] | null = null;
   private reading: Promise<LocalTool[]> | null = null;
+  /** Installing or waiting to, in the order asked. */
   private readonly installing = new Set<LocalToolId>();
+  private readonly queue: LocalToolId[] = [];
+  private draining = false;
+  /** Homebrew's last lines, for the program it installs and for each whose install failed. */
+  private readonly output = new Map<LocalToolId, OutputTail>();
   private readonly failed = new Map<LocalToolId, string>();
-  private installRunning = false;
+  /** The rows looked at after an install while a scan ran, which that scan saw before. */
+  private readonly probedDuringScan = new Map<LocalToolId, LocalTool>();
 
   constructor(
     @Inject(LOCAL_TOOLS_ENV) private readonly scanner: LocalToolsScanner,
+    @Inject(STORE) private readonly store: Store,
     @Inject(LocalToolsNote) note: LocalToolsNote,
   ) {
     note.use((kubeContexts) => noteOf(this.view(this.tools ?? []), kubeContexts));
@@ -359,22 +440,28 @@ export class LocalToolsService implements OnApplicationBootstrap {
 
   /** One scan at a time: a press of Sync during a scan waits for it. */
   async refresh(): Promise<LocalTool[]> {
-    this.reading ??= this.scanner
-      .scan()
-      .then((tools) => {
-        this.tools = tools;
-        return tools;
-      })
-      .finally(() => {
-        this.reading = null;
-      });
+    if (this.reading === null) {
+      this.probedDuringScan.clear();
+      this.reading = this.scanner
+        .scan()
+        .then((tools) => {
+          // A program installed while the scan ran was looked at after it, so its row is the newer one.
+          this.tools = tools.map((tool) => this.probedDuringScan.get(tool.id) ?? tool);
+          return this.tools;
+        })
+        .finally(() => {
+          this.reading = null;
+        });
+    }
+    // Sync clears the failures, and their lines.
+    for (const id of this.failed.keys()) this.output.delete(id);
     this.failed.clear();
     return this.view(await this.reading);
   }
 
   /**
-   * Installs the tools asked for that are not on the Mac, one at a time in the background, and answers at once. The
-   * operator's click is the approval; the commands are fixed per tool.
+   * Installs the tools asked for that are not on the Mac, one at a time in the background, and answers at once. A request
+   * while an install runs queues behind it. The operator's click is the approval; the commands are fixed per tool.
    */
   async install(ids: LocalToolId[]): Promise<LocalTool[]> {
     const unsupported = ids.find((id) => BREW[id] === undefined);
@@ -382,43 +469,64 @@ export class LocalToolsService implements OnApplicationBootstrap {
       const { name, hint } = PROBES[unsupported];
       throw validationFailed(`${name} cannot be installed from the console. ${hint ?? ''}`.trim());
     }
-    if (this.installRunning) throw new ApiError(409, ErrorCode.InvalidState, 'an install is already running');
     const current = await this.list();
-    const todo = [...new Set(ids)].filter((id) => !current.find((tool) => tool.id === id)?.found);
+    const todo = [...new Set(ids)].filter(
+      (id) => !this.installing.has(id) && !current.find((tool) => tool.id === id)?.found,
+    );
     if (todo.length === 0) return current;
-    if (!(await this.scanner.hasHomebrew())) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'Homebrew is missing: install it from brew.sh, then try again');
-    }
-    this.installRunning = true;
+    if (!(await this.scanner.hasHomebrew())) throw new ApiError(409, ErrorCode.InvalidState, HOMEBREW_MISSING);
     for (const id of todo) {
       this.installing.add(id);
       this.failed.delete(id);
+      this.output.delete(id);
+      this.queue.push(id);
     }
-    void this.installAll(todo);
+    if (!this.draining) void this.drain();
     return this.view(current);
   }
 
-  private async installAll(ids: LocalToolId[]): Promise<void> {
+  private async drain(): Promise<void> {
+    this.draining = true;
     try {
-      for (const id of ids) {
-        try {
-          await this.scanner.install(id);
-        } catch (error) {
-          this.failed.set(
-            id,
-            `install failed: ${firstLine(error instanceof Error ? error.message : String(error)).slice(0, 160)}`,
-          );
-        }
-        this.installing.delete(id);
-      }
+      for (let id = this.queue.shift(); id !== undefined; id = this.queue.shift()) await this.installOne(id);
     } finally {
-      this.installRunning = false;
-      this.installing.clear();
-      // A look at the Mac again, which keeps the failures shown on their rows.
-      const failures = new Map(this.failed);
-      await this.refresh().catch(() => undefined);
-      for (const [id, text] of failures) this.failed.set(id, text);
+      this.draining = false;
     }
+  }
+
+  /**
+   * Streams Homebrew's lines to the row as it prints them. Once it ends, that program alone is looked at again, so its row
+   * shows it installed before it stops reading as installing.
+   */
+  private async installOne(id: LocalToolId): Promise<void> {
+    const tail = new OutputTail();
+    this.output.set(id, tail);
+    let failure: string | null = null;
+    try {
+      await this.scanner.install(id, (text) => {
+        if (tail.add(text)) this.changed(id);
+      });
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    tail.end();
+    if (failure === null) {
+      const tool = await this.scanner.probe(id);
+      this.tools = (this.tools ?? []).map((one) => (one.id === id ? tool : one));
+      if (this.reading !== null) this.probedDuringScan.set(id, tool);
+      this.output.delete(id);
+    } else {
+      // Homebrew's own error line says more than its exit code.
+      this.failed.set(id, `install failed: ${(tail.lastError ?? firstLine(failure)).slice(0, 160)}`);
+    }
+    this.installing.delete(id);
+    this.changed(id);
+  }
+
+  /** Sends the program's row to the pages; the hub masks secret values on the way out. */
+  private changed(id: LocalToolId): void {
+    const tool = this.view(this.tools ?? []).find((one) => one.id === id);
+    if (tool) this.store.emit('local_tool.changed', { tool });
   }
 
   private view(tools: LocalTool[]): LocalTool[] {
@@ -426,7 +534,42 @@ export class LocalToolsService implements OnApplicationBootstrap {
       ...tool,
       installing: this.installing.has(tool.id),
       detail: this.failed.get(tool.id) ?? tool.detail,
+      output: this.output.get(tool.id)?.lines ?? [],
+      install_failed: this.failed.has(tool.id),
     }));
+  }
+}
+
+/**
+ * Homebrew's output as its last lines; a line printed in pieces is joined, and a carriage return ends a line. Its last
+ * `Error:` line is kept apart, since the hints Homebrew prints after it can push it out of the lines.
+ */
+class OutputTail {
+  lines: string[] = [];
+  lastError: string | null = null;
+  private partial = '';
+  private ended = false;
+
+  /** Answers whether a line was added; nothing is once the install ended. */
+  add(text: string): boolean {
+    if (this.ended) return false;
+    const pieces = (this.partial + text).split(/\r\n|\r|\n/);
+    this.partial = (pieces.pop() ?? '').slice(0, OUTPUT_LINE_CHARS);
+    return this.keep(pieces);
+  }
+
+  end(): void {
+    this.keep([this.partial]);
+    this.partial = '';
+    this.ended = true;
+  }
+
+  private keep(pieces: string[]): boolean {
+    const added = pieces.filter((line) => line.trim() !== '').map((line) => line.trimEnd().slice(0, OUTPUT_LINE_CHARS));
+    if (added.length === 0) return false;
+    this.lastError = added.findLast((line) => line.startsWith('Error:')) ?? this.lastError;
+    this.lines = [...this.lines, ...added].slice(-OUTPUT_LINES);
+    return true;
   }
 }
 
