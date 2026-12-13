@@ -126,6 +126,11 @@ export class ConnectorsService implements OnModuleDestroy {
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('remove retired log source Keychain items', () => this.dropRetiredKeys());
+    recovery.register('remove the CloudWatch MCP server earlier releases registered', () =>
+      this.dropEarlierCloudWatch().catch((error) => {
+        this.logger.warn(`could not remove the earlier ${EARLIER_CLOUDWATCH} server: ${String(error)}`);
+      }),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -191,10 +196,7 @@ export class ConnectorsService implements OnModuleDestroy {
     });
     if (id === ConnectorId.CloudWatchLogs && row.status === HealthStatus.Ok) {
       const next = parsed.data as CloudWatchConfig;
-      if (next.profile !== before.profile || next.region !== before.region) {
-        await this.registerCloudWatch(next);
-        await this.check(id);
-      }
+      if (next.profile !== before.profile || next.region !== before.region) await this.check(id);
     }
     // The operator edited the parked setup: it is read again for its own status, and nothing else is touched.
     if ((id === ConnectorId.LokiLogs || id === ConnectorId.OtelLogs) && 'parked' in changes) await this.checkParked(id);
@@ -406,6 +408,8 @@ export class ConnectorsService implements OnModuleDestroy {
       // A read of the list that no longer holds the server means it is already gone: Disconnect goes on.
       if (found?.registered) await this.mcp.remove(server.name).catch(ignoreMissing);
     }
+    // As at start, an earlier server that will not go is no reason to keep the Connector connected.
+    if (id === ConnectorId.CloudWatchLogs) await this.dropEarlierCloudWatch().catch(() => {});
     // The active setup's secret leaves with it, the console's own Grafana sign-in or the token of a direct Loki; the other
     // setup keeps its own. New Relic's sign-in belongs to Claude Code and goes with the server.
     if (id === ConnectorId.LokiLogs) {
@@ -461,20 +465,9 @@ export class ConnectorsService implements OnModuleDestroy {
     if (gone) throw new ApiError(422, ErrorCode.LogGroupNotFound, `Log group ${gone.name} was not found in ${region}`);
   }
 
-  /** Registers AWS's CloudWatch server with the profile and region in its environment; again when they changed. */
-  private async registerCloudWatch({ profile, region }: { profile: string; region: string }): Promise<void> {
-    const base = CONNECTOR_SERVERS[ConnectorId.CloudWatchLogs] as McpSpec;
-    const target = `env AWS_PROFILE=${profile} AWS_REGION=${region} FASTMCP_LOG_LEVEL=ERROR ${base.target}`;
-    const found = await this.mcp.find(base.name);
-    // A server of this name that is not the AWS Labs one is the operator's own: never replaced.
-    if (found?.registered && !found.target.endsWith(base.target)) {
-      throw new ApiError(409, ErrorCode.Duplicate, `${base.name} is already used`);
-    }
-    if (found?.registered && found.target !== target) {
-      await this.mcp.remove(base.name).catch(ignoreMissing);
-      await this.mcp.settled();
-    }
-    await this.mcp.ensureRegistered({ ...base, target });
+  /** Removes the `cloudwatch` server earlier releases registered; a server of that name the operator added stays. */
+  private dropEarlierCloudWatch(): Promise<void> {
+    return this.mcp.unregisterRetired(EARLIER_CLOUDWATCH, (line) => EARLIER_CLOUDWATCH_COMMAND.test(line));
   }
 
   /**
@@ -482,7 +475,7 @@ export class ConnectorsService implements OnModuleDestroy {
    * profile is already signed in. True when connected; false leaves the sign-in to Connect.
    */
   private async prepareCloudWatch(input: ConnectInput): Promise<boolean> {
-    await this.requireTools(['aws', 'uvx']);
+    await this.requireTools(['aws']);
     const stored = cloudWatchLogsConfig(this.store.db);
     // With no profile on this Mac, the sign-in creates `default`.
     const profile = input.profile?.trim() || stored.profile || 'default';
@@ -500,7 +493,6 @@ export class ConnectorsService implements OnModuleDestroy {
     else if (!(await this.tools.awsIsSso(profile))) await this.assertLoginCli();
     await this.update(ConnectorId.CloudWatchLogs, { profile, region, log_groups: picked });
     if (!signedIn) return false;
-    await this.registerCloudWatch({ profile, region });
     this.record(ConnectorId.CloudWatchLogs, cloudWatchReading(profile));
     return true;
   }
@@ -946,7 +938,7 @@ export class ConnectorsService implements OnModuleDestroy {
           return;
         }
         const server = jenkinsServer(setup.url);
-        // A stdio server registers again only for a new header: one at another URL goes first, as CloudWatch's does.
+        // A stdio server registers again only for a new header: one at another URL goes first.
         const found = await this.mcp.find(server.name);
         if (found?.registered && found.target !== server.target) {
           await this.mcp.remove(server.name).catch(ignoreMissing);
@@ -1016,8 +1008,6 @@ export class ConnectorsService implements OnModuleDestroy {
           throw new ApiError(409, ErrorCode.InvalidState, 'AWS did not finish signing in');
         }
         await this.assertGroupsExist(settings.profile, settings.region, settings.log_groups);
-        if (signal.aborted) return;
-        await this.registerCloudWatch(settings);
         return this.landed(id, signal, cloudWatchReading(settings.profile));
       }
       case ConnectorId.Aws: {
@@ -1938,6 +1928,11 @@ function withSetups(
   const parsed = connectorConfigSchemas[id].safeParse(stored);
   return parsed.success ? parsed.data : stored;
 }
+
+/** The server earlier releases registered for CloudWatch logs, and its command: AWS Labs' server with the profile. */
+const EARLIER_CLOUDWATCH = 'cloudwatch';
+const EARLIER_CLOUDWATCH_COMMAND =
+  /^env AWS_PROFILE=\S+ AWS_REGION=\S+ FASTMCP_LOG_LEVEL=ERROR uvx awslabs\.cloudwatch-mcp-server@latest$/;
 
 /** Keychain items of Loki logs that nothing reads; removed at start. */
 const RETIRED_KEYS = [`connection:${ConnectorId.LokiLogs}`];

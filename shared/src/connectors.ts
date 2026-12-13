@@ -115,7 +115,7 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.GoogleSheets]: 'Google Sheets API',
   [ConnectorId.GoogleDrive]: 'Google Drive API',
   [ConnectorId.OtelLogs]: 'a local folder',
-  [ConnectorId.CloudWatchLogs]: 'aws CLI + CloudWatch MCP',
+  [ConnectorId.CloudWatchLogs]: 'aws CLI',
   [ConnectorId.LokiLogs]: 'Grafana Cloud MCP',
   [ConnectorId.NewRelicLogs]: 'New Relic MCP',
   [ConnectorId.Figma]: 'Figma MCP',
@@ -302,12 +302,6 @@ export const CONNECTOR_SERVERS: Partial<
     name: 'gmail',
     transport: McpTransport.Http,
     target: 'https://gmailmcp.googleapis.com/mcp/v1',
-  },
-  // AWS Labs' CloudWatch server. The Connector registers it with its profile and region in the environment.
-  [ConnectorId.CloudWatchLogs]: {
-    name: 'cloudwatch',
-    transport: McpTransport.Stdio,
-    target: 'uvx awslabs.cloudwatch-mcp-server@latest',
   },
 };
 

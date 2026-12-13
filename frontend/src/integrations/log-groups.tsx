@@ -145,6 +145,9 @@ export function CloudWatchStep({ connector, pending, cancelling, onConnect, onCa
           Use a profile with the <code className="font-mono">CloudWatchLogsReadOnlyAccess</code> policy. The console
           only reads logs.
         </p>
+        <p className="m-0 text-xs text-neutral-700">
+          CloudWatch logs adds no MCP server. Sessions reach CloudWatch through the AWS Connector, when it is connected.
+        </p>
       </ChoiceCard>
       <SignInStep
         connector={connector}

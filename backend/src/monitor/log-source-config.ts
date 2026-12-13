@@ -53,10 +53,17 @@ export function logSourceConfig(db: Store['db'], connector: LogSource): LogSourc
   return datadogConfig(db);
 }
 
-/** The route a log source reads by, for the two that have one: Loki's (of the active setup) or New Relic's. */
-export function logSourceRoute(db: Store['db'], connector: LogSource): NewRelicRoute | LokiRoute | null {
+/** How the agent reaches a log source: Loki's route (of the active setup), New Relic's, or CloudWatch's profile and region. */
+export type LogRoute = NewRelicRoute | LokiRoute | { profile: string; region: string } | null;
+
+/** The route a log source reads by, for the three that have one. */
+export function logSourceRoute(db: Store['db'], connector: LogSource): LogRoute {
   if (connector === ConnectorId.LokiLogs) return lokiLogsConfig(db).route;
   if (connector === ConnectorId.NewRelicLogs) return newRelicLogsConfig(db).route;
+  if (connector === ConnectorId.CloudWatchLogs) {
+    const { profile, region } = cloudWatchLogsConfig(db);
+    return { profile, region };
+  }
   return null;
 }
 

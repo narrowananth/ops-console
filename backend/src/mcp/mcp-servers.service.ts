@@ -1517,6 +1517,28 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     });
   }
 
+  /**
+   * Removes `name` from every folder whose entry's command line `ours` accepts, and keeps no Removed row: a server the
+   * console once registered and no longer uses. An entry of that name with another command stays.
+   */
+  async unregisterRetired(name: string, ours: (commandLine: string) => boolean): Promise<void> {
+    await this.inTurn(async () => {
+      const local = await this.localDir();
+      const found = await Promise.all(
+        this.folders().map(async (account) =>
+          (await readRegistered(account.configDir, local))
+            .filter((entry) => entry.name === name && ours(joinCommand([entry.command, ...entry.args])))
+            .map((entry) => ({ account, entry })),
+        ),
+      );
+      const retired = found.flat();
+      await Promise.all(
+        retired.map(async ({ account, entry }) => this.claude.mcpRemove(name, entry.scope, await this.target(account))),
+      );
+      if (retired.length > 0) this.invalidate();
+    });
+  }
+
   private async localDir(): Promise<string> {
     const dir = path.join(this.dataDir, 'mcp-local');
     await mkdir(dir, { recursive: true });

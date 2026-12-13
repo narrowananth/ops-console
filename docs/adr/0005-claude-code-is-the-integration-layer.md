@@ -91,10 +91,11 @@ Code's, per folder, as Slack's is; one in the Claude Code home serves every run 
 the tools, so the console writes none. The cost is a Cloud project, two APIs and a form for the operator before the
 first Connect, and a sign-in Google may end every 7 days while the client is External and in Testing.
 
-CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`) and AWS Labs' CloudWatch MCP
-server, which Connect registers with the profile and region in its environment. The AWS Connector rides the same sign-in:
-its own profile signs AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command.
-The console holds no AWS secret.
+CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`), by the daemon for Scans,
+and the CloudWatch logs Connector registers no MCP server. The AWS Connector rides the same sign-in: its own profile signs
+AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command. That server covers
+CloudWatch Logs and Metrics for Sessions within the profile's IAM rights, and starts for a Verification and a Fix of a
+CloudWatch Alert; without it, such a run reads logs with the `aws` CLI in its own shell. The console holds no AWS secret.
 
 A service with no browser sign-in that gives the console a token of its own is reached through
 Claude Code only. Bitbucket has two: Atlassian's MCP server for the agent, and `bkt` for the
@@ -106,6 +107,10 @@ console shows.
 ## Considered Options
 
 - **Per-service API clients**: each would duplicate the auth and config Claude Code already holds.
+- **AWS Labs' CloudWatch MCP server, registered by CloudWatch logs** through `uvx` with the profile and region: a narrow
+  set of CloudWatch tools for the agent. It lost once the AWS Connector's hosted server covered CloudWatch for Sessions:
+  two AWS servers meant a second registration in every Claude account, a `uvx` install for a log source, and two sets
+  of tools in a run for the same logs. The daemon removes the `cloudwatch` server earlier releases registered.
 - **Token and config forms before Connect**: the operator had to create a token on each service and
   paste it in. It lost to the redirect sign-in, which needs nothing typed.
 - **The agent runs everything**: every refresh would cost tokens and seconds, and results could vary

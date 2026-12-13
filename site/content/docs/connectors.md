@@ -18,7 +18,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Logs & monitoring | Sentry | Sentry MCP |
 | Logs & monitoring | New Relic logs | New Relic's hosted MCP server, signed in through Claude Code, or New Relic's own API with your User API key |
 | Logs & monitoring | Loki logs | Grafana Cloud's hosted MCP server, a self-hosted Grafana, or a Loki's own HTTP API |
-| Logs & monitoring | CloudWatch logs | The `aws` CLI and AWS's CloudWatch MCP server, started with `uvx` |
+| Logs & monitoring | CloudWatch logs | The `aws` CLI |
 | Logs & monitoring | OpenTelemetry logs | A Log folder on your Mac, read by the daemon |
 | Docs & design | Figma | Figma MCP |
 | Docs & design | Notion | Notion MCP |
@@ -160,11 +160,9 @@ A line that is not JSON has none of these fields and is not read as a failure. P
 
 Use a profile with the `CloudWatchLogsReadOnlyAccess` policy. The console cannot read a profile's rights, so it trusts you to grant only that. The console writes nothing to AWS.
 
-Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert, for the messages you send in a Session and for the Rounds of a PR Session. It does not start for a Fix or a Reply in thread.
+CloudWatch logs registers no MCP server. Sessions reach CloudWatch Logs and Metrics through the [AWS](#aws) Connector's server, within its profile's IAM rights. A Verification or a Fix of a CloudWatch Alert starts that server when AWS is connected; otherwise the agent queries the Log group with `aws logs start-query` in its own shell, with this Connector's profile and region. An earlier release registered a `cloudwatch` server for this Connector; the console removes it at start, and leaves a server of that name you added yourself.
 
-That server is started by Claude Code and has the rights the profile has. The agent may call any of its tools, so only the profile's rights limit it.
-
-Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect removes the MCP server and leaves the AWS profile and the account as they are.
+Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect stops the Scans and leaves the AWS profile and the account as they are.
 
 ## Local and Prod setups
 
@@ -348,7 +346,7 @@ A Session can do whatever your Jenkins user may: read jobs, builds, logs, test r
 
 AWS reaches any AWS service through AWS's hosted MCP server. Its pane has the AWS profile picker CloudWatch logs uses, the region of AWS's MCP server (one of eight: `us-east-1`, `us-west-2`, `ap-southeast-1`, `ap-southeast-2`, `ap-northeast-1`, `eu-central-1`, `eu-west-1`, `eu-west-2`), the default region for AWS calls, which may be any, and a switch, Let Sessions change AWS, off at first. Connect needs `aws` and `uvx`, signs the profile in as CloudWatch logs does if it is signed out, and registers AWS's proxy, `mcp-proxy-for-aws-cli`, which signs each call with the profile. A profile must exist first: with none on your Mac, the pane says so.
 
-With the switch off the proxy starts with `--read-only`, which hides the server's tools that do not say they only read. The bound that holds either way is the profile's IAM rights, so use a role with read-only policies for Sessions that should only read. The scheduled check asks `aws sts get-caller-identity` who the profile is and shows the account and the role or user; a signed-out profile reads needs auth, and Reconnect signs it in. CloudWatch logs is a separate Connector with its own profile and region: connecting or disconnecting one leaves the other alone. Disconnect removes AWS's server and the choices, and leaves the profile signed in.
+With the switch off the proxy starts with `--read-only`, which hides the server's tools that do not say they only read. The bound that holds either way is the profile's IAM rights, so use a role with read-only policies for Sessions that should only read. The scheduled check asks `aws sts get-caller-identity` who the profile is and shows the account and the role or user; a signed-out profile reads needs auth, and Reconnect signs it in. CloudWatch logs is a separate Connector with its own profile and region: connecting or disconnecting one leaves the other alone. CloudWatch logs has no MCP server, so AWS's server is how Sessions reach CloudWatch, and it also starts for a Verification or a Fix of a CloudWatch Alert. Disconnect removes AWS's server and the choices, and leaves the profile signed in.
 
 ### Azure DevOps
 

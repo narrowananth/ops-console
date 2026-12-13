@@ -219,7 +219,7 @@ const PROGRAMS: [string, string, string[], string | null][] = [
   ['glab', 'GitLab CLI', ['GitLab'], null],
   ['bkt', 'Bitbucket CLI', ['Bitbucket'], 'Get it from github.com/avivsinai/bitbucket-cli'],
   ['slashdocs', 'slashdocs CLI', ['slashdocs'], 'Install the slashdocs CLI'],
-  ['uvx', 'uv (uvx)', ['CloudWatch logs'], null],
+  ['uvx', 'uv (uvx)', ['AWS'], null],
   ['npx', 'Node (npx)', ['Render', 'Terraform'], 'It comes with Node.js'],
   ['brew', 'Homebrew', ['GitHub', 'GitLab'], 'Install Homebrew from brew.sh'],
 ];
@@ -285,17 +285,7 @@ test('no Connector program takes a name a Connector card is found by', async ({ 
   await expect(programsSection(page).getByRole('list', { name: 'Programs Connectors use' })).toBeVisible();
   // A name matches as a substring, so a tile called "GitHub CLI" would be found as the GitHub card. (Terraform is left out:
   // the Terraform tool already carries that name, which the specs that look up its card scope around.)
-  for (const name of [
-    'GitHub',
-    'GitLab',
-    'Bitbucket',
-    'Datadog',
-    'slashdocs',
-    'Render',
-    'CloudWatch',
-    'Node',
-    'Homebrew',
-  ]) {
+  for (const name of ['GitHub', 'GitLab', 'Bitbucket', 'Datadog', 'slashdocs', 'Render', 'Node', 'Homebrew']) {
     await expect(page.getByRole('listitem', { name }), name).toHaveCount(0);
   }
 });

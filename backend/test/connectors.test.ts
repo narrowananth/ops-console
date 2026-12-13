@@ -2638,7 +2638,7 @@ describe('AWS Connector', () => {
     expect(ctx.tools.brewed).toEqual([]);
   });
 
-  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after', async () => {
+  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after with no MCP server', async () => {
     const ctx = await start();
     onThisMac(ctx, false);
     ctx.tools.awsSsoProfiles.add('ops');
@@ -2741,10 +2741,7 @@ describe('AWS Connector', () => {
       config: { profile: '', server_region: '', region: '', allow_writes: true },
     });
     await ctx.daemon.app.get(McpServersService).settled();
-    for (const dir of ctx.dirs) {
-      expect(serverIn(dir)).toBeUndefined();
-      expect(serverIn(dir, 'cloudwatch')).toMatchObject({ command: 'env' });
-    }
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
     expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', config: { profile: 'ops' } });
   });
@@ -3779,6 +3776,37 @@ describe('OpenTelemetry logs Connector', () => {
   });
 });
 
+/** The `cloudwatch` server earlier releases registered for CloudWatch logs, as a Claude config holds it. */
+const EARLIER_CLOUDWATCH = {
+  type: 'stdio',
+  command: 'env',
+  args: [
+    'AWS_PROFILE=ops',
+    'AWS_REGION=us-east-1',
+    'FASTMCP_LOG_LEVEL=ERROR',
+    'uvx',
+    'awslabs.cloudwatch-mcp-server@latest',
+  ],
+  env: {},
+};
+
+/** The `cloudwatch` entry of each folder's Claude config; undefined where there is none. */
+const cloudWatchIn = (dirs: string[]) =>
+  dirs.map((dir) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.cloudwatch : undefined;
+  });
+
+/** Writes the server an earlier release registered into each folder's Claude config. */
+function registerEarlierCloudWatch(dirs: string[]): void {
+  for (const dir of dirs) {
+    const file = path.join(dir, '.claude.json');
+    const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+    config.mcpServers = { ...config.mcpServers, cloudwatch: EARLIER_CLOUDWATCH };
+    writeFileSync(file, JSON.stringify(config));
+  }
+}
+
 describe('CloudWatch logs Connector', () => {
   const GROUPS = [
     { name: '/ecs/shop-api', service: 'shop-api', env: 'prod' },
@@ -3790,17 +3818,13 @@ describe('CloudWatch logs Connector', () => {
     ctx.tools.awsSignedInProfiles.add(profile);
     ctx.tools.awsGroups = ['/ecs/shop-api', '/ecs/billing-api', '/ecs/worker'];
   };
-  const registered = (ctx: Ctx) =>
-    ctx.dirs.map((dir) => {
-      const file = path.join(dir, '.claude.json');
-      return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.cloudwatch : undefined;
-    });
+  const registered = (ctx: Ctx) => cloudWatchIn(ctx.dirs);
 
   it('is listed last, off, with an empty profile and region, no groups, and no AWS key', async () => {
     const ctx = await start();
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({
       name: 'CloudWatch logs',
-      via: 'aws CLI + CloudWatch MCP',
+      via: 'aws CLI',
       status: 'off',
       sign_in: null,
       config: {
@@ -3818,7 +3842,7 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('connects at once to a signed-in profile, and registers AWS’s CloudWatch server in every Claude account with the profile in its environment', async () => {
+  it('connects at once to a signed-in profile and registers no MCP server', async () => {
     const ctx = await start();
     signedIn(ctx);
     expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS })).status).toBe(202);
@@ -3829,21 +3853,13 @@ describe('CloudWatch logs Connector', () => {
       sign_in: null,
       config: { profile: 'ops', region: 'us-east-1', log_groups: GROUPS },
     });
-    for (const entry of registered(ctx)) {
-      expect(entry.command).toBe('env');
-      expect(entry.args).toEqual([
-        'AWS_PROFILE=ops',
-        'AWS_REGION=us-east-1',
-        'FASTMCP_LOG_LEVEL=ERROR',
-        'uvx',
-        'awslabs.cloudwatch-mcp-server@latest',
-      ]);
-    }
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
+    expect(await mcpServer(ctx, 'cloudwatch')).toBeUndefined();
     // A profile name is no secret: nothing goes to the Keychain.
     expect(ctx.keychain.values.size).toBe(0);
   });
 
-  it('stops and names the missing tool and its install command when aws or uvx is not on the PATH', async () => {
+  it('stops and names the missing tool and its install command when aws is not on the PATH, and needs no uvx', async () => {
     const ctx = await start();
     signedIn(ctx);
     const body = { profile: 'ops', region: 'us-east-1', log_groups: GROUPS };
@@ -3852,12 +3868,11 @@ describe('CloudWatch logs Connector', () => {
     expect([noAws.status, noAws.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
     expect(noAws.body.error.message).toContain('aws');
     expect(noAws.body.error.message).toContain('brew install awscli');
-    ctx.tools.missing = new Set(['uvx']);
-    const noUvx = await connect(ctx, body);
-    expect([noUvx.status, noUvx.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
-    expect(noUvx.body.error.message).toContain('brew install uv');
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'off', config: { profile: '', log_groups: [] } });
     expect(ctx.tools.brewed).toEqual([]);
+    ctx.tools.missing = new Set(['uvx']);
+    expect((await connect(ctx, body)).status).toBe(202);
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', config: { profile: 'ops' } });
   });
 
   it('refuses two picked groups with one Service name and env, and a group the account does not have, and stores nothing', async () => {
@@ -3913,7 +3928,7 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after', async () => {
+  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after with no MCP server', async () => {
     const ctx = await start();
     ctx.tools.awsSsoProfiles.add('ops');
     ctx.tools.awsGroups = ['/ecs/shop-api'];
@@ -3941,10 +3956,10 @@ describe('CloudWatch logs Connector', () => {
       (row) => row.status === 'ok' && row.sign_in === null,
       'the sign-in',
     );
-    expect(registered(ctx).every((entry) => entry !== undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
-  it('signs a profile with no Identity Center session in with aws login, in the region chosen, and connects after', async () => {
+  it('signs a profile with no Identity Center session in with aws login, in the region chosen, and connects after with no MCP server', async () => {
     const ctx = await start();
     ctx.tools.awsGroups = ['/ecs/shop-api'];
     expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] })).status).toBe(202);
@@ -3956,7 +3971,7 @@ describe('CloudWatch logs Connector', () => {
     expect(ctx.tools.awsLogins).toEqual(['ops']);
     expect(ctx.tools.awsLoginKinds).toEqual(['console']);
     expect(ctx.tools.awsLoginRegions).toEqual(['us-east-1']);
-    expect(registered(ctx).every((entry) => entry !== undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
   it('stops Connect and names the version and the update command when the AWS CLI is too old for aws login, starting nothing', async () => {
@@ -4038,54 +4053,55 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('registers the server again with the new profile, and the new region, when either changes', async () => {
+  it('checks the new profile when the profile or region changes, and registers no server', async () => {
     const ctx = await start();
     signedIn(ctx);
     signedIn(ctx, 'audit');
     await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] });
     const changed = await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { profile: 'audit' } });
     expect(changed.status).toBe(200);
-    for (const entry of registered(ctx))
-      expect(entry.args.slice(0, 2)).toEqual(['AWS_PROFILE=audit', 'AWS_REGION=us-east-1']);
-    await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { region: 'eu-west-1' } });
-    for (const entry of registered(ctx))
-      expect(entry.args.slice(0, 2)).toEqual(['AWS_PROFILE=audit', 'AWS_REGION=eu-west-1']);
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', account_label: 'audit' });
+    ctx.tools.awsSignedInProfiles.delete('audit');
+    await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { region: 'eu-west-1' } });
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'auth', config: { region: 'eu-west-1' } });
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
-  it('keeps a changed profile out of Claude Code while the Connector is not connected, since Connect registers it', async () => {
+  it('stores a changed profile while the Connector is not connected, and stays off', async () => {
     const ctx = await start();
     const changed = await api(ctx.daemon).patch('/connectors/cloudwatch_logs', {
       config: { profile: 'audit', region: 'eu-west-1' },
     });
     expect(changed.status).toBe(200);
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'off', config: { profile: 'audit' } });
-    expect(registered(ctx).every((entry) => entry === undefined)).toBe(true);
   });
 
-  it('refuses to connect over an MCP server the operator registered as cloudwatch, and leaves it as it was', async () => {
+  it('connects beside an MCP server the operator registered as cloudwatch, and leaves it there through Disconnect', async () => {
     const ctx = await start();
     signedIn(ctx);
     const own = { name: 'cloudwatch', transport: 'stdio', target: 'node /opt/mine/cloudwatch.js', scope: 'user' };
     expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
-    const refused = await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] });
-    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.Duplicate]);
-    expect(refused.body.error.message).toContain('cloudwatch');
-    expect((await one(ctx, 'cloudwatch_logs')).status).toBe('off');
+    expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] })).status).toBe(202);
+    expect((await one(ctx, 'cloudwatch_logs')).status).toBe('ok');
+    for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
+    await api(ctx.daemon).delete('/connectors/cloudwatch_logs/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
     for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
   });
 
-  it('removes the server on Disconnect and leaves the profile, region and groups as they were', async () => {
+  it('leaves the profile, region and groups on Disconnect, and removes the server an earlier release registered', async () => {
     const ctx = await start();
     signedIn(ctx);
     await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS });
+    registerEarlierCloudWatch(ctx.dirs);
     const off = await api(ctx.daemon).delete('/connectors/cloudwatch_logs/credentials');
     expect(off.body.data).toMatchObject({
       status: 'off',
       config: { profile: 'ops', region: 'us-east-1', log_groups: GROUPS },
     });
     await ctx.daemon.app.get(McpServersService).settled();
-    expect(registered(ctx).every((entry) => entry === undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
+    expect(await mcpServer(ctx, 'cloudwatch')).toBeUndefined();
     expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
   });
 
@@ -4894,5 +4910,41 @@ describe('first start after the typed forms', () => {
     });
     running.push(again);
     expect([...keychain.values.keys()].sort()).toEqual(['connection:datadog', 'connection:new_relic_logs']);
+  });
+});
+
+describe('first start after CloudWatch logs had its own MCP server', () => {
+  /** Stops `ctx`'s daemon, runs `between`, and starts a daemon again on the same data folder. */
+  async function restart(ctx: Ctx, between: () => void = () => {}): Promise<AgentDaemon> {
+    const dataDir = ctx.daemon.dataDir;
+    await ctx.daemon.stop();
+    running.splice(running.indexOf(ctx.daemon), 1);
+    between();
+    const again = await startAgentDaemon({
+      dataDir,
+      keychain: ctx.keychain,
+      modules: [
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+      ],
+    });
+    running.push(again);
+    return again;
+  }
+
+  it('removes the cloudwatch server the console registered from every Claude account, and lists it nowhere', async () => {
+    const ctx = await start();
+    const again = await restart(ctx, () => registerEarlierCloudWatch(ctx.dirs));
+    expect(cloudWatchIn(ctx.dirs)).toEqual(ctx.dirs.map(() => undefined));
+    const listed = (await api(again).get('/mcp-servers')).body.data as Row[];
+    expect(listed.find((server) => server.name === 'cloudwatch')).toBeUndefined();
+  });
+
+  it('leaves a server the operator added as cloudwatch with another command', async () => {
+    const ctx = await start();
+    const own = { name: 'cloudwatch', transport: 'stdio', target: 'node /opt/mine/cloudwatch.js', scope: 'user' };
+    expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
+    await restart(ctx);
+    for (const entry of cloudWatchIn(ctx.dirs)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
   });
 });

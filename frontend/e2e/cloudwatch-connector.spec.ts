@@ -17,7 +17,7 @@ const PROFILES = [
 const cloudwatch = (extra: Record<string, unknown> = {}) => ({
   id: 'cloudwatch_logs',
   name: 'CloudWatch logs',
-  via: 'aws CLI + CloudWatch MCP',
+  via: 'aws CLI',
   status: 'off',
   status_detail: null as string | null,
   account_label: null as string | null,
@@ -80,10 +80,13 @@ test('CloudWatch logs is not connected at first: profile and region pickers, no 
   });
   const { main, pane } = await openPane(page, connector, 'Connect');
   await expect(pane.getByText('Connect CloudWatch logs to Ops Console')).toBeVisible();
-  await expect(pane.getByText('Reached through aws CLI + CloudWatch MCP.')).toBeVisible();
+  await expect(pane.getByText('Reached through aws CLI.')).toBeVisible();
   await expect(pane.getByText('○ not connected')).toBeVisible();
   await expect(main.getByRole('listitem', { name: 'CloudWatch logs' })).toContainText('○ not connected');
   await expect(pane.getByText(/CloudWatchLogsReadOnlyAccess/)).toBeVisible();
+  await expect(
+    pane.getByText(/adds no MCP server\. Sessions reach CloudWatch through the AWS Connector/),
+  ).toBeVisible();
   await expect(pane.getByRole('textbox')).toHaveCount(0);
   await expect(pane.getByRole('region', { name: 'Sign in' })).toBeVisible();
   await expect(pane.getByRole('region', { name: 'Log groups to read' })).toHaveCount(0);
@@ -396,7 +399,9 @@ test('disconnecting CloudWatch logs says the AWS profile and account stay', asyn
   });
   const { main, pane } = await openPane(page, connector, 'Manage');
   await pane.getByRole('button', { name: 'Disconnect…' }).click();
-  await expect(pane.getByText('Your AWS profile and account stay as they are.')).toBeVisible();
+  await expect(
+    pane.getByText('Stops the console reading the log groups. Your AWS profile and account stay as they are.'),
+  ).toBeVisible();
   await expect(pane.getByText(/Signs out/)).toHaveCount(0);
   await pane.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(main.getByRole('listitem', { name: 'CloudWatch logs' })).toContainText('○ not connected');

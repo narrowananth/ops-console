@@ -88,7 +88,7 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
   [ConnectorId.CloudWatchLogs]:
-    'Stops the console reading the log groups and removes the CloudWatch MCP Server. Your AWS profile and account stay as they are.',
+    'Stops the console reading the log groups. Your AWS profile and account stay as they are.',
   [ConnectorId.LokiLogs]:
     "Stops the console reading Loki, removes the Grafana MCP Server and the console's sign-in from the Keychain. Grafana Cloud and its logs stay as they are, and the data source you picked stays for the next Connect.",
   [ConnectorId.NewRelicLogs]:
