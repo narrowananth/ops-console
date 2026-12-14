@@ -74,6 +74,9 @@ export function ChoiceCard({ label, children }: { label: string; children: React
 }
 
 /** Connect hands off to the provider's own sign-in page; any choice it needs sits in a card above it. */
+/** The Connectors whose account label is an AWS account ID, which the pane names as one. */
+const AWS_ACCOUNT = [ConnectorId.Aws, ConnectorId.CloudWatchLogs];
+
 export function SignInStep(props: {
   connector: Connector;
   pending: boolean;
@@ -110,6 +113,22 @@ export function SignInStep(props: {
               : viaGoogle
                 ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
                 : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
+  // Signed in with an account beside the login, such as an AWS role and its account: one line each.
+  const signedInAs =
+    !signIn &&
+    props.detail === undefined &&
+    connected &&
+    connector.login &&
+    connector.account_label &&
+    connector.account_label !== connector.login ? (
+      <>
+        <span className="block">Signed in as {connector.login}.</span>
+        <span className="block">
+          {AWS_ACCOUNT.includes(connector.id) && 'Account '}
+          <span className="font-mono">{connector.account_label}</span>
+        </span>
+      </>
+    ) : null;
   return (
     <section
       aria-label={props.label ?? 'Sign in'}
@@ -123,7 +142,7 @@ export function SignInStep(props: {
           <div className="text-[13px] font-semibold">
             {props.title ?? (noSignIn ? `Add ${connector.name}` : `Sign in to ${connector.name}`)}
           </div>
-          <div className="text-xs text-neutral-700">{detail}</div>
+          <div className="text-xs text-neutral-700 [overflow-wrap:anywhere]">{signedInAs ?? detail}</div>
           {connector.status_detail && !signIn && (
             <div role="alert" className="text-xs text-accent-700">
               {connector.status_detail}

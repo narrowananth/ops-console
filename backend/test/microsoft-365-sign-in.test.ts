@@ -166,7 +166,7 @@ describe('how long `--login` waits', () => {
     });
     let settled = false;
     const login = ms365.cli
-      .login('teams', new AbortController().signal, (prompt) => {
+      .login('teams', 'work', new AbortController().signal, (prompt) => {
         if (prompt.code !== null) shown(prompt);
       })
       .finally(() => {
@@ -202,9 +202,9 @@ describe("each app's own sign-in", () => {
   it("runs the server with the app's preset and token file, so signing one app out leaves the other signed in", async () => {
     const ms365 = await FakeMicrosoft365.start();
     ms365.set({ signedIn: { outlook: true, teams: true } });
-    await ms365.cli.logout('outlook');
-    expect(await ms365.cli.verify('outlook')).toMatchObject({ signedIn: false });
-    expect(await ms365.cli.verify('teams')).toEqual({ signedIn: true, email: 'operator@example.com' });
+    await ms365.cli.logout('outlook', 'work');
+    expect(await ms365.cli.verify('outlook', 'work')).toMatchObject({ signedIn: false });
+    expect(await ms365.cli.verify('teams', 'work')).toEqual({ signedIn: true, email: 'operator@example.com' });
     expect(ms365.state().runs).toEqual([
       ['-y', '@softeria/ms-365-mcp-server', '--org-mode', '--preset', 'outlook', '--logout'],
       ['-y', '@softeria/ms-365-mcp-server', '--org-mode', '--preset', 'outlook', '--verify-login'],
@@ -214,6 +214,14 @@ describe("each app's own sign-in", () => {
       microsoftTokenEnv('outlook', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
       microsoftTokenEnv('outlook', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
       microsoftTokenEnv('teams', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
+    ]);
+  });
+
+  it('runs a personal account without org mode, whose work-only scopes Microsoft refuses for it', async () => {
+    const ms365 = await FakeMicrosoft365.start();
+    await ms365.cli.verify('outlook', 'personal');
+    expect(ms365.state().runs).toEqual([
+      ['-y', '@softeria/ms-365-mcp-server', '--preset', 'outlook', '--verify-login'],
     ]);
   });
 });

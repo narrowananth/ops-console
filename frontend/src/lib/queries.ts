@@ -2,6 +2,7 @@ import {
   type AccountHubSetting,
   type AgentAccountsSetting,
   ApprovalStatus,
+  type AwsSsoProfile,
   accountHubSettingSchema,
   accountListSchema,
   accountUsageSchema,
@@ -730,6 +731,21 @@ export function useAwsProfiles() {
     queryFn: () =>
       apiGet(`/connectors/${ConnectorId.CloudWatchLogs}/profiles`, awsProfileListSchema).then((body) => body.data),
     retry: false,
+  });
+}
+
+/** Adds an IAM Identity Center profile to the AWS config; the profile lists read it at once. */
+export function useAddAwsSsoProfile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (profile: AwsSsoProfile) =>
+      apiSend(
+        'POST',
+        `/connectors/${ConnectorId.CloudWatchLogs}/profiles`,
+        profile,
+        z.object({ data: awsProfileListSchema.shape.data.element }),
+      ).then((body) => body.data),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.awsProfiles }),
   });
 }
 

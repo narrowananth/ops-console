@@ -59,14 +59,20 @@ test('a row offers Delete… when it is off with settings kept, failed or needs 
         ignore: [],
         reports_folder: 'reports',
       },
+      customized: true,
     }),
     connector('figma', 'Figma', 'Figma MCP', { status: 'ok' }),
     connector('notion', 'Notion', 'Notion MCP'),
+    // A stored secret masked a default value, so the config no longer reads as the defaults; the daemon says it is.
+    connector('loki_logs', 'Loki logs', 'Grafana Cloud MCP', {
+      config: { route: 'grafana_cloud', parked: { route: 'direct', url: 'http://[redacted]:3100' } },
+      customized: false,
+    }),
   ]);
   const row = (name: string) => main.getByRole('listitem', { name });
   for (const name of ['Render', 'Jenkins', 'CloudWatch logs'])
     await expect(row(name).getByRole('button', { name: 'Delete…' }), name).toBeVisible();
-  for (const name of ['Figma', 'Notion'])
+  for (const name of ['Figma', 'Notion', 'Loki logs'])
     await expect(row(name).getByRole('button', { name: 'Delete…' }), name).toHaveCount(0);
 });
 

@@ -170,7 +170,8 @@ test('connected, the pane shows the account and the role, keeps the choices and 
     via: 'aws CLI + AWS MCP',
   });
   const { main, pane } = await openPane(page, connector, 'Manage');
-  await expect(pane.getByText('Signed in as role ShopReadOnly · 123456789012.')).toBeVisible();
+  await expect(pane.getByText('Signed in as role ShopReadOnly.')).toBeVisible();
+  await expect(pane.getByText('Account 123456789012')).toBeVisible();
   await expect(picker(pane, 'AWS profile')).toHaveText('shop-ro');
   await expect(picker(pane, 'AWS MCP Server region')).toHaveText('eu-west-1');
   await expect(picker(pane, 'Default region for AWS calls')).toHaveText('eu-north-1');
@@ -220,4 +221,49 @@ test('a signed-out profile reads needs auth with Reconnect, and a failure shows 
   await expect(
     page.getByRole('main').getByRole('complementary', { name: 'Integration' }).getByRole('alert'),
   ).toContainText('aws is turned off in MCP servers');
+});
+
+test('adds an IAM Identity Center profile from the portal fields, and picks it for Connect', async ({ page }) => {
+  const profiles: { name: string; region: string | null }[] = [...PROFILES];
+  let added: unknown = null;
+  await page.route('**/api/connectors/cloudwatch_logs/profiles', (route) => {
+    if (route.request().method() === 'POST') {
+      added = route.request().postDataJSON();
+      profiles.push({ name: 'portal', region: 'eu-north-1' });
+      return route.fulfill({ status: 201, json: { data: { name: 'portal', region: 'eu-north-1' } } });
+    }
+    return route.fulfill({ json: { data: profiles, meta: { next_cursor: null } } });
+  });
+  await page.route('**/api/connectors', (route) =>
+    route.fulfill({ json: { data: [aws()], meta: { next_cursor: null } } }),
+  );
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
+  const main = page.getByRole('main');
+  await card(main).getByRole('button', { name: 'Connect', exact: true }).click();
+  const pane = main.getByRole('complementary', { name: 'Integration' });
+
+  await expect(pane.getByText(/answers that sign-in with Bad Request/)).toBeVisible();
+  await pane.getByRole('button', { name: 'Add an IAM Identity Center profile…' }).click();
+  const form = pane.getByRole('region', { name: 'IAM Identity Center profile' });
+  await expect(form.getByRole('button', { name: 'Add profile' })).toBeDisabled();
+  await form.getByLabel('Access portal URL').fill('https://d-0123456789.awsapps.com/start');
+  await form.getByLabel('Profile name').fill('portal');
+  await form.getByLabel('Account ID').fill('123456789012');
+  await form.getByLabel('Role').fill('AdministratorAccess');
+  await choose(page, form, "Profile's default region", 'eu-north-1');
+  await form.getByRole('button', { name: 'Add profile' }).click();
+  await expect(form).toHaveCount(0);
+  expect(added).toEqual({
+    profile: 'portal',
+    start_url: 'https://d-0123456789.awsapps.com/start',
+    sso_region: 'us-east-1',
+    account_id: '123456789012',
+    role_name: 'AdministratorAccess',
+    region: 'eu-north-1',
+  });
+  await expect(picker(pane, 'AWS profile')).toContainText('portal');
+  const sent = sentConnect(page);
+  await connectButton(pane).click();
+  expect((await sent).postDataJSON()).toMatchObject({ profile: 'portal', region: 'eu-north-1' });
 });

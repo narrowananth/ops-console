@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   type AwsProfile,
+  awsSsoProfileSchema,
   type Connector,
   type ConnectorCheck,
   ConnectorId,
@@ -51,6 +52,12 @@ export class ConnectorsController {
   @Get('cloudwatch_logs/profiles')
   async awsProfiles(): Promise<{ data: AwsProfile[]; meta: { next_cursor: null } }> {
     return { data: await this.connectors.awsProfileList(), meta: { next_cursor: null } };
+  }
+
+  /** Adds an IAM Identity Center profile to the AWS config, for the AWS and CloudWatch pickers. */
+  @Post('cloudwatch_logs/profiles')
+  async addAwsSsoProfile(@Body() body: unknown): Promise<{ data: AwsProfile }> {
+    return { data: await this.connectors.addAwsSsoProfile(parseInput(awsSsoProfileSchema, body, 'body')) };
   }
 
   /** Opens the folder dialog for the Log folder. Nothing is stored: the path goes back to the pane, and Connect uses it. */

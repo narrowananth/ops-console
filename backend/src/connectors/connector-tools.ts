@@ -1,9 +1,10 @@
 import { type ChildProcess, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { type AwsProfile, ErrorCode } from '@ops-console/shared';
+import { type AwsProfile, type AwsSsoProfile, ErrorCode } from '@ops-console/shared';
 import { z } from 'zod';
 import { LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
 import { ApiError } from '../common/errors';
+import { appendSsoProfile, awsConfigFile } from './aws-sso-profile';
 
 const run = promisify(execFile);
 
@@ -59,6 +60,8 @@ export interface ConnectorTools {
   awsVersion(): Promise<string | null>;
   /** The profiles in the AWS config, `default` first, then A to Z, each with its region when it names one. */
   awsProfiles(): Promise<AwsProfile[]>;
+  /** Adds an IAM Identity Center profile to the AWS config; 409 `duplicate` when its name is taken there. */
+  awsAddSsoProfile(input: AwsSsoProfile): Promise<void>;
   /** The browser sign-in: `aws sso login` for an Identity Center profile, `aws login` for any other. */
   awsLogin(
     profile: string,
@@ -325,6 +328,10 @@ export class CliConnectorTools implements ConnectorTools {
       a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b),
     );
     return Promise.all(sorted.map(async (name) => ({ name, region: await regionOf(name) })));
+  }
+
+  awsAddSsoProfile(input: AwsSsoProfile): Promise<void> {
+    return appendSsoProfile(awsConfigFile(), input);
   }
 
   async awsLogin(

@@ -26,6 +26,7 @@ import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -164,6 +165,7 @@ async function deleted(ctx: Ctx, id: ConnectorId, server: string | null, secrets
     sign_in: null,
     pick: null,
     check: null,
+    customized: false,
   });
   expect(response.body.data.config).toEqual(DEFAULT_CONNECTOR_CONFIG[id]);
   if (server !== null) {
@@ -889,6 +891,21 @@ describe('deleting', () => {
     await deleted(ctx, ConnectorId.Jira, null);
     expect(await mcpServer(ctx, 'atlassian')).toMatchObject({ registered: true });
     await deleted(ctx, ConnectorId.Bitbucket, 'atlassian');
+  });
+
+  it('reads Loki as at its defaults after Delete while a stored secret masks localhost in its config', async () => {
+    const ctx = await start();
+    rememberSecret('localhost');
+    try {
+      await api(ctx.daemon).patch('/connectors/loki_logs', { config: { environments: ['prod', 'staging'] } });
+      expect(await one(ctx, 'loki_logs')).toMatchObject({ customized: true });
+      const response = await api(ctx.daemon).delete('/connectors/loki_logs');
+      expect(response.body.data.config.parked.url).toBe('http://[redacted]:3100');
+      expect(response.body.data.customized).toBe(false);
+      expect(await one(ctx, 'loki_logs')).toMatchObject({ customized: false });
+    } finally {
+      forgetSecrets();
+    }
   });
 });
 
@@ -2878,6 +2895,46 @@ describe('AWS Connector', () => {
     for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ command: 'uvx' });
   });
 
+  it('adds an Identity Center profile that Connect then signs in with aws sso login, and refuses a name taken or a bad field', async () => {
+    const ctx = await start();
+    onThisMac(ctx, false);
+    const sso = {
+      profile: 'portal',
+      start_url: 'https://d-0123456789.awsapps.com/start',
+      sso_region: 'us-east-1',
+      account_id: '123456789012',
+      role_name: 'AdministratorAccess',
+      region: 'eu-north-1',
+    };
+    const added = await api(ctx.daemon).post('/connectors/cloudwatch_logs/profiles', sso);
+    expect([added.status, added.body.data]).toEqual([201, { name: 'portal', region: 'eu-north-1' }]);
+    expect(ctx.tools.awsSsoAdded).toEqual([sso]);
+    const taken = await api(ctx.daemon).post('/connectors/cloudwatch_logs/profiles', { ...sso, profile: 'ops' });
+    expect([taken.status, taken.body.error.code]).toEqual([409, 'duplicate']);
+    for (const bad of [
+      { account_id: '1234' },
+      { start_url: 'https://example.com/start\n[default]' },
+      { profile: '' },
+    ]) {
+      const refused = await api(ctx.daemon).post('/connectors/cloudwatch_logs/profiles', { ...sso, ...bad });
+      expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+    }
+    expect(ctx.tools.awsSsoAdded).toHaveLength(1);
+
+    // Identity Center's role for a permission set reads as the permission set.
+    ctx.tools.awsIdentities.set('portal', {
+      account: '123456789012',
+      arn: 'arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DevOpsAccess_0123456789abcdef/operator',
+    });
+    await connect(ctx, { ...body, profile: 'portal' });
+    expect(await settledAs(ctx, 'ok', 'the sign-in')).toMatchObject({
+      login: 'role DevOpsAccess',
+      account_label: '123456789012',
+    });
+    expect(ctx.tools.awsLoginKinds).toEqual(['sso']);
+    expect(ctx.tools.awsLogins).toEqual(['portal']);
+  });
+
   it('signs any other profile in with aws login, and stops on a CLI too old for it, naming the version and the update', async () => {
     const ctx = await start();
     onThisMac(ctx, false);
@@ -3242,7 +3299,7 @@ describe('Outlook and Teams Connectors', () => {
   const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode --preset outlook';
   const CONSENT = "Your tenant's admin must grant consent to the app; Connect works once they have.";
   const EXPIRED =
-    'Outlook sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
+    'Outlook sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code. If Microsoft said the code expired as soon as you entered it, you signed in with a personal Microsoft account: choose Personal and Connect again.';
   const alive = (pid: number) => {
     try {
       process.kill(pid, 0);
@@ -3304,7 +3361,8 @@ describe('Outlook and Teams Connectors', () => {
         status: 'off',
         account_label: null,
         sign_in: null,
-        config: {},
+        config: id === 'outlook' ? { account: 'work' } : {},
+        customized: false,
       });
       const bad = await api(ctx.daemon).patch(`/connectors/${id}`, { config: { client_id: 'x' } });
       expect([bad.status, bad.body.error.code]).toEqual([400, 'validation_failed']);
@@ -3324,7 +3382,7 @@ describe('Outlook and Teams Connectors', () => {
       account_label: 'operator@example.com',
       login: 'operator@example.com',
       status_detail: null,
-      config: {},
+      config: { account: 'work' },
     });
     expect(flags(ctx)).toEqual([
       ['--org-mode', '--preset', '--login'],
@@ -3355,6 +3413,44 @@ describe('Outlook and Teams Connectors', () => {
     });
     // The console stores no token: only where the server keeps Outlook's sign-in.
     expect(JSON.parse((await ctx.keychain.get('mcp:outlook')) as string)).toEqual(microsoftTokenEnv('outlook'));
+  });
+
+  it('signs a personal account in without org mode, and moves the server to org mode when work is chosen', async () => {
+    const ctx = await start();
+    // A choice is kept only once its sign-in lands: one cancelled leaves the account as it was, and PATCH cannot change it.
+    await api(ctx.daemon).post('/connectors/outlook/connect', { microsoft_account: 'personal' });
+    await waiting(ctx);
+    await api(ctx.daemon).delete('/connectors/outlook/sign-in');
+    expect(await one(ctx, 'outlook')).toMatchObject({ config: { account: 'work' }, sign_in: null });
+    const patched = await api(ctx.daemon).patch('/connectors/outlook', { config: { account: 'personal' } });
+    expect([patched.status, patched.body.error.code]).toEqual([400, 'validation_failed']);
+    ctx.ms365.set({ runs: [] });
+
+    expect((await api(ctx.daemon).post('/connectors/outlook/connect', { microsoft_account: 'personal' })).status).toBe(
+      202,
+    );
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'ok' });
+    expect(await settledAs(ctx, 'ok', 'the sign-in')).toMatchObject({ config: { account: 'personal' } });
+    expect(flags(ctx)).toEqual([
+      ['--preset', '--login'],
+      ['--preset', '--verify-login'],
+    ]);
+    expect(await mcpServer(ctx, 'outlook')).toMatchObject({
+      target: 'npx -y @softeria/ms-365-mcp-server --preset outlook',
+    });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({ status: 'ok' });
+    expect(flags(ctx).at(-1)).toEqual(['--preset', '--verify-login']);
+
+    expect((await api(ctx.daemon).post('/connectors/outlook/connect', { microsoft_account: 'work' })).status).toBe(202);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'ok' });
+    expect(await settledAs(ctx, 'ok', 'the second sign-in')).toMatchObject({ config: { account: 'work' } });
+    await until(
+      () => mcpServer(ctx, 'outlook'),
+      (server) => server?.registered === true && server.target === TARGET,
+      'the server in org mode',
+    );
   });
 
   it('signs Teams in on its own: its preset, its token file, its server; signing Outlook out leaves Teams signed in', async () => {
