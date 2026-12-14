@@ -28,7 +28,8 @@ retry after a limit all skip it. It stays signed in, and a run already going on 
 **Account usage**:
 The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day,
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
-console can name (from before it was recorded) count as Not attributed. The four figures, cost per
+console can name (from before it was recorded) count as Not attributed. A removed account's runs count under the email
+kept when it was removed, marked Removed. The four figures, cost per
 day and the By account table come from the Usage history and go back to the first day it holds. By
 work, By subagent type and Top spenders come from the run detail, kept 90 days, and All time does not show
 them.

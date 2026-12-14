@@ -498,6 +498,13 @@
       "when": 1797091106346,
       "tag": "0070_connector_gmail",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797232828226,
+      "tag": "0071_removed_claude_accounts",
+      "breakpoints": true
     }
   ]
 }

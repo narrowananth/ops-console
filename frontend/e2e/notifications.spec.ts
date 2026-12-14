@@ -42,7 +42,7 @@ async function agents(page: Page) {
   };
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null } },
+      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
     }),
   );
 }

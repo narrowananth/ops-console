@@ -1,5 +1,6 @@
 import {
   type AccountUsageReport,
+  accountNameOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
   RunPurpose,
@@ -8,6 +9,7 @@ import {
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { RemovedChip } from '../agent-runs/failure-look';
 import { money, tokens } from '../agent-runs/run-look';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
@@ -177,7 +179,7 @@ function Figures({ report }: { report: AccountUsageReport }) {
   );
 }
 
-type Series = { key: string; label: string; paint: Paint };
+type Series = { key: string; label: string; paint: Paint; removed?: boolean };
 
 /** One column per local day, its cost split by account (all accounts) or by kind of work (one account). */
 function DayChart({
@@ -203,6 +205,7 @@ function DayChart({
           key: String(one.account_id),
           label: one.label,
           paint: accountPaint(one.account_id, order),
+          removed: one.removed,
         }));
   const peak = report.days.reduce<(typeof report.days)[number] | undefined>(
     (best, day) => (best === undefined || day.cost_usd > best.cost_usd ? day : best),
@@ -327,13 +330,14 @@ function DayChart({
           })}
         </div>
       </div>
-      <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 border-t border-line p-0 pt-3 text-xs">
+      <ul aria-label="Legend" className="m-0 mt-3 flex list-none flex-wrap gap-2 border-t border-line p-0 pt-3 text-xs">
         {series.map((one) => {
           const cost = seriesCost(one.key);
           return (
             <li key={one.key} className="flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-neutral-800">
               <Swatch paint={one.paint} />
               {one.label}
+              {one.removed && <RemovedChip />}
               <span className="font-mono text-neutral-700">
                 {money(cost)}
                 {total > 0 && ` · ${Math.round((cost / total) * 100)}%`}
@@ -411,6 +415,7 @@ function AccountTable({
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <Swatch paint={accountPaint(one.account_id, order)} />
                   {one.label}
+                  {one.removed && <RemovedChip />}
                   {one.account_id !== null && one.account_id === activeId && one.enabled && (
                     <Pill tone="ok">ACTIVE</Pill>
                   )}
@@ -692,12 +697,7 @@ export function AccountUsageView({
   const sorted = ascending(list, (one) => one.label);
   const order = sorted.map((one) => one.id);
   const report = usage.data;
-  const labelOf = (id: string | null) =>
-    id === null
-      ? 'Not attributed'
-      : id === CLIPROXY_ACCOUNT_ID
-        ? 'CLIProxy'
-        : (list.find((one) => one.id === id)?.label ?? 'Removed account');
+  const labelOf = (id: string | null) => accountNameOf(id, list, accounts.data?.meta.removed ?? []).name;
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
   // By work, By subagent type and Top spenders read the run detail, which is kept 90 days: All time has none.
   const allTime = current === UsageRange.All;

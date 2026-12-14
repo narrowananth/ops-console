@@ -150,9 +150,57 @@ describe('what the rows add up to', () => {
     expect(report().accounts.map((one) => [one.label, one.removed, one.enabled, one.runs])).toEqual([
       ['ops@example.com', false, true, 1],
       ['sam@example.com', false, false, 1],
-      ['Removed account', true, true, 1],
+      ['Unknown account', true, true, 1],
       ['Not attributed', false, true, 1],
     ]);
+  });
+
+  it('lists removed accounts by when they were removed, then email, and Unknown account last', () => {
+    const spent = [
+      row('s1', 'lost', 6, [line(null, 100)]),
+      row('s1', 'late', 6, [line(null, 100)]),
+      row('s1', 'b', 6, [line(null, 100)]),
+      row('s1', 'a', 6, [line(null, 100)]),
+    ];
+    const kept = (id: string, email: string, removed_at: string) => ({ id, email, label: email, removed_at });
+    const listed = accountUsageOf({
+      history: historyOf(spent),
+      rows: spent,
+      sessions,
+      accounts,
+      removed: [
+        kept('late', 'a@example.com', '2026-11-03T00:00:00.000Z'),
+        kept('b', 'b@example.com', '2026-11-01T00:00:00.000Z'),
+        kept('a', 'a@example.com', '2026-11-01T00:00:00.000Z'),
+      ],
+      query: { range: UsageRange.Week },
+      now,
+    });
+    expect(listed.accounts.filter((one) => one.removed).map((one) => one.account_id)).toEqual([
+      'a',
+      'b',
+      'late',
+      'lost',
+    ]);
+  });
+
+  it('names a removed account by the email kept when it was removed', () => {
+    const kept = accountUsageOf({
+      history: historyOf(rows),
+      rows,
+      sessions,
+      accounts,
+      removed: [
+        { id: 'gone', email: 'left@example.com', label: 'left@example.com', removed_at: '2026-11-02T00:00:00.000Z' },
+      ],
+      query: { range: UsageRange.Week },
+      now,
+    });
+    expect(kept.accounts.find((one) => one.account_id === 'gone')).toMatchObject({
+      label: 'left@example.com',
+      removed: true,
+      runs: 1,
+    });
   });
 
   it('shows one account only, or the runs with no account', () => {
@@ -373,7 +421,7 @@ describe('account usage from real runs', () => {
     expect(all.totals.cost_usd).toBeCloseTo(quarter.totals.cost_usd + 0.5, 8);
     expect(all.days[0]).toMatchObject({ date: '2025-03-01', runs: 3, cost_usd: 0.5 });
     expect(all.accounts.find((one: { removed: boolean }) => one.removed)).toMatchObject({
-      label: 'Removed account',
+      label: 'Unknown account',
       runs: 3,
       subagents: 2,
       cost_usd: 0.5,

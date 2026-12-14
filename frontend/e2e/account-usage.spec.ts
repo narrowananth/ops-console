@@ -303,7 +303,7 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
   );
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: list, meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null } },
+      json: { data: list, meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
     }),
   );
   await page.route('**/api/agent-accounts/usage**', (route) => {
@@ -571,6 +571,41 @@ test('runs through CLIProxy have their own chip, and picking it asks for the cli
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('runs signed in through CLIProxy')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Not attributed' })).toHaveCount(0);
+});
+
+test('a removed account shows by its email with a Removed chip, and one removed before emails were kept as Unknown account', async ({
+  page,
+}) => {
+  const removed = (account_id: string, label: string, cost_usd: number) => ({
+    account_id,
+    label,
+    removed: true,
+    enabled: true,
+    tokens: 500_000,
+    cost_usd,
+    runs: 2,
+    subagents: 0,
+  });
+  const report = {
+    ...REPORT,
+    accounts: [
+      ...REPORT.accounts.slice(0, 3),
+      removed('gone', 'left@example.com', 12),
+      removed('lost', 'Unknown account', 3),
+      REPORT.accounts[3],
+    ],
+  };
+  await mock(page, () => ({ json: { data: report } }));
+  await open(page);
+
+  const legend = page.getByRole('list', { name: 'Legend' });
+  await expect(legend.getByRole('listitem').filter({ hasText: 'left@example.com' })).toContainText('Removed');
+  await expect(legend.getByRole('listitem').filter({ hasText: 'Unknown account' })).toContainText('Removed');
+  await expect(legend.getByRole('listitem').filter({ hasText: 'ops@example.com' })).not.toContainText('Removed');
+  const table = page.getByRole('region', { name: 'By account' }).getByRole('table');
+  await expect(table.getByRole('row', { name: /left@example.com Removed/ })).toContainText('$12');
+  await expect(table.getByRole('row', { name: /Unknown account Removed/ })).toContainText('$3');
+  await expect(table.getByRole('row', { name: /ops@example.com ACTIVE/ })).not.toContainText('Removed');
 });
 
 test('no Not attributed chip when nothing is unattributed', async ({ page }) => {

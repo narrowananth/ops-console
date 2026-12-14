@@ -1,12 +1,12 @@
 import type { RunInsightsReport } from '@ops-console/shared';
-import { CLIPROXY_ACCOUNT_ID, UsageRange } from '@ops-console/shared';
+import { accountNameOf, CLIPROXY_ACCOUNT_ID, UNKNOWN_ACCOUNT, UsageRange } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
 import { useAgentAccounts, useRunInsights } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
-import { accountLabel } from './failure-look';
+import { RemovedChip } from './failure-look';
 import { phraseOf, RangePicker, type RunRange, rangeOf } from './range-picker';
 import { money, tokens } from './run-look';
 
@@ -179,13 +179,22 @@ function Breakdown({
   range: RunRange;
   onFailures: (type: string) => void;
 }) {
-  const accounts = useAgentAccounts().data?.data ?? [];
+  const list = useAgentAccounts().data;
   const cost = report.totals.cost_usd;
   const spent = (usd: number) => `${money(usd)} · ${percent(usd, cost)}`;
   if (by === 'account') {
     const rows = named(
-      report.by_account.map((one) => ({ ...one, label: accountLabel(one.account_id, accounts) })),
-      (one) => (one.account_id === null || one.account_id === CLIPROXY_ACCOUNT_ID ? null : one.label),
+      report.by_account.map((one) => {
+        const { name, removed } = accountNameOf(one.account_id, list?.data ?? [], list?.meta.removed ?? []);
+        return { ...one, label: name, removed };
+      }),
+      // Unknown account is no name either: it sorts with CLIProxy, before Not attributed.
+      (one) =>
+        one.account_id === null ||
+        one.account_id === CLIPROXY_ACCOUNT_ID ||
+        (one.removed && one.label === UNKNOWN_ACCOUNT)
+          ? null
+          : one.label,
       (one) => (one.account_id === null ? 1 : 0),
     );
     return (
@@ -194,7 +203,20 @@ function Breakdown({
         empty="No runs ended in this range."
         rows={rows.map((one) => ({
           key: String(one.account_id),
-          cells: [one.label, one.runs, one.failed, tokens(one.tokens), spent(one.cost_usd)],
+          cells: [
+            one.removed ? (
+              <span key="account" className="inline-flex items-center gap-2">
+                {one.label}
+                <RemovedChip />
+              </span>
+            ) : (
+              one.label
+            ),
+            one.runs,
+            one.failed,
+            tokens(one.tokens),
+            spent(one.cost_usd),
+          ],
         }))}
       />
     );

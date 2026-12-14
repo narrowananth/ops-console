@@ -103,6 +103,17 @@ export const claudeAccounts = sqliteTable(
   ],
 );
 
+/**
+ * Claude accounts the operator removed, kept so their usage still reads by email. No key: the history rows hold the
+ * id. An account added back gets a new id, so the row keeps naming what the old one spent.
+ */
+export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
+  id: text().primaryKey().notNull(),
+  email: text(),
+  label: text().notNull(),
+  removedAt: text('removed_at').notNull(),
+});
+
 export const sessions = sqliteTable(
   'sessions',
   {

@@ -2,8 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccountUsageQuery,
   type AccountUsageReport,
+  accountNameOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
+  type RemovedClaudeAccount,
   SubagentStatus,
   UsageRange,
 } from '@ops-console/shared';
@@ -18,9 +20,6 @@ import { localDay, midnightOf, type RunDay, type UsageDay } from './usage-histor
 
 /** The runs listed under Top spenders. */
 const TOP_RUNS = 25;
-const NOT_ATTRIBUTED = 'Not attributed';
-const CLIPROXY_LABEL = 'CLIProxy';
-const REMOVED = 'Removed account';
 /** Top spenders' title for a run whose Session was deleted. */
 const DELETED_SESSION = 'Deleted Session';
 const DAY_MS = 86_400_000;
@@ -75,6 +74,8 @@ export function accountUsageOf(input: {
   agents?: AgentRow[];
   sessions: Map<string, SessionFacts>;
   accounts: Pick<ClaudeAccount, 'id' | 'label' | 'email' | 'enabled' | 'position'>[];
+  /** The accounts the operator removed, which name the usage they spent. */
+  removed?: RemovedClaudeAccount[];
   query: AccountUsageQuery;
   now: Date;
 }): AccountUsageReport {
@@ -219,11 +220,16 @@ export function accountUsageOf(input: {
     });
   }
 
-  const labelOf = (id: string | null) => {
-    if (id === null) return NOT_ATTRIBUTED;
-    if (id === CLIPROXY_ACCOUNT_ID) return CLIPROXY_LABEL;
-    const account = accounts.find((one) => one.id === id);
-    return account ? (account.email ?? account.label) : REMOVED;
+  // Removed accounts by when they were removed, then email; ones with no kept row last.
+  const kept = new Map((input.removed ?? []).map((one) => [one.id, one]));
+  const byRemoval = (a: string | null, b: string | null) => {
+    const one = kept.get(a ?? '');
+    const other = kept.get(b ?? '');
+    if (!one || !other) return (one ? 0 : 1) - (other ? 0 : 1);
+    return (
+      one.removed_at.localeCompare(other.removed_at) ||
+      (one.email ?? one.label).localeCompare(other.email ?? other.label)
+    );
   };
   // Every account shows, spending or not; accounts removed since, and runs with no account, only when they have runs.
   const listed: (string | null)[] =
@@ -232,19 +238,22 @@ export function accountUsageOf(input: {
       : [
           ...[...accounts].sort((a, b) => a.position - b.position).map((account) => account.id),
           ...(byAccount.has(CLIPROXY_ACCOUNT_ID) ? [CLIPROXY_ACCOUNT_ID] : []),
-          ...[...byAccount.keys()].filter((id) => id !== null && !known.has(id)),
+          ...[...byAccount.keys()].filter((id) => id !== null && !known.has(id)).sort(byRemoval),
           ...(byAccount.has(null) ? [null] : []),
         ];
-  const accountRows = [...new Set(listed)].map((id) => ({
-    account_id: id,
-    label: labelOf(id),
-    removed: id !== null && !known.has(id),
-    enabled:
-      id === null || id === CLIPROXY_ACCOUNT_ID || !known.has(id)
-        ? true
-        : (accounts.find((one) => one.id === id)?.enabled ?? true),
-    ...(byAccount.get(id) ?? empty()),
-  }));
+  const accountRows = [...new Set(listed)].map((id) => {
+    const { name, removed } = accountNameOf(id, accounts, input.removed ?? []);
+    return {
+      account_id: id,
+      label: name,
+      removed,
+      enabled:
+        id === null || id === CLIPROXY_ACCOUNT_ID || !known.has(id)
+          ? true
+          : (accounts.find((one) => one.id === id)?.enabled ?? true),
+      ...(byAccount.get(id) ?? empty()),
+    };
+  });
 
   return {
     range: query.range,
@@ -323,6 +332,7 @@ export class AccountUsage {
       agents,
       sessions: facts,
       accounts: this.accounts.list().data,
+      removed: this.accounts.removed(),
       query,
       now,
     });

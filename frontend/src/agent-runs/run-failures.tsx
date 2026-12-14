@@ -1,4 +1,4 @@
-import { CLIPROXY_ACCOUNT_ID, type RunFailure, UsageRange } from '@ops-console/shared';
+import { accountNameOf, CLIPROXY_ACCOUNT_ID, type RunFailure, UsageRange } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
@@ -6,7 +6,7 @@ import { useAgentAccounts, useRunFailures } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { sessionPath } from '../workspace/links';
-import { accountLabel, CLASS_FILTERS, ClassBadge, classesOf, ErrorText } from './failure-look';
+import { CLASS_FILTERS, ClassBadge, classesOf, ErrorText, RemovedChip } from './failure-look';
 import { phraseOf, RangePicker, rangeOf } from './range-picker';
 import { clock } from './run-look';
 
@@ -37,7 +37,7 @@ function whereOf(failure: RunFailure): string {
   return `${failure.agent_type ?? 'subagent'} · ${failure.agent_id}`;
 }
 
-function FailureRow({ failure, accountName }: { failure: RunFailure; accountName: string }) {
+function FailureRow({ failure, account }: { failure: RunFailure; account: { name: string; removed: boolean } }) {
   return (
     <tr data-testid="failure-row" className="border-t border-line first:border-t-0">
       <td className={`${td} font-mono whitespace-nowrap`} title={new Date(failure.at).toLocaleString()}>
@@ -61,8 +61,11 @@ function FailureRow({ failure, accountName }: { failure: RunFailure; accountName
           {failure.source === 'subagent' ? 'a subagent failed' : 'the run failed'}
         </span>
       </td>
-      <td className={`${td} max-w-40 truncate`} title={accountName}>
-        {accountName}
+      <td className={`${td} max-w-40`} title={account.name}>
+        <span className="flex items-center gap-2">
+          <span className="truncate">{account.name}</span>
+          {account.removed && <RemovedChip />}
+        </span>
       </td>
       <td className={td}>
         <ClassBadge failureClass={failure.failure_class} />
@@ -90,7 +93,9 @@ function FailureRow({ failure, accountName }: { failure: RunFailure; accountName
 export function FailuresView() {
   const [address, setAddress] = useAddress('range', 'account', 'class', 'type', 'source');
   const range = rangeOf(address.range);
-  const accounts = useAgentAccounts().data?.data ?? [];
+  const list = useAgentAccounts().data;
+  const accounts = list?.data ?? [];
+  const removed = list?.meta.removed ?? [];
   const classId = CLASS_FILTERS.some((one) => one.id === address.class) ? (address.class ?? 'all') : 'all';
   const query = useRunFailures({
     range,
@@ -199,7 +204,7 @@ export function FailuresView() {
                   <FailureRow
                     key={`${failure.source}:${failure.id}`}
                     failure={failure}
-                    accountName={accountLabel(failure.account_id, accounts)}
+                    account={accountNameOf(failure.account_id, accounts, removed)}
                   />
                 ))}
               </tbody>

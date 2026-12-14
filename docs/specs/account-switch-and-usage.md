@@ -22,7 +22,7 @@ Enable and Disable
 Usage dashboard
 
 8. Accounts & Privacy has the tabs Accounts, Usage and Privacy. The URL carries `?tab=usage`, `&account=<id>` (or `none` for runs with no account) for one account and `&range=today|7d|30d|90d|all`. The default is all accounts, 7 days, and leaves `range` out of the address; an unknown range reads as 7 days and an unknown account as all accounts.
-9. Every run records the account it ended on, with its tokens, cost and subagents. A run that moved accounts after a rate-limit rejection counts for the second one. With CLIProxy on, a run counts for the CLIProxy bucket (account id `cliproxy`). Runs kept before the console recorded an account have no account and count as "Not attributed", so the All accounts total matches the "today" usage line of the run tray. A removed account's runs stay and count as "Removed account".
+9. Every run records the account it ended on, with its tokens, cost and subagents. A run that moved accounts after a rate-limit rejection counts for the second one. With CLIProxy on, a run counts for the CLIProxy bucket (account id `cliproxy`). Runs kept before the console recorded an account have no account and count as "Not attributed", so the All accounts total matches the "today" usage line of the run tray. A removed account's runs stay and count under its email, which removing the account keeps (its label when it had no email), with a Removed chip. An account removed before emails were kept reads "Unknown account", also with the chip. Adding the account back gives it a new id, so the kept email still names what the old id spent. Removed accounts list after the live ones and CLIProxy, by when they were removed and then by email, with Unknown account last.
 10. The console keeps 90 days of run steps, subagents, usage, Run outcomes and health checks, and no more; the Usage history behind the four figures, the days and the accounts is kept forever (`analytics-kept-forever`). Rows past 90 days are deleted oldest first, 250 rows at a time, each batch in its own short transaction with a pause between batches, so no request waits behind a bulk delete. Pruning runs once, a minute after the daemon starts, and then once a day, never when a run starts. A run's detail on the Agent runs page keeps its steps for the same 90 days.
 11. All accounts shows: four figures, Tokens (with input, output and cache), Estimated cost, Agent runs and Subagents; Cost per day stacked by account; a By account table with a share bar, where each row has share, tokens, cost, runs and subagents, and a total row; By work, what the runs were for (Your messages (chat), Monitor Verify, Monitor Fix, Comment pass, Reply check, Agent Review, Open pull request), with its runs, cost per run, tokens per run and subagents per run; By subagent type, with "Main agent" as its own row, its agents, failures, average time and cost per agent; and Top spenders, the 25 costliest runs, each opening to its main agent and subagents with their status and time. A run kept before purposes were recorded counts under its Session's kind, for example "Agent review (earlier runs)". All time shows the four figures, Cost per day and By account; By work, By subagent type and Top spenders cover 90 days, and in their place a note offers 90 days.
 12. One account shows the same, filtered to that account: its 5-hour and weekly bars, its ENABLED or DISABLED pill, a trend stacked by work, By work, By subagent type and Runs on this account. The CLIProxy and Not attributed chips show the same for their runs.
@@ -74,9 +74,15 @@ ALTER TABLE claude_accounts ADD enabled integer NOT NULL DEFAULT 1;
 ALTER TABLE run_usage ADD account_id text; -- the account the run ended on; null for CLIProxy and runs before this column
 ALTER TABLE run_usage ADD purpose text; -- what the run was for (RunPurpose); null for runs before this column
 CREATE INDEX run_usage_account_idx ON run_usage (account_id, finished_at);
+CREATE TABLE removed_claude_accounts (
+  id text PRIMARY KEY NOT NULL, -- the removed account's id, as the usage rows hold it
+  email text,
+  label text NOT NULL,
+  removed_at text NOT NULL
+);
 ```
 
-Every account row defaults to enabled. `run_usage` rows kept before these columns have a null `account_id` and `purpose`. `run_usage.breakdown` lines carry optional `agent_type` and `agent_description`.
+Every account row defaults to enabled. `run_usage` rows kept before these columns have a null `account_id` and `purpose`. Removing an account adds its `removed_claude_accounts` row, except for one that never signed in. The row stays when the account is added back. `run_usage.breakdown` lines carry optional `agent_type` and `agent_description`.
 
 ## API
 
@@ -89,6 +95,10 @@ Every account row defaults to enabled. `run_usage` rows kept before these column
 | 400    | `validation_failed` | `range` is not one of the five, or the body is not `{ "enabled": boolean }` |
 | 404    | `not_found`     | no such Claude account                                          |
 | 409    | `invalid_state` | CLIProxy is on; or Use on a disabled account                    |
+
+### `GET /agent-accounts`
+
+`meta.removed` lists the removed accounts: `[{ "id", "email", "label", "removed_at" }]`, so the pages name the usage they spent.
 
 ### `PATCH /agent-accounts/:id`
 
@@ -122,7 +132,7 @@ Refused with `invalid_state` while the account is disabled.
 } }
 ```
 
-`tokens` in `totals` holds the raw counts of the runs that kept them; `total_tokens` counts every token of every run. `work` is a `RunPurpose`, or `kind:<session kind>` for a run kept before purposes were recorded. `avg_ms` is `null` when no agent of the type was timed. `runs` holds the 25 costliest. `label` is the account's email, its label when it has none, "CLIProxy" for `cliproxy`, "Not attributed" for `null`, and "Removed account" for an id no account has.
+`tokens` in `totals` holds the raw counts of the runs that kept them; `total_tokens` counts every token of every run. `work` is a `RunPurpose`, or `kind:<session kind>` for a run kept before purposes were recorded. `avg_ms` is `null` when no agent of the type was timed. `runs` holds the 25 costliest. `label` is the account's email, its label when it has none, "CLIProxy" for `cliproxy`, "Not attributed" for `null`, the kept email (or label) for a removed account, and "Unknown account" for an id with no account and no kept row. `removed` is true for both.
 
 ### WebSocket `account.updated`
 
@@ -133,7 +143,7 @@ Server to client; carries the account with `enabled`. Fires when the switch chan
 Accounts & Privacy has the tabs Accounts, Usage and Privacy; this spec covers the first two.
 
 - **Accounts**: each row has an Enabled or Disabled label and a switch under its buttons. A disabled row dims its bars, shows a DISABLED pill, and its note reads "Disabled: skipped by Use, Smart pick and failover. Runs going on it finish." Disabling the active account asks first, naming the account the runs move to. A signed-out account's switch and CLIProxy's switches are dimmed with the reason. A disabled row's Use button is disabled.
-- **Usage**: an account picker (All accounts, one chip per account in A to Z order, each with its colour, and a CLIProxy chip while runs through it exist, and a Not attributed chip while runs with no account exist), a range control (Today, 7 days, 30 days, 90 days, All time), four figures, the daily trend, By account, By work, By subagent type and Top spenders. One account swaps By account for its bars and ENABLED or DISABLED pill, stacks the trend by work, and titles the last block Runs on this account. States: loading skeleton, empty range, read error, every account disabled, CLIProxy note.
+- **Usage**: an account picker (All accounts, one chip per account in A to Z order, each with its colour, and a CLIProxy chip while runs through it exist, and a Not attributed chip while runs with no account exist), a range control (Today, 7 days, 30 days, 90 days, All time), four figures, the daily trend, By account (a removed account and its legend entry carry a muted Removed chip), By work, By subagent type and Top spenders. One account swaps By account for its bars and ENABLED or DISABLED pill, stacks the trend by work, and titles the last block Runs on this account. States: loading skeleton, empty range, read error, every account disabled, CLIProxy note.
 
 ## Rejected
 

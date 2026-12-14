@@ -62,7 +62,7 @@ async function open(page: Page, report: unknown = REPORT) {
   };
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null } },
+      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
     }),
   );
   await page.route('**/api/settings', (route) => {
