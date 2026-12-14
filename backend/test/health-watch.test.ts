@@ -294,6 +294,191 @@ describe('automatic checks', () => {
     close();
   });
 
+  it('retries a failed check after 1, 5 and 15 minutes, then leaves it to the schedule (Behavior 13)', async () => {
+    const { tester, watch } = await start();
+    const minute = 60_000;
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'MCP error -32001: Request timed out' };
+    await watch.run(HealthArea.Connections);
+    const failedAt = Date.now();
+    tester.runs.length = 0;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+    watch.tick(failedAt + 30_000);
+    await settle();
+    expect(tester.runs).toHaveLength(0);
+
+    watch.tick(failedAt + 1 * minute + 1_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 1,
+      'the first retry',
+    );
+    const retriedAt = Date.now();
+    // Due again 5 minutes after the retry, not before.
+    watch.tick(retriedAt + 4 * minute);
+    await settle();
+    expect(tester.runs).toHaveLength(1);
+    watch.tick(retriedAt + 5 * minute + 1_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 2,
+      'the second retry',
+    );
+    watch.tick(Date.now() + 15 * minute + 1_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 3,
+      'the third retry',
+    );
+    // Three retries failed: the area's own run (every 2 hours) is next.
+    watch.tick(Date.now() + 60 * minute);
+    await settle();
+    expect(tester.runs).toHaveLength(3);
+  });
+
+  it('stops retrying once the check answers, and never retries a sign-in the operator must fix (Behavior 13)', async () => {
+    const { tester, watch } = await start();
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'connection refused' };
+    await watch.run(HealthArea.Connections);
+    tester.runs.length = 0;
+    tester.next = { status: HealthStatus.Ok, latency_ms: 3, detail: null };
+    watch.tick(Date.now() + 61_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 1,
+      'the retry',
+    );
+    watch.tick(Date.now() + 6 * 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(tester.runs).toHaveLength(1);
+
+    tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'authentication failed' };
+    await watch.run(HealthArea.Connections);
+    watch.tick(Date.now() + 61_000);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(tester.runs).toHaveLength(2);
+  });
+
+  it('waits with a retry while the operator’s own check runs (Behavior 13)', async () => {
+    const { daemon, tester, watch, id } = await start();
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'connection refused' };
+    await watch.run(HealthArea.Connections);
+    tester.runs.length = 0;
+    tester.delayMs = 400;
+    const manual = api(daemon).post(`/connections/${id}/checks`);
+    const sent = manual.then((response) => response);
+    await until(
+      async () => tester.runs.length,
+      (count) => count === 1,
+      "the operator's check",
+    );
+    watch.tick(Date.now() + 61_000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(tester.runs).toHaveLength(1);
+    await sent;
+    // The operator's failed check moved the retries on; the one that waited still runs.
+    await until(
+      () => tester.runs.length,
+      (count) => count === 2,
+      'the retry after it',
+    );
+  });
+
+  it('ends the retries of a Connection that is no longer checked (Behavior 13)', async () => {
+    const { daemon, tester, watch, id } = await start();
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'connection refused' };
+    await watch.run(HealthArea.Connections);
+    await api(daemon).patch(`/connections/${id}`, { access: 'none' });
+    await daemon.app.get(ConnectionsService).settled();
+    tester.runs.length = 0;
+    watch.tick(Date.now() + 61_000);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(tester.runs).toHaveLength(0);
+  });
+
+  it('runs the recheck after a sleep once a run that was going ends (Behavior 14)', async () => {
+    const { tester, watch } = await start();
+    tester.runs.length = 0;
+    tester.delayMs = 300;
+    const t0 = Date.now();
+    watch.clock(t0);
+    watch.clock(t0 + 120_000);
+    const going = watch.run(HealthArea.Connections, t0 + 120_000);
+    watch.tick(t0 + 181_000);
+    await going;
+    expect(tester.runs.length).toBe(1);
+    watch.tick(t0 + 182_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 2,
+      'the recheck after the run',
+    );
+  });
+
+  it('starts the first scheduled run about 20 seconds after the daemon starts (Behavior 3)', async () => {
+    const { daemon } = await start();
+    await new Promise((resolve) => setTimeout(resolve, 7_000));
+    expect((await overview(daemon)).areas.connections.last_checked_at).toBeNull();
+  }, 15_000);
+
+  it('retries two at a time when many fail together (Behavior 15)', async () => {
+    const { daemon, tester, watch } = await start();
+    for (const name of ['pg-two', 'pg-three', 'pg-four']) {
+      await api(daemon).post('/connections', { ...PG, name });
+    }
+    await daemon.app.get(ConnectionsService).settled();
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'MCP error -32001: Request timed out' };
+    await watch.run(HealthArea.Connections);
+    tester.runs.length = 0;
+    tester.mostAtOnce = 0;
+    tester.delayMs = 60;
+    watch.tick(Date.now() + 61_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 4,
+      'four retries',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(tester.mostAtOnce).toBe(2);
+  });
+
+  it('holds checks while the Mac sleeps in dark wakes, and checks everything once it stays awake (Behavior 14)', async () => {
+    const { tester, watch } = await start();
+    await watch.run(HealthArea.Connections);
+    tester.runs.length = 0;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+    const t0 = Date.now();
+    const hours = (count: number) => count * 3_600_000;
+    watch.clock(t0);
+    watch.clock(t0 + 5_000);
+    // The clock jumps: the Mac slept, and the area is due by then.
+    const woke = t0 + hours(3);
+    watch.clock(woke);
+    watch.tick(woke + 5_000);
+    await settle();
+    expect(tester.runs).toHaveLength(0);
+    // A dark wake: asleep again after a few seconds, so still nothing.
+    watch.clock(woke + 5_000);
+    const wokeAgain = woke + 120_000;
+    watch.clock(wokeAgain);
+    for (let at = wokeAgain + 5_000; at < wokeAgain + 60_000; at += 5_000) watch.clock(at);
+    watch.tick(wokeAgain + 55_000);
+    await settle();
+    expect(tester.runs).toHaveLength(0);
+    // Awake for a minute: every area runs once.
+    watch.clock(wokeAgain + 60_000);
+    watch.tick(wokeAgain + 61_000);
+    await until(
+      () => tester.runs.length,
+      (count) => count === 1,
+      'the check after waking',
+    );
+    watch.clock(wokeAgain + 65_000);
+    watch.tick(wokeAgain + 66_000);
+    await settle();
+    expect(tester.runs).toHaveLength(1);
+  });
+
   it('lists an MCP Server its Connector stands for once, as that Connector, and fails the Connector when it fails', async () => {
     const { daemon, probe, watch } = await start();
     const connected = async (id: string) => {

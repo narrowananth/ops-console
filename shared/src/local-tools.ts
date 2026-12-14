@@ -1,7 +1,17 @@
 import { z } from 'zod';
 
 /** The command line tools the Mac may already have set up, which the console finds and sorts the commands of. */
-export const LOCAL_TOOL_IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az'] as const;
+export const LOCAL_TOOL_IDS = [
+  'docker',
+  'kubectl',
+  'helm',
+  'terraform',
+  'tofu',
+  'aws',
+  'gcloud',
+  'az',
+  'nginx',
+] as const;
 
 /**
  * The programs a Connector runs or installs with. They are listed under On this Mac beside the Local tools, but a run is
@@ -27,10 +37,13 @@ const localToolIdSchema = z.enum(PROGRAM_IDS);
 /** A program the Mac may have: a Local tool, or a program a Connector uses. */
 export type LocalToolId = z.infer<typeof localToolIdSchema>;
 
-/** `tool` is one of the eight Local tools the agent is told about; `connector` is a program a Connector uses. */
+/** `tool` is one of the nine Local tools the agent is told about; `connector` is a program a Connector uses. */
 const localToolKindSchema = z.enum(['tool', 'connector']);
 
-/** One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile. */
+/**
+ * One fact a tool reports: a Docker context, a kube context (`note` "current" for the one in use), an AWS profile,
+ * nginx's log folder (`note` "logs").
+ */
 const localToolItemSchema = z.object({ name: z.string(), note: z.string().nullable() });
 
 export type LocalToolItem = z.infer<typeof localToolItemSchema>;
@@ -39,16 +52,16 @@ export type LocalToolItem = z.infer<typeof localToolItemSchema>;
  * A tool found on the operator's login PATH. `detail` is a short state ("installed, not running", the reason a check
  * failed); `items` hold names only, never a token, a certificate or a path to a credential.
  */
-const localToolSchema = z.object({
+export const localToolSchema = z.object({
   id: localToolIdSchema,
   name: z.string(),
   found: z.boolean(),
   version: z.string().nullable(),
   detail: z.string().nullable(),
-  /** True while Homebrew installs it. */
+  /** True while Homebrew installs it, or waits to. */
   installing: z.boolean(),
   items: z.array(localToolItemSchema),
-  /** The fields below default, so a daemon from before Connector programs still parses. */
+  /** The fields below default, so an older daemon still parses. */
   kind: localToolKindSchema.default('tool'),
   /** The Connectors that use it, by name; empty for a Local tool. */
   used_by: z.array(z.string()).default([]),
@@ -56,6 +69,10 @@ const localToolSchema = z.object({
   installable: z.boolean().default(true),
   /** Where to get a program the console cannot install; null otherwise. */
   hint: z.string().nullable().default(null),
+  /** Homebrew's last lines while it installs this program and after its install failed; empty otherwise. */
+  output: z.array(z.string()).default([]),
+  /** Its last install failed; `detail` says why. Stays until the next install or Sync. */
+  install_failed: z.boolean().default(false),
 });
 
 export type LocalTool = z.infer<typeof localToolSchema>;

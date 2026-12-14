@@ -11,13 +11,13 @@ const TRAILING = /[.,;:!?)\]'"]+$/;
  * A link in agent text. A loopback page opens in the Session's Browser panel when the Session has one; any other link,
  * and a click with Cmd, Ctrl, Shift or Alt, opens a new tab of the operator's own browser.
  */
-function TextLink({ href, children }: { href: string; children: ReactNode }) {
+export function TextLink({ href, children }: { href: string; children: ReactNode }) {
   const panel = useBrowserPanel();
   return (
     <a
       href={href}
       target="_blank"
-      rel="noreferrer"
+      rel="noopener noreferrer"
       className="text-info underline break-all"
       onClick={(event) => {
         if (!panel || !isLoopbackUrl(href)) return;

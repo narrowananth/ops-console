@@ -8,7 +8,7 @@ type Grant = { challenge: string; redirect: string };
 
 /**
  * A stand-in for Google on loopback: the account chooser (a redirect), the token and revoke endpoints, and the Docs,
- * Sheets and Drive REST APIs, which take a bearer token and answer what a test scripted. It records what it was asked.
+ * Sheets, Drive and Gmail REST APIs, which take a bearer token and answer what a test scripted. It records what it was asked.
  */
 export class FakeGoogle {
   readonly client: GoogleClient = { clientId: 'test-client.apps.example.com', clientSecret: 'test-client-secret' };
@@ -47,7 +47,12 @@ export class FakeGoogle {
   }
 
   get hosts(): GoogleHosts {
-    return { docs: `${this.origin}/docs`, sheets: `${this.origin}/sheets`, drive: `${this.origin}/drive` };
+    return {
+      docs: `${this.origin}/docs`,
+      sheets: `${this.origin}/sheets`,
+      drive: `${this.origin}/drive`,
+      gmail: `${this.origin}/gmail`,
+    };
   }
 
   /**
@@ -100,7 +105,7 @@ export class FakeGoogle {
       response.writeHead(200).end();
       return;
     }
-    if (/^\/(docs|sheets|drive)\//.test(url.pathname)) return this.rest(request, url, body, response);
+    if (/^\/(docs|sheets|drive|gmail)\//.test(url.pathname)) return this.rest(request, url, body, response);
     response.writeHead(404).end();
   }
 

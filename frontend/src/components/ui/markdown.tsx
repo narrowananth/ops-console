@@ -1,211 +1,361 @@
-import { memo, type ReactNode, useMemo } from 'react';
-import { InlineText } from '../../agents/inline-text';
+import DOMPurify from 'dompurify';
+import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
+import { TextLink } from '../../agents/inline-text';
 import { FencedBlock } from './fenced-block';
+import { type Block, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
 
-type Block =
-  | { kind: 'heading'; level: number; text: string }
-  | { kind: 'code'; lang: string; text: string }
-  | { kind: 'list'; ordered: boolean; items: string[] }
-  | { kind: 'table'; head: string[]; rows: string[][] }
-  | { kind: 'quote'; text: string }
-  | { kind: 'rule' }
-  | { kind: 'paragraph'; text: string };
+/**
+ * The HTML GitHub lets through in a comment, minus what styles or scripts the page. Anything else is dropped and its
+ * text kept (a `<relative-time>` shows its text); script, style and iframe go with their contents.
+ */
+const ALLOWED_TAGS = [
+  'a',
+  'abbr',
+  'b',
+  'blockquote',
+  'br',
+  'caption',
+  'code',
+  'dd',
+  'del',
+  'details',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'i',
+  'img',
+  'ins',
+  'kbd',
+  'li',
+  'mark',
+  'ol',
+  'p',
+  'picture',
+  'pre',
+  'q',
+  's',
+  'samp',
+  'small',
+  'source',
+  'span',
+  'strike',
+  'strong',
+  'sub',
+  'summary',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'tfoot',
+  'th',
+  'thead',
+  'tr',
+  'tt',
+  'ul',
+  'var',
+];
+const ALLOWED_ATTR = [
+  'align',
+  'alt',
+  'colspan',
+  'data-lang',
+  'data-task',
+  'height',
+  'href',
+  'media',
+  'open',
+  'rowspan',
+  'src',
+  'srcset',
+  'start',
+  'title',
+  'width',
+];
 
-const HEADING = /^(#{1,4})\s+(.*)$/;
-const BULLET = /^\s*[-*]\s+(.*)$/;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
-const TABLE = /^\s*\|.*\|\s*$/;
-const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
-const QUOTE = /^\s*>\s?(.*)$/;
-const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (char) => ENTITIES[char] ?? char);
 
-const cells = (line: string) =>
-  line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split('|')
-    .map((cell) => cell.trim());
-
-/** A line that starts a block other than a paragraph. */
-const opensBlock = (line: string) =>
-  HEADING.test(line) ||
-  BULLET.test(line) ||
-  NUMBERED.test(line) ||
-  TABLE.test(line) ||
-  QUOTE.test(line) ||
-  RULE.test(line) ||
-  line.trimStart().startsWith('```');
-
-/** Splits Markdown into the blocks a Report uses: headings, fenced code, lists, tables, quotes, rules and paragraphs. */
-function blocks(source: string): Block[] {
-  const out: Block[] = [];
-  const lines = source.replace(/\r\n/g, '\n').split('\n');
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index] ?? '';
-    if (line.trim() === '') {
-      index++;
-      continue;
-    }
-    if (line.trimStart().startsWith('```')) {
-      const code: string[] = [];
-      const lang = /^\s*```\s*([\w+-]*)/.exec(line)?.[1] ?? '';
-      index++;
-      while (index < lines.length && !(lines[index] ?? '').trimStart().startsWith('```'))
-        code.push(lines[index++] ?? '');
-      index++;
-      out.push({ kind: 'code', lang, text: code.join('\n') });
-      continue;
-    }
-    if (RULE.test(line)) {
-      out.push({ kind: 'rule' });
-      index++;
-      continue;
-    }
-    if (TABLE.test(line) && TABLE_RULE.test(lines[index + 1] ?? '')) {
-      const head = cells(line);
-      const rows: string[][] = [];
-      index += 2;
-      while (index < lines.length && TABLE.test(lines[index] ?? '')) rows.push(cells(lines[index++] ?? ''));
-      out.push({ kind: 'table', head, rows });
-      continue;
-    }
-    if (QUOTE.test(line)) {
-      const text: string[] = [];
-      while (index < lines.length && QUOTE.test(lines[index] ?? ''))
-        text.push(QUOTE.exec(lines[index++] ?? '')?.[1] ?? '');
-      out.push({ kind: 'quote', text: text.join(' ') });
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading) {
-      out.push({ kind: 'heading', level: heading[1]?.length ?? 1, text: heading[2] ?? '' });
-      index++;
-      continue;
-    }
-    const ordered = NUMBERED.test(line);
-    if (ordered || BULLET.test(line)) {
-      const pattern = ordered ? NUMBERED : BULLET;
-      const items: string[] = [];
-      while (index < lines.length && pattern.test(lines[index] ?? '')) {
-        items.push(pattern.exec(lines[index] ?? '')?.[1] ?? '');
-        index++;
-      }
-      out.push({ kind: 'list', ordered, items });
-      continue;
-    }
-    // The line that got here always joins the paragraph: a `| a | b |` row with no rule under it (a table still
-    // streaming in) opens no block above, and a paragraph that took no line would never advance.
-    const text: string[] = [line.trim()];
-    index++;
-    while (index < lines.length) {
-      const next = lines[index] ?? '';
-      if (next.trim() === '' || opensBlock(next)) break;
-      text.push(next.trim());
-      index++;
-    }
-    out.push({ kind: 'paragraph', text: text.join(' ') });
-  }
-  return out;
+function inlineHtml(nodes: Inline[]): string {
+  return nodes
+    .map((node) => {
+      if (node.t === 'text') return escapeHtml(node.text);
+      if (node.t === 'html') return node.html;
+      if (node.t === 'code') return `<code>${escapeHtml(node.text)}</code>`;
+      if (node.t === 'link') return `<a href="${escapeHtml(node.href)}">${inlineHtml(node.children)}</a>`;
+      if (node.t === 'image') return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
+      return `<${node.t}>${inlineHtml(node.children)}</${node.t}>`;
+    })
+    .join('');
 }
 
-const HEADING_TAG = ['h2', 'h3', 'h4', 'h5'] as const;
+/** The tree as one HTML string, so raw HTML that opens in one block and closes in another nests as GitHub nests it. */
+function blockHtml(blocks: Block[], tight = false): string {
+  return blocks
+    .map((block) => {
+      if (block.t === 'html') return `${block.html}\n`;
+      if (block.t === 'heading') return `<h${block.level}>${inlineHtml(block.children)}</h${block.level}>`;
+      if (block.t === 'paragraph') return tight ? inlineHtml(block.children) : `<p>${inlineHtml(block.children)}</p>`;
+      if (block.t === 'rule') return '<hr>';
+      if (block.t === 'quote') return `<blockquote>${blockHtml(block.children)}</blockquote>`;
+      if (block.t === 'code')
+        return `<pre data-lang="${escapeHtml(block.lang)}"><code>${escapeHtml(block.text)}</code></pre>`;
+      if (block.t === 'list') {
+        const items = block.items
+          .map((item) => {
+            const task = item.checked === null ? '' : ` data-task="${item.checked ? 'done' : 'todo'}"`;
+            return `<li${task}>${blockHtml(item.children, true)}</li>`;
+          })
+          .join('');
+        return block.ordered ? `<ol start="${block.start}">${items}</ol>` : `<ul>${items}</ul>`;
+      }
+      const row = (cells: Inline[][], tag: 'th' | 'td') =>
+        `<tr>${cells.map((cell) => `<${tag}>${inlineHtml(cell)}</${tag}>`).join('')}</tr>`;
+      return `<table><thead>${row(block.head, 'th')}</thead><tbody>${block.rows.map((cells) => row(cells, 'td')).join('')}</tbody></table>`;
+    })
+    .join('');
+}
+
+/**
+ * The source as sanitised nodes. DOMPurify parses in a document of its own with no window, so nothing in it runs or
+ * loads before it is drawn.
+ */
+function sanitized(source: string): Node[] {
+  const fragment = DOMPurify.sanitize(blockHtml(parseMarkdown(source)), {
+    ALLOWED_TAGS,
+    ALLOWED_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  return Array.from(fragment.childNodes);
+}
 
 const HEADING_CLASS = [
-  '',
   'text-lg font-semibold',
   'text-[15px] font-semibold',
   'text-sm font-semibold',
   'text-[13px] font-semibold',
+  'text-xs font-semibold',
+  'text-xs font-semibold',
 ];
+const CODE = 'rounded bg-neutral-200 px-1 font-mono text-xs';
+const CELL = 'border border-line px-2.5 py-1.5 align-top';
+const ALIGN: Record<string, string> = { left: 'text-left', center: 'text-center', right: 'text-right' };
 
-/** Markdown an agent wrote, drawn. Images show as written. Parsed once per text, and drawn again only when it changes. */
+/** Tags drawn as themselves with no attribute, each with its look. */
+const PLAIN: Record<string, string> = {
+  abbr: '',
+  b: '',
+  br: '',
+  caption: 'py-1 text-left text-neutral-700',
+  dd: 'ml-5',
+  del: '',
+  dl: 'm-0',
+  dt: 'font-semibold',
+  em: '',
+  hr: 'm-0 border-0 border-t border-line',
+  i: '',
+  ins: '',
+  kbd: 'rounded border border-line bg-surface px-1 font-mono text-xs',
+  mark: '',
+  q: '',
+  s: '',
+  samp: 'font-mono text-xs',
+  small: 'text-xs',
+  span: '',
+  strike: '',
+  strong: '',
+  sub: '',
+  summary: 'cursor-pointer',
+  sup: '',
+  tbody: '',
+  tfoot: '',
+  thead: 'bg-surface',
+  tr: '',
+  tt: 'font-mono text-xs',
+  var: '',
+};
+const TABLE_PARTS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'ul', 'ol']);
+
+/** `srcset` with each address written out, when every one is http or https. */
+function safeSrcset(srcset: string | null): string | undefined {
+  if (!srcset) return undefined;
+  const candidates = srcset.split(',').map((candidate) => {
+    const [address = '', ...descriptor] = candidate.trim().split(/\s+/);
+    const src = safeImageSrc(address);
+    return src === null ? null : [src, ...descriptor].join(' ');
+  });
+  return candidates.every((candidate) => candidate !== null) ? candidates.join(', ') : undefined;
+}
+
+const size = (value: string | null) => (value !== null && /^\d{1,5}%?$/.test(value) ? value : undefined);
+
+/**
+ * A sanitised node drawn as React. Each tag picks the attributes it keeps, so what reaches the page is only what this
+ * function writes.
+ */
+function draw(node: Node, key: number): ReactNode {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+  if (!(node instanceof Element)) return null;
+  const tag = node.localName;
+  const attr = (name: string) => node.getAttribute(name);
+  const kids = () =>
+    Array.from(node.childNodes)
+      // A table or list holds no text of its own; React warns on the whitespace between its rows.
+      .filter((child) => !(TABLE_PARTS.has(tag) && child.nodeType === Node.TEXT_NODE && !child.textContent?.trim()))
+      .map((child, at) => draw(child, at));
+
+  if (tag === 'a') {
+    const href = safeHref(attr('href') ?? '');
+    return href ? (
+      <TextLink key={key} href={href}>
+        {kids()}
+      </TextLink>
+    ) : (
+      <span key={key}>{kids()}</span>
+    );
+  }
+  if (tag === 'img') {
+    const src = safeImageSrc(attr('src') ?? '');
+    if (src === null) return null;
+    return (
+      <img
+        key={key}
+        src={src}
+        alt={attr('alt') ?? ''}
+        title={attr('title') ?? undefined}
+        width={size(attr('width'))}
+        height={size(attr('height'))}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className="inline h-auto max-w-full align-middle"
+      />
+    );
+  }
+  if (tag === 'source') {
+    const srcset = safeSrcset(attr('srcset'));
+    return srcset ? <source key={key} srcSet={srcset} media={attr('media') ?? undefined} /> : null;
+  }
+  if (tag === 'picture') return <picture key={key}>{kids()}</picture>;
+  if (tag === 'pre') {
+    return (
+      <FencedBlock
+        key={key}
+        lang={attr('data-lang') ?? ''}
+        text={node.textContent ?? ''}
+        className="m-0 overflow-auto rounded-lg bg-code p-3 font-mono text-xs text-code-text"
+      />
+    );
+  }
+  if (tag === 'code') {
+    return (
+      <code key={key} className={CODE}>
+        {kids()}
+      </code>
+    );
+  }
+  const heading = /^h([1-6])$/.exec(tag);
+  if (heading) {
+    const level = Number(heading[1]);
+    // Markdown sits under the page's own headings, so its `#` is an h2.
+    return createElement(
+      `h${Math.min(level + 1, 6)}`,
+      { key, className: `m-0 mt-1 ${HEADING_CLASS[level - 1]}` },
+      kids(),
+    );
+  }
+  if (tag === 'p' || tag === 'div') {
+    // `<p align="center">` centres a README's badges.
+    return createElement(tag, { key, className: `m-0 ${ALIGN[attr('align') ?? ''] ?? ''}` }, kids());
+  }
+  if (tag === 'blockquote') {
+    return (
+      <blockquote key={key} className="m-0 flex flex-col gap-2 border-l-3 border-line pl-3 text-neutral-700">
+        {kids()}
+      </blockquote>
+    );
+  }
+  if (tag === 'ul' || tag === 'ol') {
+    const start = Number.parseInt(attr('start') ?? '', 10);
+    return createElement(
+      tag,
+      {
+        key,
+        start: tag === 'ol' && Number.isFinite(start) ? start : undefined,
+        className: `m-0 flex flex-col gap-1 pl-5 ${tag === 'ol' ? 'list-decimal' : 'list-disc'}`,
+      },
+      kids(),
+    );
+  }
+  if (tag === 'li') {
+    const task = attr('data-task');
+    if (task !== 'done' && task !== 'todo') return <li key={key}>{kids()}</li>;
+    return (
+      <li key={key} className="list-none">
+        <input
+          type="checkbox"
+          checked={task === 'done'}
+          disabled
+          aria-label={task === 'done' ? 'Done' : 'Not done'}
+          className="mr-1.5 -ml-5 align-middle"
+        />
+        {kids()}
+      </li>
+    );
+  }
+  if (tag === 'table') {
+    return (
+      <div key={key} className="max-w-full overflow-x-auto">
+        <table className="border-collapse text-xs wrap-normal">{kids()}</table>
+      </div>
+    );
+  }
+  if (tag === 'th' || tag === 'td') {
+    const span = (name: string) => {
+      const value = Number.parseInt(attr(name) ?? '', 10);
+      return Number.isFinite(value) && value > 1 ? Math.min(value, 100) : undefined;
+    };
+    return createElement(
+      tag,
+      {
+        key,
+        colSpan: span('colspan'),
+        rowSpan: span('rowspan'),
+        className: `${CELL} ${ALIGN[attr('align') ?? ''] ?? 'text-left'} ${tag === 'th' ? 'font-semibold' : ''}`,
+      },
+      kids(),
+    );
+  }
+  if (tag === 'details') {
+    return (
+      <details key={key} open={node.hasAttribute('open')} className="space-y-2">
+        {kids()}
+      </details>
+    );
+  }
+  if (tag === 'br' || tag === 'hr') return createElement(tag, { key, className: PLAIN[tag] || undefined });
+  if (tag in PLAIN) return createElement(tag, { key, className: PLAIN[tag] || undefined }, kids());
+  return <Fragment key={key}>{kids()}</Fragment>;
+}
+
+/**
+ * Markdown drawn the way GitHub draws it, with the HTML GitHub allows in a comment: tables, links, images, folds. No
+ * script runs, no style applies, and only http and https images load. Parsed once per text, drawn again only when it
+ * changes.
+ */
 export const Markdown = memo(function Markdown({ source, className = '' }: { source: string; className?: string }) {
-  const code = 'rounded bg-neutral-200 px-1 text-xs';
-  const parsed = useMemo(() => blocks(source), [source]);
+  const nodes = useMemo(() => sanitized(source), [source]);
   return (
-    <div className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed ${className}`}>
-      {parsed.map((block, index): ReactNode => {
-        // Blocks sit by position and never reorder.
-        const key = index;
-        if (block.kind === 'heading') {
-          // A Report sits under the page's own headings, so its `#` is an h2.
-          const Heading = HEADING_TAG[block.level - 1] ?? 'h5';
-          return (
-            <Heading key={key} className={`m-0 mt-1 ${HEADING_CLASS[block.level]}`}>
-              <InlineText text={block.text} codeClassName={code} />
-            </Heading>
-          );
-        }
-        if (block.kind === 'code') {
-          return (
-            <FencedBlock
-              key={key}
-              lang={block.lang}
-              text={block.text}
-              className="m-0 overflow-auto rounded-lg bg-code p-3 font-mono text-xs text-code-text"
-            />
-          );
-        }
-        if (block.kind === 'rule') return <hr key={key} className="m-0 border-0 border-t border-line" />;
-        if (block.kind === 'quote') {
-          return (
-            <blockquote key={key} className="m-0 border-l-3 border-line pl-3 text-neutral-700">
-              <InlineText text={block.text} codeClassName={code} />
-            </blockquote>
-          );
-        }
-        if (block.kind === 'table') {
-          return (
-            <div key={key} className="overflow-x-auto rounded-lg border border-line">
-              <table className="w-full border-collapse text-xs">
-                <thead className="bg-surface">
-                  <tr>
-                    {block.head.map((cell, at) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: cells sit by position and never reorder
-                      <th key={at} className="border-b border-line px-2.5 py-1.5 text-left font-semibold">
-                        <InlineText text={cell} codeClassName={code} />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, at) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: rows sit by position and never reorder
-                    <tr key={at} className="border-b border-line last:border-0">
-                      {row.map((cell, column) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: cells sit by position and never reorder
-                        <td key={column} className="px-2.5 py-1.5 align-top">
-                          <InlineText text={cell} codeClassName={code} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        }
-        if (block.kind === 'list') {
-          const List = block.ordered ? 'ol' : 'ul';
-          return (
-            <List key={key} className={`m-0 flex flex-col gap-1 pl-5 ${block.ordered ? 'list-decimal' : 'list-disc'}`}>
-              {block.items.map((text, at) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: list items sit by position and never reorder
-                <li key={at}>
-                  <InlineText text={text} codeClassName={code} />
-                </li>
-              ))}
-            </List>
-          );
-        }
-        return (
-          <p key={key} className="m-0">
-            <InlineText text={block.text} codeClassName={code} />
-          </p>
-        );
-      })}
+    <div className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere ${className}`}>
+      {nodes.map((node, index) => draw(node, index))}
     </div>
   );
 });

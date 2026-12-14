@@ -1720,14 +1720,14 @@ export class AgentRuntime implements OnModuleDestroy {
     }
   }
 
-  /** Keeps what a model message used, once per message id; the subagent it came from is found by its Task call. */
+  /**
+   * Keeps what a model message used, once per message id. The subagent it came from is found by the Agent call that
+   * started it, which may be an earlier run's: a resumed subagent, or one still going in the background, names that call.
+   */
   private noteUsage(run: Run, message: SDKAssistantMessage): void {
     const { id, model, usage } = message.message;
     if (!id || !usage) return;
-    const agentId =
-      message.parent_tool_use_id === null
-        ? null
-        : (run.taskOfToolUse.get(message.parent_tool_use_id) ?? message.parent_tool_use_id);
+    const agentId = message.parent_tool_use_id === null ? null : this.taskOfCall(run, message.parent_tool_use_id);
     const subagent = agentId === null ? undefined : run.subagents.get(agentId);
     if (subagent && subagent.model === null) {
       subagent.model = String(model);
@@ -1743,6 +1743,15 @@ export class AgentRuntime implements OnModuleDestroy {
         cache_write: usage.cache_creation_input_tokens ?? 0,
       },
     });
+  }
+
+  /** The subagent `toolUseId` started in this run or an earlier one of the Session; the call itself when none did. */
+  private taskOfCall(run: Run, toolUseId: string): string {
+    const known = run.taskOfToolUse.get(toolUseId);
+    if (known !== undefined) return known;
+    const task = this.steps.taskOfCall(run.sessionId, toolUseId) ?? toolUseId;
+    run.taskOfToolUse.set(toolUseId, task);
+    return task;
   }
 
   /** The usage of the messages seen since the last save, summed per agent and model; the messages are forgotten. */
@@ -1944,7 +1953,7 @@ export class AgentRuntime implements OnModuleDestroy {
           finished_at: null,
         });
       }
-      this.steps.agentStarted(run, run.subagents.get(message.task_id) as Subagent);
+      this.steps.agentStarted(run, run.subagents.get(message.task_id) as Subagent, message.tool_use_id ?? null);
     } else {
       const task = run.subagents.get(message.task_id);
       if (!task) return;
@@ -2150,7 +2159,7 @@ export class AgentRuntime implements OnModuleDestroy {
       this.logCall(run, input.tool_use_id, {
         ...call,
         // A Connector server that carries page content is logged by its tool and main inputs, never the whole call.
-        ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.tool, toolInput) } : {}),
+        ...(mcp && isClassedTool(input.tool_name) ? { command: callSummary(mcp.server, mcp.tool, toolInput) } : {}),
         ...(connection ? { connectionId: connection.id } : {}),
       });
       return {};

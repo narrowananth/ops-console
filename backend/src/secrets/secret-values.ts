@@ -101,6 +101,23 @@ class SecretValues {
 
 const secrets = new SecretValues();
 
+/**
+ * `text` with each of `values` replaced by `***`. A value under `MIN_LENGTH` is replaced only where it stands alone, not
+ * inside a word or number: a short password in `redis://u:pw12@host` goes, and a server's `REDIS_DB=0` does not turn
+ * `-32001` into `-32******1`.
+ */
+export function scrubValues(text: string, values: Iterable<string>): string {
+  const kept = [...new Set(values)].filter((value) => value !== '').sort((a, b) => b.length - a.length);
+  if (kept.length === 0) return text;
+  const form = (value: string) => {
+    if (value.length >= MIN_LENGTH) return literal(value);
+    const before = /^[A-Za-z0-9]/.test(value) ? '(?<![A-Za-z0-9])' : '';
+    const after = /[A-Za-z0-9]$/.test(value) ? '(?![A-Za-z0-9])' : '';
+    return `${before}${literal(value)}${after}`;
+  };
+  return text.replace(new RegExp(kept.map(form).join('|'), 'g'), '***');
+}
+
 /** Masks `value` from now on; a JSON object adds the values of its secret fields instead. */
 export function rememberSecret(value: string): void {
   const parsed = parseObject(value);

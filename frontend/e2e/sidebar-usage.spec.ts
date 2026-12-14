@@ -59,6 +59,7 @@ async function listAccounts(
             next_cursor: null,
             active_account_id: list.find((one) => one.is_active)?.id ?? null,
             smart_pick: pick ? { account_id: pick, reason: 'use it first' } : null,
+            removed: [],
           },
         },
       });

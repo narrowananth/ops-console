@@ -1,8 +1,18 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { CONNECTOR_ORDER, ConnectorId, ErrorCode, HealthStatus, McpTransport, type WsEvent } from '@ops-console/shared';
+import {
+  CONNECTOR_ORDER,
+  ConnectorId,
+  DEFAULT_CONNECTOR_CONFIG,
+  ErrorCode,
+  HealthStatus,
+  McpTransport,
+  type WsEvent,
+} from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +20,8 @@ import { ApiError } from '../src/common/errors';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { ConnectorsService } from '../src/connectors/connectors.service';
 import { LoopbackGoogleAuth } from '../src/connectors/google-auth';
-import { connectors } from '../src/db/schema';
+import { microsoftTokenEnv } from '../src/connectors/microsoft-365';
+import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -22,6 +33,7 @@ import { FakeFolderPicker } from './fakes/folder-picker';
 import { FakeGoogle } from './fakes/google';
 import { FakeKeychain } from './fakes/keychain';
 import { FakeGrafana } from './fakes/loki-logs';
+import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
@@ -52,6 +64,8 @@ type Ctx = {
   newrelic: FakeNewRelic;
   /** New Relic's regular API, for the User API key route. */
   nerdgraph: FakeNerdGraph;
+  /** Softeria's Microsoft 365 server, for its `--login`, `--verify-login` and `--logout`. */
+  ms365: FakeMicrosoft365;
 };
 type Row = Record<string, unknown> & { id: string; status: string };
 
@@ -72,6 +86,7 @@ async function start(
   const newrelic = await FakeNewRelic.start();
   const nerdgraph = await FakeNerdGraph.start();
   hostedServers.push(grafana, newrelic, nerdgraph);
+  const ms365 = await FakeMicrosoft365.start(options.signInMs, options.signInMs);
   const daemon = await startAgentDaemon({
     ...(options.keychain ? { keychain: options.keychain } : {}),
     modules: [
@@ -87,6 +102,7 @@ async function start(
           newRelicApi: { US: nerdgraph.url, EU: nerdgraph.url, JP: nerdgraph.url },
         },
         grafanaSignInMs: options.signInMs,
+        microsoft365: ms365.cli,
       }),
     ],
   });
@@ -107,6 +123,7 @@ async function start(
     grafana,
     newrelic,
     nerdgraph,
+    ms365,
   };
 }
 
@@ -128,6 +145,51 @@ const checks = (events: WsEvent[]) =>
   events.flatMap((event) =>
     event.event === 'connection.checked' && event.data.target === 'connector' ? [event.data] : [],
   );
+const readJson = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined);
+
+/**
+ * Delete, and what it leaves: the Connector off with its default settings and no check, and, for `server`, no entry
+ * in any folder, no sign-in Claude Code kept there, no row in MCP servers and no Keychain item the console held for
+ * it. No answer read after it holds any of `secrets`.
+ */
+async function deleted(ctx: Ctx, id: ConnectorId, server: string | null, secrets: string[] = []): Promise<Row> {
+  const response = await api(ctx.daemon).delete(`/connectors/${id}`);
+  expect(response.status).toBe(200);
+  expect(response.body.data).toMatchObject({
+    status: 'off',
+    status_detail: null,
+    account_label: null,
+    login: null,
+    last_checked_at: null,
+    sign_in: null,
+    pick: null,
+    check: null,
+  });
+  expect(response.body.data.config).toEqual(DEFAULT_CONNECTOR_CONFIG[id]);
+  if (server !== null) {
+    for (const key of [`mcp:${server}`, `mcp-argv:${server}`, `mcp-sign-in:${server}`])
+      expect(ctx.keychain.values.has(key), key).toBe(false);
+    for (const dir of ctx.dirs) {
+      expect(readJson(path.join(dir, '.claude.json'))?.mcpServers?.[server], dir).toBeUndefined();
+      expect(readJson(path.join(dir, 'fake-mcp-auth.json')) ?? [], dir).not.toContain(server);
+    }
+    expect(await mcpServer(ctx, server)).toBeUndefined();
+  }
+  const history = ctx.daemon.app
+    .get<Store>(STORE)
+    .db.select()
+    .from(healthChecks)
+    .all()
+    .filter((row) => row.targetId === id || row.targetId === server);
+  expect(history).toEqual([]);
+  const said = JSON.stringify([
+    response.body,
+    (await api(ctx.daemon).get('/connectors')).body,
+    (await api(ctx.daemon).get('/mcp-servers')).body,
+  ]);
+  for (const secret of secrets) expect(said).not.toContain(secret);
+  return response.body.data;
+}
 
 describe('listing', () => {
   it('returns every Connector in the fixed order, off, with their default config', async () => {
@@ -784,6 +846,52 @@ describe('disconnecting', () => {
   });
 });
 
+describe('deleting', () => {
+  it('answers with a Connector that never connected as it was, and refuses an unknown one', async () => {
+    const ctx = await start();
+    await deleted(ctx, ConnectorId.Sentry, 'sentry');
+    const unknown = await api(ctx.daemon).delete('/connectors/nope');
+    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
+  });
+
+  it("leaves the CLI signed in and GitHub's server gone, with the gh token copy it held", async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/github/connect', {});
+    await until(
+      () => mcpServer(ctx, 'github'),
+      (server) => server?.registered === true,
+      'the github registration',
+    );
+    await until(
+      () => one(ctx, 'github'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in',
+    );
+    await deleted(ctx, ConnectorId.Github, 'github', ['gho_example_token']);
+    expect(ctx.tools.github).toBe('octo-operator');
+  });
+
+  it('keeps the Atlassian server while Bitbucket still uses it, and deletes it with the last one', async () => {
+    const ctx = await start();
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'atlassian', { status: 'needs-auth' });
+    await api(ctx.daemon).post('/connectors/bitbucket/connect', {});
+    await until(
+      () => one(ctx, 'bitbucket'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    await api(ctx.daemon).post('/connectors/jira/connect', {});
+    await until(
+      () => one(ctx, 'jira'),
+      (row) => row.status === 'ok',
+      'the Jira check',
+    );
+    await deleted(ctx, ConnectorId.Jira, null);
+    expect(await mcpServer(ctx, 'atlassian')).toMatchObject({ registered: true });
+    await deleted(ctx, ConnectorId.Bitbucket, 'atlassian');
+  });
+});
+
 describe('needing a Connector', () => {
   it('refuses an action whose Connector is not ok, naming it', async () => {
     const ctx = await start();
@@ -836,16 +944,19 @@ describe('Google Connectors', () => {
   const registered = (ctx: Ctx, name: string) =>
     ctx.dirs.map((dir) => JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.[name]);
 
-  it('lists the three after slashdocs, off, with an empty config', async () => {
+  it('lists the three after slashdocs, and Gmail last, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(21);
-    expect(rows.slice(-12, -9).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(30);
+    expect(rows.slice(-21, -18).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-13)).toEqual([
+    expect([rows.at(-1)].map((row) => [row?.id, row?.name, row?.via, row?.status, row?.config])).toEqual([
+      ['gmail', 'Gmail', 'Gmail API · read only', 'off', {}],
+    ]);
+    expect(rows.map((row) => row.id).slice(-22)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -857,6 +968,15 @@ describe('Google Connectors', () => {
       'shortcut',
       'render',
       'terraform',
+      'vercel',
+      'cloudflare',
+      'stripe',
+      'jenkins',
+      'aws',
+      'azure_devops',
+      'outlook',
+      'teams',
+      'gmail',
     ]);
     // Nothing is typed in the pane.
     expect((await api(ctx.daemon).patch('/connectors/google_docs', { config: { client_id: 'x' } })).status).toBe(400);
@@ -912,6 +1032,34 @@ describe('Google Connectors', () => {
     for (const dir of ctx.dirs) {
       expect(readFileSync(path.join(dir, '.claude.json'), 'utf8')).not.toContain(env.GOOGLE_REFRESH_TOKEN);
     }
+  });
+
+  it('signs Gmail in with the same client, asking only to read mail, and registers the bridge for gmail', async () => {
+    const ctx = await start({ google: 'shipped' });
+    const google = ctx.google as FakeGoogle;
+    expect((await api(ctx.daemon).post('/connectors/gmail/connect', {})).status).toBe(202);
+    await signInAs(ctx, 'gmail', 'mail@example.com');
+    expect(await one(ctx, 'gmail')).toMatchObject({
+      status: 'ok',
+      account_label: 'mail@example.com',
+      login: 'mail@example.com',
+      config: {},
+    });
+    expect(google.scopes[0]).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly']);
+    for (const entry of registered(ctx, 'gmail')) {
+      expect(entry).toMatchObject({
+        command: '/opt/ops-console',
+        args: ['mcp-exec', 'gmail', '--', '/opt/ops-console', 'google-mcp', 'gmail'],
+      });
+    }
+    expect(JSON.parse((await ctx.keychain.get('mcp:gmail')) as string)).toEqual({
+      GOOGLE_CLIENT_ID: google.client.clientId,
+      GOOGLE_CLIENT_SECRET: google.client.clientSecret,
+      GOOGLE_REFRESH_TOKEN: google.refreshToken,
+    });
+    // Nothing is typed in the pane: no client of the operator's own.
+    expect((await api(ctx.daemon).patch('/connectors/gmail', { config: { client_id: 'x' } })).status).toBe(400);
+    expect((await api(ctx.daemon).post('/connectors/gmail/checks')).body.data).toMatchObject({ status: 'ok' });
   });
 
   it('signs each Connector in on its own, as a different Google account, and two may wait at once', async () => {
@@ -1019,6 +1167,20 @@ describe('Google Connectors', () => {
     await ctx.daemon.app.get(McpServersService).settled();
     expect(await ctx.keychain.get('mcp:google-docs')).toBeNull();
     expect(registered(ctx, 'google-docs').every((entry) => entry === undefined)).toBe(true);
+    expect(await one(ctx, 'google_sheets')).toMatchObject({ status: 'ok' });
+    expect(registered(ctx, 'google-sheets').every((entry) => entry !== undefined)).toBe(true);
+  });
+
+  it('Delete removes the refresh token and the server from every account, revokes nothing, and leaves the others', async () => {
+    const ctx = await start({ google: 'shipped' });
+    const google = ctx.google as FakeGoogle;
+    for (const id of ['google_docs', 'google_sheets']) {
+      await api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+      await signInAs(ctx, id, `${id}@example.com`);
+    }
+    const token = JSON.parse((await ctx.keychain.get('mcp:google-docs')) as string).GOOGLE_REFRESH_TOKEN as string;
+    await deleted(ctx, ConnectorId.GoogleDocs, 'google-docs', [token]);
+    expect(google.revoked.size).toBe(0);
     expect(await one(ctx, 'google_sheets')).toMatchObject({ status: 'ok' });
     expect(registered(ctx, 'google-sheets').every((entry) => entry !== undefined)).toBe(true);
   });
@@ -1199,6 +1361,16 @@ describe('Slack app', () => {
     await connected(ctx);
     for (const dir of ctx.dirs) expect(slackIn(dir).oauth).toEqual({ clientId: OWN_ID, callbackPort: 3118 });
   });
+
+  it("Delete signs Claude Code out of Slack in every account, removes the server and goes back to Claude's app", async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+    await connected(ctx);
+    // Each account signed in to Slack on its own.
+    for (const dir of ctx.dirs) writeFileSync(path.join(dir, 'fake-mcp-auth.json'), JSON.stringify(['slack']));
+    const gone = await deleted(ctx, ConnectorId.Slack, 'slack');
+    expect(gone).toMatchObject({ via: 'Slack MCP', config: { slack_app: 'claude', client_id: '' } });
+  });
 });
 
 describe('Figma Connector', () => {
@@ -1206,7 +1378,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-5)).toMatchObject({
+    expect((await list(ctx)).at(-14)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1315,7 +1487,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-13)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1425,7 +1597,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-12)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1560,7 +1732,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
+    expect((await list(ctx)).at(-11)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -1803,6 +1975,44 @@ describe('Render Connector', () => {
     expect(ctx.keychain.values.has('mcp:github')).toBe(true);
     expect((await one(ctx, 'github')).status).toBe('ok');
   });
+
+  it('Delete removes the server everywhere, the key and the check history, connected or after a Disconnect', async () => {
+    const ctx = await start();
+    await connectWith(ctx, KEY);
+    await ready(ctx, 'the connect');
+    // The automatic checks kept a reading of the Connector and of its server.
+    ctx.daemon.app.get<Store>(STORE).write((tx) => {
+      for (const [target, id] of [
+        ['connector', 'render'],
+        ['mcp_server', 'render'],
+        ['connector', 'terraform'],
+      ] as const) {
+        tx.insert(healthChecks)
+          .values({ id: `${target}-${id}`, target, targetId: id, status: 'ok', checkedAt: new Date().toISOString() })
+          .run();
+      }
+    });
+    await deleted(ctx, ConnectorId.Render, 'render', [KEY]);
+    // Another Connector's history stays.
+    expect(
+      ctx.daemon.app
+        .get<Store>(STORE)
+        .db.select()
+        .from(healthChecks)
+        .all()
+        .map((row) => row.targetId),
+    ).toEqual(['terraform']);
+    expect(await filesHolding(ctx.daemon.dataDir, KEY)).toEqual([]);
+    const refused = await api(ctx.daemon).post('/connectors/render/connect', {});
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+
+    // Disconnect leaves the server listed as removed, its removal still running; Delete waits for it and takes the row.
+    await connectWith(ctx, NEW_KEY);
+    await ready(ctx, 'the second connect');
+    await api(ctx.daemon).delete('/connectors/render/credentials');
+    expect(await mcpServer(ctx, 'render')).toMatchObject({ registered: false });
+    await deleted(ctx, ConnectorId.Render, 'render', [NEW_KEY]);
+  });
 });
 
 describe('Terraform Connector', () => {
@@ -1835,9 +2045,9 @@ describe('Terraform Connector', () => {
     return found;
   };
 
-  it('lists Terraform last, off, with an empty config that takes no field', async () => {
+  it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -1992,6 +2202,1433 @@ describe('Terraform Connector', () => {
   });
 });
 
+describe('Vercel, Cloudflare and Stripe Connectors', () => {
+  const HOSTED = [
+    { id: 'vercel', name: 'Vercel', url: 'https://mcp.vercel.com' },
+    { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp' },
+    { id: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com' },
+  ];
+  const serverIn = (dir: string, name: string) =>
+    JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.[name];
+
+  it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).slice(-9, -6)).toMatchObject(
+      HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
+    );
+    for (const { id } of HOSTED) {
+      const bad = await api(ctx.daemon).patch(`/connectors/${id}`, { config: { api_key: 'abc' } });
+      expect(bad.status, id).toBe(400);
+      expect(bad.body.error.code, id).toBe('validation_failed');
+    }
+  });
+
+  it("registers each vendor's hosted server in every account with no body, signs in, and follows the server", async () => {
+    const ctx = await start();
+    for (const { id, url } of HOSTED) {
+      for (const dir of ctx.dirs) ctx.probe.set(dir, id, { status: 'needs-auth' });
+      expect((await api(ctx.daemon).post(`/connectors/${id}/connect`, {})).status, id).toBe(202);
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        `the ${id} sign-in`,
+      );
+      for (const dir of ctx.dirs) {
+        expect(serverIn(dir, id), id).toMatchObject({ type: 'http', url });
+        // Each vendor's server signs in with OAuth on its own terms: nothing is pinned for the sign-in.
+        expect(serverIn(dir, id).oauth, id).toBeUndefined();
+      }
+      expect(await mcpServer(ctx, id), id).toMatchObject({ transport: 'http', used_by: id });
+    }
+    // Vercel takes only clients it has reviewed, so its sign-in stays Claude Code's in each account.
+    expect(await mcpServer(ctx, 'vercel')).toMatchObject({
+      sign_in: {
+        holder: 'per_account',
+        can_share: false,
+        refused: "Vercel's server takes only clients it has reviewed",
+      },
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'cloudflare', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/cloudflare/checks', {});
+    await until(
+      () => one(ctx, 'cloudflare'),
+      (row) => row.status === 'fail',
+      'the failed check',
+    );
+  });
+
+  it('reads auth when the sign-in ends, as Stripe ends it after 14 days, and Reconnect signs in again', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in',
+    );
+    // Stripe ends the sign-in: the server asks for one again and no account holds it any longer.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'stripe', { status: 'needs-auth' });
+      const authFile = path.join(dir, 'fake-mcp-auth.json');
+      if (existsSync(authFile)) {
+        const held: string[] = JSON.parse(readFileSync(authFile, 'utf8'));
+        writeFileSync(authFile, JSON.stringify(held.filter((name) => name !== 'stripe')));
+      }
+    }
+    await api(ctx.daemon).post('/mcp-servers/stripe/checks', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'auth',
+      'the ended sign-in',
+    );
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in again',
+    );
+  });
+
+  it('reads fail when the server is turned off, Connect turns it back on, and Disconnect leaves the others', async () => {
+    const ctx = await start();
+    for (const { id } of HOSTED) await api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+    for (const { id } of HOSTED) {
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        `the ${id} sign-in`,
+      );
+    }
+    await api(ctx.daemon).patch('/mcp-servers/stripe', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/stripe/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'stripe is turned off in MCP servers',
+    });
+    await api(ctx.daemon).post('/connectors/stripe/connect', {});
+    await until(
+      () => one(ctx, 'stripe'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in again',
+    );
+    expect(await mcpServer(ctx, 'stripe')).toMatchObject({ enabled: true });
+
+    const off = await api(ctx.daemon).delete('/connectors/cloudflare/credentials');
+    expect(off.body.data).toMatchObject({ status: 'off', login: null, account_label: null });
+    expect(await mcpServer(ctx, 'cloudflare')).toMatchObject({ registered: false });
+    for (const id of ['vercel', 'stripe']) {
+      expect(await mcpServer(ctx, id), id).toMatchObject({ registered: true });
+      expect((await one(ctx, id)).status, id).toBe('ok');
+    }
+  });
+});
+
+describe('Jenkins Connector', () => {
+  const TOKEN = 'jnk_marker7Qz93kLmWp2xVbN8';
+  const NEW_TOKEN = 'jnk_marker4Tj61sDfHq0yCaE5';
+  const ENV_KEY = 'mcp:jenkins';
+  const NO_PLUGIN =
+    'This Jenkins has no MCP Server plugin. Install it from Manage Jenkins › Plugins; it needs Jenkins 2.541.3 or later.';
+  const basic = (user: string, token: string) => `Basic ${Buffer.from(`${user}:${token}`).toString('base64')}`;
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.jenkins : undefined;
+  };
+  const held = (ctx: Ctx) => JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}');
+
+  type Seen = { url: string; authorization: string | undefined };
+  /**
+   * A stand-in Jenkins: `/mcp-health` answers `health` with no sign-in, as the plugin's does; `drop` closes the
+   * connection with no answer. The MCP endpoint itself is the fake Claude Code's to read.
+   */
+  async function standIn(): Promise<{ url: string; health: number | 'drop'; seen: Seen[] }> {
+    const state: { url: string; health: number | 'drop'; seen: Seen[] } = { url: '', health: 200, seen: [] };
+    const server = http.createServer((req, res) => {
+      state.seen.push({ url: req.url ?? '', authorization: req.headers.authorization });
+      if (state.health === 'drop') {
+        req.socket.destroy();
+        return;
+      }
+      if (!req.url?.endsWith('/mcp-health') || state.health === 404) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(state.health, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ mcpServerStatus: state.health === 503 ? 'shutting_down' : 'ok' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    hostedServers.push({ close: () => new Promise((resolve) => server.close(() => resolve())) });
+    state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return state;
+  }
+
+  const connect = (ctx: Ctx, body: Record<string, unknown>) =>
+    api(ctx.daemon).post('/connectors/jenkins/connect', body);
+  const ready = (ctx: Ctx, why: string) =>
+    until(
+      () => one(ctx, 'jenkins'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      why,
+    );
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'jenkins'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  /** Every file under the data folder, the database and its journal included, that holds `text`. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && (await readFile(file)).includes(text)) found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-6)).toMatchObject({
+      id: 'jenkins',
+      name: 'Jenkins',
+      via: 'Jenkins MCP plugin',
+      status: 'off',
+      config: { url: '', username: '' },
+    });
+    for (const config of [{ url: 'https://ci.example.com' }, { username: 'ops' }, { api_key: TOKEN }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/jenkins', { config });
+      expect(bad.status, JSON.stringify(config)).toBe(400);
+      expect(bad.body.error.code).toBe('validation_failed');
+      expect(JSON.stringify(bad.body)).not.toContain(TOKEN);
+    }
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: '', username: '' });
+  });
+
+  it('refuses a URL, username or token of the wrong shape before anything starts', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const good = { url: jenkins.url, username: 'ops', api_key: TOKEN };
+    for (const body of [
+      {},
+      { username: 'ops', api_key: TOKEN },
+      { ...good, url: 'ci.example.com' },
+      { ...good, url: 'ftp://ci.example.com' },
+      { ...good, url: `http://ops:${TOKEN}@ci.example.com` },
+      { ...good, url: 'https://ci.example.com/?view=all' },
+      { ...good, url: 'https://ci.example.com/#jobs' },
+      { url: jenkins.url, api_key: TOKEN },
+      { ...good, username: '  ' },
+      { ...good, username: 'ops:admin' },
+      { ...good, username: 'u'.repeat(201) },
+      { url: jenkins.url, username: 'ops' },
+      { ...good, api_key: '' },
+      { ...good, api_key: 'k'.repeat(7) },
+      { ...good, api_key: 'k'.repeat(201) },
+    ]) {
+      const refused = await connect(ctx, body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(refused.body.error.code).toBe('validation_failed');
+      expect(JSON.stringify(refused.body)).not.toContain(TOKEN);
+    }
+    expect(await one(ctx, 'jenkins')).toMatchObject({
+      status: 'off',
+      sign_in: null,
+      config: { url: '', username: '' },
+    });
+    expect(jenkins.seen).toEqual([]);
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'jenkins')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('reads /mcp-health with no sign-in, then registers the server through the launcher in every account, the header only in the Keychain', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    expect(
+      (await connect(ctx, { url: `${jenkins.url}/jenkins/`, username: 'ops', api_key: `  ${TOKEN}  ` })).status,
+    ).toBe(202);
+    await ready(ctx, 'the connect');
+    expect(jenkins.seen).toEqual([{ url: '/jenkins/mcp-health', authorization: undefined }]);
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: [
+          'mcp-exec',
+          'jenkins',
+          '--',
+          'npx',
+          '-y',
+          'mcp-remote',
+          `${jenkins.url}/jenkins/mcp-server/mcp`,
+          '--transport',
+          'http-only',
+          '--no-oauth',
+          '--allow-http',
+          '--header',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: mcp-remote's own variable reference, not a template
+          'Authorization:${JENKINS_AUTH}',
+        ],
+      });
+    }
+    // The whole header value is held, so a space is never in an argument.
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+    expect(await one(ctx, 'jenkins')).toMatchObject({ config: { url: `${jenkins.url}/jenkins`, username: 'ops' } });
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'jenkins',
+      env_keys: ['JENKINS_AUTH'],
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/jenkins/checks', {});
+    await settledAs(ctx, 'fail', 'the failed check');
+  });
+
+  it('stops Connect with fail when Jenkins has no plugin, is shutting down or does not answer, and registers nothing', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const body = { url: jenkins.url, username: 'ops', api_key: TOKEN };
+    for (const [health, detail] of [
+      [404, NO_PLUGIN],
+      [503, 'Jenkins is shutting down; try again'],
+      ['drop', /did not answer/],
+    ] as const) {
+      jenkins.health = health;
+      expect((await connect(ctx, body)).status, String(health)).toBe(202);
+      const down = await settledAs(ctx, 'fail', `the ${health} answer`);
+      if (typeof detail === 'string') expect(down.status_detail).toBe(detail);
+      else expect(down.status_detail).toMatch(detail);
+      expect(ctx.keychain.values.has(ENV_KEY), String(health)).toBe(false);
+      expect(await mcpServer(ctx, 'jenkins'), String(health)).toBeUndefined();
+    }
+    // Nothing is held, so a Connect with no token has nothing to use.
+    const refused = await connect(ctx, { url: jenkins.url, username: 'ops' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+
+    const closed = await standIn();
+    const { port } = new URL(closed.url);
+    await hostedServers.pop()?.close();
+    await connect(ctx, { url: `http://127.0.0.1:${port}`, username: 'ops', api_key: TOKEN });
+    const refusedConnection = await settledAs(ctx, 'fail', 'the refused connection');
+    expect(refusedConnection.status_detail).toMatch(/refused/);
+    // The next Health check keeps the reason: nothing was registered and no address was kept to read.
+    const rechecked = (await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data;
+    expect(rechecked).toMatchObject({ status: 'fail', status_detail: refusedConnection.status_detail });
+  });
+
+  it('leaves auth with the reason when Jenkins refuses the token, and Reconnect with a new token recovers', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'jenkins', { status: 'failed', error: 'Error POSTing to endpoint (HTTP 401): Unauthorized' });
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    const refused = await settledAs(ctx, 'auth', 'the refusal');
+    expect(refused.status_detail).toContain('HTTP 401');
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', {});
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: NEW_TOKEN });
+    await ready(ctx, 'the new token');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', NEW_TOKEN) });
+  });
+
+  it('reconnects with the token held, registers again for a new URL, and takes a new username only with a token', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+
+    expect((await connect(ctx, { url: jenkins.url, username: 'ops' })).status).toBe(202);
+    await ready(ctx, 'the reconnect');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+
+    const moved = await standIn();
+    expect((await connect(ctx, { url: `${moved.url}/ci`, username: 'ops' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)?.args?.[6]),
+      (targets) => targets.every((target) => target === `${moved.url}/ci/mcp-server/mcp`),
+      'the server registered at the new address',
+    );
+    await ready(ctx, 'the move');
+    expect(held(ctx)).toEqual({ JENKINS_AUTH: basic('ops', TOKEN) });
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'ops' });
+
+    // The held header names the old user.
+    const refused = await connect(ctx, { url: `${moved.url}/ci`, username: 'release' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'ops' });
+
+    await connect(ctx, { url: `${moved.url}/ci`, username: 'release', api_key: NEW_TOKEN });
+    await until(
+      async () => held(ctx).JENKINS_AUTH,
+      (header) => header === basic('release', NEW_TOKEN),
+      'the new user',
+    );
+    await ready(ctx, 'the new user');
+    expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'release' });
+  });
+
+  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    const header = basic('ops', TOKEN);
+    // A server that echoes the whole header, its credential or the token alone, in its failure, reads without any.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'jenkins', {
+        status: 'failed',
+        error: `401 for Authorization: ${header} (credential ${header.slice(6)}, token ${TOKEN})`,
+      });
+    }
+    bodies.push((await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN })).body);
+    await settledAs(ctx, 'auth', 'the refused token');
+    bodies.push((await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body);
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).get('/mcp-servers/jenkins')).body);
+    bodies.push((await connect(ctx, { url: jenkins.url, username: 'ops', api_key: 'k'.repeat(201) + TOKEN })).body);
+    bodies.push((await api(ctx.daemon).patch('/connectors/jenkins', { config: { api_key: TOKEN } })).body);
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'jenkins', {});
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the second connect');
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).delete('/connectors/jenkins/credentials')).body);
+    await ctx.daemon.app.get(McpServersService).settled();
+    close();
+
+    for (const secret of [TOKEN, header.slice(6)]) {
+      expect(JSON.stringify(bodies)).not.toContain(secret);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(ctx.daemon.log.join('\n')).not.toContain(secret);
+      expect(await filesHolding(ctx.daemon.dataDir, secret)).toEqual([]);
+    }
+    // The health read carries no sign-in.
+    expect(jenkins.seen.every((request) => request.authorization === undefined)).toBe(true);
+  });
+
+  it('reads fail when the server is turned off, and Connect turns it back on', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    await api(ctx.daemon).patch('/mcp-servers/jenkins', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'jenkins is turned off in MCP servers',
+    });
+    await connect(ctx, { url: jenkins.url, username: 'ops' });
+    await ready(ctx, 'the connect again');
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({ enabled: true });
+  });
+
+  it('turns fail at the Health check when Jenkins stops answering, and back to connected once it answers', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    const check = async () => (await api(ctx.daemon).post('/connectors/jenkins/checks', {})).body.data;
+
+    jenkins.health = 'drop';
+    expect(await check()).toMatchObject({ status: 'fail', status_detail: expect.stringMatching(/did not answer/) });
+    jenkins.health = 503;
+    expect(await check()).toMatchObject({ status: 'fail', status_detail: 'Jenkins is shutting down; try again' });
+    // A list read follows the server, which still answers; the Health check's fail stays until the next check.
+    expect((await list(ctx)).find((row) => row.id === 'jenkins')).toMatchObject({
+      status: 'fail',
+      status_detail: 'Jenkins is shutting down; try again',
+    });
+    jenkins.health = 200;
+    expect(await check()).toMatchObject({ status: 'ok', status_detail: null });
+    // Each read of /mcp-health carried no sign-in.
+    expect(jenkins.seen.filter((request) => request.url === '/mcp-health').length).toBeGreaterThanOrEqual(4);
+    expect(jenkins.seen.every((request) => request.authorization === undefined)).toBe(true);
+  });
+
+  it('removes the server, the stored header, the URL and the username on Disconnect, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(true);
+
+    const off = await api(ctx.daemon).delete('/connectors/jenkins/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      status_detail: null,
+      login: null,
+      account_label: null,
+      config: { url: '', username: '' },
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await mcpServer(ctx, 'jenkins')).toMatchObject({ registered: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    // Render's key and server stay.
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
+    // Once disconnected, nothing is held and a Connect needs a token again.
+    const refused = await connect(ctx, { url: jenkins.url, username: 'ops' });
+    expect(refused.status).toBe(400);
+  });
+
+  it('Delete removes the server, the header with its token, the URL and the username, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    // A Connector's server is deleted from its Connector, which clears what it keeps beside the server.
+    const refused = await api(ctx.daemon).delete('/mcp-servers/jenkins');
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'invalid_state']);
+    await deleted(ctx, ConnectorId.Jenkins, 'jenkins', [TOKEN, basic('ops', TOKEN)]);
+    expect(await filesHolding(ctx.daemon.dataDir, TOKEN)).toEqual([]);
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
+  });
+});
+
+describe('AWS Connector', () => {
+  const PROXY = ['mcp-proxy-for-aws-cli@latest'];
+  const ROLE_ARN = 'arn:aws:sts::123456789012:assumed-role/ShopReadOnly/ops-session';
+  const body = { profile: 'ops', server_region: 'us-east-1', region: 'eu-north-1', allow_writes: false };
+  const connect = (ctx: Ctx, sent: Record<string, unknown>) => api(ctx.daemon).post('/connectors/aws/connect', sent);
+  const check = async (ctx: Ctx) => (await api(ctx.daemon).post('/connectors/aws/checks')).body.data;
+  /** The profiles on this Mac, `ops` signed in. */
+  const onThisMac = (ctx: Ctx, signedIn = true) => {
+    ctx.tools.awsConfigured = [
+      { name: 'default', region: null },
+      { name: 'ops', region: 'eu-north-1' },
+      { name: 'shop-eu', region: 'eu-west-1' },
+    ];
+    if (signedIn) ctx.tools.awsSignedInProfiles.add('ops');
+    ctx.tools.awsIdentities.set('ops', { account: '123456789012', arn: ROLE_ARN });
+  };
+  const serverIn = (dir: string, name = 'aws') => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.[name] : undefined;
+  };
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'aws'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+
+  it('lists AWS before Azure DevOps, off, writes on, with a profile, two regions and a switch that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-5)).toMatchObject({
+      id: 'aws',
+      name: 'AWS',
+      via: 'aws CLI + AWS MCP',
+      status: 'off',
+      sign_in: null,
+      config: { profile: '', server_region: '', region: '', allow_writes: true },
+    });
+    for (const config of [{ profile: 'ops' }, { region: 'eu-west-1' }, { allow_writes: true }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/aws', { config });
+      expect([bad.status, bad.body.error.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
+    }
+  });
+
+  it('connects at once to a signed-in profile and registers the proxy, read-only, in every Claude account, with no AWS key kept', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    expect((await connect(ctx, body)).status).toBe(202);
+    expect(await one(ctx, 'aws')).toMatchObject({
+      status: 'ok',
+      status_detail: null,
+      account_label: '123456789012',
+      login: 'role ShopReadOnly',
+      sign_in: null,
+      config: body,
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: 'uvx',
+        args: [
+          ...PROXY,
+          'https://aws-mcp.us-east-1.api.aws/mcp',
+          '--profile',
+          'ops',
+          '--metadata',
+          'AWS_REGION=eu-north-1',
+          '--read-only',
+        ],
+      });
+    }
+    expect(await mcpServer(ctx, 'aws')).toMatchObject({ transport: 'stdio', used_by: 'aws' });
+    expect(ctx.tools.awsLogins).toEqual([]);
+    expect(ctx.keychain.values.size).toBe(0);
+  });
+
+  it("takes the profile's own region, and the server region from it when it is one of the eight, us-east-1 otherwise", async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsSignedInProfiles.add('shop-eu');
+    await connect(ctx, { profile: 'shop-eu' });
+    expect((await one(ctx, 'aws')).config).toEqual({
+      profile: 'shop-eu',
+      server_region: 'eu-west-1',
+      region: 'eu-west-1',
+      // Left out at the first Connect, the switch is on: the profile's IAM rights are the bound.
+      allow_writes: true,
+    });
+    await connect(ctx, { profile: 'ops' });
+    expect((await one(ctx, 'aws')).config).toMatchObject({ server_region: 'us-east-1', region: 'eu-north-1' });
+  });
+
+  it('lets Sessions change AWS with the switch on, keeps it on a Reconnect that leaves it out, and registers again for a change', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    await connect(ctx, { ...body, allow_writes: true });
+    expect(await one(ctx, 'aws')).toMatchObject({ via: 'aws CLI + AWS MCP', config: { allow_writes: true } });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).not.toContain('--read-only');
+
+    await connect(ctx, { profile: 'ops', server_region: 'eu-west-1', region: 'eu-west-1' });
+    expect((await one(ctx, 'aws')).config).toEqual({
+      profile: 'ops',
+      server_region: 'eu-west-1',
+      region: 'eu-west-1',
+      allow_writes: true,
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir).args).toEqual([
+        ...PROXY,
+        'https://aws-mcp.eu-west-1.api.aws/mcp',
+        '--profile',
+        'ops',
+        '--metadata',
+        'AWS_REGION=eu-west-1',
+      ]);
+    }
+    await connect(ctx, { allow_writes: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args.at(-1)).toBe('--read-only');
+    expect((await one(ctx, 'aws')).via).toBe('aws CLI + AWS MCP · read-only');
+  });
+
+  it('refuses a profile the CLI does not list, a server region not of the eight and a malformed region, storing nothing', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    for (const sent of [
+      { ...body, profile: 'nobody' },
+      { ...body, server_region: 'eu-north-1' },
+      { ...body, region: 'Europe North' },
+      { ...body, region: 'eu-north-1; rm -rf' },
+    ]) {
+      const refused = await connect(ctx, sent);
+      expect([refused.status, refused.body.error.code], JSON.stringify(sent)).toEqual([400, 'validation_failed']);
+    }
+    expect(await one(ctx, 'aws')).toMatchObject({ status: 'off', config: { profile: '', region: '' } });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('stops and names the missing tool and its install command when aws or uvx is not on the PATH', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.missing = new Set(['aws']);
+    const noAws = await connect(ctx, body);
+    expect([noAws.status, noAws.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(noAws.body.error.message).toContain('brew install awscli');
+    ctx.tools.missing = new Set(['uvx']);
+    const noUvx = await connect(ctx, body);
+    expect([noUvx.status, noUvx.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(noUvx.body.error.message).toContain('brew install uv');
+    expect(await one(ctx, 'aws')).toMatchObject({ status: 'off', config: { profile: '' } });
+    expect(ctx.tools.brewed).toEqual([]);
+  });
+
+  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after with no MCP server', async () => {
+    const ctx = await start();
+    onThisMac(ctx, false);
+    ctx.tools.awsSsoProfiles.add('ops');
+    ctx.tools.next = 'hang';
+    expect((await connect(ctx, body)).status).toBe(202);
+    await until(
+      () => one(ctx, 'aws'),
+      (row) => row.sign_in !== null,
+      'the waiting sign-in',
+    );
+    expect(ctx.tools.awsLoginKinds).toEqual(['sso']);
+    // A second Connect during the wait changes nothing.
+    await connect(ctx, body);
+    expect(ctx.tools.awsLogins).toEqual(['ops']);
+    const cancelled = await api(ctx.daemon).delete('/connectors/aws/sign-in');
+    expect(cancelled.body.data).toMatchObject({ status: 'off', sign_in: null });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+
+    ctx.tools.next = 'ok';
+    await connect(ctx, body);
+    await settledAs(ctx, 'ok', 'the sign-in');
+    expect(await one(ctx, 'aws')).toMatchObject({ account_label: '123456789012', login: 'role ShopReadOnly' });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ command: 'uvx' });
+  });
+
+  it('signs any other profile in with aws login, and stops on a CLI too old for it, naming the version and the update', async () => {
+    const ctx = await start();
+    onThisMac(ctx, false);
+    ctx.tools.awsCliVersion = '2.31.9';
+    const refused = await connect(ctx, body);
+    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.InvalidState]);
+    expect(refused.body.error.message).toContain('2.31.9');
+    expect(refused.body.error.message).toContain('brew upgrade awscli');
+    expect(ctx.tools.awsLogins).toEqual([]);
+    expect((await one(ctx, 'aws')).status).toBe('off');
+
+    ctx.tools.awsCliVersion = '2.32.1';
+    await connect(ctx, body);
+    await settledAs(ctx, 'ok', 'the sign-in');
+    expect(ctx.tools.awsLoginKinds).toEqual(['console']);
+    expect(ctx.tools.awsLoginRegions).toEqual(['eu-north-1']);
+  });
+
+  it('reads the account and the role or user, auth once the profile is signed out, and Reconnect signs in again', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsIdentities.set('ops', { account: '123456789012', arn: 'arn:aws:iam::123456789012:user/ops-bot' });
+    await connect(ctx, body);
+    expect(await check(ctx)).toMatchObject({ status: 'ok', account_label: '123456789012', login: 'user ops-bot' });
+    ctx.tools.awsSignedInProfiles.clear();
+    expect(await check(ctx)).toMatchObject({ status: 'auth', status_detail: 'The AWS profile ops is signed out.' });
+    await connect(ctx, {});
+    await settledAs(ctx, 'ok', 'the sign-in again');
+    expect(ctx.tools.awsLogins).toEqual(['ops']);
+    ctx.tools.missing = new Set(['aws']);
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: expect.stringContaining('aws') });
+  });
+
+  it('reads fail when the server is turned off or gone, and Connect turns it back on', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    await connect(ctx, body);
+    await api(ctx.daemon).delete('/mcp-servers/aws/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: 'aws is not registered' });
+    await connect(ctx, {});
+    await api(ctx.daemon).patch('/mcp-servers/aws', { enabled: false });
+    expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: 'aws is turned off in MCP servers' });
+    await connect(ctx, {});
+    expect(await mcpServer(ctx, 'aws')).toMatchObject({ enabled: true });
+    expect((await one(ctx, 'aws')).status).toBe('ok');
+  });
+
+  it('refuses to connect over an MCP server the operator registered as aws, and leaves it as it was', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    const own = { name: 'aws', transport: 'stdio', target: 'node /opt/mine/aws.js', scope: 'user' };
+    expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
+    const refused = await connect(ctx, body);
+    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.Duplicate]);
+    expect(refused.body.error.message).toContain('aws');
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['/opt/mine/aws.js']);
+  });
+
+  it('removes the server and the config on Disconnect, and leaves the profile signed in and CloudWatch logs as it was', async () => {
+    const ctx = await start();
+    onThisMac(ctx);
+    ctx.tools.awsGroups = ['/ecs/shop-api'];
+    await api(ctx.daemon).post('/connectors/cloudwatch_logs/connect', {
+      profile: 'ops',
+      region: 'eu-north-1',
+      log_groups: [{ name: '/ecs/shop-api', service: 'shop-api', env: 'prod' }],
+    });
+    await connect(ctx, body);
+    const off = await api(ctx.daemon).delete('/connectors/aws/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      account_label: null,
+      login: null,
+      config: { profile: '', server_region: '', region: '', allow_writes: true },
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', config: { profile: 'ops' } });
+  });
+});
+
+describe('Azure DevOps Connector', () => {
+  const PAT = 'adopat7Qz93kLmWp2xVbN8marker';
+  const NEW_PAT = 'adopat4Tj61sDfHq0yCaE5marker';
+  const ENV_KEY = 'mcp:azure-devops';
+  const DEFAULT = { organization: '', auth: 'interactive' };
+  /** What the server's `PERSONAL_ACCESS_TOKEN` holds: the base64 of a label, a colon and the token. */
+  const encoded = (pat: string) => Buffer.from(`ops-console:${pat}`).toString('base64');
+  const serverIn = (dir: string) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.['azure-devops'] : undefined;
+  };
+  const held = (ctx: Ctx) => JSON.parse(ctx.keychain.values.get(ENV_KEY) ?? '{}');
+  const connect = (ctx: Ctx, body: Record<string, unknown>) =>
+    api(ctx.daemon).post('/connectors/azure_devops/connect', body);
+  const settledAs = (ctx: Ctx, status: string, why: string) =>
+    until(
+      () => one(ctx, 'azure_devops'),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  const ready = (ctx: Ctx, why: string) => settledAs(ctx, 'ok', why);
+  /** Every file under the data folder, the database and its journal included, that holds `text`. */
+  const filesHolding = async (root: string, text: string): Promise<string[]> => {
+    const found: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && (await readFile(file)).includes(text)) found.push(file);
+      }
+    };
+    await walk(root);
+    return found;
+  };
+
+  it('lists Azure DevOps before Outlook, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
+    const ctx = await start();
+    expect((await list(ctx)).at(-4)).toMatchObject({
+      id: 'azure_devops',
+      name: 'Azure DevOps',
+      via: 'Azure DevOps MCP',
+      status: 'off',
+      sign_in: null,
+      config: DEFAULT,
+    });
+    for (const config of [{ organization: 'example-org' }, { auth: 'pat' }, { pat: PAT }]) {
+      const bad = await api(ctx.daemon).patch('/connectors/azure_devops', { config });
+      expect([bad.status, bad.body.error.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
+      expect(JSON.stringify(bad.body)).not.toContain(PAT);
+    }
+    expect((await one(ctx, 'azure_devops')).config).toEqual(DEFAULT);
+  });
+
+  it('refuses an organization, a sign-in choice or a token of the wrong shape before anything starts', async () => {
+    const ctx = await start();
+    const org = 'example-org';
+    for (const body of [
+      {},
+      { organization: '' },
+      { organization: '-a' },
+      { organization: 'example_org' },
+      { organization: 'https://github.com/example-org' },
+      { organization: 'x'.repeat(51) },
+      { organization: org, auth: 'azcli' },
+      { organization: org, auth: 'pat' },
+      { organization: org, auth: 'pat', pat: '' },
+      { organization: org, auth: 'pat', pat: 'p'.repeat(19) },
+      { organization: org, auth: 'pat', pat: 'p'.repeat(201) },
+      { organization: org, auth: 'interactive', pat: PAT },
+      // Left out, the sign-in choice is the kept one: the Microsoft sign-in, which takes no token.
+      { organization: org, pat: PAT },
+    ]) {
+      const refused = await connect(ctx, body);
+      expect([refused.status, refused.body.error?.code], JSON.stringify(body)).toEqual([400, 'validation_failed']);
+      expect(JSON.stringify(refused.body)).not.toContain(PAT);
+    }
+    expect(await one(ctx, 'azure_devops')).toMatchObject({ status: 'off', sign_in: null, config: DEFAULT });
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'azure-devops')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it("registers Microsoft's server for the organization in every account on the Microsoft sign-in, holding no credential, and follows it", async () => {
+    const ctx = await start();
+    expect((await connect(ctx, { organization: 'https://dev.azure.com/example-org/Shop/_git/api' })).status).toBe(202);
+    const row = await ready(ctx, 'the connect');
+    expect(row).toMatchObject({
+      via: 'Azure DevOps MCP',
+      config: { organization: 'example-org', auth: 'interactive' },
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({ command: 'npx', args: ['-y', '@azure-devops/mcp', 'example-org'] });
+    }
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'azure_devops',
+      env_keys: [],
+      target: 'npx -y @azure-devops/mcp example-org',
+    });
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'connection refused' });
+    await api(ctx.daemon).post('/mcp-servers/azure-devops/checks', {});
+    const down = await settledAs(ctx, 'fail', 'the failed check');
+    expect(down.status_detail).toContain('connection refused');
+  });
+
+  it('registers it through the launcher on the token route, the token only in the Keychain as the base64 of a label and the token', async () => {
+    const ctx = await start();
+    const body = { organization: 'https://example-org.visualstudio.com/', auth: 'pat', pat: `  ${PAT}  ` };
+    expect((await connect(ctx, body)).status).toBe(202);
+    const row = await ready(ctx, 'the connect');
+    expect(row).toMatchObject({
+      via: 'Azure DevOps MCP · token',
+      config: { organization: 'example-org', auth: 'pat' },
+    });
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: ['mcp-exec', 'azure-devops', '--', 'npx', '-y', '@azure-devops/mcp', 'example-org', '-a', 'pat'],
+      });
+    }
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+    expect(Buffer.from(held(ctx).PERSONAL_ACCESS_TOKEN, 'base64').toString('utf8')).toBe(`ops-console:${PAT}`);
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
+      transport: 'stdio',
+      used_by: 'azure_devops',
+      env_keys: ['PERSONAL_ACCESS_TOKEN'],
+    });
+  });
+
+  it('leaves auth with the reason when Azure DevOps refuses the token or the sign-in, and Reconnect recovers', async () => {
+    const ctx = await start();
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'TF400813: 401 Unauthorized' });
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    const refused = await settledAs(ctx, 'auth', 'the refused token');
+    expect(refused.status_detail).toContain('TF400813: 401 Unauthorized');
+
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: NEW_PAT });
+    await ready(ctx, 'the new token');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(NEW_PAT) });
+
+    for (const dir of ctx.dirs)
+      ctx.probe.set(dir, 'azure-devops', { status: 'failed', error: 'Request failed with status 403 Forbidden' });
+    await connect(ctx, { organization: 'example-org', auth: 'interactive' });
+    const declined = await settledAs(ctx, 'auth', 'the refused sign-in');
+    expect(declined.status_detail).toContain('403 Forbidden');
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the sign-in again');
+  });
+
+  it('reconnects with the token held, registers again for a new organization, and drops the token on a switch to the Microsoft sign-in', async () => {
+    const ctx = await start();
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    await ready(ctx, 'the connect');
+
+    expect((await connect(ctx, { organization: 'example-org', auth: 'pat' })).status).toBe(202);
+    await ready(ctx, 'the reconnect');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+
+    // Left out, the sign-in choice is the kept one, and so is the token.
+    expect((await connect(ctx, { organization: 'other-org' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)?.args?.slice(6)),
+      (args) => args.every((words) => JSON.stringify(words) === JSON.stringify(['other-org', '-a', 'pat'])),
+      'the server registered for the new organization',
+    );
+    await ready(ctx, 'the move');
+    expect(held(ctx)).toEqual({ PERSONAL_ACCESS_TOKEN: encoded(PAT) });
+    expect((await one(ctx, 'azure_devops')).config).toEqual({ organization: 'other-org', auth: 'pat' });
+
+    expect((await connect(ctx, { organization: 'other-org', auth: 'interactive' })).status).toBe(202);
+    await until(
+      async () => ctx.dirs.map((dir) => serverIn(dir)),
+      (entries) => entries.every((entry) => entry?.command === 'npx'),
+      'the server registered for the Microsoft sign-in',
+    );
+    const signedIn = await ready(ctx, 'the switch');
+    expect(signedIn).toMatchObject({
+      via: 'Azure DevOps MCP',
+      config: { organization: 'other-org', auth: 'interactive' },
+    });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['-y', '@azure-devops/mcp', 'other-org']);
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+
+    // The token went with the switch: the token route needs one again.
+    const refused = await connect(ctx, { organization: 'other-org', auth: 'pat' });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+  });
+
+  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+    const ctx = await start();
+    const { events, close } = await listen(ctx.daemon);
+    const bodies: unknown[] = [];
+    // A server that echoes the variable's value, or the token alone, in its failure reads without either.
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'azure-devops', {
+        status: 'failed',
+        error: `401 for PERSONAL_ACCESS_TOKEN=${encoded(PAT)} (token ${PAT})`,
+      });
+    }
+    const body = { organization: 'example-org', auth: 'pat', pat: PAT };
+    bodies.push((await connect(ctx, body)).body);
+    await settledAs(ctx, 'auth', 'the refused token');
+    bodies.push((await api(ctx.daemon).post('/connectors/azure_devops/checks', {})).body);
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).get('/mcp-servers/azure-devops')).body);
+    bodies.push((await connect(ctx, { ...body, pat: 'p'.repeat(201) + PAT })).body);
+    bodies.push((await connect(ctx, { organization: 'example-org', auth: 'interactive', pat: PAT })).body);
+    bodies.push((await api(ctx.daemon).patch('/connectors/azure_devops', { config: { pat: PAT } })).body);
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'azure-devops', {});
+    await connect(ctx, body);
+    await ready(ctx, 'the second connect');
+    bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
+    bodies.push((await api(ctx.daemon).delete('/connectors/azure_devops/credentials')).body);
+    await ctx.daemon.app.get(McpServersService).settled();
+    close();
+
+    for (const secret of [PAT, encoded(PAT)]) {
+      expect(JSON.stringify(bodies)).not.toContain(secret);
+      expect(JSON.stringify(events)).not.toContain(secret);
+      expect(ctx.daemon.log.join('\n')).not.toContain(secret);
+      expect(await filesHolding(ctx.daemon.dataDir, secret)).toEqual([]);
+    }
+  });
+
+  it('reads fail when the server is turned off, and Connect turns it back on', async () => {
+    const ctx = await start();
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the connect');
+    await api(ctx.daemon).patch('/mcp-servers/azure-devops', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/azure_devops/checks', {})).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'azure-devops is turned off in MCP servers',
+    });
+    await connect(ctx, { organization: 'example-org' });
+    await ready(ctx, 'the connect again');
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({ enabled: true });
+  });
+
+  it('removes the server, the held token and the organization on Disconnect, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { organization: 'example-org', auth: 'pat', pat: PAT });
+    await ready(ctx, 'the connect');
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(true);
+
+    const off = await api(ctx.daemon).delete('/connectors/azure_devops/credentials');
+    expect(off.body.data).toMatchObject({
+      status: 'off',
+      status_detail: null,
+      login: null,
+      account_label: null,
+      via: 'Azure DevOps MCP',
+      config: DEFAULT,
+    });
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({ registered: false });
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+    expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
+    // Render's key and server stay.
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
+    // Once disconnected, nothing is held and the token route needs a token again.
+    const refused = await connect(ctx, { organization: 'example-org', auth: 'pat' });
+    expect(refused.status).toBe(400);
+  });
+});
+
+describe('Outlook and Teams Connectors', () => {
+  const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode --preset outlook';
+  const CONSENT = "Your tenant's admin must grant consent to the app; Connect works once they have.";
+  const EXPIRED =
+    'Outlook sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const serverIn = (dir: string, name = 'outlook') => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.[name] : undefined;
+  };
+  const connect = (ctx: Ctx, id = 'outlook') => api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+  const settledAs = (ctx: Ctx, status: string, why: string, id = 'outlook') =>
+    until(
+      () => one(ctx, id),
+      (row) => row.status === status && row.sign_in === null,
+      why,
+    );
+  const waiting = (ctx: Ctx, id = 'outlook') =>
+    until(
+      () => one(ctx, id),
+      (row) => {
+        const prompt = row.sign_in as { code: string | null; url: string | null } | null;
+        return prompt?.code != null && prompt.url != null;
+      },
+      'the device code and link',
+    );
+  /** Connect, the code entered at Microsoft, and the Connector connected. */
+  const signIn = async (ctx: Ctx, id = 'outlook') => {
+    expect((await connect(ctx, id)).status).toBe(202);
+    await waiting(ctx, id);
+    ctx.ms365.set({ finish: 'ok' });
+    return settledAs(ctx, 'ok', 'the sign-in', id);
+  };
+  const signedIn = (ctx: Ctx) => ctx.ms365.state().signedIn;
+  /** The server leaves every account in the background after Disconnect answers; MCP servers keeps it as removed. */
+  const gone = async (ctx: Ctx) => {
+    await until(
+      async () => [(await mcpServer(ctx, 'outlook'))?.registered, ...ctx.dirs.map((dir) => serverIn(dir))],
+      (left) => left.every((entry) => entry === undefined || entry === false),
+      'the server removed',
+    );
+  };
+  const flags = (ctx: Ctx) => ctx.ms365.state().runs.map((args) => args.filter((arg) => arg.startsWith('--')));
+
+  it('lists Outlook and Teams after Azure DevOps, off, with an empty config any field of which is refused', async () => {
+    const ctx = await start();
+    const rows = await list(ctx);
+    expect(rows.slice(-4, -1).map((row) => row.id)).toEqual(['azure_devops', 'outlook', 'teams']);
+    for (const [id, name] of [
+      ['outlook', 'Outlook'],
+      ['teams', 'Teams'],
+    ]) {
+      expect(rows.find((row) => row.id === id)).toMatchObject({
+        id,
+        name,
+        via: `${name} MCP (Softeria)`,
+        status: 'off',
+        account_label: null,
+        sign_in: null,
+        config: {},
+      });
+      const bad = await api(ctx.daemon).patch(`/connectors/${id}`, { config: { client_id: 'x' } });
+      expect([bad.status, bad.body.error.code]).toEqual([400, 'validation_failed']);
+    }
+    expect(ctx.ms365.state().runs).toEqual([]);
+  });
+
+  it("shows the device code and Microsoft's link while the sign-in waits, then registers outlook in every account and reads connected as the email", async () => {
+    const ctx = await start();
+    expect((await connect(ctx)).status).toBe(202);
+    expect((await waiting(ctx)).sign_in).toEqual({ code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' });
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
+
+    ctx.ms365.set({ finish: 'ok' });
+    const row = await settledAs(ctx, 'ok', 'the sign-in');
+    expect(row).toMatchObject({
+      account_label: 'operator@example.com',
+      login: 'operator@example.com',
+      status_detail: null,
+      config: {},
+    });
+    expect(flags(ctx)).toEqual([
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--verify-login'],
+    ]);
+    expect(ctx.ms365.state().runs.every((args) => args[args.indexOf('--preset') + 1] === 'outlook')).toBe(true);
+    // The server is started by the launcher, with the env naming Outlook's own token files.
+    for (const dir of ctx.dirs) {
+      expect(serverIn(dir)).toMatchObject({
+        command: '/opt/ops-console',
+        args: [
+          'mcp-exec',
+          'outlook',
+          '--',
+          'npx',
+          '-y',
+          '@softeria/ms-365-mcp-server',
+          '--org-mode',
+          '--preset',
+          'outlook',
+        ],
+      });
+    }
+    expect(await mcpServer(ctx, 'outlook')).toMatchObject({
+      target: TARGET,
+      used_by: 'outlook',
+      env_keys: ['MS365_MCP_SELECTED_ACCOUNT_PATH', 'MS365_MCP_TOKEN_CACHE_PATH'],
+    });
+    // The console stores no token: only where the server keeps Outlook's sign-in.
+    expect(JSON.parse((await ctx.keychain.get('mcp:outlook')) as string)).toEqual(microsoftTokenEnv('outlook'));
+  });
+
+  it('signs Teams in on its own: its preset, its token file, its server; signing Outlook out leaves Teams signed in', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    const teams = await signIn(ctx, 'teams');
+    expect(teams).toMatchObject({ account_label: 'operator@example.com', config: {} });
+    expect(signedIn(ctx)).toEqual({ outlook: true, teams: true });
+    expect(
+      ctx.ms365
+        .state()
+        .runs.slice(-2)
+        .map((args) => args.slice(-3)),
+    ).toEqual([
+      ['--preset', 'teams', '--login'],
+      ['--preset', 'teams', '--verify-login'],
+    ]);
+    expect(await mcpServer(ctx, 'teams')).toMatchObject({
+      target: 'npx -y @softeria/ms-365-mcp-server --org-mode --preset teams',
+      used_by: 'teams',
+    });
+    expect(JSON.parse((await ctx.keychain.get('mcp:teams')) as string)).toEqual(microsoftTokenEnv('teams'));
+    for (const dir of ctx.dirs) expect(serverIn(dir, 'teams')).toBeDefined();
+
+    await api(ctx.daemon).delete('/connectors/outlook/credentials');
+    expect(signedIn(ctx)).toEqual({ outlook: false, teams: true });
+    expect(ctx.ms365.state().runs.at(-1)?.slice(-3)).toEqual(['--preset', 'outlook', '--logout']);
+    expect((await api(ctx.daemon).post('/connectors/teams/checks')).body.data).toMatchObject({ status: 'ok' });
+    await gone(ctx);
+    for (const dir of ctx.dirs) expect(serverIn(dir, 'teams')).toBeDefined();
+  });
+
+  it('reads the code and link when the output words them another way', async () => {
+    const ctx = await start();
+    ctx.ms365.set({ prompt: 'reordered' });
+    await connect(ctx);
+    expect((await waiting(ctx)).sign_in).toEqual({ code: 'FX7Q2M9KD', url: 'https://login.microsoft.com/device' });
+  });
+
+  it('Cancel stops a waiting sign-in and keeps the status the Connector had', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    const cancelled = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
+    expect(cancelled.body.data).toMatchObject({ status: 'off', status_detail: null, sign_in: null });
+    // The stopped command signs nobody in when Microsoft finishes afterwards.
+    ctx.ms365.set({ finish: 'ok' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(signedIn(ctx).outlook).toBe(false);
+    expect(await one(ctx, 'outlook')).toMatchObject({ status: 'off', sign_in: null });
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    await connect(ctx);
+    await waiting(ctx);
+    const kept = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
+    expect(kept.body.data).toMatchObject({ status: 'ok', account_label: 'operator@example.com', sign_in: null });
+  });
+
+  it("stops a sign-in not finished while Microsoft's code lives, drops the code and reads auth with Connect for a new one", async () => {
+    const ctx = await start({ signInMs: 400 });
+    await connect(ctx);
+    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({
+      status_detail: EXPIRED,
+      sign_in: null,
+    });
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
+  });
+
+  it('a second Connect stops the waiting --login, and only its own code shows', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    const [first] = ctx.ms365.state().logins;
+    ctx.ms365.set({ code: 'NW3R8T6YP' });
+    expect((await connect(ctx)).status).toBe(202);
+    const row = await until(
+      () => one(ctx, 'outlook'),
+      (row) => (row.sign_in as { code: string | null } | null)?.code === 'NW3R8T6YP',
+      'the second code',
+    );
+    expect(row.sign_in).toEqual({ code: 'NW3R8T6YP', url: 'https://microsoft.com/devicelogin' });
+    await until(
+      async () => alive(first as number),
+      (running) => !running,
+      'the first --login stopped',
+    );
+
+    ctx.ms365.set({ finish: 'ok' });
+    await settledAs(ctx, 'ok', 'the second sign-in');
+    expect(flags(ctx)).toEqual([
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--verify-login'],
+    ]);
+  });
+
+  it("ends auth with Microsoft's reason and the admin's part when the tenant refuses consent, registering nothing", async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'refuse' });
+    const row = await settledAs(ctx, 'auth', 'the refusal');
+    expect(row.status_detail).toContain('AADSTS65001: The user or administrator has not consented');
+    expect(row.status_detail).toContain(CONSENT);
+    expect(row.status_detail).not.toContain('npm warn');
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
+  });
+
+  it('reads fail with its own reason when npx cannot fetch the server, or the server cannot save the sign-in', async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'npm' });
+    const npx = await settledAs(ctx, 'fail', 'the npx failure');
+    expect(npx.status_detail).toBe('npx could not start the Outlook server: npm error code ENOTFOUND');
+
+    ctx.ms365.set({ finish: null });
+    await connect(ctx);
+    await waiting(ctx);
+    ctx.ms365.set({ finish: 'unsaved' });
+    const unsaved = await settledAs(ctx, 'fail', 'the unsaved sign-in');
+    expect(unsaved.status_detail).toMatch(
+      /^The Outlook server signed in but could not save the sign-in: .*refresh token was not written/,
+    );
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
+  });
+
+  it('reads fail, not auth, when the server is signed in but Graph does not answer', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    ctx.ms365.set({ verify: 'graph' });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'Login successful but Graph API access failed: 503',
+    });
+  });
+
+  it('stops a command that ignores SIGTERM, so a sign-in past its limit and a stuck check both settle', async () => {
+    const ctx = await start({ signInMs: 400 });
+    ctx.ms365.set({ ignoreTerm: true });
+    await connect(ctx);
+    expect(await settledAs(ctx, 'auth', 'the timeout')).toMatchObject({ status_detail: EXPIRED });
+
+    ctx.ms365.set({ ignoreTerm: false, finish: null });
+    ctx.daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors).set({ status: HealthStatus.Ok }).where(eq(connectors.id, ConnectorId.Outlook)).run();
+    });
+    await ctx.daemon.app.get(McpServersService).ensureRegistered({
+      name: 'outlook',
+      transport: McpTransport.Stdio,
+      target: TARGET,
+    });
+    ctx.ms365.set({ ignoreTerm: true, verify: 'hang' });
+    const started = Date.now();
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'fail',
+    });
+    expect(Date.now() - started).toBeLessThan(15_000);
+  });
+
+  it('refuses Connect without npx, and a Health check then reads fail with the reason', async () => {
+    const ctx = await start();
+    ctx.tools.missing.add('npx');
+    const refused = await connect(ctx);
+    expect([refused.status, refused.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
+    expect(refused.body.error.message).toMatch(/^npx is not installed: install Node\.js/);
+    expect(ctx.ms365.state().runs).toEqual([]);
+
+    ctx.tools.missing.delete('npx');
+    await signIn(ctx);
+    ctx.tools.missing.add('npx');
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: refused.body.error.message,
+    });
+  });
+
+  it('checks with --verify-login: signed out by the agent, or refused at Microsoft, reads auth, and Reconnect starts a new code', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'ok',
+      account_label: 'operator@example.com',
+    });
+    // The agent called the server's `logout` tool: the server's store is empty.
+    ctx.ms365.set({ signedIn: { outlook: false, teams: false } });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'auth',
+      status_detail: 'Outlook needs signing in again',
+      account_label: null,
+    });
+    // A command that cannot run reads fail with what failed.
+    ctx.ms365.set({ verify: 'crash' });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'fail',
+    });
+    ctx.ms365.set({ verify: 'ok' });
+
+    await connect(ctx);
+    expect((await waiting(ctx)).sign_in).toMatchObject({ code: 'FX7Q2M9KD' });
+    ctx.ms365.set({ finish: 'ok' });
+    await settledAs(ctx, 'ok', 'the new sign-in');
+  });
+
+  it('checks a connected Outlook again in the background when its last check is older than 10 minutes', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    ctx.ms365.set({ signedIn: { outlook: false, teams: false } });
+    const age = (minutes: number) =>
+      ctx.daemon.app.get<Store>(STORE).write((tx) => {
+        tx.update(connectors)
+          .set({ lastCheckedAt: new Date(Date.now() - minutes * 60_000).toISOString() })
+          .where(eq(connectors.id, ConnectorId.Outlook))
+          .run();
+      });
+    age(5);
+    await list(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await one(ctx, 'outlook')).status).toBe('ok');
+    age(11);
+    await list(ctx);
+    await settledAs(ctx, 'auth', 'the background check');
+  });
+
+  it('reads fail while outlook is turned off in MCP servers, and Connect turns it back on', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    await api(ctx.daemon).patch('/mcp-servers/outlook', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
+      status: 'fail',
+      status_detail: 'outlook is turned off in MCP servers',
+    });
+    await signIn(ctx);
+    expect(await mcpServer(ctx, 'outlook')).toMatchObject({ enabled: true });
+  });
+
+  it('Disconnect signs the server out, removes it from every account and sets the Connector off; a failed --logout does not stop it', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    const off = await api(ctx.daemon).delete('/connectors/outlook/credentials');
+    expect(off.body.data).toMatchObject({ status: 'off', status_detail: null, account_label: null, login: null });
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--preset', '--logout']);
+    expect(signedIn(ctx).outlook).toBe(false);
+    await gone(ctx);
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    ctx.ms365.set({ logout: 'fail' });
+    const kept = await api(ctx.daemon).delete('/connectors/outlook/credentials');
+    expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
+    expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
+    expect(signedIn(ctx).outlook).toBe(true);
+    await gone(ctx);
+  });
+
+  it('Delete runs --logout and removes the server from every account and MCP servers; a failed --logout says so', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    await deleted(ctx, ConnectorId.Outlook, 'outlook');
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--preset', '--logout']);
+    expect(signedIn(ctx).outlook).toBe(false);
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    ctx.ms365.set({ logout: 'fail' });
+    const kept = await api(ctx.daemon).delete('/connectors/outlook');
+    expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
+    expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
+  });
+});
+
 describe('Connectors connected at the same moment', () => {
   const serversIn = (dir: string): string[] =>
     Object.keys(JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers ?? {}).sort();
@@ -2030,7 +3667,9 @@ describe('OpenTelemetry logs Connector', () => {
       sign_in: null,
       config: { folder: '', environments: ['prod'], daily_scan_time: '09:00', default_interval: '24h' },
     });
-    expect((await list(ctx)).map((row) => row.id).slice(-9, -5)).toEqual([
+    // Found by name, so a Connector added later does not move the window.
+    const ids = (await list(ctx)).map((row) => row.id);
+    expect(ids.slice(ids.indexOf('otel_logs'), ids.indexOf('otel_logs') + 4)).toEqual([
       'otel_logs',
       'cloudwatch_logs',
       'loki_logs',
@@ -2112,6 +3751,37 @@ describe('OpenTelemetry logs Connector', () => {
   });
 });
 
+/** The `cloudwatch` server earlier releases registered for CloudWatch logs, as a Claude config holds it. */
+const EARLIER_CLOUDWATCH = {
+  type: 'stdio',
+  command: 'env',
+  args: [
+    'AWS_PROFILE=ops',
+    'AWS_REGION=us-east-1',
+    'FASTMCP_LOG_LEVEL=ERROR',
+    'uvx',
+    'awslabs.cloudwatch-mcp-server@latest',
+  ],
+  env: {},
+};
+
+/** The `cloudwatch` entry of each folder's Claude config; undefined where there is none. */
+const cloudWatchIn = (dirs: string[]) =>
+  dirs.map((dir) => {
+    const file = path.join(dir, '.claude.json');
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.cloudwatch : undefined;
+  });
+
+/** Writes the server an earlier release registered into each folder's Claude config. */
+function registerEarlierCloudWatch(dirs: string[]): void {
+  for (const dir of dirs) {
+    const file = path.join(dir, '.claude.json');
+    const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+    config.mcpServers = { ...config.mcpServers, cloudwatch: EARLIER_CLOUDWATCH };
+    writeFileSync(file, JSON.stringify(config));
+  }
+}
+
 describe('CloudWatch logs Connector', () => {
   const GROUPS = [
     { name: '/ecs/shop-api', service: 'shop-api', env: 'prod' },
@@ -2123,17 +3793,13 @@ describe('CloudWatch logs Connector', () => {
     ctx.tools.awsSignedInProfiles.add(profile);
     ctx.tools.awsGroups = ['/ecs/shop-api', '/ecs/billing-api', '/ecs/worker'];
   };
-  const registered = (ctx: Ctx) =>
-    ctx.dirs.map((dir) => {
-      const file = path.join(dir, '.claude.json');
-      return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.cloudwatch : undefined;
-    });
+  const registered = (ctx: Ctx) => cloudWatchIn(ctx.dirs);
 
   it('is listed last, off, with an empty profile and region, no groups, and no AWS key', async () => {
     const ctx = await start();
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({
       name: 'CloudWatch logs',
-      via: 'aws CLI + CloudWatch MCP',
+      via: 'aws CLI',
       status: 'off',
       sign_in: null,
       config: {
@@ -2151,7 +3817,7 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('connects at once to a signed-in profile, and registers AWS’s CloudWatch server in every Claude account with the profile in its environment', async () => {
+  it('connects at once to a signed-in profile and registers no MCP server', async () => {
     const ctx = await start();
     signedIn(ctx);
     expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS })).status).toBe(202);
@@ -2162,21 +3828,13 @@ describe('CloudWatch logs Connector', () => {
       sign_in: null,
       config: { profile: 'ops', region: 'us-east-1', log_groups: GROUPS },
     });
-    for (const entry of registered(ctx)) {
-      expect(entry.command).toBe('env');
-      expect(entry.args).toEqual([
-        'AWS_PROFILE=ops',
-        'AWS_REGION=us-east-1',
-        'FASTMCP_LOG_LEVEL=ERROR',
-        'uvx',
-        'awslabs.cloudwatch-mcp-server@latest',
-      ]);
-    }
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
+    expect(await mcpServer(ctx, 'cloudwatch')).toBeUndefined();
     // A profile name is no secret: nothing goes to the Keychain.
     expect(ctx.keychain.values.size).toBe(0);
   });
 
-  it('stops and names the missing tool and its install command when aws or uvx is not on the PATH', async () => {
+  it('stops and names the missing tool and its install command when aws is not on the PATH, and needs no uvx', async () => {
     const ctx = await start();
     signedIn(ctx);
     const body = { profile: 'ops', region: 'us-east-1', log_groups: GROUPS };
@@ -2185,12 +3843,11 @@ describe('CloudWatch logs Connector', () => {
     expect([noAws.status, noAws.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
     expect(noAws.body.error.message).toContain('aws');
     expect(noAws.body.error.message).toContain('brew install awscli');
-    ctx.tools.missing = new Set(['uvx']);
-    const noUvx = await connect(ctx, body);
-    expect([noUvx.status, noUvx.body.error.code]).toEqual([422, ErrorCode.ToolMissing]);
-    expect(noUvx.body.error.message).toContain('brew install uv');
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'off', config: { profile: '', log_groups: [] } });
     expect(ctx.tools.brewed).toEqual([]);
+    ctx.tools.missing = new Set(['uvx']);
+    expect((await connect(ctx, body)).status).toBe(202);
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', config: { profile: 'ops' } });
   });
 
   it('refuses two picked groups with one Service name and env, and a group the account does not have, and stores nothing', async () => {
@@ -2246,7 +3903,7 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after', async () => {
+  it('signs an Identity Center profile in with aws sso login, offers Cancel while it waits, and connects after with no MCP server', async () => {
     const ctx = await start();
     ctx.tools.awsSsoProfiles.add('ops');
     ctx.tools.awsGroups = ['/ecs/shop-api'];
@@ -2274,10 +3931,10 @@ describe('CloudWatch logs Connector', () => {
       (row) => row.status === 'ok' && row.sign_in === null,
       'the sign-in',
     );
-    expect(registered(ctx).every((entry) => entry !== undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
-  it('signs a profile with no Identity Center session in with aws login, in the region chosen, and connects after', async () => {
+  it('signs a profile with no Identity Center session in with aws login, in the region chosen, and connects after with no MCP server', async () => {
     const ctx = await start();
     ctx.tools.awsGroups = ['/ecs/shop-api'];
     expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] })).status).toBe(202);
@@ -2289,7 +3946,7 @@ describe('CloudWatch logs Connector', () => {
     expect(ctx.tools.awsLogins).toEqual(['ops']);
     expect(ctx.tools.awsLoginKinds).toEqual(['console']);
     expect(ctx.tools.awsLoginRegions).toEqual(['us-east-1']);
-    expect(registered(ctx).every((entry) => entry !== undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
   it('stops Connect and names the version and the update command when the AWS CLI is too old for aws login, starting nothing', async () => {
@@ -2371,54 +4028,64 @@ describe('CloudWatch logs Connector', () => {
     });
   });
 
-  it('registers the server again with the new profile, and the new region, when either changes', async () => {
+  it('checks the new profile when the profile or region changes, and registers no server', async () => {
     const ctx = await start();
     signedIn(ctx);
     signedIn(ctx, 'audit');
     await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] });
     const changed = await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { profile: 'audit' } });
     expect(changed.status).toBe(200);
-    for (const entry of registered(ctx))
-      expect(entry.args.slice(0, 2)).toEqual(['AWS_PROFILE=audit', 'AWS_REGION=us-east-1']);
-    await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { region: 'eu-west-1' } });
-    for (const entry of registered(ctx))
-      expect(entry.args.slice(0, 2)).toEqual(['AWS_PROFILE=audit', 'AWS_REGION=eu-west-1']);
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'ok', account_label: 'audit' });
+    ctx.tools.awsSignedInProfiles.delete('audit');
+    await api(ctx.daemon).patch('/connectors/cloudwatch_logs', { config: { region: 'eu-west-1' } });
+    expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'auth', config: { region: 'eu-west-1' } });
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
   });
 
-  it('keeps a changed profile out of Claude Code while the Connector is not connected, since Connect registers it', async () => {
+  it('stores a changed profile while the Connector is not connected, and stays off', async () => {
     const ctx = await start();
     const changed = await api(ctx.daemon).patch('/connectors/cloudwatch_logs', {
       config: { profile: 'audit', region: 'eu-west-1' },
     });
     expect(changed.status).toBe(200);
     expect(await one(ctx, 'cloudwatch_logs')).toMatchObject({ status: 'off', config: { profile: 'audit' } });
-    expect(registered(ctx).every((entry) => entry === undefined)).toBe(true);
   });
 
-  it('refuses to connect over an MCP server the operator registered as cloudwatch, and leaves it as it was', async () => {
+  it('connects beside an MCP server the operator registered as cloudwatch, and leaves it there through Disconnect', async () => {
     const ctx = await start();
     signedIn(ctx);
     const own = { name: 'cloudwatch', transport: 'stdio', target: 'node /opt/mine/cloudwatch.js', scope: 'user' };
     expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
-    const refused = await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] });
-    expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.Duplicate]);
-    expect(refused.body.error.message).toContain('cloudwatch');
-    expect((await one(ctx, 'cloudwatch_logs')).status).toBe('off');
+    expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] })).status).toBe(202);
+    expect((await one(ctx, 'cloudwatch_logs')).status).toBe('ok');
+    for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
+    await api(ctx.daemon).delete('/connectors/cloudwatch_logs/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
     for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
   });
 
-  it('removes the server on Disconnect and leaves the profile, region and groups as they were', async () => {
+  it('leaves the profile, region and groups on Disconnect, and removes the server an earlier release registered', async () => {
     const ctx = await start();
     signedIn(ctx);
     await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS });
+    registerEarlierCloudWatch(ctx.dirs);
     const off = await api(ctx.daemon).delete('/connectors/cloudwatch_logs/credentials');
     expect(off.body.data).toMatchObject({
       status: 'off',
       config: { profile: 'ops', region: 'us-east-1', log_groups: GROUPS },
     });
     await ctx.daemon.app.get(McpServersService).settled();
-    expect(registered(ctx).every((entry) => entry === undefined)).toBe(true);
+    expect(registered(ctx)).toEqual(ctx.dirs.map(() => undefined));
+    expect(await mcpServer(ctx, 'cloudwatch')).toBeUndefined();
+    expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
+  });
+
+  it('Delete clears the profile, region and groups and leaves the AWS profile signed in', async () => {
+    const ctx = await start();
+    signedIn(ctx);
+    await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS });
+    registerEarlierCloudWatch(ctx.dirs);
+    await deleted(ctx, ConnectorId.CloudWatchLogs, 'cloudwatch');
     expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
   });
 
@@ -2728,6 +4395,21 @@ describe('Loki logs Connector', () => {
     expect(registered(ctx)).not.toContain('grafana');
   });
 
+  it("Delete removes Grafana's server, the console's sign-in and both setups' tokens, and both setups' settings", async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await finish(ctx);
+    await status(ctx, 'ok');
+    await api(ctx.daemon).patch('/connectors/loki_logs', {
+      config: { parked: { url: 'http://localhost:3100', org_id: 'local-tenant' } },
+    });
+    ctx.keychain.values.set('connection:loki_logs_token_local', 'local-token-marker');
+    ctx.keychain.values.set('connection:loki_logs_token_prod', 'prod-token-marker');
+    expect(ctx.keychain.values.has('connection:loki_logs_oauth')).toBe(true);
+    await deleted(ctx, ConnectorId.LokiLogs, 'grafana', ['local-token-marker', 'prod-token-marker']);
+    expect([...ctx.keychain.values.keys()]).toEqual([]);
+  });
+
   describe('the health check', () => {
     const check = async (ctx: Ctx) => (await api(ctx.daemon).post('/connectors/loki_logs/checks')).body.data;
     const connected = async () => {
@@ -2828,7 +4510,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-6)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-15)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {
@@ -3181,6 +4863,15 @@ describe('New Relic logs Connector with a User API key', () => {
     expect(ctx.keychain.values.has(KEYCHAIN_ITEM)).toBe(false);
   });
 
+  it('Delete removes the key, and the Region, the account and the route go back to their defaults', async () => {
+    const ctx = await start();
+    ctx.nerdgraph.grant(KEY);
+    await withKey(ctx, { region: 'JP' });
+    await status(ctx, 'ok');
+    await deleted(ctx, ConnectorId.NewRelicLogs, 'newrelic', [KEY]);
+    expect(ctx.keychain.values.has(KEYCHAIN_ITEM)).toBe(false);
+  });
+
   it('keeps the key across a daemon restart and reads through it', async () => {
     const ctx = await start();
     ctx.nerdgraph.grant(KEY);
@@ -3227,5 +4918,41 @@ describe('first start after the typed forms', () => {
     });
     running.push(again);
     expect([...keychain.values.keys()].sort()).toEqual(['connection:datadog', 'connection:new_relic_logs']);
+  });
+});
+
+describe('first start after CloudWatch logs had its own MCP server', () => {
+  /** Stops `ctx`'s daemon, runs `between`, and starts a daemon again on the same data folder. */
+  async function restart(ctx: Ctx, between: () => void = () => {}): Promise<AgentDaemon> {
+    const dataDir = ctx.daemon.dataDir;
+    await ctx.daemon.stop();
+    running.splice(running.indexOf(ctx.daemon), 1);
+    between();
+    const again = await startAgentDaemon({
+      dataDir,
+      keychain: ctx.keychain,
+      modules: [
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+      ],
+    });
+    running.push(again);
+    return again;
+  }
+
+  it('removes the cloudwatch server the console registered from every Claude account, and lists it nowhere', async () => {
+    const ctx = await start();
+    const again = await restart(ctx, () => registerEarlierCloudWatch(ctx.dirs));
+    expect(cloudWatchIn(ctx.dirs)).toEqual(ctx.dirs.map(() => undefined));
+    const listed = (await api(again).get('/mcp-servers')).body.data as Row[];
+    expect(listed.find((server) => server.name === 'cloudwatch')).toBeUndefined();
+  });
+
+  it('leaves a server the operator added as cloudwatch with another command', async () => {
+    const ctx = await start();
+    const own = { name: 'cloudwatch', transport: 'stdio', target: 'node /opt/mine/cloudwatch.js', scope: 'user' };
+    expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
+    await restart(ctx);
+    for (const entry of cloudWatchIn(ctx.dirs)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
   });
 });

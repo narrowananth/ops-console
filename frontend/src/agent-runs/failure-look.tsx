@@ -1,4 +1,4 @@
-import { CLIPROXY_ACCOUNT_ID, type ClaudeAccount, FailureClass } from '@ops-console/shared';
+import { FailureClass } from '@ops-console/shared';
 import { useState } from 'react';
 import { resetText } from './run-ended';
 
@@ -69,12 +69,11 @@ export const CLASS_FILTERS: { id: string; label: string; classes: FailureClass[]
 export const classesOf = (id: string | null): FailureClass[] =>
   CLASS_FILTERS.find((one) => one.id === id)?.classes ?? [];
 
-/** A Claude account as the lists name it: its email, CLIProxy, or why there is no name. */
-export function accountLabel(id: string | null, accounts: Pick<ClaudeAccount, 'id' | 'label' | 'email'>[]): string {
-  if (id === null) return 'Not attributed';
-  if (id === CLIPROXY_ACCOUNT_ID) return 'CLIProxy';
-  const account = accounts.find((one) => one.id === id);
-  return account ? (account.email ?? account.label) : 'Removed account';
+/** Marks an account the operator removed, beside its name. */
+export function RemovedChip() {
+  return (
+    <span className="rounded-full bg-neutral-200 px-2 py-px text-[10px] font-semibold text-neutral-700">Removed</span>
+  );
 }
 
 export function ClassBadge({ failureClass }: { failureClass: FailureClass }) {

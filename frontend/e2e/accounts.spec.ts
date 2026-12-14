@@ -38,7 +38,7 @@ async function accounts(page: Page) {
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: null, smart_pick: null } },
+        json: { data: list, meta: { next_cursor: null, active_account_id: null, smart_pick: null, removed: [] } },
       });
     }
     sent.push({ path, body: request.postDataJSON() });
@@ -121,7 +121,9 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   };
   const list = [account({ label: 'ops@example.com', email: 'ops@example.com', signed_in: true, is_active: true })];
   await page.route('**/api/agent-accounts**', (route) =>
-    route.fulfill({ json: { data: list, meta: { next_cursor: null, active_account_id: 'acc-1', smart_pick: null } } }),
+    route.fulfill({
+      json: { data: list, meta: { next_cursor: null, active_account_id: 'acc-1', smart_pick: null, removed: [] } },
+    }),
   );
   await page.route('**/api/cliproxy**', (route) => {
     const request = route.request();
@@ -205,7 +207,7 @@ async function listAccounts(page: Page, list: ReturnType<typeof account>[], acti
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: active, smart_pick: null } },
+        json: { data: list, meta: { next_cursor: null, active_account_id: active, smart_pick: null, removed: [] } },
       });
     }
     const body = request.postDataJSON();

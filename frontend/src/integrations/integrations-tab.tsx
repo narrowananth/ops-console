@@ -9,7 +9,7 @@ import {
   isFailing,
   type McpServer,
 } from '@ops-console/shared';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Empty } from '../components/ui/empty';
 import { HealthBar, useAreaHealth } from '../health/health-parts';
 import { useConnectors, useLocalTools, useMcpServers, useSignedInChecks } from '../lib/queries';
@@ -93,6 +93,9 @@ export function IntegrationsTab() {
       open: next === null ? null : next.kind === 'connector' ? `connector:${next.id}` : `mcp:${next.name}`,
     });
   const back = () => setOpen(null);
+  // The Connector whose row's Delete… opened the pane: its confirm shows at once.
+  const [deleting, setDeleting] = useState<ConnectorId | null>(null);
+  const deleteShown = useCallback(() => setDeleting(null), []);
   const { items } = useAreaHealth(HealthArea.Integrations);
   const healthOf = (target: CheckTarget, key: string) =>
     items.find((item) => item.target === target && (target === CheckTarget.McpServer ? item.name : item.id) === key);
@@ -147,7 +150,14 @@ export function IntegrationsTab() {
       hosted={hostedOf(item)}
       health={connectorHealth(item)}
       selected={connector?.id === item.id}
-      onOpen={() => setOpen({ kind: 'connector', id: item.id })}
+      onOpen={() => {
+        setDeleting(null);
+        setOpen({ kind: 'connector', id: item.id });
+      }}
+      onDelete={() => {
+        setDeleting(item.id);
+        setOpen({ kind: 'connector', id: item.id });
+      }}
     />
   );
   const serverCard = (item: McpServer) => (
@@ -261,7 +271,15 @@ export function IntegrationsTab() {
       </div>
       {(connector || server) && (
         <aside aria-label="Integration" className="w-105 flex-none overflow-auto border-l border-line bg-card">
-          {connector && <ConnectorDrawer key={connector.id} connector={connector} onBack={back} />}
+          {connector && (
+            <ConnectorDrawer
+              key={connector.id}
+              connector={connector}
+              onBack={back}
+              startDeleting={deleting === connector.id}
+              onDeleteShown={deleteShown}
+            />
+          )}
           {server && <McpDetail key={server.name} server={server} onBack={back} />}
         </aside>
       )}

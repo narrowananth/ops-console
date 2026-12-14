@@ -3,7 +3,7 @@ import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
-import { patchTranscript, queryKeys } from './queries';
+import { patchLocalTool, patchTranscript, queryKeys } from './queries';
 import { sessionToken } from './session';
 
 /** Runs `listener` for every event the console's one socket brings, for as long as the caller is mounted. */
@@ -121,6 +121,7 @@ export function useLiveEvents(): void {
         refetchEvery(queryKeys.sessions, SESSION_MS);
         refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
       }
+      if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);
       if (event.event === 'repo.branches_changed') refetch(queryKeys.branches(event.data.repo_id));
       if (event.event === 'browser.tabs_changed') refetch(queryKeys.browser(event.data.session_id));
       if (event.event === 'browser.servers_changed') refetch(queryKeys.localServers(event.data.session_id));

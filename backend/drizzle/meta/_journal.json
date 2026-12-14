@@ -456,6 +456,69 @@
       "when": 1796767318565,
       "tag": "0064_trigger_runs_its_own_skill",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797004034857,
+      "tag": "0065_connector_vercel_stripe_cloudflare",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797010577750,
+      "tag": "0066_connector_jenkins",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797061525394,
+      "tag": "0067_connector_aws",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797066269085,
+      "tag": "0068_connector_azure_devops",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1797068743867,
+      "tag": "0069_connector_microsoft_365",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1797091106346,
+      "tag": "0070_connector_gmail",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797232828226,
+      "tag": "0071_removed_claude_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1797250505014,
+      "tag": "0072_subagent_tool_use",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1797269542126,
+      "tag": "0073_outlook_teams_gmail_google",
+      "breakpoints": true
     }
   ]
 }

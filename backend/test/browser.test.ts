@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -22,7 +23,7 @@ import { BrowserService } from '../src/browser/browser.service';
 import { BrowserToolsService } from '../src/browser/browser-tools.service';
 import { ApiError } from '../src/common/errors';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
-import { freePort } from './helpers';
+import { freePort, tempDir } from './helpers';
 
 const chromePath = [
   process.env.OPS_CONSOLE_CHROME_PATH,
@@ -289,6 +290,88 @@ describe('Session browser without Chrome', () => {
     expect(refused.status).toBe(503);
     expect(refused.body.error.code).toBe(ErrorCode.ChromeMissing);
     expect(h.tools.offers(session)).toBe(false);
+  });
+});
+
+describe('Session browser while Chrome has an update waiting', () => {
+  const WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, then try again.';
+
+  /** A Chrome app named `name` whose bundle names `next`, with the framework versions `kept`; it records each launch. */
+  async function fakeChrome(name: string, next: string, kept: string[], exitWith: string | null) {
+    const app = path.join(await tempDir(), `${name}.app`);
+    const versions = path.join(app, `Contents/Frameworks/${name} Framework.framework/Versions`);
+    for (const version of kept) await mkdir(path.join(versions, version), { recursive: true });
+    await mkdir(path.join(app, 'Contents/MacOS'), { recursive: true });
+    await writeFile(
+      path.join(app, 'Contents/Info.plist'),
+      `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${next}</string>\n</dict></plist>\n`,
+    );
+    const launches = path.join(app, 'launches');
+    const executable = path.join(app, 'Contents/MacOS', name);
+    await writeFile(
+      executable,
+      `#!/bin/sh\necho launched >> '${launches}'\n${exitWith === null ? 'sleep 30' : `echo '${exitWith}' >&2\nexit 1`}\n`,
+    );
+    await chmod(executable, 0o755);
+    const launched = async () =>
+      (await readFile(launches, 'utf8').catch(() => '')).split('\n').filter((line) => line !== '').length;
+    const helper = (version: string, flags: string) =>
+      `${versions}/${version}/Helpers/${name} Helper (Renderer).app/Contents/MacOS/${name} Helper (Renderer) ${flags}`;
+    return { executable, launched, helper };
+  }
+
+  async function startWith(executable: string, processes: string[]) {
+    const daemon = await startAgentDaemon({
+      modules: [BrowserModule.forRoot({ chromePath: executable, processes: async () => [...processes] })],
+    });
+    running.push(daemon);
+    return daemon;
+  }
+
+  const refused = async (daemon: AgentDaemon, session: string) => {
+    const response = await api(daemon).post(`/sessions/${session}/browser/tabs`, {});
+    expect(response.status).toBe(503);
+    expect(response.body.error).toEqual({ code: ErrorCode.ChromeUpdateWaiting, message: WAITING });
+  };
+
+  it('does not start a Chrome whose app names a version that is not on disk yet', async () => {
+    for (const name of ['Google Chrome', 'Chromium', 'Google Chrome for Testing']) {
+      const chrome = await fakeChrome(name, '158.0.8127.108', ['158.0.8127.38'], null);
+      const daemon = await startWith(chrome.executable, []);
+      const session = daemon.createSession();
+      await refused(daemon, session);
+      await refused(daemon, session);
+      expect(await chrome.launched()).toBe(0);
+      // With the version on disk it is started, and its own failure is what the tab says.
+      const whole = await fakeChrome(name, '158.0.8127.108', ['158.0.8127.108'], 'boom');
+      const other = await startWith(whole.executable, []);
+      const started = await api(other).post(`/sessions/${other.createSession()}/browser/tabs`, {});
+      expect(started.body.error.code).toBe(ErrorCode.ChromeMissing);
+      expect(await whole.launched()).toBe(1);
+    }
+  });
+
+  it('says so when Chrome cannot load its new version, and starts it again only once Chrome was relaunched', async () => {
+    const chrome = await fakeChrome(
+      'Google Chrome',
+      '158.0.8127.108',
+      ['158.0.8127.38', '158.0.8127.108'],
+      'dyld[1]: Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.108/Google Chrome Framework',
+    );
+    const processes = [`${chrome.executable} --flag`, chrome.helper('158.0.8127.38', '--type=renderer')];
+    const daemon = await startWith(chrome.executable, processes);
+    const session = daemon.createSession();
+    await refused(daemon, session);
+    expect(await chrome.launched()).toBe(1);
+    // The operator's Chrome opened a tab, and a headless Chrome of the console runs the new version: no relaunch.
+    processes.push(chrome.helper('158.0.8127.38', '--type=renderer --renderer-client-id=9'));
+    processes.push(chrome.helper('158.0.8127.108', '--type=renderer --headless'));
+    await refused(daemon, session);
+    expect(await chrome.launched()).toBe(1);
+    // Relaunched: its helpers run the new version, so the next tab tries again.
+    processes.splice(0, processes.length, chrome.helper('158.0.8127.108', '--type=renderer'));
+    await refused(daemon, session);
+    expect(await chrome.launched()).toBe(2);
   });
 });
 

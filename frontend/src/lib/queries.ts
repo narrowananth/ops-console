@@ -54,6 +54,7 @@ import {
   healthSchema,
   keychainHandoverSchema,
   keychainWaitSchema,
+  type LocalTool,
   type LocalToolInstall,
   type LogSetup,
   type LogSource,
@@ -643,6 +644,13 @@ export function useRemoveMcpServer() {
   );
 }
 
+/** Delete: the server leaves every folder and the list, with everything the console kept for it. Answers once done. */
+export function useDeleteMcpServer() {
+  return useMcpMutation((name: string) =>
+    apiSend('DELETE', `/mcp-servers/${encodeURIComponent(name)}`, undefined, z.undefined()),
+  );
+}
+
 /** Refreshed by `connection.checked` over `/ws`; the list also re-checks connected Connectors that are 10 minutes stale. */
 export function useConnectors() {
   return useQuery({ queryKey: queryKeys.connectors, queryFn: () => apiGet('/connectors', connectorListSchema) });
@@ -763,6 +771,19 @@ export function useDisconnectConnector() {
   );
 }
 
+/** Delete: answers with the Connector off and back to its defaults; its MCP server left MCP servers too. */
+export function useDeleteConnector() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: ConnectorId) =>
+      apiSend('DELETE', `/connectors/${id}`, undefined, z.object({ data: connectorSchema })),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.connectors });
+      void client.invalidateQueries({ queryKey: queryKeys.mcpServers });
+    },
+  });
+}
+
 /** Refreshed by `connection.checked` over `/ws`. */
 export function useConnections() {
   return useQuery({ queryKey: queryKeys.connections, queryFn: () => apiGet('/connections', connectionListSchema) });
@@ -816,6 +837,13 @@ export function useRefreshLocalTools() {
     mutationFn: () => apiSend('POST', '/machine/local-tools/refresh', undefined, localToolListSchema),
     onSuccess: (list) => client.setQueryData(queryKeys.localTools, list.data),
   });
+}
+
+/** Puts a program's row from `local_tool.changed` into the cached list: Homebrew's newest lines, the end, the failure. */
+export function patchLocalTool(client: ReturnType<typeof useQueryClient>, tool: LocalTool): void {
+  client.setQueryData<LocalTool[]>(queryKeys.localTools, (list) =>
+    list?.map((one) => (one.id === tool.id ? tool : one)),
+  );
 }
 
 /** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */

@@ -2,7 +2,7 @@
 
 A Connector is an outside service you sign in to once, a folder of logs on your Mac, an AWS profile, a Loki or a New Relic account the console reads logs with. It holds the sign-in, the folder, the profile, the address or the account and registers the service's MCP Server when it has one. You connect, check and disconnect Connectors in Integrations. In a Session you can also ask the agent to start a Connector's sign-in, which you finish in your browser.
 
-## The twenty-one Connectors
+## The thirty Connectors
 
 Integrations lists them in groups. Pick a group in the list on its left, or Needs attention to see only the ones that need you.
 
@@ -11,13 +11,14 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Code & tickets | GitHub | `gh` CLI and the GitHub MCP server |
 | Code & tickets | GitLab | `glab` CLI |
 | Code & tickets | Bitbucket | `bkt` CLI and Atlassian MCP |
+| Code & tickets | Azure DevOps | Microsoft's Azure DevOps MCP server, started with `npx`, signed in with Microsoft's own sign-in or a personal access token kept in the Keychain |
 | Code & tickets | Jira | Atlassian MCP |
 | Code & tickets | Shortcut | Shortcut MCP |
 | Logs & monitoring | Datadog | `pup` CLI and the `datadog-pup` MCP server |
 | Logs & monitoring | Sentry | Sentry MCP |
 | Logs & monitoring | New Relic logs | New Relic's hosted MCP server, signed in through Claude Code, or New Relic's own API with your User API key |
 | Logs & monitoring | Loki logs | Grafana Cloud's hosted MCP server, a self-hosted Grafana, or a Loki's own HTTP API |
-| Logs & monitoring | CloudWatch logs | The `aws` CLI and AWS's CloudWatch MCP server, started with `uvx` |
+| Logs & monitoring | CloudWatch logs | The `aws` CLI |
 | Logs & monitoring | OpenTelemetry logs | A Log folder on your Mac, read by the daemon |
 | Docs & design | Figma | Figma MCP |
 | Docs & design | Notion | Notion MCP |
@@ -27,18 +28,26 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Docs & design | Google Drive | The console's Google tools, over the Google Drive API |
 | Run & ship | Render | Render MCP, through `npx mcp-remote`, with an API key kept in the Keychain |
 | Run & ship | Terraform | HCP Terraform's MCP server, through `npx mcp-remote`, with an API token kept in the Keychain |
+| Run & ship | Jenkins | The Jenkins MCP Server plugin, through `npx mcp-remote`, with an API token kept in the Keychain |
+| Run & ship | AWS | AWS's hosted MCP server, through AWS's proxy started with `uvx`, signed with your AWS profile |
+| Run & ship | Vercel | Vercel MCP |
+| Run & ship | Cloudflare | Cloudflare's API MCP server, in Code Mode |
+| Run & ship | Stripe | Stripe MCP |
 | Run & ship | Shopify | Shopify Dev MCP |
 | Chat | Slack | Slack MCP |
+| Chat | Teams | Softeria's Microsoft 365 MCP server with its Teams tools, started with `npx`, signed in with its own device code sign-in |
+| Chat | Outlook | Softeria's Microsoft 365 MCP server with its Outlook tools, started with `npx`, signed in with its own device code sign-in |
+| Chat | Gmail | The console's Google tools, over the Gmail API, read only |
 
-The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs uses the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
+The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs and AWS use the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
-Figma, Notion, Shortcut, Render and Terraform reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
+Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook, Teams and Gmail reach the runs your messages start and the Rounds of a PR Session. A Verification, a Fix and a Reply in thread do not reach them.
 
 ## Programs on your Mac
 
 Integrations also lists programs that are already on your Mac, in two groups under Programs. Neither needs a sign-in.
 
-- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud and az, each with its version and, for Docker and kubectl, its state, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
+- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx, each with its version and, for Docker and kubectl, its state, and for nginx its log folder, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
 - Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest. This is how you see what a Connect will need before you press it.
 
 The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, are listed on no page; On this Mac only says how many Docker holds. Ask the agent in a Session, and it finds them and sets one up as a Connection. Nothing is read from them until it does. See [Connections](/docs/sessions/#connections).
@@ -47,7 +56,7 @@ The console reads each program's own version command and never a config file or 
 
 Press Connect on a Connector. Its sign-in opens in your browser, and when you finish, the Connector reads connected. Cancel stops the wait. Where a CLI needs installing, the console can install it with Homebrew.
 
-Slack, Atlassian, Sentry, Figma, Notion, Shortcut and other MCP servers sign in with their own OAuth, through Claude Code. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Bitbucket's CLI keeps its own token. Render and Terraform take a key or token you paste, and keep it in the Keychain.
+Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe and other MCP servers sign in with their own OAuth: the console's own sign-in where the service allows it, otherwise Claude Code's. GitHub uses the `gh` device sign-in: the console shows a one-time code to enter on GitHub. Outlook and Teams do the same, each with its server's own sign-in. Bitbucket's CLI keeps its own token. Render, Terraform and Jenkins take a key or token you paste, and keep it in the Keychain, as Azure DevOps does on its token route. Google Docs, Sheets, Drive and Gmail open Google's sign-in in your browser, with the console's own Google client.
 
 ### Slack: your own Slack app
 
@@ -152,11 +161,9 @@ A line that is not JSON has none of these fields and is not read as a failure. P
 
 Use a profile with the `CloudWatchLogsReadOnlyAccess` policy. The console cannot read a profile's rights, so it trusts you to grant only that. The console writes nothing to AWS.
 
-Connect registers AWS's CloudWatch MCP server with Claude Code in every Claude account, started with `uvx` and your profile. It starts for a Verification of a CloudWatch Alert, for the messages you send in a Session and for the Rounds of a PR Session. It does not start for a Fix or a Reply in thread.
+CloudWatch logs registers no MCP server. Sessions reach CloudWatch Logs and Metrics through the [AWS](#aws) Connector's server, within its profile's IAM rights. A Verification or a Fix of a CloudWatch Alert starts that server when AWS is connected; otherwise the agent queries the Log group with `aws logs start-query` in its own shell, with this Connector's profile and region. An earlier release registered a `cloudwatch` server for this Connector; the console removes it at start, and leaves a server of that name you added yourself.
 
-That server is started by Claude Code and has the rights the profile has. The agent may call any of its tools, so only the profile's rights limit it.
-
-Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect removes the MCP server and leaves the AWS profile and the account as they are.
+Alerts and Services from this source carry a CloudWatch label in Monitor. A Verification or a Fix of a CloudWatch Alert starts with a Recheck of its Log group for the last hour, and the Report's evidence section is headed "Log evidence". Disconnect stops the Scans and leaves the AWS profile and the account as they are.
 
 ## Local and Prod setups
 
@@ -292,11 +299,11 @@ A Verification or a Fix of a New Relic Alert starts with a Recheck that counts t
 
 Alerts and Services from this source carry a New Relic label in Monitor. Disconnect removes New Relic's MCP server from Claude Code's config, and your User API key from the Keychain if you used one, and leaves New Relic untouched. The Region and the picked account stay for the next Connect.
 
-## Figma, Notion, Shortcut, Render and Terraform
+## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook, Teams and Gmail
 
-These five Connectors register the service's hosted MCP server in every Claude account when you press Connect. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These fourteen Connectors register the service's MCP server in every Claude account when you press Connect, Gmail the console's own read-only one. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or, except Gmail, change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
-Each call writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service.
+Each call but Gmail's writes an Action Log row before it runs, with the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, a Cloudflare `execute` shows the first 120 characters of its code, a Jenkins call shows the job, the build, the names of build parameters but not their values, and never a pipeline or replay script, an AWS `aws___run_script` shows the first 120 characters of its script, and an Azure DevOps call shows the project, the repository, the work item, pull request, pipeline, build, wiki page or test plan, a title, the branches and a query's text, never a description, a comment, a page's content or a variable's value. An Outlook or Teams call shows the team, channel or chat, the mailbox and folder, the message, event, drive item or site id, a mail's or event's subject, its recipients or attendees, and a search's text, never a message's body, a chat or channel message's text, an attachment or a file's content. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service, except Gmail, whose access Disconnect takes back at Google.
 
 ### Figma
 
@@ -318,11 +325,62 @@ Render signs in with an API key. Create one in the Render dashboard, paste it in
 
 Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise or HCP Terraform in Europe, and HashiCorp's server is in beta. Create a user or team API token in HCP Terraform, paste it in the pane and press Connect. An organization token cannot start runs. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it. Sessions can read organizations, projects, workspaces, runs, plans, state versions, variables and the provider and module registry, and change them: create a workspace, set a variable or start a run, whose apply changes real infrastructure. Disconnect removes the token from the Keychain and revokes nothing at HCP Terraform, so delete it there too.
 
-## Checks and Disconnect
+### Vercel
+
+Connect opens Vercel's sign-in through Claude Code. Vercel accepts only clients it has reviewed, so the sign-in is Claude Code's, kept in each Claude account. A Session can read your teams, projects, deployments and their logs, and search Vercel's docs.
+
+### Cloudflare
+
+Connect opens Cloudflare's sign-in, where you choose the permissions to grant. The console registers Cloudflare's API server in Code Mode: two tools, one to search the API and one to run code against it, covering the whole API. Cloudflare's per-product servers are not registered; Cloudflare has deprecated them in favour of this one. Some features need a paid Workers plan.
+
+### Stripe
+
+Connect opens Stripe's sign-in, where you choose the accounts and sandboxes to grant. There is no key field: from 11 January 2027 Stripe's server refuses secret keys. A Session can read your Stripe account and change it through Stripe's API. Stripe asks you to confirm refunds and money moves in its Dashboard. The sign-in lasts 14 days, after which the Connector reads needs auth and Reconnect signs in again. To revoke it at Stripe, use OAuth sessions in your Stripe user settings.
+
+### Jenkins
+
+Jenkins reads your own Jenkins, on this Mac or on a server, through the jenkinsci MCP Server plugin, which needs Jenkins 2.541.3 or later. Enter the Jenkins URL, with its path if Jenkins is served under one, your username and an API token, created under your user › Security › API Token in Jenkins, and press Connect. The console first reads the plugin's `/mcp-health`, with no sign-in: a Jenkins without the plugin, one that does not answer or one shutting down reads failed with the reason, and nothing is registered. The token is kept in the Keychain as Render's key is, and Reconnect with the field empty keeps it; a new username needs a new token. Over plain `http://` to another host the token crosses the network unencrypted, and the pane says so.
+
+A Session can do whatever your Jenkins user may: read jobs, builds, logs, test results and the queue, and start, stop, rebuild and replay builds and create pipelines. A call the user may not make ends with Jenkins's own message. The scheduled check reads `/mcp-health` again. Disconnect removes the token from the Keychain and the URL and username, and revokes nothing at Jenkins, so revoke the token on your user's Security page too.
+
+### AWS
+
+AWS reaches any AWS service through AWS's hosted MCP server. Its pane has the AWS profile picker CloudWatch logs uses, the region of AWS's MCP server (one of eight: `us-east-1`, `us-west-2`, `ap-southeast-1`, `ap-southeast-2`, `ap-northeast-1`, `eu-central-1`, `eu-west-1`, `eu-west-2`), the default region for AWS calls, which may be any, and a switch, Let Sessions change AWS, off at first. Connect needs `aws` and `uvx`, signs the profile in as CloudWatch logs does if it is signed out, and registers AWS's proxy, `mcp-proxy-for-aws-cli`, which signs each call with the profile. A profile must exist first: with none on your Mac, the pane says so.
+
+With the switch off the proxy starts with `--read-only`, which hides the server's tools that do not say they only read. The bound that holds either way is the profile's IAM rights, so use a role with read-only policies for Sessions that should only read. The scheduled check asks `aws sts get-caller-identity` who the profile is and shows the account and the role or user; a signed-out profile reads needs auth, and Reconnect signs it in. CloudWatch logs is a separate Connector with its own profile and region: connecting or disconnecting one leaves the other alone. CloudWatch logs has no MCP server, so AWS's server is how Sessions reach CloudWatch, and it also starts for a Verification or a Fix of a CloudWatch Alert. Disconnect removes AWS's server and the choices, and leaves the profile signed in.
+
+### Azure DevOps
+
+Azure DevOps reaches one organization through Microsoft's Azure DevOps MCP server, which runs on your Mac with `npx` and loads every domain: repositories and pull requests, work items, pipelines and builds, wiki, test plans, search and advanced security. Enter the organization's name as it appears in `https://dev.azure.com/<name>`; a pasted `dev.azure.com` or `visualstudio.com` address is cut to the name. Then pick a sign-in.
+
+- **Microsoft sign-in**, the default. The console holds nothing. The first time a Session calls Azure DevOps, Microsoft's sign-in opens in your browser; sign in with an account that can open the organization. Whatever the server keeps of that sign-in is its own, and if it keeps nothing, a new start of the server asks again.
+- **Personal access token**, for an organization backed by Microsoft accounts, or to skip the browser. Create one in User settings › Personal access tokens with the scopes Sessions need: Code, Work Items, Build, Wiki and Test Management, read or read and write. It goes to the Keychain and reaches only the server process when it starts. Reconnect with the field empty keeps the token held; a switch to Microsoft sign-in deletes it.
+
+Connected means the server starts. With Microsoft sign-in you have not signed in yet at that point; that happens on the first call. A token Azure DevOps refuses at the start reads needs auth, and Reconnect takes a new one. Disconnect removes the server, the organization and any token, and revokes nothing at Azure DevOps, so revoke the token in User settings › Personal access tokens too. Azure Repos does not join the Pull requests page.
+
+### Outlook and Teams
+
+Outlook and Teams are two Connectors on Softeria's open-source server, `@softeria/ms-365-mcp-server`, which runs on your Mac with `npx` in organization mode. Each loads one app's tools: Outlook its mail, calendars and contacts (`--preset outlook`), Teams its chats, channels, meetings and presence (`--preset teams`). Teams needs a work or school account. You register no app: the server signs in through its own app, with the permissions that app declares for those tools and your tenant allows.
+
+Press Connect on either. The console runs the server's device code sign-in and shows the code, with Copy, and Open Microsoft. Enter the code on Microsoft's page and sign in; the pane updates on its own. The code works for about 15 minutes. If the sign-in has not finished by then, it stops and the pane asks you to press Connect for a new code. If your organization blocks apps users add themselves, Microsoft refuses the sign-in, the Connector reads needs auth with Microsoft's reason, and your tenant's admin must grant consent to the app before Connect works. Once signed in, the console registers the `outlook` or `teams` server in every Claude account, and the Connector shows the account's email. One sign-in serves every Claude account and CLIProxy.
+
+Each Connector signs in on its own, and the server keeps each sign-in in its own encrypted file, in `~/Library/Application Support/ms-365-mcp-server/ops-console-outlook/` or `ops-console-teams/`, with the file's key in your login Keychain, or in a file beside the tokens when the server cannot load its Keychain module. Signing one out leaves the other signed in. The console stores nothing. The scheduled check runs the server's `--verify-login`: a sign-in Microsoft no longer accepts, or one the agent signed out with the server's own `logout` tool, reads needs auth, and Reconnect shows a new code. Without `npx`, when `npx` cannot fetch the server, when Graph does not answer, or when the server could not save the sign-in, the Connector reads failed with the reason. Disconnect has the server sign that Connector out on this Mac and removes its server from every account; it revokes nothing at Microsoft, so remove the app's access in My Apps, or ask your admin to remove it under Enterprise applications.
+
+### Gmail
+
+Gmail reads your mailbox through the console's Google tools, over the Gmail API, as Google Docs, Sheets and Drive do. Press Connect: Google's sign-in opens in your browser with the console's own Google client, and asks only to read your mail (`gmail.readonly`). Sessions can search your mail with Gmail's search syntax, read a message or a whole thread, and list your labels. They cannot send, reply, draft, label, archive or delete, and an attachment's content is never read; a message shows its attachments' names and sizes.
+
+`gmail.readonly` is a restricted scope, and Google has not verified the console's client for it yet. Until it does, Google's sign-in shows its unverified-app warning, and only the test users of the client's Cloud project can sign in.
+
+The refresh token stays in your Keychain, and one sign-in serves every Claude account and CLIProxy. Disconnect takes the access back at Google, unless another connected Google Connector uses the same Google account.
+
+## Checks, Disconnect and Delete
 
 The console checks every Connector, MCP Server and Connection on a schedule, with no browser open. Integrations checks every hour unless you change it to 30 minutes, 2, 6, 12 or 24 hours, or off, and Connections every two hours. A list read also checks a connected Connector whose last check is older than 10 minutes, and Check now starts a run at once. A failing item shows why and since when, a red count appears on the sidebar entry, and an item that answers again reads Recovered for an hour. A Connector and the MCP Server it rides count as one item, so the count, the problem list and Needs attention agree; when only the server fails, the Connector shows the server's reason. A failing Connection also shows in a Session whose runs used it. With the alert switch on in Notifications, a desktop alert tells you when one breaks.
 
-Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off.
+Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off. Its settings stay for the next Connect: the profile, URL, organization or Slack app you chose.
+
+Delete removes everything the console keeps for a Connector, so you can connect it again with another account. Its MCP Server leaves the Claude Code home and every Claude account, and Claude Code's sign-in to it goes with it. The console deletes every Keychain item it holds for the Connector: keys, tokens, its own sign-in and Google refresh tokens. The settings go back to their defaults, and the status and check history are cleared. Delete revokes nothing at the service, and the confirm says where to do that. Your own `pup`, `gh`, `glab`, `bkt`, `slashdocs` and `aws` stay signed in. For Outlook and Teams, Delete has the server sign that Connector out first, and the server's own folder in `~/Library/Application Support/ms-365-mcp-server/` stays. Jira and Bitbucket share one MCP Server, which stays while the other one is connected. Delete appears on the row of a Connector that is off with something kept, failed or needs auth, and in the pane beside Disconnect.
 
 ## MCP Servers and Connections
 

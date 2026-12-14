@@ -836,12 +836,24 @@ const smartPickSchema = z.object({ account_id: z.string(), reason: z.string() })
 
 export type SmartPick = z.infer<typeof smartPickSchema>;
 
+/** A Claude account the operator removed, kept so its usage still reads by its email. */
+export const removedClaudeAccountSchema = z.object({
+  id: z.string(),
+  email: z.string().nullable(),
+  label: z.string(),
+  removed_at: z.string(),
+});
+
+export type RemovedClaudeAccount = z.infer<typeof removedClaudeAccountSchema>;
+
 export const accountListSchema = z.object({
   data: z.array(claudeAccountSchema),
   meta: z.object({
     next_cursor: z.null(),
     active_account_id: z.string().nullable(),
     smart_pick: smartPickSchema.nullable(),
+    /** Removed accounts, by email, so the history they spent names them. */
+    removed: z.array(removedClaudeAccountSchema),
   }),
 });
 
@@ -979,6 +991,27 @@ export enum UsageRange {
 
 /** The account id usage is kept under for runs that went through CLIProxy, which picks the Claude account itself. */
 export const CLIPROXY_ACCOUNT_ID = 'cliproxy';
+
+/** The name of an account removed before the console kept removed accounts' emails. */
+export const UNKNOWN_ACCOUNT = 'Unknown account';
+
+/**
+ * A Claude account id as the pages name it: the account's email (its label when it has none), CLIProxy, or Not
+ * attributed for no id. A removed account reads by the email kept when it was removed, and as Unknown account when it
+ * was removed before the console kept them; both are `removed`.
+ */
+export function accountNameOf(
+  id: string | null,
+  accounts: Pick<ClaudeAccount, 'id' | 'label' | 'email'>[],
+  removed: Pick<RemovedClaudeAccount, 'id' | 'label' | 'email'>[],
+): { name: string; removed: boolean } {
+  if (id === null) return { name: 'Not attributed', removed: false };
+  if (id === CLIPROXY_ACCOUNT_ID) return { name: 'CLIProxy', removed: false };
+  const account = accounts.find((one) => one.id === id);
+  if (account) return { name: account.email ?? account.label, removed: false };
+  const gone = removed.find((one) => one.id === id);
+  return { name: gone ? (gone.email ?? gone.label) : UNKNOWN_ACCOUNT, removed: true };
+}
 
 /** `GET /agent-accounts/usage`: `account` is an account id, `cliproxy`, or `none` for runs that have no account. */
 export const accountUsageQuerySchema = z.object({

@@ -2,7 +2,12 @@ import { opendir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  AWS_MCP_REGIONS,
   type AwsProfile,
+  type AzureDevOpsAuth,
+  awsServer,
+  azureDevOpsOrganization,
+  azureDevOpsServer,
   CheckTarget,
   CONNECTOR_NAMES,
   CONNECTOR_ORDER,
@@ -13,10 +18,12 @@ import {
   type ConnectorCheck,
   ConnectorId,
   connectorConfigSchemas,
+  DEFAULT_CONNECTOR_CONFIG,
   ErrorCode,
   GOOGLE_SCOPES,
   HealthStatus,
   isGoogleConnector,
+  jenkinsServer,
   type LogGroupPick,
   type LogSetup,
   type McpServer,
@@ -35,7 +42,7 @@ import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
 import { StartupRecovery } from '../common/recovery';
-import { connectors, scans } from '../db/schema';
+import { connectors, healthChecks, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
@@ -54,6 +61,7 @@ import { GOOGLE_AUTH, type GoogleAuth, GoogleSignInError } from './google-auth';
 import { LOKI_OAUTH_KEY } from './grafana-auth';
 import { HostedAuthError, readFailure } from './hosted-mcp';
 import { HostedServers } from './hosted-servers';
+import { jenkinsHeader, jenkinsHealth, jenkinsUrl } from './jenkins';
 import {
   addressReading,
   addressSetupReading,
@@ -73,6 +81,13 @@ import {
   probeGrafana,
   type Reading,
 } from './log-setups';
+import {
+  MICROSOFT_365,
+  type Microsoft365Cli,
+  Microsoft365Down,
+  type MicrosoftApp,
+  microsoftTokenEnv,
+} from './microsoft-365';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
 
@@ -107,9 +122,15 @@ export class ConnectorsService implements OnModuleDestroy {
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(HostedServers) private readonly hosted: HostedServers,
     @Inject(FOLDER_PICKER) private readonly picker: FolderPicker,
+    @Inject(MICROSOFT_365) private readonly microsoft365: Microsoft365Cli,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('remove retired log source Keychain items', () => this.dropRetiredKeys());
+    recovery.register('remove the CloudWatch MCP server earlier releases registered', () =>
+      this.dropEarlierCloudWatch().catch((error) => {
+        this.logger.warn(`could not remove the earlier ${EARLIER_CLOUDWATCH} server: ${String(error)}`);
+      }),
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -144,6 +165,12 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /** Blank fields keep their value; a bad value names the fields and saves nothing. */
   async update(id: ConnectorId, changes: Record<string, unknown>): Promise<Connector> {
+    // The held header names the user: the URL and the username change only with a Connect.
+    if (id === ConnectorId.Jenkins) throw validationFailed('the Jenkins URL and username change through Connect');
+    if (id === ConnectorId.Aws) throw validationFailed('the AWS profile, regions and switch change through Connect');
+    if (id === ConnectorId.AzureDevOps) {
+      throw validationFailed('the Azure DevOps organization and sign-in change through Connect');
+    }
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -168,10 +195,7 @@ export class ConnectorsService implements OnModuleDestroy {
     });
     if (id === ConnectorId.CloudWatchLogs && row.status === HealthStatus.Ok) {
       const next = parsed.data as CloudWatchConfig;
-      if (next.profile !== before.profile || next.region !== before.region) {
-        await this.registerCloudWatch(next);
-        await this.check(id);
-      }
+      if (next.profile !== before.profile || next.region !== before.region) await this.check(id);
     }
     // The operator edited the parked setup: it is read again for its own status, and nothing else is touched.
     if ((id === ConnectorId.LokiLogs || id === ConnectorId.OtelLogs) && 'parked' in changes) await this.checkParked(id);
@@ -259,7 +283,10 @@ export class ConnectorsService implements OnModuleDestroy {
     // The Log folder has no sign-in: choosing it connects, or is refused, before this answers.
     if (id === ConnectorId.OtelLogs) return this.chooseFolder(input.folder, input.setup);
     // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
-    if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null)) pastedKey(id, input);
+    if (id === ConnectorId.Jenkins) await this.jenkinsSetup(input);
+    else if (id === ConnectorId.AzureDevOps) await this.azureDevOpsSetup(input);
+    else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null))
+      pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
     const parked = id === ConnectorId.LokiLogs ? this.parkedTarget(id, input.setup) : null;
     if (id === ConnectorId.LokiLogs) {
@@ -274,13 +301,15 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.NewRelicLogs && input.account_id && newRelicLogsConfig(this.store.db).route === 'key') {
       return this.pickWithKey(input);
     }
-    // A second Connect during the wait of a log source's sign-in changes nothing.
-    if (LOG_SIGN_INS.includes(id) && this.signIns.has(id)) return;
+    // A second Connect during the wait of an AWS profile's or a log source's sign-in changes nothing.
+    if (ONE_SIGN_IN.includes(id) && this.signIns.has(id)) return;
     if (id === ConnectorId.LokiLogs || id === ConnectorId.NewRelicLogs)
       await this.prepareHosted(id, input, parked !== null);
     if (id === ConnectorId.Slack) await this.prepareSlack(input);
     // A profile that is already signed in connects before this answers; any other waits on its sign-in below.
     if (id === ConnectorId.CloudWatchLogs && (await this.prepareCloudWatch(input))) return;
+    if (id === ConnectorId.Aws && (await this.prepareAws(input))) return;
+    if (microsoftApp(id) !== null) await this.requireTools(['npx']);
     this.signIns.get(id)?.abort();
     const abort = new AbortController();
     this.signIns.set(id, abort);
@@ -297,6 +326,23 @@ export class ConnectorsService implements OnModuleDestroy {
         if (!this.stopping) this.announce(id);
       });
     this.running.add(run);
+  }
+
+  /**
+   * The code and the page of `id`'s sign-in, for a Session to show: both for a device code sign-in, the page or a code
+   * for any other. Null when the sign-in ends, or `waitMs` passes, first.
+   */
+  async signInPrompt(id: ConnectorId, waitMs: number): Promise<SignInPrompt | null> {
+    const until = Date.now() + waitMs;
+    for (;;) {
+      const prompt = this.prompts.get(id);
+      const shown = DEVICE_CODE.includes(id)
+        ? prompt?.code != null && prompt.url !== null
+        : prompt?.code != null || prompt?.url != null;
+      if (prompt && shown) return prompt;
+      if (!this.signIns.has(id) || Date.now() >= until) return null;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   /**
@@ -334,10 +380,7 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /** Clears what the console stored. The CLIs stay signed in for the operator's terminal. */
   async disconnect(id: ConnectorId): Promise<Connector> {
-    this.signIns.get(id)?.abort();
-    // Dropped now, not when the stopped sign-in settles: a Connect on another Google Connector must not be refused for it.
-    this.signIns.delete(id);
-    this.prompts.delete(id);
+    const signedOutThere = await this.stopUsing(id);
     const server = CONNECTOR_SERVERS[id];
     // Google takes its access back first; a Google that does not answer does not keep the operator from disconnecting.
     // Google ties the grant to the account and the client, so while another Google Connector uses the same account,
@@ -353,6 +396,8 @@ export class ConnectorsService implements OnModuleDestroy {
       // A read of the list that no longer holds the server means it is already gone: Disconnect goes on.
       if (found?.registered) await this.mcp.remove(server.name).catch(ignoreMissing);
     }
+    // As at start, an earlier server that will not go is no reason to keep the Connector connected.
+    if (id === ConnectorId.CloudWatchLogs) await this.dropEarlierCloudWatch().catch(() => {});
     // The active setup's secret leaves with it, the console's own Grafana sign-in or the token of a direct Loki; the other
     // setup keeps its own. New Relic's sign-in belongs to Claude Code and goes with the server.
     if (id === ConnectorId.LokiLogs) {
@@ -363,15 +408,79 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.keychain.delete(NEW_RELIC_KEY);
       await this.update(id, { route: 'mcp' });
     }
+    if (id === ConnectorId.Jenkins || id === ConnectorId.Aws || id === ConnectorId.AzureDevOps) {
+      this.setConfig(id, DEFAULT_CONNECTOR_CONFIG[id]);
+    }
+    this.setOff(id, signedOutThere);
+    return this.get(id);
+  }
+
+  /**
+   * Delete: everything the console keeps for the Connector goes, back to a fresh Connect. Its MCP server leaves every
+   * folder with Claude Code's sign-in there and the console's Keychain items for it, unless another connected Connector
+   * rides it; its own Keychain items go, its config returns to the defaults, and its check history goes. Nothing is
+   * revoked at the service, and the CLIs stay signed in for the operator's terminal.
+   */
+  async delete(id: ConnectorId): Promise<Connector> {
+    const signedOutThere = await this.stopUsing(id);
+    const server = CONNECTOR_SERVERS[id];
+    if (server && !this.sharedServer(id, server.name)) {
+      // The sign-in already stopped: a server that would not go leaves the Connector off with its settings kept.
+      await this.mcp.purge(server.name).catch((error: unknown) => {
+        this.setOff(id, signedOutThere);
+        throw error;
+      });
+    }
+    if (id === ConnectorId.CloudWatchLogs) await this.dropEarlierCloudWatch().catch(() => {});
+    for (const key of OWN_KEYS[id] ?? []) await this.keychain.delete(key);
+    this.store.write((tx) => {
+      tx.update(connectors)
+        .set({ config: JSON.stringify(DEFAULT_CONNECTOR_CONFIG[id]), lastCheckedAt: null })
+        .where(eq(connectors.id, id))
+        .run();
+      tx.delete(healthChecks)
+        .where(and(eq(healthChecks.target, CheckTarget.Connector), eq(healthChecks.targetId, id)))
+        .run();
+    });
+    this.setOff(id, signedOutThere);
+    return this.get(id);
+  }
+
+  /**
+   * What Disconnect and Delete both do first: a sign-in still waiting stops, and Outlook's or Teams's server signs out on
+   * this Mac. False when that sign-out failed.
+   */
+  private async stopUsing(id: ConnectorId): Promise<boolean> {
+    this.signIns.get(id)?.abort();
+    // Dropped now, not when the stopped sign-in settles: a Connect on another Google Connector must not be refused for it.
+    this.signIns.delete(id);
+    this.prompts.delete(id);
+    // The server's own saved sign-in goes first; one that will not go does not keep the operator from disconnecting.
+    const app = microsoftApp(id);
+    return (
+      app === null ||
+      this.microsoft365.logout(app).then(
+        () => true,
+        () => false,
+      )
+    );
+  }
+
+  /** The Connector reads off, with no account and no check; an Outlook or Teams sign-out that failed says so. */
+  private setOff(id: ConnectorId, signedOutThere: boolean): void {
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
       tx.update(connectors)
-        .set({ status: HealthStatus.Off, statusDetail: null, accountLabel: null, login: null })
+        .set({
+          status: HealthStatus.Off,
+          statusDetail: signedOutThere ? null : signInKept(id),
+          accountLabel: null,
+          login: null,
+        })
         .where(eq(connectors.id, id))
         .run();
     });
-    return this.get(id);
   }
 
   /** Throws `tool_missing` for the first of `commands` not on the PATH. The console installs neither. */
@@ -398,20 +507,9 @@ export class ConnectorsService implements OnModuleDestroy {
     if (gone) throw new ApiError(422, ErrorCode.LogGroupNotFound, `Log group ${gone.name} was not found in ${region}`);
   }
 
-  /** Registers AWS's CloudWatch server with the profile and region in its environment; again when they changed. */
-  private async registerCloudWatch({ profile, region }: { profile: string; region: string }): Promise<void> {
-    const base = CONNECTOR_SERVERS[ConnectorId.CloudWatchLogs] as McpSpec;
-    const target = `env AWS_PROFILE=${profile} AWS_REGION=${region} FASTMCP_LOG_LEVEL=ERROR ${base.target}`;
-    const found = await this.mcp.find(base.name);
-    // A server of this name that is not the AWS Labs one is the operator's own: never replaced.
-    if (found?.registered && !found.target.endsWith(base.target)) {
-      throw new ApiError(409, ErrorCode.Duplicate, `${base.name} is already used`);
-    }
-    if (found?.registered && found.target !== target) {
-      await this.mcp.remove(base.name).catch(ignoreMissing);
-      await this.mcp.settled();
-    }
-    await this.mcp.ensureRegistered({ ...base, target });
+  /** Removes the `cloudwatch` server earlier releases registered; a server of that name the operator added stays. */
+  private dropEarlierCloudWatch(): Promise<void> {
+    return this.mcp.unregisterRetired(EARLIER_CLOUDWATCH, (line) => EARLIER_CLOUDWATCH_COMMAND.test(line));
   }
 
   /**
@@ -419,7 +517,7 @@ export class ConnectorsService implements OnModuleDestroy {
    * profile is already signed in. True when connected; false leaves the sign-in to Connect.
    */
   private async prepareCloudWatch(input: ConnectInput): Promise<boolean> {
-    await this.requireTools(['aws', 'uvx']);
+    await this.requireTools(['aws']);
     const stored = cloudWatchLogsConfig(this.store.db);
     // With no profile on this Mac, the sign-in creates `default`.
     const profile = input.profile?.trim() || stored.profile || 'default';
@@ -437,9 +535,66 @@ export class ConnectorsService implements OnModuleDestroy {
     else if (!(await this.tools.awsIsSso(profile))) await this.assertLoginCli();
     await this.update(ConnectorId.CloudWatchLogs, { profile, region, log_groups: picked });
     if (!signedIn) return false;
-    await this.registerCloudWatch({ profile, region });
     this.record(ConnectorId.CloudWatchLogs, cloudWatchReading(profile));
     return true;
+  }
+
+  /**
+   * Stores the AWS pane's profile, regions and switch once the checks that need no sign-in pass, and connects at once
+   * when the profile is already signed in. True when connected; false leaves the sign-in to Connect. A field left out
+   * keeps its stored value; with none stored the regions come from the profile (see `defaultServerRegion`).
+   */
+  private async prepareAws(input: ConnectInput): Promise<boolean> {
+    await this.requireTools(['aws', 'uvx']);
+    const stored = this.awsConfig();
+    const profile = input.profile?.trim() || stored.profile;
+    if (profile === '') throw validationFailed('an AWS profile is required');
+    const listed = (await this.tools.awsProfiles()).find((found) => found.name === profile);
+    if (!listed) throw validationFailed(`the AWS CLI lists no profile ${profile}`);
+    const sameProfile = profile === stored.profile;
+    const region = input.region?.trim() || (sameProfile ? stored.region : '') || listed.region || '';
+    if (region === '') throw validationFailed('an AWS region is required');
+    const serverRegion =
+      input.server_region?.trim() ||
+      (sameProfile && region === stored.region ? stored.server_region : '') ||
+      defaultServerRegion(region);
+    const parsed = connectorConfigSchemas[ConnectorId.Aws].safeParse({
+      profile,
+      server_region: serverRegion,
+      region,
+      allow_writes: input.allow_writes ?? stored.allow_writes,
+    });
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))];
+      throw validationFailed(`invalid ${fields.join(', ')}`);
+    }
+    const identity = await this.tools.awsIdentity(profile);
+    if (identity === null && !(await this.tools.awsIsSso(profile))) await this.assertLoginCli();
+    this.setConfig(ConnectorId.Aws, parsed.data);
+    if (identity === null) return false;
+    await this.registerAws(parsed.data);
+    this.record(ConnectorId.Aws, awsReading(identity));
+    return true;
+  }
+
+  /** Registers AWS's proxy with the Connector's profile, regions and switch; again, in place, when any changed. */
+  private async registerAws(config: AwsConfig): Promise<void> {
+    const server = awsServer(config);
+    const proxy = (CONNECTOR_SERVERS[ConnectorId.Aws] as McpSpec).target;
+    const found = await this.mcp.find(server.name);
+    // A server of this name that is not AWS's proxy is the operator's own: never replaced.
+    if (found?.registered && !found.target.startsWith(`${proxy} `)) {
+      throw new ApiError(409, ErrorCode.Duplicate, `${server.name} is already used`);
+    }
+    if (found?.registered && found.target !== server.target) {
+      await this.mcp.remove(server.name).catch(ignoreMissing);
+      await this.mcp.settled();
+    }
+    await this.mcp.ensureRegistered(server);
+  }
+
+  private awsConfig(): AwsConfig {
+    return connectorConfigSchemas[ConnectorId.Aws].parse(JSON.parse(this.row(ConnectorId.Aws).config));
   }
 
   /**
@@ -614,6 +769,60 @@ export class ConnectorsService implements OnModuleDestroy {
     return (await this.mcp.envOf(server.name))[keyEnv(id)] ?? null;
   }
 
+  /**
+   * The Jenkins a Connect registers: the URL and username typed, or the ones kept, and the header from the token sent or
+   * the one held. 400 `validation_failed` for a value of the wrong shape, and for no token where none is held or the
+   * username changed, since the held header names the old user.
+   */
+  private async jenkinsSetup(input: ConnectInput): Promise<{ url: string; username: string; header: string }> {
+    const stored = connectorConfigSchemas[ConnectorId.Jenkins].parse(JSON.parse(this.row(ConnectorId.Jenkins).config));
+    const typed = input.url ?? stored.url;
+    if (typed === '') throw validationFailed('a Jenkins URL is required');
+    const url = jenkinsUrl(typed);
+    const username = input.username ?? stored.username;
+    if (username === '') throw validationFailed('a Jenkins username is required');
+    if (username.includes(':')) throw validationFailed('a Jenkins username cannot hold a colon');
+    if (input.api_key !== undefined)
+      return { url, username, header: jenkinsHeader(username, pastedKey(ConnectorId.Jenkins, input)) };
+    const held = await this.heldKey(ConnectorId.Jenkins);
+    if (held === null) throw validationFailed('an API token is required');
+    if (username !== stored.username) throw validationFailed('a new Jenkins username needs its API token');
+    return { url, username, header: held };
+  }
+
+  /**
+   * The Azure DevOps server a Connect registers: the organization typed or kept, the sign-in sent or kept, and on the
+   * token route the variable value from the token sent or the one held. 400 `validation_failed` for a value of the
+   * wrong shape, a token sent with the Microsoft sign-in, and the token route with no token sent and none held.
+   */
+  private async azureDevOpsSetup(
+    input: ConnectInput,
+  ): Promise<{ organization: string; auth: AzureDevOpsAuth; token: string | null }> {
+    const id = ConnectorId.AzureDevOps;
+    const stored = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config));
+    const typed = input.organization ?? stored.organization;
+    if (typed.trim() === '') throw validationFailed('an Azure DevOps organization is required');
+    const organization = azureDevOpsOrganization(typed);
+    if (organization === null) throw validationFailed('that is not an Azure DevOps organization name');
+    const auth = input.auth ?? stored.auth;
+    if (auth === 'interactive') {
+      if (input.pat !== undefined) throw validationFailed('a personal access token goes with the token sign-in only');
+      return { organization, auth, token: null };
+    }
+    if (input.pat !== undefined) {
+      if (input.pat.length < 20)
+        throw validationFailed('that is too short to be an Azure DevOps personal access token');
+      // Microsoft's server takes the base64 of `<email>:<token>`, and any non-empty email.
+      return { organization, auth, token: Buffer.from(`ops-console:${input.pat}`).toString('base64') };
+    }
+    const held =
+      this.row(id).status === HealthStatus.Off
+        ? null
+        : ((await this.mcp.envOf(azureDevOpsServer({ organization, auth }).name))[AZURE_DEVOPS_TOKEN_ENV] ?? null);
+    if (held === null) throw validationFailed('a personal access token is required');
+    return { organization, auth, token: held };
+  }
+
   private async signIn(
     id: ConnectorId,
     signal: AbortSignal,
@@ -727,6 +936,58 @@ export class ConnectorsService implements OnModuleDestroy {
         if (!signal.aborted) this.record(id, serverReading(found, config, true));
         return;
       }
+      case ConnectorId.Jenkins: {
+        const setup = await this.jenkinsSetup(input);
+        // Read with no sign-in before anything is registered: a Jenkins without the plugin gets no server.
+        const down = await jenkinsHealth(setup.url, signal);
+        if (signal.aborted) return;
+        if (down !== null) {
+          this.record(id, { status: HealthStatus.Fail, detail: down, accountLabel: null, login: null });
+          return;
+        }
+        const server = jenkinsServer(setup.url);
+        // A stdio server registers again only for a new header: one at another URL goes first.
+        const found = await this.mcp.find(server.name);
+        if (found?.registered && found.target !== server.target) {
+          await this.mcp.remove(server.name).catch(ignoreMissing);
+          await this.mcp.settled();
+        }
+        await this.mcp.ensureRegistered(server, { [keyEnv(id)]: setup.header });
+        this.setConfig(id, { url: setup.url, username: setup.username });
+        const checked = await this.mcp.checkOne(server.name);
+        if (!signal.aborted) this.record(id, serverReading(checked, config, true));
+        return;
+      }
+      case ConnectorId.AzureDevOps: {
+        const setup = await this.azureDevOpsSetup(input);
+        const server = azureDevOpsServer(setup);
+        // A stdio server registers again only for a new env: one for another organization or sign-in goes first.
+        const found = await this.mcp.find(server.name);
+        if (found?.registered && found.target !== server.target) {
+          await this.mcp.remove(server.name).catch(ignoreMissing);
+          await this.mcp.settled();
+        }
+        // The Microsoft sign-in is the server's own: an empty env holds nothing, and drops a token held before.
+        await this.mcp.ensureRegistered(server, setup.token === null ? {} : { [AZURE_DEVOPS_TOKEN_ENV]: setup.token });
+        this.setConfig(id, { organization: setup.organization, auth: setup.auth });
+        const checked = await this.mcp.checkOne(server.name);
+        if (!signal.aborted) this.record(id, serverReading(checked, config, true));
+        return;
+      }
+      case ConnectorId.Outlook:
+      case ConnectorId.Teams: {
+        const app = microsoftApp(id) as MicrosoftApp;
+        await this.microsoft365.login(app, signal, onPrompt);
+        if (signal.aborted) return;
+        const signedIn = await this.microsoft365.verify(app);
+        if (!signedIn.signedIn) {
+          if (signedIn.down) throw new Microsoft365Down(signedIn.reason);
+          throw new ApiError(409, ErrorCode.InvalidState, signInAgain(id));
+        }
+        // Registering turns a server the operator turned off back on. The env names the app's own token files.
+        await this.mcp.ensureRegistered(CONNECTOR_SERVERS[id] as McpSpec, microsoftTokenEnv(app));
+        return this.landed(id, signal, microsoftReading(signedIn.email));
+      }
       case ConnectorId.CloudWatchLogs: {
         const settings = cloudWatchLogsConfig(this.store.db);
         // An Identity Center profile signs in with `aws sso login`; any other with `aws login`.
@@ -737,9 +998,17 @@ export class ConnectorsService implements OnModuleDestroy {
           throw new ApiError(409, ErrorCode.InvalidState, 'AWS did not finish signing in');
         }
         await this.assertGroupsExist(settings.profile, settings.region, settings.log_groups);
-        if (signal.aborted) return;
-        await this.registerCloudWatch(settings);
         return this.landed(id, signal, cloudWatchReading(settings.profile));
+      }
+      case ConnectorId.Aws: {
+        const settings = this.awsConfig();
+        const kind = (await this.tools.awsIsSso(settings.profile)) ? 'sso' : 'console';
+        await this.tools.awsLogin(settings.profile, settings.region, kind, signal, onPrompt);
+        if (signal.aborted) return;
+        const identity = await this.tools.awsIdentity(settings.profile);
+        if (identity === null) throw new ApiError(409, ErrorCode.InvalidState, 'AWS did not finish signing in');
+        await this.registerAws(settings);
+        return this.landed(id, signal, awsReading(identity));
       }
       case ConnectorId.LokiLogs:
         return this.signInLoki(signal, onPrompt, input, parked);
@@ -747,7 +1016,8 @@ export class ConnectorsService implements OnModuleDestroy {
         return this.signInNewRelic(signal, input);
       case ConnectorId.GoogleDocs:
       case ConnectorId.GoogleSheets:
-      case ConnectorId.GoogleDrive: {
+      case ConnectorId.GoogleDrive:
+      case ConnectorId.Gmail: {
         const client = this.google.client();
         if (client === null) {
           throw new ApiError(409, ErrorCode.InvalidState, 'Google sign-in is not set up in this build');
@@ -1148,7 +1418,8 @@ export class ConnectorsService implements OnModuleDestroy {
     }
     // A picked group that is gone, or a server name already used, is a Connector that is down, not one that needs signing in.
     const down =
-      error instanceof ApiError && (error.code === ErrorCode.LogGroupNotFound || error.code === ErrorCode.Duplicate);
+      error instanceof Microsoft365Down ||
+      (error instanceof ApiError && (error.code === ErrorCode.LogGroupNotFound || error.code === ErrorCode.Duplicate));
     this.record(id, { status: down ? HealthStatus.Fail : HealthStatus.Auth, detail, accountLabel: null, login: null });
   }
 
@@ -1189,6 +1460,49 @@ export class ConnectorsService implements OnModuleDestroy {
             ? `The AWS session for ${profile} has expired. Connect to sign in again.`
             : signedOutDetail(profile),
         );
+      }
+      case ConnectorId.Aws: {
+        // Who the profile is, not whether the proxy starts: a profile signed out between checks shows in the run.
+        const profile = config.profile ?? '';
+        if (!(await this.tools.installed('aws'))) return down(missingToolMessage('aws'));
+        if (profile === '') return down('No AWS profile chosen');
+        const found = await this.mcp.find((CONNECTOR_SERVERS[id] as McpSpec).name);
+        if (!found?.registered) return down(`${(CONNECTOR_SERVERS[id] as McpSpec).name} is not registered`);
+        if (!found.enabled) return down(`${found.name} is turned off in MCP servers`);
+        const identity = await this.tools.awsIdentity(profile);
+        this.keepCheck(id, identity !== null, `the AWS profile ${profile} is not signed in`);
+        return identity === null ? signedOut(`The AWS profile ${profile} is signed out.`) : awsReading(identity);
+      }
+      case ConnectorId.Outlook:
+      case ConnectorId.Teams: {
+        const app = microsoftApp(id) as MicrosoftApp;
+        const name = (CONNECTOR_SERVERS[id] as McpSpec).name;
+        if (!(await this.tools.installed('npx'))) return down(missingToolMessage('npx'));
+        const found = await this.mcp.find(name);
+        if (!found?.registered) return down(`${name} is not registered`);
+        if (!found.enabled) return down(`${name} is turned off in MCP servers`);
+        const signedIn = await this.microsoft365.verify(app);
+        // Signed in, but Graph did not answer or the sign-in was not saved: the server's own words, read `fail`.
+        if (!signedIn.signedIn && signedIn.down) return down(signedIn.reason);
+        this.keepCheck(id, signedIn.signedIn, signInAgain(id));
+        return signedIn.signedIn ? microsoftReading(signedIn.email) : signedOut(signInAgain(id));
+      }
+      case ConnectorId.Jenkins: {
+        const server = CONNECTOR_SERVERS[id] as McpSpec;
+        const url = config.url ?? '';
+        // The server is read too, so the reading the list follows agrees with this one.
+        const [unhealthy, found] = await Promise.all([
+          url === '' ? Promise.resolve(null) : jenkinsHealth(url),
+          this.mcp.checkOne(server.name).catch(() => null),
+        ]);
+        if (found === null || !found.registered) {
+          // A first Connect that failed registered nothing: its reason stays until the next Connect.
+          if (row.status === HealthStatus.Fail && row.statusDetail) return down(row.statusDetail);
+          return signedOut(`${server.name} is not registered`);
+        }
+        return unhealthy === null
+          ? serverReading(found, config, true)
+          : { ...serverReading(found, config), status: HealthStatus.Fail, detail: unhealthy };
       }
       case ConnectorId.LokiLogs: {
         const loki = lokiLogsConfig(this.store.db);
@@ -1242,7 +1556,8 @@ export class ConnectorsService implements OnModuleDestroy {
       }
       case ConnectorId.GoogleDocs:
       case ConnectorId.GoogleSheets:
-      case ConnectorId.GoogleDrive: {
+      case ConnectorId.GoogleDrive:
+      case ConnectorId.Gmail: {
         const token = (await this.mcp.envOf((CONNECTOR_SERVERS[id] as McpSpec).name))[GOOGLE_ENV.refreshToken];
         if (!token) return signedOut(`${CONNECTOR_NAMES[id]} needs signing in`);
         // Only a token Google refuses reads `auth`; a Google that does not answer reads `fail` (the caller's catch).
@@ -1403,6 +1718,10 @@ export class ConnectorsService implements OnModuleDestroy {
         JSON.parse(row.config) as Record<string, string | null>,
         KEYED.includes(row.id),
       );
+      // Jenkins's /mcp-health can fail while its MCP endpoint still answers: only its own check clears that.
+      if (row.id === ConnectorId.Jenkins && row.status === HealthStatus.Fail && reading.status === HealthStatus.Ok) {
+        continue;
+      }
       // Same status: the stored reason stays, such as why the last sign-in failed.
       if (reading.status !== row.status) this.record(row.id, reading);
     }
@@ -1441,7 +1760,11 @@ export class ConnectorsService implements OnModuleDestroy {
             ? GRAFANA_API_VIA
             : row.id === ConnectorId.Slack && config.slack_app === 'own'
               ? SLACK_OWN_APP_VIA
-              : CONNECTOR_VIA[row.id];
+              : row.id === ConnectorId.Aws && config.allow_writes === false
+                ? `${CONNECTOR_VIA[row.id]} · read-only`
+                : row.id === ConnectorId.AzureDevOps && config.auth === 'pat'
+                  ? `${CONNECTOR_VIA[row.id]} · token`
+                  : CONNECTOR_VIA[row.id];
     return {
       id: row.id,
       name: CONNECTOR_NAMES[row.id],
@@ -1507,10 +1830,22 @@ export const SERVER_ONLY: ConnectorId[] = [
   ConnectorId.Shortcut,
   ConnectorId.Render,
   ConnectorId.Terraform,
+  ConnectorId.Vercel,
+  ConnectorId.Cloudflare,
+  ConnectorId.Stripe,
+  ConnectorId.Jenkins,
+  ConnectorId.AzureDevOps,
+  ConnectorId.Gmail,
 ];
 
-/** The Connectors that hold a pasted key or token: a failure that says the service refused it reads `auth`. */
-const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform];
+/**
+ * The Connectors whose server holds a pasted key or token, or runs a sign-in of its own: a failure that says the
+ * service refused it reads `auth`.
+ */
+const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps];
+
+/** The env var Microsoft's Azure DevOps server reads its token from on the token route. */
+const AZURE_DEVOPS_TOKEN_ENV = 'PERSONAL_ACCESS_TOKEN';
 
 type McpSpec = NonNullable<(typeof CONNECTOR_SERVERS)[ConnectorId]>;
 
@@ -1535,11 +1870,35 @@ async function folderReading(folder: string): Promise<Reading> {
 
 type CloudWatchConfig = ReturnType<typeof cloudWatchLogsConfig>;
 
+type AwsConfig = z.infer<(typeof connectorConfigSchemas)[ConnectorId.Aws]>;
+
+/** The AWS MCP Server's region for calls acting in `region`: the same one when the server runs there, else `us-east-1`. */
+function defaultServerRegion(region: string): string {
+  return AWS_MCP_REGIONS.find((one) => one === region) ?? 'us-east-1';
+}
+
+/** A signed-in AWS profile reads as its account, and the role or user the ARN names. */
+function awsReading(identity: { account: string; arn: string }): Reading {
+  return { status: HealthStatus.Ok, detail: null, accountLabel: identity.account, login: principalOf(identity.arn) };
+}
+
+/** `role ShopReadOnly` for an assumed role, `user ops-bot` for an IAM user, `root`, or the ARN's resource as it is. */
+function principalOf(arn: string): string {
+  const resource = arn.split(':').slice(5).join(':');
+  const [kind, ...rest] = resource.split('/');
+  if (kind === 'assumed-role' && rest[0]) return `role ${rest[0]}`;
+  if (kind === 'user' && rest.length > 0) return `user ${rest.at(-1)}`;
+  return resource;
+}
+
 /** What the pane's Connect sends. */
 export type ConnectInput = ConnectBody;
 
-/** The log Connectors whose Connect waits on a sign-in; a second Connect during the wait changes nothing. */
-const LOG_SIGN_INS = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs];
+/** The Connectors whose sign-in is a device code: a one-time code to enter on the provider's page. */
+const DEVICE_CODE = [ConnectorId.Github, ConnectorId.Outlook, ConnectorId.Teams];
+
+/** The Connectors whose Connect waits on a sign-in that a second Connect during the wait leaves alone. */
+const ONE_SIGN_IN = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs, ConnectorId.CloudWatchLogs, ConnectorId.Aws];
 
 const NEW_RELIC_PICK_DETAIL = 'Choose a New Relic account to finish connecting.';
 const NEW_RELIC_SIGN_IN_DETAIL = 'Sign in again to use the New Relic MCP server.';
@@ -1559,6 +1918,11 @@ function withSetups(
   const parsed = connectorConfigSchemas[id].safeParse(stored);
   return parsed.success ? parsed.data : stored;
 }
+
+/** The server earlier releases registered for CloudWatch logs, and its command: AWS Labs' server with the profile. */
+const EARLIER_CLOUDWATCH = 'cloudwatch';
+const EARLIER_CLOUDWATCH_COMMAND =
+  /^env AWS_PROFILE=\S+ AWS_REGION=\S+ FASTMCP_LOG_LEVEL=ERROR uvx awslabs\.cloudwatch-mcp-server@latest$/;
 
 /** Keychain items of Loki logs that nothing reads; removed at start. */
 const RETIRED_KEYS = [`connection:${ConnectorId.LokiLogs}`];
@@ -1604,7 +1968,31 @@ function pickerFailure(error: unknown, who: string, connector: string): ApiError
 const INSTALL = {
   aws: 'the AWS CLI with `brew install awscli`',
   uvx: 'uv with `brew install uv`',
+  npx: 'Node.js from nodejs.org or with `brew install node`',
 };
+
+/** The Microsoft app a Connector signs in to through Softeria's server, or null for any other Connector. */
+const microsoftApp = (id: ConnectorId): MicrosoftApp | null =>
+  id === ConnectorId.Outlook ? 'outlook' : id === ConnectorId.Teams ? 'teams' : null;
+
+const signInAgain = (id: ConnectorId) => `${CONNECTOR_NAMES[id]} needs signing in again`;
+/** The Keychain items a Connector holds of its own, beside its MCP server's: Delete removes them. */
+const OWN_KEYS: Partial<Record<ConnectorId, string[]>> = {
+  [ConnectorId.LokiLogs]: [LOKI_OAUTH_KEY, lokiTokenKey('local'), lokiTokenKey('prod')],
+  [ConnectorId.NewRelicLogs]: [NEW_RELIC_KEY],
+};
+
+/** What an Outlook or Teams Connector reads when its server could not sign out. */
+const signInKept = (id: ConnectorId): string =>
+  `The server could not sign out, so its saved sign-in may remain on this Mac. Delete ${CONNECTOR_NAMES[id]}'s folder ops-console-${microsoftApp(id)} under ~/Library/Application Support/ms-365-mcp-server to clear it.`;
+
+/** Signed in as the email `--verify-login` names. */
+const microsoftReading = (email: string | null): Reading => ({
+  status: HealthStatus.Ok,
+  detail: null,
+  accountLabel: email,
+  login: email,
+});
 
 function missingToolMessage(command: keyof typeof INSTALL): string {
   return `${command} is not installed: install ${INSTALL[command]}, then Connect again`;
@@ -1647,7 +2035,7 @@ const REFUSED_KEY = /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|forbidd
 const keyEnv = (id: ConnectorId): string => `${id.toUpperCase()}_AUTH`;
 
 function pastedKey(id: ConnectorId, input: ConnectInput): string {
-  const noun = id === ConnectorId.Terraform ? 'API token' : 'API key';
+  const noun = id === ConnectorId.Render ? 'API key' : 'API token';
   if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);
   // A shorter value is no key, and scrubbing it from an error would hide every letter it holds.
   if (input.api_key.length < 8) throw validationFailed(`that is too short to be a ${CONNECTOR_NAMES[id]} ${noun}`);

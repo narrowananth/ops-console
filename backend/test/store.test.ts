@@ -562,7 +562,10 @@ describe('migration that keeps the run detail past its Session and starts the Us
 
     expect(dump(db, 'run_usage')).toEqual(kept.run_usage);
     expect(dump(db, 'run_steps')).toEqual(kept.run_steps);
-    expect(dump(db, 'run_agents')).toEqual((kept.run_agents as Row[]).map((row) => ({ ...row, error: null })));
+    // Later migrations add a failed subagent's error and the call that started a subagent.
+    expect(dump(db, 'run_agents')).toEqual(
+      (kept.run_agents as Row[]).map((row) => ({ ...row, error: null, tool_use_id: null })),
+    );
     const history = db
       .prepare(
         'SELECT day, sum(tokens) tokens, sum(cost_usd) cost, sum(agents_run) agents, sum(agents_failed) failed, sum(agent_ms) ms FROM usage_daily GROUP BY day',
@@ -663,6 +666,55 @@ describe('migration that makes every Connection reachable everywhere', () => {
     // A deleted Action Log row still takes its Approval with it.
     db.prepare("DELETE FROM action_log WHERE id = 'act1'").run();
     expect(dump(db, 'approvals')).toEqual([]);
+    db.close();
+  });
+});
+
+describe('migration that links a subagent to the call that started it', () => {
+  it("links each subagent to its run's Agent call when exactly one call has its description, and leaves the rest unlinked", async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0072_subagent_tool_use');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+    const run = { session_id: 's1', run_started_at: '2026-12-11T17:31:35.378Z' };
+    const step = (id: string, tool: string, summary: string) =>
+      insert(db, 'run_steps', { id, ...run, tool, summary, phase: 'agents', started_at: run.run_started_at });
+    const agent = (id: string, description: string) =>
+      insert(db, 'run_agents', {
+        id: `row-${id}`,
+        ...run,
+        task_id: id,
+        description,
+        status: 'done',
+        started_at: run.run_started_at,
+      });
+    step('toolu_ship', 'Agent', 'Agent Ship nginx Local tool');
+    agent('a-ship', 'Ship nginx Local tool');
+    // Two subagents with one description: which call started which is not known.
+    step('toolu_review1', 'Agent', 'Agent Review the diff');
+    step('toolu_review2', 'Agent', 'Agent Review the diff');
+    agent('a-review1', 'Review the diff');
+    agent('a-review2', 'Review the diff');
+    step('toolu_read', 'Read', 'Read Find reducers');
+    agent('a-other', 'Find reducers');
+    // A subagent keeps 200 characters of its description, its call's step 300 of the summary.
+    const long = `Trace the checkout ${'step '.repeat(60)}`;
+    step('toolu_long', 'Task', `Task ${long}`.slice(0, 300));
+    agent('a-long', long.slice(0, 200));
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    expect(db.prepare('SELECT task_id, tool_use_id FROM run_agents ORDER BY task_id').all()).toEqual([
+      { task_id: 'a-long', tool_use_id: 'toolu_long' },
+      { task_id: 'a-other', tool_use_id: null },
+      { task_id: 'a-review1', tool_use_id: null },
+      { task_id: 'a-review2', tool_use_id: null },
+      { task_id: 'a-ship', tool_use_id: 'toolu_ship' },
+    ]);
     db.close();
   });
 });

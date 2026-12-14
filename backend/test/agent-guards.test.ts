@@ -9,7 +9,7 @@ import {
   RunPurpose,
   type WsEvent,
 } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
@@ -404,44 +404,6 @@ describe('Google Connectors', () => {
     const full = await runTool(daemon, AccessMode.Full, write);
     expect(full.approvals).toEqual([asked.approvals[0]]);
     expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([write.tool, write.tool]);
-  });
-});
-
-describe('CloudWatch Connector', () => {
-  const denied = (daemon: AgentDaemon) =>
-    (
-      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
-    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
-  const tool = (name: string): Step => ({ tool: `mcp__cloudwatch__${name}`, input: {} });
-
-  it('starts its MCP server for a chat and for a Verification with no Alert, and for no other job', async () => {
-    const daemon = await start();
-    const runtime = daemon.app.get(AgentRuntime);
-    await converse(daemon, daemon.createSession(), 'which log groups are there');
-    expect(denied(daemon)).not.toContain('cloudwatch');
-    await runtime.runFor(daemon.createSession(), 'job', null, { purpose: RunPurpose.Verify }).finished;
-    expect(denied(daemon)).not.toContain('cloudwatch');
-
-    for (const purpose of [RunPurpose.Fix, RunPurpose.AgentReview, RunPurpose.ReplyCheck, RunPurpose.CommentPass]) {
-      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
-      expect(denied(daemon), purpose).toContain('cloudwatch');
-    }
-  });
-
-  it('lets the agent use every tool of its server in full access, a tool a later version adds included', async () => {
-    const daemon = await start();
-    const names = [
-      'describe_log_groups',
-      'execute_log_insights_query',
-      'analyze_log_group',
-      'get_metric_data',
-      'get_active_alarms',
-      'put_metric_data',
-    ];
-    for (const name of names) {
-      expect((await runTool(daemon, AccessMode.Full, tool(name))).approvals, name).toEqual([]);
-    }
-    expect(daemon.sdk.ran.map((call) => call.tool.replace('mcp__cloudwatch__', ''))).toEqual(names);
   });
 });
 
@@ -965,6 +927,541 @@ describe('Terraform Connector', () => {
     }
     await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
     expect(denied(daemon)).not.toContain('terraform');
+  });
+});
+
+describe('Vercel, Cloudflare and Stripe Connectors', () => {
+  const SERVERS = ['vercel', 'cloudflare', 'stripe'];
+  const CUSTOMER = 'customer-marker-5d1e';
+  const stripeWrite: Step = {
+    tool: 'mcp__stripe__stripe_api_write',
+    input: { method: 'POST', path: '/v1/customers', params: { name: CUSTOMER, email: `${CUSTOMER}@example.com` } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('runs a Stripe write in full access with no Approval, logged before the call with its method and path only', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...stripeWrite, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'stripe', outcome: 'pending' });
+    expect(row.command).toBe('stripe_api_write, "POST", "/v1/customers"');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([stripeWrite.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(CUSTOMER);
+  });
+
+  it('logs a call under a longer claude.ai name as the console server, capped and redacted', async () => {
+    const daemon = await start();
+    const step: Step = {
+      tool: 'mcp__claude_ai_Cloudflare_Developer_Platform__execute',
+      input: { code: `async () => cloudflare.request({ path: '/zones' }) ${'x'.repeat(300)}`, account_id: 'acc-9' },
+    };
+    expect((await runTool(daemon, AccessMode.Full, step)).approvals).toEqual([]);
+    const [row] = await actionLog(daemon);
+    const command = String(row?.command);
+    expect(command.startsWith('execute, "async () => cloudflare.request')).toBe(true);
+    expect(command).toContain('…", account_id acc-9');
+    expect(command.length).toBeLessThan(200);
+  });
+
+  it('starts their servers for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      for (const id of SERVERS) {
+        tx.update(connectors)
+          .set({ status: HealthStatus.Ok })
+          .where(eq(connectors.id, id as ConnectorId))
+          .run();
+      }
+    });
+    await converse(daemon, daemon.createSession(), 'list the deployments');
+    for (const name of SERVERS) expect(denied(daemon), name).not.toContain(name);
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      for (const name of SERVERS) expect(denied(daemon), `${purpose} ${name}`).toContain(name);
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    for (const name of SERVERS) expect(denied(daemon), name).not.toContain(name);
+  });
+});
+
+describe('Jenkins Connector', () => {
+  const MARKER = 'marker-value-2b8d';
+  const build: Step = {
+    tool: 'mcp__jenkins__triggerBuild',
+    input: { jobFullName: 'shop/deploy', parameters: { DEPLOY_ENV: 'prod', DB_PASSWORD: MARKER } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('starts a build in full access at once with no Approval, logged before the call with the parameter names only', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...build, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'jenkins', outcome: 'pending' });
+    expect(row.command).toBe('triggerBuild, "shop/deploy", parameters DEPLOY_ENV, DB_PASSWORD');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([build.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('runs a replay and a new pipeline under another server name with no Approval, and logs neither script', async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__Jenkins-Prod__replayBuild',
+        input: { jobFullName: 'shop/deploy', buildNumber: 12, mainScript: `node { sh 'echo ${MARKER}' }` },
+      },
+      {
+        tool: 'mcp__jenkins__createPipeline',
+        input: { jobName: 'shop/release', pipelineScript: `pipeline { agent any // ${MARKER} }` },
+      },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'createPipeline, "shop/release"',
+      'replayBuild, "shop/deploy", "12"',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a build in supervised access waits on its Approval, which shows no parameter value', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, build, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'jenkins: triggerBuild' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([build.tool]);
+    expect(JSON.stringify(approvals)).not.toContain(MARKER);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'jenkins' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the failing builds');
+    expect(denied(daemon)).not.toContain('jenkins');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('jenkins');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('jenkins');
+  });
+});
+
+describe('AWS Connector', () => {
+  const MARKER = 'marker-value-71d3';
+  const script = `import boto3\nboto3.client('s3').delete_bucket(Bucket='shop-old')\n# ${'x'.repeat(200)}`;
+  const run: Step = {
+    tool: 'mcp__aws__aws___run_script',
+    input: { script, aws_profile: 'shop-admin', variables: { DB_PASSWORD: MARKER } },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('runs a script in full access at once with no Approval, logged before the call with its first 120 characters', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...run, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'aws', outcome: 'pending' });
+    expect(row.command).toBe(`aws___run_script, "${script.slice(0, 120)}…", "shop-admin"`);
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([run.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("runs every tool of AWS's server under another name with no Approval, and logs each by its main inputs", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__aws-mcp__aws___get_presigned_url',
+        input: { bucket: 'shop-exports', key: 'orders.csv', method: 'PUT', expires_in: 60 },
+      },
+      { tool: 'mcp__AWS__aws___get_tasks', input: { task_id: 'tsk-41f2' } },
+      { tool: 'mcp__aws__aws___search_documentation', input: { search_phrase: 'SQS visibility timeout' } },
+      { tool: 'mcp__aws__aws___call_a_tool_added_later', input: { name: 'shop-queue' } },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    expect((await actionLog(daemon)).map((row) => row.command).sort()).toEqual([
+      'aws___call_a_tool_added_later, "shop-queue"',
+      'aws___get_presigned_url, "shop-exports", "orders.csv", "PUT"',
+      'aws___get_tasks, task_id tsk-41f2',
+      'aws___search_documentation, "SQS visibility timeout"',
+    ]);
+  });
+
+  it('follows the Access mode: a script in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, run, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'aws: aws___run_script' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([run.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about AWS while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'list the queues');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/\baws\b/i);
+  });
+
+  it('starts its server for a chat, a pull request’s Session and a CloudWatch Alert’s Verification and Fix, and for no other job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'aws' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the queues');
+    expect(denied(daemon)).not.toContain('aws');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('aws');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('aws');
+    // A CloudWatch Alert's Verification and Fix read its logs through the AWS server; another source's leave it out.
+    for (const purpose of [RunPurpose.Verify, RunPurpose.Fix]) {
+      expect(mcpScope(purpose, ConnectorId.CloudWatchLogs).withoutConnectors, purpose).not.toContain('aws');
+      expect(mcpScope(purpose, ConnectorId.Datadog).withoutConnectors, purpose).toContain('aws');
+    }
+  });
+});
+
+describe('Azure DevOps Connector', () => {
+  const MARKER = 'marker-value-4f6b';
+  const pullRequest: Step = {
+    tool: 'mcp__azure-devops__repo_create_pull_request',
+    input: {
+      repositoryId: 'shop-api',
+      sourceRefName: 'refs/heads/fix/checkout',
+      targetRefName: 'refs/heads/main',
+      title: 'Fix checkout totals',
+      description: MARKER,
+    },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('opens a pull request in full access at once with no Approval, logged before the call without its description', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...pullRequest, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'azure-devops', outcome: 'pending' });
+    expect(row.command).toBe(
+      'repo_create_pull_request, repositoryId shop-api, "Fix checkout totals", "refs/heads/fix/checkout", "refs/heads/main"',
+    );
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([pullRequest.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("runs a pipeline and writes a wiki page under another name of Microsoft's server with no Approval, logging no value", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__ado__pipelines_run_pipeline',
+        input: { project: 'Shop', pipelineId: 12, variables: { DB_PASSWORD: { value: MARKER, isSecret: true } } },
+      },
+      {
+        tool: 'mcp__Azure-DevOps__wiki_create_or_update_page',
+        input: { project: 'Shop', wikiIdentifier: 'Shop.wiki', path: '/Runbooks/Deploy', content: MARKER },
+      },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'pipelines_run_pipeline, "Shop", pipelineId 12',
+      'wiki_create_or_update_page, "Shop", "Shop.wiki", "/Runbooks/Deploy"',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a pull request in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, pullRequest, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'azure-devops: repo_create_pull_request' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([pullRequest.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about Azure DevOps while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'list the work items');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/azure|devops/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(eq(connectors.id, 'azure_devops' as ConnectorId))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'list the work items');
+    expect(denied(daemon)).not.toContain('azure-devops');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('azure-devops');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('azure-devops');
+  });
+});
+
+describe('Outlook and Teams Connectors', () => {
+  const MARKER = 'marker-value-5e1a';
+  const sendMail: Step = {
+    tool: 'mcp__outlook__send-mail',
+    input: {
+      body: {
+        Message: {
+          subject: 'Checkout outage update',
+          body: { contentType: 'Text', content: MARKER },
+          toRecipients: [{ emailAddress: { address: 'ops@example.com' } }],
+        },
+      },
+    },
+  };
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('sends a mail in full access at once with no Approval, logged before the call without its body', async () => {
+    const daemon = await start();
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ ...sendMail, hold });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [row] = await until(
+      async () => (await api(daemon).get('/action-log')).body.data,
+      (rows) => rows.length === 1,
+      'the Action Log row',
+    );
+    expect(daemon.sdk.ran).toEqual([]);
+    expect(row).toMatchObject({ target: 'outlook', outcome: 'pending' });
+    expect(row.command).toBe('send-mail, "Checkout outage update", to ops@example.com');
+    release();
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([sendMail.tool]);
+    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it("posts in Teams, under another name of Softeria's server too, and signs Teams out with no Approval, logging no text", async () => {
+    const daemon = await start();
+    const steps = [
+      {
+        tool: 'mcp__MS-365__send-channel-message',
+        input: { teamId: 'team-7', channelId: '19:ops@thread.tacv2', body: { body: { content: MARKER } } },
+      },
+      {
+        tool: 'mcp__teams__send-chat-message',
+        input: { chatId: '19:chat-1', body: { body: { content: MARKER } } },
+      },
+      { tool: 'mcp__teams__logout', input: {} },
+    ] satisfies Step[];
+    for (const step of steps) {
+      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
+    }
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
+    const rows = await actionLog(daemon);
+    expect(rows.map((row) => row.command).sort()).toEqual([
+      'logout',
+      'send-channel-message, teamId team-7, channelId 19:ops@thread.tacv2',
+      'send-chat-message, chatId 19:chat-1',
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(MARKER);
+  });
+
+  it('follows the Access mode: a mail in supervised access waits on its Approval', async () => {
+    const daemon = await start();
+    const { approvals } = await runTool(daemon, AccessMode.Supervised, sendMail, 'approved');
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'outlook: send-mail' })]);
+    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([sendMail.tool]);
+    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
+  });
+
+  it('tells a run nothing about Outlook or Teams while the Connectors are off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(
+      /microsoft|ms365|outlook|teams/i,
+    );
+  });
+
+  it('starts their servers for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors)
+        .set({ status: HealthStatus.Ok })
+        .where(inArray(connectors.id, [ConnectorId.Outlook, ConnectorId.Teams]))
+        .run();
+    });
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    expect(denied(daemon)).not.toContain('outlook');
+    expect(denied(daemon)).not.toContain('teams');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toEqual(expect.arrayContaining(['outlook', 'teams']));
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('outlook');
+    expect(denied(daemon)).not.toContain('teams');
+  });
+});
+
+describe('Gmail Connector', () => {
+  const denied = (daemon: AgentDaemon) =>
+    (
+      daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
+    )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
+
+  it('tells a run nothing about Gmail while the Connector is off', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(/gmail/i);
+  });
+
+  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(connectors).set({ status: HealthStatus.Ok }).where(eq(connectors.id, ConnectorId.Gmail)).run();
+    });
+    await converse(daemon, daemon.createSession(), 'read my mail');
+    expect(denied(daemon)).not.toContain('gmail');
+    for (const purpose of [
+      RunPurpose.Verify,
+      RunPurpose.Fix,
+      RunPurpose.AgentReview,
+      RunPurpose.ReplyCheck,
+      RunPurpose.CommentPass,
+    ]) {
+      await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
+      expect(denied(daemon), purpose).toContain('gmail');
+    }
+    await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
+    expect(denied(daemon)).not.toContain('gmail');
   });
 });
 

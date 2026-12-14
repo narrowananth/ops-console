@@ -217,6 +217,29 @@ describe('listing', () => {
     expect(await find(ctx, 'slow')).toMatchObject({ status: 'ok' });
   });
 
+  it('sends a server that failed to connect as failing, not as needing a sign-in', async () => {
+    const ctx = await start();
+    await list(ctx);
+    for (const dir of ctx.dirs) {
+      ctx.probe.set(dir, 'down', { status: 'failed', error: 'getaddrinfo ENOTFOUND mcp.example.com' });
+    }
+    const { events, close } = await listen(ctx.daemon);
+    await api(ctx.daemon).post('/mcp-servers', {
+      name: 'down',
+      transport: 'http',
+      target: 'https://mcp.example.com/mcp',
+      scope: 'user',
+    });
+    const sent = await until(
+      () => checked(events).filter((event) => event.id === 'down'),
+      (found) => found.length > 0,
+      'the Probe',
+    );
+    close();
+    expect(sent.map((event) => event.status)).toEqual(sent.map(() => 'fail'));
+    expect(sent[0]?.detail).toContain('ENOTFOUND');
+  });
+
   it('lists without a server while Claude Code is half way through rewriting its config', async () => {
     const ctx = await start();
     await writeFile(path.join(ctx.dirs[0] ?? '', '.claude.json'), '{"mcpServers": {');

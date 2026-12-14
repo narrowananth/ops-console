@@ -22,6 +22,7 @@ export enum ErrorCode {
   BrowserNotAvailable = 'browser_not_available',
   UrlNotAllowed = 'url_not_allowed',
   ChromeMissing = 'chrome_missing',
+  ChromeUpdateWaiting = 'chrome_update_waiting',
   NothingLoaded = 'nothing_loaded',
   FolderNotFound = 'folder_not_found',
   ToolMissing = 'tool_missing',

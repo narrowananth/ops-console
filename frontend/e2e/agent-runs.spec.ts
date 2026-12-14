@@ -649,7 +649,7 @@ async function routeLimitRun(page: Page) {
           ACCOUNT('acc1', 'dev@example.com', { is_active: true }),
           ACCOUNT('acc2', 'other@example.com', { five_hour_pct: 5 }),
         ],
-        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null },
+        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null, removed: [] },
       },
     }),
   );
@@ -808,7 +808,19 @@ const routeAccounts = (page: Page) =>
     route.fulfill({
       json: {
         data: [ACCOUNT('acc1', 'dev@example.com', { is_active: true }), ACCOUNT('acc2', 'other@example.com')],
-        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null },
+        meta: {
+          next_cursor: null,
+          active_account_id: 'acc1',
+          smart_pick: null,
+          removed: [
+            {
+              id: 'gone',
+              email: 'left@example.com',
+              label: 'left@example.com',
+              removed_at: '2026-12-01T10:00:00.000Z',
+            },
+          ],
+        },
       },
     }),
   );
@@ -974,6 +986,7 @@ const FAILURES = [
     agent_id: 't1',
     agent_type: 'Explore',
     at: ago(90),
+    account_id: 'gone',
   }),
   failure('gone', {
     session_exists: false,
@@ -1074,6 +1087,10 @@ test('the failures table links each row to its Session, filters, pages, and show
   const logs = rows.filter({ hasText: 'Fix logs' });
   await expect(logs).toContainText('a subagent failed');
   await expect(logs).toContainText('Explore · t1');
+  // An account removed since reads by its kept email, with the chip.
+  await expect(logs).toContainText('left@example.com');
+  await expect(logs).toContainText('Removed');
+  await expect(cart).not.toContainText('Removed');
 
   // The first line shows; the rest opens on request.
   await expect(cart).not.toContainText('req_0123');
@@ -1166,6 +1183,8 @@ const INSIGHTS = {
     { account_id: 'acc2', runs: 17, failed: 4, tokens: 1_100_000, cost_usd: 5.1 },
     { account_id: 'acc1', runs: 31, failed: 2, tokens: 2_100_000, cost_usd: 8.4 },
     { account_id: null, runs: 3, failed: 0, tokens: 200_000, cost_usd: 0.7 },
+    { account_id: 'gone', runs: 2, failed: 1, tokens: 50_000, cost_usd: 0.4 },
+    { account_id: 'lost', runs: 1, failed: 0, tokens: 10_000, cost_usd: 0.1 },
   ],
   by_model: [
     { model: 'claude-sonnet-5-5', tokens: 2_100_000, cost_usd: 8.1 },
@@ -1209,11 +1228,13 @@ test('Insights adds up the range, breaks it down five ways, and a failed count o
   await expect(figure('Tokens')).toContainText('3.4M');
   await expect(page.getByRole('img', { name: 'Runs per day' })).toBeVisible();
 
-  // By account lists the accounts A→Z, then the runs no account can be named for.
+  // By account lists the accounts A→Z, a removed one by its kept email, then the runs no account can be named for.
   const table = page.locator('table');
   await expect(table.locator('tbody tr')).toHaveText([
     /dev@example\.com.*31.*2.*2\.1M.*\$8\.40/,
+    /left@example\.com\s*Removed.*2.*1.*50k.*\$0\.40/,
     /other@example\.com.*17.*4.*1\.1M.*\$5\.10/,
+    /Unknown account\s*Removed.*1.*0.*10k.*\$0\.10/,
     /Not attributed.*3.*0.*200k.*\$0\.70/,
   ]);
   await page.getByRole('tab', { name: 'By model' }).click();

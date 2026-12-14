@@ -3,9 +3,9 @@
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
 API when the operator chooses it (below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
-or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`). The operator types no token and fills no form before
+or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login` for Outlook and Teams. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
-bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID. The Connector pane offers Connect, Reconnect and Disconnect,
+bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID. The Connector pane offers Connect, Reconnect, Disconnect and Delete,
 and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
 the Keychain. The console registers servers with `claude mcp add`. Fixed reads, such as a pull
 request list or a health check, call the same servers and CLIs directly, with no model turn.
@@ -73,15 +73,22 @@ route at once.
 The console depends on each MCP server's tools and on the `claude` CLI's output format. A server
 Claude Code cannot run is a server the console cannot use.
 
-Google Docs, Sheets and Drive are reached through a small MCP server the console ships and registers with Claude Code in
+Google Docs, Sheets, Drive and Gmail are reached through a small MCP server the console ships and registers with Claude Code in
 every Claude account: its tools call the products' REST APIs. The console runs Google's sign-in with a client the build ships,
 through a loopback page on this Mac that lives for one callback ([ADR 0003](0003-local-only-server.md)), and keeps the
 refresh token in the Keychain; the server mints each call's access token from it. So one Google sign-in serves
 every Claude account and CLIProxy, and no Claude config holds a Google token. The cost is a client the project owns, which runs
 unverified, with Google's warning screen and a 100-user cap, and tools the console writes and maintains.
 
-CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`) and AWS Labs' CloudWatch MCP
-server, which Connect registers with the profile and region in its environment. The console holds no AWS secret.
+Gmail asks only for `gmail.readonly`, and its tools only read: search, a message, a thread and the labels. Nothing sends,
+drafts, labels or deletes. `gmail.readonly` is a restricted scope, so until Google verifies the shipped client, the
+sign-in shows Google's unverified-app warning and works only for the test users of the client's Cloud project.
+
+CloudWatch logs are read through the `aws` CLI's own sign-in (`aws login` or `aws sso login`), by the daemon for Scans,
+and the CloudWatch logs Connector registers no MCP server. The AWS Connector rides the same sign-in: its own profile signs
+AWS's proxy to AWS's hosted MCP server, and the profile and regions sit in the registered command. That server covers
+CloudWatch Logs and Metrics for Sessions within the profile's IAM rights, and starts for a Verification and a Fix of a
+CloudWatch Alert; without it, such a run reads logs with the `aws` CLI in its own shell. The console holds no AWS secret.
 
 A service with no browser sign-in that gives the console a token of its own is reached through
 Claude Code only. Bitbucket has two: Atlassian's MCP server for the agent, and `bkt` for the
@@ -93,6 +100,10 @@ console shows.
 ## Considered Options
 
 - **Per-service API clients**: each would duplicate the auth and config Claude Code already holds.
+- **AWS Labs' CloudWatch MCP server, registered by CloudWatch logs** through `uvx` with the profile and region: a narrow
+  set of CloudWatch tools for the agent. It lost once the AWS Connector's hosted server covered CloudWatch for Sessions:
+  two AWS servers meant a second registration in every Claude account, a `uvx` install for a log source, and two sets
+  of tools in a run for the same logs. The daemon removes the `cloudwatch` server earlier releases registered.
 - **Token and config forms before Connect**: the operator had to create a token on each service and
   paste it in. It lost to the redirect sign-in, which needs nothing typed.
 - **The agent runs everything**: every refresh would cost tokens and seconds, and results could vary
@@ -100,7 +111,14 @@ console shows.
 - **`gws`, Google's Workspace CLI, for Docs, Sheets and Drive**: one CLI and one sign-in for all three. The operator would
   still bring a Cloud project and `gcloud`, the console would need a `run_integration` entry, and the three could not be
   connected apart.
-- **The operator brings their own Google OAuth client**: a Cloud project, two APIs and a form before the first Connect.
+- **The operator brings their own Google OAuth client for Docs, Sheets and Drive**: a Cloud project, two APIs and a form
+  before the first Connect.
+- **Gmail through Google's hosted Gmail MCP server, with the operator's own Google OAuth client**: Google keeps the tools,
+  send, reply and forward among them, and the console writes none. The operator created a Web application client in
+  their own Cloud project and pasted its ID and secret; the console handed the secret to `claude mcp add-json
+  --client-secret` once per folder, and Claude Code signed in per folder. It lost to the bridge with the shipped client:
+  the operator wants Gmail's one-click sign-in to match Google Docs', and read-only access. It gives up the send tools,
+  and the shipped client carries a restricted scope Google has not verified.
 - **claude.ai's Google connectors**: no client for the project to own, but each belongs to one Claude account, so Auto-switch to
   another account loses the tools, and Claude Code turns them off whenever CLIProxy sends a token.
 - **Claude Code's own OAuth for Google's servers, with the shipped client**: the sign-in is kept per Claude account, so each

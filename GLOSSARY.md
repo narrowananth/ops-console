@@ -28,7 +28,8 @@ retry after a limit all skip it. It stays signed in, and a run already going on 
 **Account usage**:
 The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day,
 run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
-console can name (from before it was recorded) count as Not attributed. The four figures, cost per
+console can name (from before it was recorded) count as Not attributed. A removed account's runs count under the email
+kept when it was removed, marked Removed. The four figures, cost per
 day and the By account table come from the Usage history and go back to the first day it holds. By
 work, By subagent type and Top spenders come from the run detail, kept 90 days, and All time does not show
 them.
@@ -625,7 +626,10 @@ A short Agent SDK session that reads which MCP Servers connect and which tools t
 stops before the model runs.
 
 **Connector**:
-An outside service the operator signs in to, or a Log folder, an AWS profile, a Loki data source or a New Relic account it reads logs with: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets, Google Drive, OpenTelemetry logs, CloudWatch logs, Loki logs, New Relic logs, Figma, Notion, Shortcut, Render, Terraform. It holds the sign-in, folder, profile, data source or account and registers the service's MCP Server when it has one. Each service is reached through a CLI or an MCP Server, and the daemon reads a Log folder. Loki logs and New Relic logs are read by the daemon through the hosted MCP Servers of Grafana Cloud and New Relic, or, for New Relic logs when the operator gives a User API key, through New Relic's own API. All are connected, checked and disconnected in Integrations, the one place a source is connected.
+An outside service the operator signs in to, a Log folder, an AWS profile, a Loki data source or a New Relic account it reads logs with, or an AWS profile Sessions reach AWS with: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets, Google Drive, OpenTelemetry logs, CloudWatch logs, Loki logs, New Relic logs, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook, Teams, Gmail. It holds the sign-in, folder, profile, data source or account and registers the service's MCP Server when it has one. Each service is reached through a CLI or an MCP Server, and the daemon reads a Log folder. CloudWatch logs is read by the daemon with the AWS CLI and has no MCP Server; Sessions reach CloudWatch through the AWS Connector's. Loki logs and New Relic logs are read by the daemon through the hosted MCP Servers of Grafana Cloud and New Relic, or, for New Relic logs when the operator gives a User API key, through New Relic's own API. All are connected, checked and disconnected in Integrations, the one place a source is connected.
+
+**Delete (Connector)**:
+Removes everything the console keeps for a Connector, so the next Connect starts fresh: its MCP Server from every Claude Code folder, with Claude Code's sign-in to it there, every Keychain item the console holds for it, its settings back to their defaults, and its status and check history. Disconnect only stops the console using it and keeps the settings. Delete revokes nothing at the service and leaves the operator's own CLIs signed in. _Avoid_: Remove, which on an MCP Server keeps it listed to sign in again.
 
 **Slack app**:
 The Slack app the Slack Connector signs in through: Claude's app, the one Claude Code's Slack plugin uses, or the operator's own, named by its client ID and signed in with PKCE. Connect or Reconnect registers the `slack` MCP Server with the app chosen; the server's name and tools stay the same.

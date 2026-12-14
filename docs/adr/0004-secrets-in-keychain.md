@@ -14,7 +14,7 @@ Screenshots and page content in the Browser panel, binary files, and data at res
 Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
 `ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
 registered for that server, the only one the launcher hands the values to, the GitHub
-Connector's `gh` token, the Render and Terraform Connectors' API keys and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
+Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenkins Connector's `Authorization` header with its API token, the Azure DevOps Connector's personal access token on its token route, and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
@@ -59,6 +59,17 @@ folder when the server exits. The Keychain stays the only lasting copy; a launch
 the folder in `mcp-files`. The data folder is readable to a run's commands ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)),
 so a run can read the copy while the server runs.
 
+A server that signs in by itself keeps its own sign-in, and the console stores nothing for it. Softeria's Microsoft 365
+server, which the Outlook and Teams Connectors each register, runs its own device code sign-in and keeps the tokens in an
+encrypted file (AES-256-GCM). Each Connector has its own file, in `~/Library/Application Support/ms-365-mcp-server/ops-console-outlook/`
+or `ops-console-teams/`, named to the server by `MS365_MCP_TOKEN_CACHE_PATH` and `MS365_MCP_SELECTED_ACCOUNT_PATH` in its
+env, so signing one out leaves the other signed in. Only the file's 32-byte key sits in the login Keychain, in an item
+the server owns and both share. `keytar` is optional for the server: when it does
+not load, the key sits in a `.cache-key` file beside the tokens, and anything that reads that folder reads both. The
+console accepts this and adds no guard for it. Microsoft hands out a new refresh token at each refresh and the server writes it to its
+file, so that file is the one copy that stays current. A run's commands can read the file and the key as the operator
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
+
 ## Considered Options
 
 - **A command that prints a Keychain password asks first**: the previous design, part of the Crucial operation check,
@@ -70,6 +81,9 @@ so a run can read the copy while the server runs.
 - **Files in `~/.ops-console/secrets` with mode 600**, as the design shows: simple, but any process
   running as the operator can read them, and they end up in backups.
 - **Encrypted column in `state.db`**: puts the key next to the data it protects.
+- **The Outlook and Teams servers' tokens copied into the console's Keychain**, as every other Connector's credential is:
+  one store for every secret. It lost because the server reads only its own store, and two copies of a refresh token
+  Microsoft replaces at each refresh drift apart at the first one, leaving the console's copy dead.
 - **Keeping file-only servers out of the console**: no key ever on disk, but Firebase could only be
   reached through servers set up by hand outside the console.
 - **Refusing secret headers on MCP Servers**: keeps every secret in the Keychain, but blocks servers

@@ -12,9 +12,6 @@ export type McpScope = {
   withoutConnectors: string[];
 };
 
-/** The MCP server the CloudWatch logs Connector registers. */
-const CLOUDWATCH_SERVER = (CONNECTOR_SERVERS[ConnectorId.CloudWatchLogs] as { name: string }).name;
-
 const connectorServers = (...keep: string[]): string[] =>
   [...new Set(Object.values(CONNECTOR_SERVERS).map((server) => server?.name ?? ''))].filter(
     (name) => name !== '' && !keep.includes(name),
@@ -27,12 +24,13 @@ const serverOf = (id: ConnectorId): string => (CONNECTOR_SERVERS[id] as { name: 
 
 /**
  * `logSource` is the log source of the Alert the run works on, when it has one: only a Datadog Alert starts the Datadog
- * server, only a Loki or New Relic Alert starts that source's hosted server, and only a CloudWatch Alert, or a run with
- * no Alert, starts the CloudWatch one. A Loki read at an address (`lokiDirect`) has no Grafana server: none starts.
+ * server, and only a Loki or New Relic Alert starts that source's hosted server. CloudWatch logs has no server: a
+ * CloudWatch Alert's Verification and Fix start the AWS Connector's. A Loki read at an address (`lokiDirect`) has no
+ * Grafana server: none starts.
  */
 export function mcpScope(purpose: RunPurpose, logSource: LogSource | null = null, lokiDirect = false): McpScope {
   const datadog = logSource === null || logSource === ConnectorId.Datadog ? ['datadog-pup'] : [];
-  const cloudWatch = logSource === null || logSource === ConnectorId.CloudWatchLogs ? [CLOUDWATCH_SERVER] : [];
+  const aws = logSource === ConnectorId.CloudWatchLogs ? [serverOf(ConnectorId.Aws)] : [];
   const hosted = [ConnectorId.LokiLogs, ConnectorId.NewRelicLogs]
     .filter((id) => logSource === null || logSource === id)
     .filter((id) => !(id === ConnectorId.LokiLogs && lokiDirect))
@@ -45,10 +43,10 @@ export function mcpScope(purpose: RunPurpose, logSource: LogSource | null = null
     case RunPurpose.CommentPass:
       return { none: false, withoutConnectors: connectorServers(...PR_JOB_KEEPS) };
     case RunPurpose.Fix:
-      return { none: false, withoutConnectors: connectorServers(...PR_JOB_KEEPS, ...datadog, ...hosted) };
+      return { none: false, withoutConnectors: connectorServers(...PR_JOB_KEEPS, ...datadog, ...aws, ...hosted) };
     case RunPurpose.Verify:
       // The Alert's log source server.
-      return { none: false, withoutConnectors: connectorServers(...datadog, ...cloudWatch, ...hosted) };
+      return { none: false, withoutConnectors: connectorServers(...datadog, ...aws, ...hosted) };
     case RunPurpose.Chat:
       return { none: false, withoutConnectors: lokiDirect ? [serverOf(ConnectorId.LokiLogs)] : [] };
   }

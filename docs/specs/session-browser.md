@@ -137,6 +137,11 @@ adds the same to a Session.
 28. The daemon starts Chrome when a first tab opens, and not before. It uses the Google Chrome installed on this Mac,
     headless. Chrome missing: the panel says "Google Chrome is needed", links open in the operator's browser, the Terminals
     dock still works, and the agent's browser tools are not offered. `OPS_CONSOLE_CHROME_PATH` names another build.
+    Chrome with an update half applied, its app naming a version whose framework is not on disk yet, is not started,
+    and a launch that macOS kills for a missing library is not tried again until the running Chrome changes. Either
+    way the tab is refused with "Google Chrome has an update waiting. Relaunch Chrome, then try again." Each launch
+    in that state ends in a macOS crash dialog. An update waiting while the running Chrome is older than the one on
+    disk is no reason by itself: such a launch works.
 29. A Chrome that an earlier daemon left behind when it was killed is ended when the next daemon starts: any process whose
     command line names a profile folder under the data folder's `browser/` folder.
 30. A Session's Chrome with no viewer on any tab and no agent call for 10 minutes closes with its tabs. Closing the last tab leaves it running for the next tab, until that idle time ends it. Its cookies stay in the Session's profile folder. Deleting a

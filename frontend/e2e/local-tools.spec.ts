@@ -4,11 +4,11 @@ import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-const IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az'];
+const IDS = ['docker', 'kubectl', 'helm', 'terraform', 'tofu', 'aws', 'gcloud', 'az', 'nginx'];
 
 type Tool = Record<string, unknown>;
 
-/** The eight rows the daemon always returns; each id not in `have` is not installed. */
+/** The nine rows the daemon always returns; each id not in `have` is not installed. */
 function list(have: Record<string, Tool>): Tool[] {
   return IDS.map((id) => ({
     id,
@@ -35,6 +35,7 @@ const FIRST = list({
   aws: {},
   gcloud: {},
   az: {},
+  nginx: { version: '1.27.3', items: [{ name: '/opt/homebrew/var/log/nginx', note: 'logs' }] },
 });
 const MISSING = ['terraform', 'tofu'];
 
@@ -66,12 +67,12 @@ const posted = (page: Page, path: string) =>
     (request) => request.method() === 'POST' && request.url().endsWith(`/api/machine/local-tools${path}`),
   );
 
-test('On this Mac lists all eight tools: what an installed one reports, Install on the rest', async ({ page }) => {
+test('On this Mac lists all nine tools: what an installed one reports, Install on the rest', async ({ page }) => {
   const { section, row } = await openIntegrations(page, () => FIRST);
 
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(row('docker')).toContainText('27.0.1');
   await expect(row('docker')).toContainText('installed, not running');
   await expect(row('docker').getByRole('button')).toHaveCount(0);
@@ -79,30 +80,101 @@ test('On this Mac lists all eight tools: what an installed one reports, Install 
     /^dev-cluster \(current\)/,
     /^prod-cluster/,
   ]);
+  await expect(row('nginx')).toContainText('1.27.3');
+  await expect(row('nginx').getByRole('list', { name: 'nginx items' }).getByRole('listitem')).toHaveText([
+    '/opt/homebrew/var/log/nginx (logs)',
+  ]);
+  await expect(row('nginx').getByTitle('NGINX')).toBeVisible();
   await expect(row('terraform')).toContainText('Not installed');
   await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeEnabled();
   await expect(section.getByRole('button', { name: 'Install 2 missing' })).toBeVisible();
 });
 
-test('Install sends the one tool, shows Installing…, and the polled list shows it installed', async ({ page }) => {
+test('nginx not installed shows Install, sends nginx, and counts in Install N missing', async ({ page }) => {
+  const answer = list({ docker: {}, kubectl: {}, helm: {}, terraform: {}, tofu: {}, aws: {}, gcloud: {}, az: {} });
+  await page.route('**/api/machine/local-tools/install', (route) =>
+    route.fulfill({ status: 202, json: { data: answer } }),
+  );
+  const { section, row } = await openIntegrations(page, () => answer);
+
+  await expect(row('nginx')).toContainText('Not installed');
+  await expect(row('nginx').getByRole('list', { name: 'nginx items' })).toHaveCount(0);
+  const one = posted(page, '/install');
+  await row('nginx').getByRole('button', { name: 'Install nginx' }).click();
+  expect((await one).postDataJSON()).toEqual({ ids: ['nginx'] });
+  const all = posted(page, '/install');
+  await section.getByRole('button', { name: 'Install 1 missing' }).click();
+  expect((await all).postDataJSON()).toEqual({ ids: ['nginx'] });
+});
+
+/**
+ * Hands the page's socket to the test: `push` sends a row as the daemon does while it installs, on the newest socket once
+ * the page has opened `sockets` of them (a reload opens another).
+ */
+async function liveRows(page: Page) {
+  let opened = 0;
+  let send: ((tool: Tool) => void) | null = null;
+  await page.routeWebSocket('**/ws', (socket) => {
+    opened += 1;
+    send = (tool) =>
+      socket.send(JSON.stringify({ event: 'local_tool.changed', at: new Date().toISOString(), data: { tool } }));
+  });
+  return {
+    push: async (tool: Tool, sockets = 1) => {
+      await expect.poll(() => opened).toBeGreaterThanOrEqual(sockets);
+      send?.(tool);
+    },
+  };
+}
+
+/** Within the page's 3-second read of the list, so only the socket can have brought it. */
+const SOCKET_MS = { timeout: 2_500 };
+
+const rowOf = (answer: Tool[], id: string): Tool => answer.find((tool) => tool.id === id) ?? {};
+
+test('Install shows the install as it runs, with Homebrew’s last lines, and the result without Sync', async ({
+  page,
+}) => {
   let answer = FIRST;
+  const installing = (output: string[]) =>
+    FIRST.map((tool) => (tool.id === 'terraform' ? { ...tool, installing: true, output } : tool));
   await page.route('**/api/machine/local-tools/install', (route) => {
-    answer = list({ docker: {}, terraform: { installing: true } });
+    answer = installing([]);
     return route.fulfill({ status: 202, json: { data: answer } });
   });
-  const { row } = await openIntegrations(page, () => answer);
+  const live = await liveRows(page);
+  const tiles = await openIntegrations(page, () => answer);
 
   const request = posted(page, '/install');
-  await row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
+  await tiles.row('terraform').getByRole('button', { name: 'Install Terraform' }).click();
   expect((await request).postDataJSON()).toEqual({ ids: ['terraform'] });
-  await expect(row('terraform')).toContainText('Installing…');
-  await expect(row('terraform').getByRole('button', { name: 'Install Terraform' })).toBeDisabled();
-  await expect(row('tofu').getByRole('button', { name: 'Install tofu' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: /missing$/ })).toHaveCount(0);
+  const button = tiles.row('terraform').getByRole('button', { name: 'Installing Terraform' });
+  await expect(button).toHaveText('Installing…');
+  await expect(button).toBeDisabled();
+  // The other tiles stay usable.
+  await expect(tiles.row('tofu').getByRole('button', { name: 'Install tofu' })).toBeEnabled();
+  await expect(tiles.section.getByRole('button', { name: 'Sync' })).toBeEnabled();
 
-  answer = list({ docker: {}, terraform: { version: '1.9.0' } });
-  await expect(row('terraform')).toContainText('1.9.0', { timeout: 10_000 });
-  await expect(row('terraform')).not.toContainText('Installing…');
+  // Homebrew's lines arrive on the socket as it prints them; the list the page reads does not have them.
+  const printed = installing(['==> Tapping hashicorp/tap', '==> Fetching hashicorp/tap/terraform']);
+  await live.push(rowOf(printed, 'terraform'));
+  const lines = tiles.row('terraform').getByRole('log', { name: 'terraform install output' });
+  await expect(lines).toContainText('==> Fetching hashicorp/tap/terraform', SOCKET_MS);
+  await expect(lines).toContainText('==> Tapping hashicorp/tap');
+
+  // A reload mid-install shows the same, from the daemon's list.
+  answer = printed;
+  await page.reload();
+  await expect(tiles.row('terraform').getByRole('button', { name: 'Installing Terraform' })).toBeDisabled();
+  await expect(lines).toContainText('==> Fetching hashicorp/tap/terraform');
+
+  // The install ends: the daemon looked at Terraform again and the new socket brings the row, with no Sync.
+  const installed = FIRST.map((tool) => (tool.id === 'terraform' ? { ...tool, found: true, version: '1.9.0' } : tool));
+  await live.push(rowOf(installed, 'terraform'), 2);
+  await expect(tiles.row('terraform')).toContainText('1.9.0', SOCKET_MS);
+  answer = installed;
+  await expect(tiles.row('terraform')).not.toContainText('Installing…');
+  await expect(lines).toHaveCount(0);
 });
 
 test('Install N missing sends every missing id', async ({ page }) => {
@@ -120,15 +192,25 @@ test('Install N missing sends every missing id', async ({ page }) => {
   await expect(row('tofu')).toContainText('Installing…');
 });
 
-test('A failed install shows its reason on the row and the Install button again', async ({ page }) => {
+test('A failed install shows its reason and Homebrew’s last lines on the row, and Try again', async ({ page }) => {
   const failed = list({
     docker: {},
-    terraform: { found: false, version: null, detail: 'install failed: tap hashicorp/tap is not reachable' },
+    terraform: {
+      found: false,
+      version: null,
+      detail: 'install failed: Error: tap hashicorp/tap is not reachable',
+      install_failed: true,
+      output: ['==> Tapping hashicorp/tap', 'Error: tap hashicorp/tap is not reachable'],
+    },
   });
   const { row } = await openIntegrations(page, () => failed);
 
-  await expect(row('terraform')).toContainText('install failed: tap hashicorp/tap is not reachable');
-  const retry = row('terraform').getByRole('button', { name: 'Install Terraform' });
+  await expect(row('terraform')).toContainText('install failed: Error: tap hashicorp/tap is not reachable');
+  const lines = row('terraform').getByRole('log', { name: 'terraform install output' });
+  await expect(lines).toContainText('==> Tapping hashicorp/tap');
+  await expect(lines).toContainText('Error: tap hashicorp/tap is not reachable');
+  const retry = row('terraform').getByRole('button', { name: 'Try again to install terraform' });
+  await expect(retry).toHaveText('Try again');
   await expect(retry).toBeEnabled();
 
   const request = posted(page, '/install');
@@ -188,7 +270,7 @@ test('a kube context lists with its note and no PROD mark to set', async ({ page
   await expect(chips.getByText('PROD', { exact: true })).toHaveCount(0);
 });
 
-/** The nine programs a Connector uses, as the daemon lists them after the eight tools. */
+/** The nine programs a Connector uses, as the daemon lists them after the nine tools. */
 const PROGRAMS: [string, string, string[], string | null][] = [
   ['pup', 'Datadog pup', ['Datadog'], 'Get it from github.com/datadog-labs/pup'],
   ['gh', 'GitHub CLI', ['GitHub'], null],
@@ -196,7 +278,7 @@ const PROGRAMS: [string, string, string[], string | null][] = [
   ['glab', 'GitLab CLI', ['GitLab'], null],
   ['bkt', 'Bitbucket CLI', ['Bitbucket'], 'Get it from github.com/avivsinai/bitbucket-cli'],
   ['slashdocs', 'slashdocs CLI', ['slashdocs'], 'Install the slashdocs CLI'],
-  ['uvx', 'uv (uvx)', ['CloudWatch logs'], null],
+  ['uvx', 'uv (uvx)', ['AWS'], null],
   ['npx', 'Node (npx)', ['Render', 'Terraform'], 'It comes with Node.js'],
   ['brew', 'Homebrew', ['GitHub', 'GitLab'], 'Install Homebrew from brew.sh'],
 ];
@@ -250,10 +332,10 @@ test('Used by Connectors lists the programs with their version and who uses them
   await expect(tile('Node (npx)').getByTitle('Node.js')).toBeVisible();
   await expect(tile('uv (uvx)').getByTitle('uv')).toBeVisible();
   await expect(tile('Homebrew').getByTitle('Homebrew')).toBeVisible();
-  // The eight tools stay a section of their own.
+  // The nine tools stay a section of their own.
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(section.getByRole('list', { name: 'Programs Connectors use' })).toHaveCount(0);
 });
 
@@ -262,17 +344,7 @@ test('no Connector program takes a name a Connector card is found by', async ({ 
   await expect(programsSection(page).getByRole('list', { name: 'Programs Connectors use' })).toBeVisible();
   // A name matches as a substring, so a tile called "GitHub CLI" would be found as the GitHub card. (Terraform is left out:
   // the Terraform tool already carries that name, which the specs that look up its card scope around.)
-  for (const name of [
-    'GitHub',
-    'GitLab',
-    'Bitbucket',
-    'Datadog',
-    'slashdocs',
-    'Render',
-    'CloudWatch',
-    'Node',
-    'Homebrew',
-  ]) {
+  for (const name of ['GitHub', 'GitLab', 'Bitbucket', 'Datadog', 'slashdocs', 'Render', 'Node', 'Homebrew']) {
     await expect(page.getByRole('listitem', { name }), name).toHaveCount(0);
   }
 });
@@ -303,25 +375,25 @@ test('Install on a program sends that program', async ({ page }) => {
   expect((await request).postDataJSON()).toEqual({ ids: ['uvx'] });
 });
 
-test('a daemon from before Connector programs shows the eight tools and no second section', async ({ page }) => {
+test('a daemon from before Connector programs shows the nine tools and no second section', async ({ page }) => {
   const { section } = await openIntegrations(page, () => FIRST);
-  // The eight tiles by name: kubectl's context chips are list items of the same list.
+  // The nine tiles by name: kubectl's context chips are list items of the same list.
   await expect(
-    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az)$/ }),
-  ).toHaveCount(8);
+    section.getByRole('listitem', { name: /^(docker|kubectl|helm|terraform|tofu|aws|gcloud|az|nginx)$/ }),
+  ).toHaveCount(9);
   await expect(programsSection(page)).toHaveCount(0);
   await expect(
     page.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: /^Used by/ }),
   ).toHaveCount(0);
 });
 
-test('the side tab has On this Mac with the eight tools and Used by Connectors with the nine, each showing its own section', async ({
+test('the side tab has On this Mac with the nine tools and Used by Connectors with the nine, each showing its own section', async ({
   page,
 }) => {
   await openIntegrations(page, () => WITH_PROGRAMS);
   const categories = page.getByRole('navigation', { name: 'Categories' });
-  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toContainText('8');
-  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toContainText('9');
+  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toHaveText(/^On this Mac\s*9$/);
+  await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveText(/^Used by Connectors\s*9$/);
 
   await categories.getByRole('button', { name: /^Used by Connectors/ }).click();
   await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveAttribute('aria-current', 'true');

@@ -103,6 +103,17 @@ export const claudeAccounts = sqliteTable(
   ],
 );
 
+/**
+ * Claude accounts the operator removed, kept so their usage still reads by email. No key: the history rows hold the
+ * id. An account added back gets a new id, so the row keeps naming what the old one spent.
+ */
+export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
+  id: text().primaryKey().notNull(),
+  email: text(),
+  label: text().notNull(),
+  removedAt: text('removed_at').notNull(),
+});
+
 export const sessions = sqliteTable(
   'sessions',
   {
@@ -248,10 +259,16 @@ export const runAgents = sqliteTable(
     finishedAt: text('finished_at'),
     /** Why a failed subagent failed, when the SDK said: redacted, cut to 500 characters. */
     error: text(),
+    /**
+     * The tool call that started the subagent in this run: its Agent call, or the SendMessage that resumed it. Its model
+     * messages name the Agent call in every later run, so usage finds the subagent by it.
+     */
+    toolUseId: text('tool_use_id'),
   },
   (table) => [
     unique('run_agents_task').on(table.sessionId, table.runStartedAt, table.taskId),
     index('run_agents_started_idx').on(table.startedAt),
+    index('run_agents_call_idx').on(table.sessionId, table.toolUseId),
   ],
 );
 

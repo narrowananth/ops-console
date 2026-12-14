@@ -129,6 +129,7 @@ Envelopes, auth and shared error codes come from `01-base-daemon-setup`. This sp
 | `POST /connectors/:id/checks` | | `{ status, status_detail, account_label, login, last_checked_at }` |
 | `DELETE /connectors/:id/sign-in` | | `Connector` with `sign_in: null` and the status it had before Connect (Cancel) |
 | `DELETE /connectors/:id/credentials` | | `Connector` with `status: off`, `login: null` (Disconnect) |
+| `DELETE /connectors/:id` | | `Connector` with `status: off` and its default config (Delete, [integration-delete](integration-delete.md)) |
 | `GET /connectors/cloudwatch_logs/profiles` | | The AWS profiles on this Mac, `default` first, each with its region |
 | `GET /connectors/cloudwatch_logs/log-groups` | query `profile`, `region` | The log groups of that profile and region, or the Connector's own when none are given |
 | `GET /connectors/loki_logs/datasources` | | The Loki data sources of the signed-in stack; `invalid_state` while not signed in |

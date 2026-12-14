@@ -55,17 +55,22 @@ export type Step =
   | { act: (cwd: string) => unknown }
   /** The SDK throws, as when the Claude Code process dies. */
   | { crash: string }
-  /** The agent starts a subagent, as Claude Code's `task_started` says; `parent` is the task that launched it. */
-  | { task: { id: string; description: string; type?: string; parent?: string } }
+  /**
+   * The agent starts a subagent, as Claude Code's `task_started` says; `parent` is the task that launched it. `toolUseId`
+   * is the call that started it, `tu-<id>` when not given: a SendMessage resume names its own call.
+   */
+  | { task: { id: string; description: string; type?: string; parent?: string; toolUseId?: string } }
   /**
    * A model message with its usage, as Claude Code emits one per content block: `repeat` sends the same message id
-   * again. `task` names the subagent it came from; none means the main agent.
+   * again. `task` names the subagent it came from; none means the main agent. `toolUseId` is the call its messages
+   * name, `tu-<task>` when not given: a resumed subagent's messages keep naming the call that first started it.
    */
   | {
       usage: {
         id: string;
         model?: string;
         task?: string;
+        toolUseId?: string;
         input: number;
         output: number;
         cacheRead?: number;
@@ -225,7 +230,7 @@ export class FakeAgentSdk implements AgentSdk {
           type: 'system',
           subtype: 'task_started',
           task_id: step.task.id,
-          tool_use_id: `tu-${step.task.id}`,
+          tool_use_id: step.task.toolUseId ?? `tu-${step.task.id}`,
           description: step.task.description,
           subagent_type: step.task.type ?? 'general-purpose',
           ...(step.task.parent ? { parent_task_id: step.task.parent } : {}),
@@ -249,7 +254,7 @@ export class FakeAgentSdk implements AgentSdk {
                 cache_creation_input_tokens: usage.cacheWrite ?? 0,
               },
             },
-            parent_tool_use_id: usage.task ? `tu-${usage.task}` : null,
+            parent_tool_use_id: usage.toolUseId ?? (usage.task ? `tu-${usage.task}` : null),
             uuid: crypto.randomUUID(),
             session_id: sessionId,
           });

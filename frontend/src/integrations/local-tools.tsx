@@ -15,6 +15,7 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   aws: 'aws',
   gcloud: 'googlecloud',
   az: 'azure',
+  nginx: 'nginx',
   pup: 'datadog',
   gh: 'github',
   'github-mcp-server': 'github',
@@ -31,15 +32,30 @@ function ToolIcon({ tool }: { tool: LocalTool }) {
 }
 
 function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disabled: boolean; onInstall: () => void }) {
+  const retry = tool.install_failed;
   return (
     <Button
       className="ml-auto px-3 py-1 text-xs"
-      aria-label={`Install ${tool.name}`}
+      aria-label={retry ? `Try again to install ${tool.name}` : `Install ${tool.name}`}
       disabled={disabled}
       onClick={onInstall}
     >
-      Install
+      {retry ? 'Try again' : 'Install'}
     </Button>
+  );
+}
+
+/** Homebrew's last lines, while it installs the program or after its install failed. */
+function InstallOutput({ tool }: { tool: LocalTool }) {
+  if (tool.output.length === 0) return null;
+  return (
+    <pre
+      role="log"
+      aria-label={`${tool.name} install output`}
+      className="m-0 max-h-32 basis-full overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] whitespace-pre-wrap break-all text-neutral-700"
+    >
+      {tool.output.join('\n')}
+    </pre>
   );
 }
 
@@ -47,26 +63,26 @@ function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onI
   if (tool.installing) {
     return (
       <>
-        <span className="flex items-center gap-1.5 text-xs text-neutral-700">
+        <Button className="ml-auto px-3 py-1 text-xs" aria-label={`Installing ${tool.name}`} disabled>
           <Spinner />
           Installing…
-        </span>
-        <InstallButton tool={tool} disabled onInstall={onInstall} />
+        </Button>
+        <InstallOutput tool={tool} />
       </>
     );
   }
   if (!tool.found) {
-    const failed = tool.detail?.startsWith('install failed') ?? false;
     return (
       <>
-        <span className={`text-xs ${failed ? 'text-warn' : 'text-neutral-700'}`}>
-          {failed ? tool.detail : 'Not installed'}
+        <span className={`text-xs ${tool.install_failed ? 'text-warn' : 'text-neutral-700'}`}>
+          {tool.install_failed ? tool.detail : 'Not installed'}
         </span>
         {tool.installable ? (
           <InstallButton tool={tool} disabled={busy} onInstall={onInstall} />
         ) : (
           tool.hint && <span className="basis-full text-xs text-neutral-700">{tool.hint}</span>
         )}
+        <InstallOutput tool={tool} />
       </>
     );
   }
@@ -142,8 +158,9 @@ function useProgramGroup(kind: LocalTool['kind']) {
   const all = tools.data ?? [];
   const group = all.filter((tool) => tool.kind === kind);
   // Only what the console can install: pup, bkt, slashdocs, Node and Homebrew say where to get them instead.
-  const missing = group.filter((tool) => !tool.found && tool.installable);
-  const busy = install.isPending || all.some((tool) => tool.installing);
+  const missing = group.filter((tool) => !tool.found && tool.installable && !tool.installing);
+  // A request while an install runs queues behind it, so only the request in flight holds the buttons.
+  const busy = install.isPending;
   return { tools, refresh, install, all, group, missing, busy };
 }
 

@@ -12,6 +12,7 @@ import {
 import { sessionProcessSchema } from './browser';
 import { keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
+import { localToolSchema } from './local-tools';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
 import { UpdateStatus } from './updates';
@@ -31,6 +32,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
+  /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */
+  event('local_tool.changed', z.object({ tool: localToolSchema })),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),

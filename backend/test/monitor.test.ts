@@ -3383,7 +3383,7 @@ describe('CloudWatch logs', () => {
       expect(stored.status).toBe('ready');
     });
 
-    it('briefs the agent with the source, the Samples and the filter, and names the log tools and no pup', async () => {
+    it('briefs the agent with the source, the Samples and the filter, and names the AWS server, the aws CLI and no pup', async () => {
       const { ctx, alert } = await failingGroup();
       const before = ctx.daemon.sdk.calls.length;
       await verify(ctx, alert.id);
@@ -3392,15 +3392,17 @@ describe('CloudWatch logs', () => {
       expect(brief).toContain('NullPointerException in OrderService');
       expect(brief).toContain('"log_group":"/ecs/shop-api"');
       expect(brief).toMatch(/no `pup` and no Datadog MCP Server/);
-      expect(brief).toMatch(/CloudWatch log tools/);
+      // The AWS Connector's server when it is there, else the aws CLI with the Connector's profile and region.
+      expect(brief).toMatch(/mcp__aws__/);
+      expect(brief).toContain('aws logs start-query --profile ops --region us-east-1');
       expect(brief).not.toContain('Datadog query');
       expect(brief).not.toContain('failure Datadog logged');
-      // The Datadog server stays out, and the CloudWatch one starts.
+      // The Datadog server stays out, and the AWS one starts.
       expect(deniedSince(ctx, before)).toContain('datadog-pup');
-      expect(deniedSince(ctx, before)).not.toContain('cloudwatch');
+      expect(deniedSince(ctx, before)).not.toContain('aws');
     });
 
-    it('starts a Fix of a CloudWatch Alert with a Recheck and without the CloudWatch server', async () => {
+    it('starts a Fix of a CloudWatch Alert with a Recheck and with the AWS server', async () => {
       const { ctx, alert } = await failingGroup();
       await verify(ctx, alert.id);
       const before = ctx.daemon.sdk.calls.length;
@@ -3415,16 +3417,18 @@ describe('CloudWatch logs', () => {
       const prompts = promptsSince(ctx, before);
       expect(prompts[0]).toContain('CloudWatch logs recheck, last hour: still failing');
       expect(prompts[0]).toMatch(/no `pup` and no Datadog MCP Server/);
-      expect(deniedSince(ctx, before)).toEqual(expect.arrayContaining(['datadog-pup', 'cloudwatch']));
+      expect(prompts[0]).toMatch(/mcp__aws__/);
+      expect(deniedSince(ctx, before)).toContain('datadog-pup');
+      expect(deniedSince(ctx, before)).not.toContain('aws');
     });
 
-    it('keeps the CloudWatch server out of a Datadog Verification', async () => {
+    it('keeps the AWS server out of a Datadog Verification', async () => {
       const ctx = await start();
       const alert = await failing(ctx);
       await linkRepo(ctx, alert.service.id);
       const before = ctx.daemon.sdk.calls.length;
       await verify(ctx, alert.id);
-      expect(deniedSince(ctx, before)).toContain('cloudwatch');
+      expect(deniedSince(ctx, before)).toContain('aws');
       expect(deniedSince(ctx, before)).not.toContain('datadog-pup');
     });
   });

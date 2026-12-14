@@ -27,6 +27,9 @@ type Pending = { sessionId: string; label: string; resolve(placeholder: string):
 const where = (config: Record<string, unknown>) =>
   `${String(config.host ?? '')}${config.port ? `:${String(config.port)}` : ''}${config.database ? `/${String(config.database)}` : ''}`;
 
+/** How long `connect_connector` waits for a sign-in to print its code or page. */
+const PROMPT_WAIT_MS = 10_000;
+
 /** What the agent reads of a Connection: everything but the secret, which it never gets back. */
 const brief = ({ name, type, access, config, status, status_detail, last_checked_at }: Connection) => ({
   name,
@@ -226,7 +229,8 @@ export class SetupToolsService implements SetupTools {
       }
       case 'connect_connector':
         await this.connectors.connect(call.input.id);
-        return { started: call.input.id };
+        // The code and link go to the Session, so the operator can sign in from there too.
+        return { started: call.input.id, sign_in: await this.connectors.signInPrompt(call.input.id, PROMPT_WAIT_MS) };
       case 'authenticate_mcp_server':
         await this.mcp.authenticate(call.input.name);
         return { started: call.input.name };

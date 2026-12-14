@@ -98,4 +98,10 @@ export class ConnectorsController {
   async disconnect(@Param() params: unknown): Promise<{ data: Connector }> {
     return { data: await this.connectors.disconnect(parseInput(idParams, params, 'params').id) };
   }
+
+  /** Delete: everything the console keeps for the Connector goes, and it answers off with its default config. */
+  @Delete(':id')
+  async delete(@Param() params: unknown): Promise<{ data: Connector }> {
+    return { data: await this.connectors.delete(parseInput(idParams, params, 'params').id) };
+  }
 }

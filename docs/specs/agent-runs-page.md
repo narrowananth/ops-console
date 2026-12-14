@@ -56,7 +56,8 @@ one browser tab, so no other view can show it.
     its detail.
 11. A run's tokens are kept as raw counts per agent and model (input, output, cache read, cache write), each message
     once. The cost is those counts times one price table (`backend/src/agent/pricing.ts`); the SDK's own figure is kept
-    beside it to compare. The run's total is the main agent plus every subagent. The day's total uses the same path. A
+    beside it to compare. The run's total is the main agent plus every subagent. A subagent's tokens count under it in
+    whichever run they arrive, as `agent-runs-insights` settles. The day's total uses the same path. A
     subscription is not billed by the token, so the figure is an estimate. A run kept before raw counts shows the SDK's
     figure.
 12. Stop all stops every run going, after the operator confirms. Play all carries on every paused or stopped run that

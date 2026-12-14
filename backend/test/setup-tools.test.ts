@@ -27,6 +27,7 @@ import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';
 import { FakeKeychain } from './fakes/keychain';
 import { mac } from './fakes/mac-host';
+import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeProbe } from './fakes/probe';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
@@ -57,6 +58,7 @@ type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer
 async function start(machine?: LocalToolsHost) {
   const tester = new FakeConnectionTester();
   const keychain = new FakeKeychain();
+  const ms365 = await FakeMicrosoft365.start();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     keychain,
@@ -64,7 +66,7 @@ async function start(machine?: LocalToolsHost) {
       ...(machine ? [MachineModule.forRoot({ localTools: machine })] : []),
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
       ConnectionsModule.forRoot({ tester, launchDir: '/opt/ops-console/app/launch' }),
-      ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+      ConnectorsModule.forRoot({ tools: new FakeConnectorTools(), microsoft365: ms365.cli }),
       ReposModule.forRoot(),
       WorkspaceModule.forRoot({ hosts: new FakeGitHost() }),
       SetupToolsModule.forRoot({
@@ -114,7 +116,7 @@ async function start(machine?: LocalToolsHost) {
       },
     };
   }
-  return { daemon, http, tester, keychain, session, pending, idle, tools, call };
+  return { daemon, http, tester, keychain, ms365, session, pending, idle, tools, call };
 }
 
 /** A Repo on a real git folder, so a Session in it can run. */
@@ -279,6 +281,49 @@ describe("every Session's chat gets the Setup tools", () => {
     expect(
       ((await ctx.http.get('/mcp-servers')).body.data as { name: string }[]).map((server) => server.name),
     ).not.toContain('shell');
+  });
+});
+
+describe('the agent connects a Connector', () => {
+  it("starts Teams's sign-in and answers with the code and the link, for the Session and the pane", async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    const held = await ctx.call(id, 'connect_connector', { id: 'teams' });
+    const answer = await held.run();
+    const prompt = { code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' };
+    expect(JSON.parse(answer.content[0]?.text ?? '')).toEqual({ started: 'teams', sign_in: prompt });
+    const pane = (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'teams');
+    expect(pane.sign_in).toEqual(prompt);
+    ctx.ms365.set({ finish: 'ok' });
+    const done = await until(
+      async () => (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'teams'),
+      (row) => row.status === HealthStatus.Ok,
+      'the sign-in',
+    );
+    expect(done.account_label).toBe('operator@example.com');
+  });
+});
+
+describe('the agent connects a Connector whose output arrives in pieces', () => {
+  it('answers only once the whole code and the link are read, wherever the output is cut', async () => {
+    const prompt = { code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' };
+    // Cut after the link and mid-code, and mid-code before the link.
+    for (const [kind, split, url] of [
+      ['msal', 104, prompt.url],
+      ['reordered', 15, 'https://login.microsoft.com/device'],
+    ] as const) {
+      const ctx = await start();
+      ctx.ms365.set({ prompt: kind, split, gap: 400 });
+      const id = await ctx.session(AccessMode.Full);
+      const held = await ctx.call(id, 'connect_connector', { id: 'outlook' });
+      const answer = await held.run();
+      expect(JSON.parse(answer.content[0]?.text ?? ''), kind).toEqual({
+        started: 'outlook',
+        sign_in: { code: prompt.code, url },
+      });
+      await ctx.daemon.stop();
+      running.pop();
+    }
   });
 });
 

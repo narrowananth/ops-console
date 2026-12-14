@@ -17,21 +17,30 @@ import {
   useCancelConnectorSignIn,
   useConnectConnector,
   useConnectConnectorWith,
+  useConnectors,
+  useDeleteConnector,
   useDisconnectConnector,
   useMcpServers,
 } from '../lib/queries';
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
+import { AwsStep } from './aws-profile';
+import { AzureDevOpsStep } from './azure-devops-sign-in';
+import { DeleteSection, deletable, deleteText, RowDelete } from './integration-delete';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
+import { JenkinsStep } from './jenkins-key';
 import { LogFolderStep, savedFolder } from './log-folder';
 import { CloudWatchStep, savedCloudWatch } from './log-groups';
 import { logSetupLine } from './log-setup';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
 import { RenderStep } from './render-key';
-import { LOG_SOURCES, SignInStep } from './sign-in-step';
+import { RECONNECTS, SignInStep, waitingTip } from './sign-in-step';
 import { SlackStep } from './slack-app';
 import { TerraformStep } from './terraform-key';
+
+/** The Connectors that hold a key or token the operator pasted, or may: Azure DevOps on its token route. */
+const KEYED = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps];
 
 /** What Connect does for a Connector that reads logs instead of signing in to a service. */
 const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
@@ -43,6 +52,15 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.NewRelicLogs]: 'Not set up yet. Connect signs in to New Relic, in your browser, and starts reading it.',
   [ConnectorId.Render]: 'Not set up yet. Paste a Render API key, then Connect adds its MCP Server.',
   [ConnectorId.Terraform]: 'Not set up yet. Paste an HCP Terraform API token, then Connect adds its MCP Server.',
+  [ConnectorId.Jenkins]:
+    'Not set up yet. Enter your Jenkins URL, username and API token, then Connect adds its MCP Server.',
+  [ConnectorId.Aws]: "Not set up yet. Connect signs the AWS profile in, in your browser, and adds AWS's MCP Server.",
+  [ConnectorId.AzureDevOps]:
+    "Not set up yet. Enter your organization and choose a sign-in, then Connect adds Microsoft's MCP Server.",
+  [ConnectorId.Outlook]:
+    'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Outlook MCP Server.',
+  [ConnectorId.Teams]: 'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Teams MCP Server.',
+  [ConnectorId.Gmail]: "Not set up yet. Connect opens Google's sign-in, read only, then adds the Gmail MCP Server.",
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -51,7 +69,7 @@ function connectorStatus(connector: Connector): StatusLook {
     return {
       glyph: '◌ signing in',
       className: 'text-neutral-700',
-      tip: 'Waiting for you to finish signing in, in the browser tab that opened.',
+      tip: waitingTip(connector.id),
     };
   if (connector.status === HealthStatus.Off)
     return {
@@ -64,9 +82,15 @@ function connectorStatus(connector: Connector): StatusLook {
 
 /** What Disconnect says for a Connector that reads logs. */
 const DISCONNECT: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Outlook]:
+    'Signs the Outlook server out on this Mac. Teams stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
+  [ConnectorId.Teams]:
+    'Signs the Teams server out on this Mac. Outlook stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
+  [ConnectorId.AzureDevOps]:
+    "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
   [ConnectorId.CloudWatchLogs]:
-    'Stops the console reading the log groups and removes the CloudWatch MCP Server. Your AWS profile and account stay as they are.',
+    'Stops the console reading the log groups. Your AWS profile and account stay as they are.',
   [ConnectorId.LokiLogs]:
     "Stops the console reading Loki, removes the Grafana MCP Server and the console's sign-in from the Keychain. Grafana Cloud and its logs stay as they are, and the data source you picked stays for the next Connect.",
   [ConnectorId.NewRelicLogs]:
@@ -83,6 +107,16 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
     'Stops Sessions using Render and removes the Render MCP Server and the API key from the Keychain. The key stays valid at Render: delete it in the Render dashboard. Your services and databases stay as they are.',
   [ConnectorId.Terraform]:
     'Stops Sessions using Terraform and removes the Terraform MCP Server and the API token from the Keychain. The token stays valid at HCP Terraform: delete it in your HCP Terraform settings. Your workspaces, runs and state stay as they are.',
+  [ConnectorId.Vercel]:
+    'Stops Sessions using Vercel and removes the Vercel MCP Server. Your Vercel projects and deployments stay as they are.',
+  [ConnectorId.Cloudflare]:
+    'Stops Sessions using Cloudflare and removes the Cloudflare MCP Server. Your Cloudflare account and its settings stay as they are.',
+  [ConnectorId.Stripe]:
+    'Stops Sessions using Stripe and removes the Stripe MCP Server. Your Stripe account stays as it is; revoke the session under OAuth sessions in your Stripe user settings.',
+  [ConnectorId.Jenkins]:
+    "Stops Sessions using Jenkins and removes the Jenkins MCP Server, the API token from the Keychain, and the URL and username. The token stays valid at Jenkins: revoke it on your Jenkins user's Security page. Your jobs and builds stay as they are.",
+  [ConnectorId.Aws]:
+    "Stops Sessions using AWS and removes AWS's MCP Server and the profile and regions chosen. The AWS profile stays signed in, and CloudWatch logs stays as it is.",
 };
 
 /** What Disconnect says for New Relic logs read with a User API key. */
@@ -91,6 +125,18 @@ const NEW_RELIC_KEY_DISCONNECT =
 
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
+  [ConnectorId.Gmail]:
+    'Read only. Sessions can search and read your mail and threads and list your labels. They cannot send, draft, label, archive or delete.',
+  [ConnectorId.Outlook]:
+    "Uses Softeria's open-source server and its sign-in app, with Outlook's tools only. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and send mail, manage your calendar and read and change your contacts.",
+  [ConnectorId.Teams]:
+    "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
+  [ConnectorId.AzureDevOps]:
+    'Sessions can read and change your repositories, pull requests, work items, pipelines, wiki and test plans, as far as the sign-in allows.',
+  [ConnectorId.Aws]:
+    "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools.",
+  [ConnectorId.Jenkins]:
+    'Needs the MCP Server plugin on Jenkins 2.541.3 or later. Sessions can read your jobs, builds, logs and tests, and start, stop, rebuild and replay builds and create pipelines, as far as this user may.',
   [ConnectorId.Figma]:
     "Sessions can read your designs and call Figma's other tools. Figma's own limits apply: Dev and Full seats on a paid plan get 200 calls a day on Professional, View and Collab seats 20 a month, and Starter plans none.",
   [ConnectorId.Notion]:
@@ -101,6 +147,11 @@ const NOTES: Partial<Record<ConnectorId, string>> = {
     'Create the key with Read only to let Sessions read your services, deploys and logs, or with Read and write to let them make changes too, deploys and environment changes included.',
   [ConnectorId.Terraform]:
     'HCP Terraform, US only; use a user or team token; an organization token cannot start runs. Sessions can read your workspaces, runs, state and the registry, and change them: create a workspace, set a variable, start a run.',
+  [ConnectorId.Vercel]: "Sessions can read your teams, projects, deployments and their logs, and search Vercel's docs.",
+  [ConnectorId.Cloudflare]:
+    "Sessions can search Cloudflare's API and call it with the permissions you grant at sign-in. Some features need a paid Workers plan.",
+  [ConnectorId.Stripe]:
+    "Sessions can read your Stripe account and change it through Stripe's API. Stripe asks you to confirm refunds and money moves in its Dashboard. The sign-in lasts 14 days; Reconnect after that.",
 };
 
 const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
@@ -113,23 +164,51 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Shortcut]: 'Stop Sessions using Shortcut and remove its MCP Server. Asks first.',
   [ConnectorId.Render]: 'Stop Sessions using Render and remove its MCP Server and API key. Asks first.',
   [ConnectorId.Terraform]: 'Stop Sessions using Terraform and remove its MCP Server and API token. Asks first.',
+  [ConnectorId.Vercel]: 'Stop Sessions using Vercel and remove its MCP Server. Asks first.',
+  [ConnectorId.Cloudflare]: 'Stop Sessions using Cloudflare and remove its MCP Server. Asks first.',
+  [ConnectorId.Stripe]: 'Stop Sessions using Stripe and remove its MCP Server. Asks first.',
+  [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
+  [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
+  [ConnectorId.AzureDevOps]: 'Stop Sessions using Azure DevOps and remove its MCP Server and any token. Asks first.',
+  [ConnectorId.Outlook]: 'Sign the Outlook server out on this Mac and remove it. Asks first.',
+  [ConnectorId.Teams]: 'Sign the Teams server out on this Mac and remove it. Asks first.',
 };
 
-/** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
-export function ConnectorDrawer({ connector, onBack }: { connector: Connector; onBack: () => void }) {
+/** One Connector: Connect, Reconnect, Disconnect or Delete. Nothing else is set here. */
+export function ConnectorDrawer({
+  connector,
+  onBack,
+  startDeleting = false,
+  onDeleteShown,
+}: {
+  connector: Connector;
+  onBack: () => void;
+  /** Opened from the row's Delete…: the confirm shows at once, and `onDeleteShown` follows. */
+  startDeleting?: boolean;
+  onDeleteShown?: () => void;
+}) {
   const connect = useConnectConnector();
   const connectWith = useConnectConnectorWith();
   const disconnect = useDisconnectConnector();
+  const remove = useDeleteConnector();
   const cancel = useCancelConnectorSignIn();
   const servers = useMcpServers();
+  const connectors = useConnectors();
   // The hosted server the Connector signs in to, with who holds that sign-in.
-  const hosted = servers.data?.data.find((item) => item.name === CONNECTOR_SERVERS[connector.id]?.name);
+  const serverName = CONNECTOR_SERVERS[connector.id]?.name;
+  const hosted = servers.data?.data.find((item) => item.name === serverName);
+  // A connected Connector riding the same server keeps it through a Delete.
+  const sharedWith =
+    connectors.data?.data.find(
+      (item) =>
+        item.id !== connector.id && item.status !== HealthStatus.Off && CONNECTOR_SERVERS[item.id]?.name === serverName,
+    )?.name ?? null;
   const [confirming, setConfirming] = useState(false);
   const saved = typeof connector.config.server === 'string' ? connector.config.server : '';
   const [server, setServer] = useState(saved);
   const asksServer = connector.id === ConnectorId.Slashdocs;
   const connected = connector.status !== HealthStatus.Off;
-  const error = connect.error ?? connectWith.error ?? disconnect.error ?? cancel.error;
+  const error = connect.error ?? connectWith.error ?? disconnect.error ?? remove.error ?? cancel.error;
   const onConnect = () =>
     asksServer && server.trim() !== saved
       ? connectWith.mutate({ id: connector.id, config: { server: server.trim() } })
@@ -185,6 +264,12 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
           <RenderStep {...logPane} />
         ) : connector.id === ConnectorId.Terraform ? (
           <TerraformStep {...logPane} />
+        ) : connector.id === ConnectorId.Jenkins ? (
+          <JenkinsStep {...logPane} />
+        ) : connector.id === ConnectorId.Aws ? (
+          <AwsStep {...logPane} />
+        ) : connector.id === ConnectorId.AzureDevOps ? (
+          <AzureDevOpsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
         ) : (
@@ -252,6 +337,17 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
             </Button>
           </div>
         ))}
+      {deletable(connector, hosted) && (
+        <DeleteSection
+          name={connector.name}
+          blurb={`Removes everything the console keeps for ${connector.name}, so the next Connect starts fresh.`}
+          text={deleteText(connector, hosted, sharedWith)}
+          pending={remove.isPending}
+          startOpen={startDeleting}
+          onOpened={onDeleteShown}
+          onDelete={() => remove.mutate(connector.id)}
+        />
+      )}
     </div>
   );
 }
@@ -288,9 +384,8 @@ export function ConnectorAction({
   if (connector.status === HealthStatus.Ok && accountsToSignIn(hosted).length > 0 && hosted) {
     return <SignInOthersButton server={hosted} className={rowActionAttention} />;
   }
-  // A log source, and Render and Terraform with their keys, sign in again from the pane's Reconnect.
-  const reconnects =
-    LOG_SOURCES.includes(connector.id) || connector.id === ConnectorId.Render || connector.id === ConnectorId.Terraform;
+  // A log source, AWS, and the Connectors that hold a pasted key or token, sign in again from the pane's Reconnect.
+  const reconnects = RECONNECTS.includes(connector.id) || KEYED.includes(connector.id);
   const action =
     connector.status === HealthStatus.Off
       ? 'Connect'
@@ -313,6 +408,7 @@ export function ConnectorRow({
   health,
   selected,
   onOpen,
+  onDelete,
 }: {
   connector: Connector;
   /** The hosted server it signs in to, when it has one. */
@@ -320,6 +416,8 @@ export function ConnectorRow({
   health?: HealthItem;
   selected: boolean;
   onOpen: () => void;
+  /** Opens the pane with Delete's confirm showing. */
+  onDelete: () => void;
 }) {
   const status = connectorStatus(connector);
   const missing = accountsToSignIn(hosted);
@@ -337,7 +435,14 @@ export function ConnectorRow({
       health={health}
       selected={selected}
       onOpen={onOpen}
-      action={<ConnectorAction connector={connector} hosted={hosted} onOpen={onOpen} />}
+      action={
+        <>
+          {connector.status !== HealthStatus.Ok && deletable(connector, hosted) && (
+            <RowDelete name={connector.name} onDelete={onDelete} />
+          )}
+          <ConnectorAction connector={connector} hosted={hosted} onOpen={onOpen} />
+        </>
+      }
     />
   );
 }

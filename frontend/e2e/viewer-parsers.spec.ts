@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { type Block, parseMarkdown, safeHref } from '../src/components/ui/markdown-parse';
 import { parseDelimited, sortRows } from '../src/components/ui/viewer/csv';
 import { asOpsResult, parseJson } from '../src/components/ui/viewer/json';
 import { blockFile, viewKind } from '../src/components/ui/viewer/kinds';
-import { type Block, parseMarkdown, safeHref } from '../src/components/ui/viewer/markdown';
 
 test.describe('CSV and TSV', () => {
   test('quotes keep a comma, a line break and a doubled quote inside one cell', () => {
@@ -171,6 +171,11 @@ test.describe('Markdown limits', () => {
     'a heading with a long run of spaces': `# a${' '.repeat(SIZE)}b`,
     'a table rule line of spaces': `a|b\n${' '.repeat(SIZE)}x`,
     'half a million list items': '- a\n'.repeat(SIZE / 4),
+    'tags that never close': '<a '.repeat(SIZE / 3),
+    'attributes with an open quote': '<a b="'.repeat(SIZE / 6),
+    'attributes with mixed open quotes': `<a b="${"<a c='d ".repeat(SIZE / 9)}`,
+    'comments that never close': '<!--'.repeat(SIZE / 4),
+    'a line of HTML block openers': '<div>\n'.repeat(SIZE / 6),
   };
   for (const [name, source] of Object.entries(hostile))
     test(`${name} parses in under a second`, () => {

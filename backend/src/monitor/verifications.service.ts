@@ -7,7 +7,6 @@ import {
   AlertStatus,
   CONNECTOR_NAMES,
   ConnectorId,
-  type NewRelicRoute,
   type Part,
   type Report,
   ReportKind,
@@ -35,7 +34,7 @@ import { AlertSessions, type CodeSource } from './alert-sessions';
 import { AlertsService } from './alerts.service';
 import { LOG_READERS, type LogReaders } from './log-reader';
 import { logSourceRule, queryLabel } from './log-source-brief';
-import { type LokiRoute, logSourceRoute } from './log-source-config';
+import { type LogRoute, logSourceRoute } from './log-source-config';
 import { type AlertRow, type ReportRow, type RouteRow, type ServiceRow, samplesOf, toReport } from './mappers';
 import { deployedVersion, PROD_PARITY_ASK, recheck, versionStep } from './prod-parity';
 import { ScansService } from './scans.service';
@@ -68,7 +67,7 @@ function verificationBrief(
   source: CodeSource,
   base: CodeBase | null = null,
   recheckLine: string | null = null,
-  logRoute: NewRelicRoute | LokiRoute | null = null,
+  logRoute: LogRoute = null,
 ): string {
   const samples = samplesOf(alert)
     .slice(0, 5)

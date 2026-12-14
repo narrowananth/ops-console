@@ -1,11 +1,11 @@
 import type { AgentRun, RunDetail, RunFacts, RunPurpose } from '@ops-console/shared';
+import { accountNameOf } from '@ops-console/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
 import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
-import { accountLabel } from './failure-look';
 import { Split, SubagentTable } from './run-breakdown';
 import { Pill, PillLink } from './run-controls';
 import { SlowBox } from './run-diagnostics';
@@ -120,7 +120,8 @@ function mixOf(models: RunFacts['models']): { text: string; tip: string } | null
 /** Everything about one run that does not fit its card: where it runs, why, where the time went, every call. */
 export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id: string | null) => string }) {
   const detail = useRunDetail(run.session.id);
-  const accounts = useAgentAccounts().data?.data ?? [];
+  const list = useAgentAccounts().data;
+  const accounts = list?.data ?? [];
   const { session } = run;
   const facts = detail.data?.facts;
   const usage = usageText(run);
@@ -135,7 +136,7 @@ export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id
       ? ([
           [
             'Ran on',
-            accountLabel(ranOn, accounts),
+            accountNameOf(ranOn, accounts, list?.meta.removed ?? []).name,
             ranOn !== session.account_id && account
               ? `The Session uses ${account.email ?? account.label} now.`
               : undefined,

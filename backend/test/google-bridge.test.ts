@@ -236,6 +236,121 @@ describe('the Google bridge', () => {
     expect(google.apiCalls.at(-1)?.query.get('mimeType')).toBe('text/plain');
   });
 
+  it('reads Gmail only: searches, reads a mail and a thread, lists labels, and no tool sends, labels or deletes', async () => {
+    const { google, env } = await signedIn();
+    const b64 = (text: string) => Buffer.from(text).toString('base64url');
+    const headers = (subject: string) => [
+      { name: 'From', value: 'Alerts <alerts@example.com>' },
+      { name: 'To', value: 'ops@example.com' },
+      { name: 'Date', value: 'Mon, 14 Dec 2026 10:00:00 +0000' },
+      { name: 'Subject', value: subject },
+    ];
+    google.answer('GET', '/gmail/users/me/messages', { messages: [{ id: 'm1' }, { id: 'm2' }] });
+    for (const [id, subject] of [
+      ['m1', 'Checkout errors'],
+      ['m2', 'Weekly report'],
+    ] as const) {
+      google.answer('GET', `/gmail/users/me/messages/${id}`, {
+        id,
+        threadId: 't1',
+        labelIds: ['INBOX'],
+        payload: { headers: headers(subject) },
+      });
+    }
+    const bridge = session('gmail', google, env);
+
+    const listed = await bridge.ask('tools/list');
+    expect(listed.result?.tools?.map((tool) => tool.name)).toEqual([
+      'search_messages',
+      'read_message',
+      'read_thread',
+      'list_labels',
+    ]);
+    expect(listed.result?.tools?.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
+
+    const found = await bridge.call('search_messages', { query: 'from:alerts@example.com', max_results: 5 });
+    expect(found.text).toBe(
+      [
+        'm1\tt1\tMon, 14 Dec 2026 10:00:00 +0000\tAlerts <alerts@example.com>\tCheckout errors',
+        'm2\tt1\tMon, 14 Dec 2026 10:00:00 +0000\tAlerts <alerts@example.com>\tWeekly report',
+      ].join('\n'),
+    );
+    const search = google.apiCalls.find((call) => call.path === '/gmail/users/me/messages');
+    expect(search?.query.get('q')).toBe('from:alerts@example.com');
+    expect(search?.query.get('maxResults')).toBe('5');
+    expect(google.apiCalls.find((call) => call.path === '/gmail/users/me/messages/m1')?.query.get('format')).toBe(
+      'metadata',
+    );
+
+    // A mail with a plain part and an attachment: the text, and the attachment named, never fetched.
+    google.answer('GET', '/gmail/users/me/messages/m1', {
+      id: 'm1',
+      threadId: 't1',
+      labelIds: ['INBOX', 'UNREAD'],
+      payload: {
+        mimeType: 'multipart/mixed',
+        headers: headers('Checkout errors'),
+        parts: [
+          { mimeType: 'text/plain', body: { data: b64('500s on /checkout since 09:40.') } },
+          { mimeType: 'text/html', body: { data: b64('<p>ignored</p>') } },
+          { mimeType: 'text/csv', filename: 'errors.csv', body: { size: 2048, attachmentId: 'a1' } },
+        ],
+      },
+    });
+    const read = await bridge.call('read_message', { message: 'https://mail.google.com/mail/u/0/#inbox/m1' });
+    expect(read.isError).toBe(false);
+    expect(read.text).toBe(
+      [
+        'id: m1',
+        'thread: t1',
+        'labels: INBOX, UNREAD',
+        'from: Alerts <alerts@example.com>',
+        'to: ops@example.com',
+        'date: Mon, 14 Dec 2026 10:00:00 +0000',
+        'subject: Checkout errors',
+        'attachments: errors.csv (text/csv, 2048 bytes)',
+        '',
+        '500s on /checkout since 09:40.',
+      ].join('\n'),
+    );
+    expect(google.apiCalls.at(-1)?.query.get('format')).toBe('full');
+    expect(google.apiCalls.some((call) => call.path.includes('attachments'))).toBe(false);
+
+    // A thread of HTML-only mails reads as text, oldest first.
+    google.answer('GET', '/gmail/users/me/threads/t1', {
+      messages: [
+        {
+          id: 'm1',
+          payload: {
+            mimeType: 'text/html',
+            headers: headers('Checkout errors'),
+            body: { data: b64('<style>p{}</style><p>First &amp; worst</p><p>Second</p>') },
+          },
+        },
+        { id: 'm2', payload: { mimeType: 'text/html', body: { data: b64('Fixed<br>at 10:05') } } },
+      ],
+    });
+    const thread = await bridge.call('read_thread', { thread: 't1' });
+    expect(thread.text).toContain('First & worst\nSecond');
+    expect(thread.text).toContain('Fixed\nat 10:05');
+    expect(thread.text.indexOf('id: m1')).toBeLessThan(thread.text.indexOf('id: m2'));
+    expect(thread.text).not.toContain('<p>');
+
+    google.answer('GET', '/gmail/users/me/labels', {
+      labels: [
+        { id: 'INBOX', name: 'INBOX', type: 'system' },
+        { id: 'Label_1', name: 'Alerts', type: 'user' },
+      ],
+    });
+    const labels = await bridge.call('list_labels', {});
+    expect(labels.text).toBe('INBOX\tINBOX\tsystem\nLabel_1\tAlerts\tuser');
+
+    google.answer('GET', '/gmail/users/me/messages', {});
+    expect((await bridge.call('search_messages', {})).text).toBe('No messages match.');
+    await bridge.end();
+    expect(google.apiCalls.every((call) => call.method === 'GET')).toBe(true);
+  });
+
   it('reads a Sheet as CSV, a text file as it is, and refuses a binary file', async () => {
     const { google, env } = await signedIn();
     const meta = (id: string, mimeType: string) =>
@@ -292,6 +407,6 @@ describe('the Google bridge', () => {
     expect(signedOut.log).toContain('Connect the Connector again');
     const unknown = await session('calendar', google, env).end();
     expect(unknown.code).toBe(2);
-    expect(unknown.log).toContain('docs, sheets, drive');
+    expect(unknown.log).toContain('docs, sheets, drive, gmail');
   });
 });

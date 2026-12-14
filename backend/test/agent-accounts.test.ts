@@ -66,7 +66,7 @@ describe('a fresh install', () => {
     const daemon = await start({ signedIn: false });
     expect(await accounts(daemon)).toEqual({
       data: [],
-      meta: { next_cursor: null, active_account_id: null, smart_pick: null },
+      meta: { next_cursor: null, active_account_id: null, smart_pick: null, removed: [] },
     });
   });
 
@@ -105,7 +105,12 @@ describe('the first account', () => {
       }),
     ]);
     expect(list.data[0]).not.toHaveProperty('config_dir');
-    expect(list.meta).toEqual({ next_cursor: null, active_account_id: list.data[0]?.id, smart_pick: null });
+    expect(list.meta).toEqual({
+      next_cursor: null,
+      active_account_id: list.data[0]?.id,
+      smart_pick: null,
+      removed: [],
+    });
   });
 });
 
@@ -1033,6 +1038,39 @@ describe('removing an account', () => {
     expect((await api(daemon).get(`/sessions/${id}/messages`)).body.data).toHaveLength(2);
   });
 
+  it('keeps a removed account’s email, so its usage reads by it with Removed, after it is added back too', async () => {
+    const daemon = await start();
+    const personal = await addSignedIn(daemon, 'personal');
+    await api(daemon).post(`/agent-accounts/${personal.id}/activate`);
+    await converse(daemon, daemon.createSession(), 'go');
+    const [primary] = (await accounts(daemon)).data.filter((account) => account.id !== personal.id);
+    await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
+
+    expect((await api(daemon).delete(`/agent-accounts/${personal.id}`)).status).toBe(204);
+    expect((await accounts(daemon)).meta.removed).toEqual([
+      { id: personal.id, email: 'personal@example.com', label: 'personal@example.com', removed_at: expect.any(String) },
+    ]);
+    const usage = (await api(daemon).get('/agent-accounts/usage?range=7d')).body.data;
+    expect(usage.accounts.find((one: { account_id: string }) => one.account_id === personal.id)).toMatchObject({
+      label: 'personal@example.com',
+      removed: true,
+      runs: 1,
+    });
+
+    // Added back, in another case: a new id, and the old id still names what it spent.
+    const back = await addSignedIn(daemon, 'Personal');
+    expect((await accounts(daemon)).meta.removed).toMatchObject([{ id: personal.id, email: 'personal@example.com' }]);
+    const after = (await api(daemon).get('/agent-accounts/usage?range=7d')).body.data;
+    expect(
+      after.accounts
+        .filter((one: { account_id: string }) => [personal.id, back.id].includes(one.account_id))
+        .map((one: { label: string; removed: boolean; runs: number }) => [one.label, one.removed, one.runs]),
+    ).toEqual([
+      ['Personal@example.com', false, 0],
+      ['personal@example.com', true, 1],
+    ]);
+  });
+
   it('hands the active account to another signed-in one when it is removed', async () => {
     const daemon = await start();
     const personal = await addSignedIn(daemon, 'personal');
@@ -1057,6 +1095,8 @@ describe('removing an account', () => {
     const added = await api(daemon).post('/agent-accounts');
     await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
     expect((await api(daemon).delete(`/agent-accounts/${added.body.data.account.id}`)).status).toBe(204);
+    // It never signed in, so it spent nothing to name.
+    expect((await accounts(daemon)).meta.removed).toEqual([]);
   });
 
   it('refuses an account with a run going', async () => {

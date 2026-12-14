@@ -7,6 +7,7 @@ import {
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
   ErrorCode,
+  type RemovedClaudeAccount,
   SignInVia,
   type SmartPick,
   SwitchReason,
@@ -21,7 +22,7 @@ import { type AuthLogin, CLAUDE_CLI, type ClaudeCli, LOGIN_TIMEOUT_MS } from '..
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
-import { claudeAccounts, nowIso, sessions } from '../db/schema';
+import { claudeAccounts, nowIso, removedClaudeAccounts, sessions } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -260,7 +261,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   list(): {
     data: ClaudeAccount[];
-    meta: { next_cursor: null; active_account_id: string | null; smart_pick: SmartPick | null };
+    meta: {
+      next_cursor: null;
+      active_account_id: string | null;
+      smart_pick: SmartPick | null;
+      removed: RemovedClaudeAccount[];
+    };
   } {
     const setting = this.setting();
     const rows = this.rows();
@@ -280,8 +286,23 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         is_active: row.id === setting.active_account_id,
         ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
       })),
-      meta: { next_cursor: null, active_account_id: setting.active_account_id, smart_pick: smartPick },
+      meta: {
+        next_cursor: null,
+        active_account_id: setting.active_account_id,
+        smart_pick: smartPick,
+        removed: this.removed(),
+      },
     };
+  }
+
+  /** The accounts the operator removed, kept so the usage they spent still reads by email. */
+  removed(): RemovedClaudeAccount[] {
+    return this.store.db
+      .select()
+      .from(removedClaudeAccounts)
+      .orderBy(asc(removedClaudeAccounts.removedAt))
+      .all()
+      .map((row) => ({ id: row.id, email: row.email, label: row.label, removed_at: row.removedAt }));
   }
 
   one(id: string): ClaudeAccount {
@@ -843,6 +864,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .all();
       for (const session of updated) emitSessionUpdated(emit, session);
       tx.delete(claudeAccounts).where(eq(claudeAccounts.id, id)).run();
+      // One that never signed in spent nothing, so there is no history to name.
+      if (account.email !== null || account.label !== NEW_ACCOUNT_LABEL) {
+        tx.insert(removedClaudeAccounts)
+          .values({ id, email: account.email, label: account.label, removedAt: nowIso })
+          .run();
+      }
       emit('account.removed', { account_id: id });
     });
     await rm(this.configDir(account), { recursive: true, force: true });
