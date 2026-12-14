@@ -26,6 +26,19 @@ describe('McpConnectionTester', () => {
     expect(result.status).toBe(HealthStatus.Fail);
     expect(result.detail).toBe('Fatal error: password authentication failed for user "reader" (***)');
   });
+
+  it('hides a short password where it stands alone, but not a short value inside a number', async () => {
+    const script = path.join(await tempDir(), 'server.js');
+    await writeFile(
+      script,
+      "console.error('MCP error -32001: Request timed out for redis://u:' + process.env.REDIS_PWD + '@db.example.com'); process.exit(1);",
+    );
+    const result = await new McpConnectionTester('test').run(ConnectionType.Redis, {
+      target: `${process.execPath} ${script}`,
+      env: { REDIS_HOST: 'db.example.com', REDIS_PORT: '6379', REDIS_DB: '0', REDIS_PWD: 'pw12' },
+    });
+    expect(result.detail).toBe('MCP error -32001: Request timed out for redis://u:***@***');
+  });
 });
 
 describe('McpConnectionTester answers', () => {

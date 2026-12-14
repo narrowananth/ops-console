@@ -7,6 +7,19 @@
 
 A Connection that loses its password, a Connector that signs out or an MCP server that stops starting shows as failing only when the operator opens its page and a check happens to run. The agent then fails halfway through a run on it. The operator wants the console to check on a schedule and say when something breaks or comes back.
 
+The operator also asked for the console to reconnect on its own. A week of one console's checks showed why it did not:
+
+- Every Connection that failed with a timeout, a closed connection or a server that did not finish starting (111 of 111)
+  was checked within 90 seconds of the Mac going to sleep. Of the checks that passed, 35% were. At night the Mac sleeps
+  in dark wakes, running for a few seconds every few minutes, and a check started then times out.
+- Nothing checked a failed item again before its area's next run: with 6 hours, a failed Connection waited 5 hours on
+  average, and most were back by then.
+- The "daemon stalled" warnings in the log were the Mac asleep, not the daemon busy: 1,049 of 1,069 fell in a sleep, and
+  so did all 454 of 5 seconds or more. Awake, none passed 0.9 seconds. Node's clock runs on while the Mac sleeps.
+- A server that failed to connect, even on a DNS error while the Mac had no network, was kept as `auth`, needing a
+  sign-in.
+- A Redis Connection's `REDIS_DB=0` was masked inside numbers, so "MCP error -32001" read "MCP error -32******1".
+
 ## Behavior
 
 1. Connections and Integrations are two areas, each checked on a schedule: every 30 minutes, 1 hour, 2 hours, 6 hours, 12 hours, 24 hours, or off. Defaults are 2 hours for Connections and 1 hour for Integrations. The daemon runs the checks, so they happen with no browser open. The interval is the setting `health_checks`, one per area. Integrations sets its own on its page; the Connections interval is set through the API.
@@ -24,6 +37,15 @@ A Connection that loses its password, a Connector that signs out or an MCP serve
     Connector already reads as its server. A server that fails while its Connector's own check passes (a CLI, a Google
     sign-in) fails that Connector's item with "MCP Server <name>: <reason>", and the Connector's pane names it too. The
     chip, the sidebar count and Needs attention then count the same items.
+13. The operator asked for the console to reconnect on its own, so a check that reads `fail` is retried: 1 minute after
+    it, then 5 minutes after the retry fails, then 15. A third failed retry leaves the item to its area's next run. A
+    check that answers ends the retries; `auth` is not retried, as it needs the operator. Only an item its area's run
+    checks is retried, so one turned off ends its retries, and a retry waits while the operator's own check runs.
+14. A Mac that sleeps in dark wakes runs the daemon for a few seconds at a time, and every check started then times
+    out. The daemon reads a jump of the clock as a sleep. Until the Mac has stayed awake for 60 seconds, no scheduled
+    run or retry starts. Then every area that is not off runs once, as a Check now does; an area whose run is under
+    way runs again once it ends.
+15. Checks of both areas and retries share two places: never more than two checks run at once.
 
 ## Settled
 
@@ -89,7 +111,7 @@ The check strip and problem chip at the top of Integrations, the history stripe,
 
 ## Seams
 
-- **Daemon** (`backend/test/health-watch.test.ts`): 1 to 6, 9, 11.
+- **Daemon** (`backend/test/health-watch.test.ts`): 1 to 6, 9, 11, 13 to 15.
 - **Browser** (`frontend/e2e/health-watch.spec.ts`): 4 to 8, 10.
 
 ## Out of scope

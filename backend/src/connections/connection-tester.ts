@@ -5,6 +5,7 @@ import { type ConnectionTestResult, type ConnectionType, HealthStatus } from '@o
 import { splitCommand } from '../mcp/command-line';
 import { materialize, packagesBase } from '../mcp/launcher';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from '../mcp/npm-packages';
+import { scrubValues } from '../secrets/secret-values';
 import { type Launch, pingFor } from './launch';
 
 export const CONNECTION_TESTER = Symbol('CONNECTION_TESTER');
@@ -208,7 +209,5 @@ function firstText(result: object): string {
 
 /** No response carries a secret (Behavior 10). */
 function scrub(text: string, launch: Launch): string {
-  let out = text.slice(0, 300);
-  for (const value of Object.values(launch.env)) if (value.length > 0) out = out.split(value).join('***');
-  return out;
+  return scrubValues(text.slice(0, 300), Object.values(launch.env));
 }

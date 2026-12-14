@@ -40,12 +40,20 @@ const INTERVAL_MS: Record<HealthInterval, number | null> = {
   [HealthInterval.Off]: null,
 };
 
-/** Checks of one run that go at the same time. */
+/** Checks that go at the same time, both areas and retries together (Behavior 15). */
 const CONCURRENCY = 2;
+/** After a check reads `fail`, its retries: 1, 5, then 15 minutes after the one before (Behavior 13). */
+const RETRY_AFTER_MS = [1 * MINUTE, 5 * MINUTE, 15 * MINUTE];
+/** How often the daemon reads the clock to notice a sleep. */
+const CLOCK_EVERY_MS = 5_000;
+/** A clock that moved this much more than it should have means the Mac slept. */
+const SLEPT_AFTER_MS = 10_000;
+/** The Mac counts as awake, not in a dark wake, once it has run this long without sleeping (Behavior 14). */
+const AWAKE_FOR_MS = MINUTE;
 /** A job waits this long, then looks again, while the operator's own check or registration runs. */
 const OPERATOR_WAIT_MS = 2_000;
-/** How often the scheduler looks at whether an area is due. */
-const TICK_MS = 30_000;
+/** How often the scheduler looks at whether an area or a retry is due. */
+const TICK_MS = CLOCK_EVERY_MS;
 /** The first look after the daemon starts, so start-up is not slowed by it. */
 const FIRST_TICK_MS = 20_000;
 /** The stripe keeps this many checks. */
@@ -64,6 +72,12 @@ const AREA_OF: Record<CheckTarget, HealthArea> = {
 };
 
 type Point = { status: HealthStatus; at: string };
+/** A failed item's retries: how many ran, and when the next is due (`null` while one runs). */
+type Retry = { target: CheckTarget; id: string; ran: number; due: number | null };
+/** One item a run checks. */
+type Job = { target: CheckTarget; id: string; check: () => Promise<unknown> };
+
+const keyOf = (target: CheckTarget, id: string) => `${target}\n${id}`;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -114,6 +128,15 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
   private stopping = false;
   private readonly lastRun = new Map<HealthArea, number>();
   private readonly running = new Map<HealthArea, { done: number; total: number }>();
+  private readonly retries = new Map<string, Retry>();
+  /** Checks running now, across both areas and retries, and the ones waiting for a place. */
+  private busy = 0;
+  private readonly waiting: (() => void)[] = [];
+  /** The clock at its last reading, and when the Mac last woke; `null` until a sleep was seen. */
+  private lastClock: number | null = null;
+  private wokeAt: number | null = null;
+  /** The areas to check again after a sleep, once each one's run under way ends. */
+  private readonly wakeRecheck = new Set<HealthArea>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -139,8 +162,15 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       const last = this.lastCheckedIn(area);
       if (last !== null) this.lastRun.set(area, last);
     }
-    const first = setTimeout(() => this.tick(), FIRST_TICK_MS);
-    const every = setInterval(() => this.tick(), TICK_MS);
+    let started = false;
+    const first = setTimeout(() => {
+      started = true;
+      this.tick();
+    }, FIRST_TICK_MS);
+    const every = setInterval(() => {
+      this.clock(Date.now());
+      if (started) this.tick();
+    }, TICK_MS);
     first.unref();
     every.unref();
     this.timers = [first, every];
@@ -155,24 +185,82 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     return this.settings.get(HEALTH_CHECKS, healthChecksSettingSchema);
   }
 
-  /** Starts every area that is due. */
+  /**
+   * Reads the clock: a jump means the Mac slept. Its dark wakes run the daemon a few seconds at a time, so nothing
+   * scheduled starts until it has stayed awake `AWAKE_FOR_MS` (Behavior 14). A reading older than the last is ignored.
+   */
+  clock(now: number): void {
+    const last = this.lastClock;
+    if (last !== null && now <= last) return;
+    this.lastClock = now;
+    if (last !== null && now - last > CLOCK_EVERY_MS + SLEPT_AFTER_MS) {
+      this.wokeAt = now;
+      for (const area of Object.values(HealthArea)) this.wakeRecheck.add(area);
+    }
+  }
+
+  /** Starts every area that is due, the recheck after a sleep, and the retries that are due. */
   tick(now = Date.now()): void {
+    if (this.wokeAt !== null && now - this.wokeAt < AWAKE_FOR_MS) return;
     const setting = this.intervals();
     for (const area of Object.values(HealthArea)) {
       const every = INTERVAL_MS[setting[area]];
+      if (every === null) this.wakeRecheck.delete(area);
+      // A recheck for an area that is running waits for that run to end.
       if (every === null || this.running.has(area)) continue;
       const last = this.lastRun.get(area);
-      if (last === undefined || now - last >= every) void this.run(area).catch(this.failed);
+      if (this.wakeRecheck.has(area) || last === undefined || now - last >= every) {
+        this.wakeRecheck.delete(area);
+        void this.run(area, now).catch(this.failed);
+      }
+    }
+    for (const [key, retry] of this.retries) {
+      // A run of the item's area checks it anyway.
+      if (retry.due === null || retry.due > now || this.running.has(AREA_OF[retry.target])) continue;
+      retry.due = null;
+      void this.retry(key, retry).catch(this.failed);
+    }
+  }
+
+  /** One retry, of an item its area's run still checks, after the operator's own check and in a free place. */
+  private async retry(key: string, retry: Retry): Promise<void> {
+    const mine = () => this.retries.get(key) === retry;
+    try {
+      const item = (await this.work(AREA_OF[retry.target])).find(
+        (one) => one.target === retry.target && one.id === retry.id,
+      );
+      if (!item) return;
+      while (this.connections.busy() && !this.stopping) await sleep(OPERATOR_WAIT_MS);
+      await this.inTurn(item.check);
+    } catch (error) {
+      this.logger.debug(`a retry of ${retry.id} failed to run: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      // A check that sent no answer to move it on, or an item no longer checked, ends its retries.
+      if (mine() && retry.due === null) this.retries.delete(key);
+    }
+  }
+
+  /** Runs `work` in one of the `CONCURRENCY` places that the checks of both areas and the retries share. */
+  private async inTurn<T>(work: () => Promise<T>): Promise<T> {
+    if (this.busy >= CONCURRENCY) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    else this.busy += 1;
+    try {
+      return await work();
+    } finally {
+      // A waiter takes this place over, so the count stays.
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.busy -= 1;
     }
   }
 
   /** Checks everything in the area, a few at a time, and settles when the last one answered. */
-  async run(area: HealthArea): Promise<void> {
+  async run(area: HealthArea, now = Date.now()): Promise<void> {
     if (this.running.has(area)) return;
     // Marked before the list is read, so a second click or tick does not start another run.
     const state = { done: 0, total: 0 };
     this.running.set(area, state);
-    this.lastRun.set(area, Date.now());
+    this.lastRun.set(area, now);
     const work = await this.work(area);
     state.total = work.length;
     try {
@@ -182,7 +270,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
           // The operator's own check or registration goes first.
           while (this.connections.busy() && !this.stopping) await sleep(OPERATOR_WAIT_MS);
           try {
-            await job();
+            await this.inTurn(job.check);
           } catch (error) {
             this.logger.debug(`a ${area} check failed to run: ${error instanceof Error ? error.message : error}`);
           }
@@ -192,7 +280,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
     } finally {
       this.running.delete(area);
-      this.lastRun.set(area, Date.now());
+      this.lastRun.set(area, Math.max(now, Date.now()));
     }
   }
 
@@ -201,23 +289,34 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     void this.run(area).catch(this.failed);
   }
 
-  private async work(area: HealthArea): Promise<(() => Promise<unknown>)[]> {
+  /** What a run of the area checks, each item with its check. */
+  private async work(area: HealthArea): Promise<Job[]> {
     if (area === HealthArea.Connections) {
       return this.store.db
         .select()
         .from(connections)
         .all()
         .filter((row) => row.access !== 'none')
-        .map((row) => () => this.connections.check(row.id, { scheduled: true }));
+        .map((row) => ({
+          target: CheckTarget.Connection,
+          id: row.id,
+          check: () => this.connections.check(row.id, { scheduled: true }),
+        }));
     }
-    const jobs: (() => Promise<unknown>)[] = [];
+    const jobs: Job[] = [];
     for (const connector of (await this.connectors.list()).data) {
-      if (connector.status !== HealthStatus.Off) jobs.push(() => this.connectors.check(connector.id));
+      if (connector.status !== HealthStatus.Off) {
+        jobs.push({
+          target: CheckTarget.Connector,
+          id: connector.id,
+          check: () => this.connectors.check(connector.id),
+        });
+      }
     }
     // The kept readings name the servers; each is then read alone, never by a Probe of every server.
     for (const server of (await this.mcp.list({ probe: false })).data) {
       if (server.registered && server.enabled && !checkedWithConnector(server.used_by)) {
-        jobs.push(() => this.mcp.checkOne(server.name));
+        jobs.push({ target: CheckTarget.McpServer, id: server.name, check: () => this.mcp.checkOne(server.name) });
       }
     }
     return jobs;
@@ -226,8 +325,10 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
   /** Keeps one check, and says so when it turned a working thing into a failing one or back. */
   private async record(event: Extract<WsEvent, { event: 'connection.checked' }>): Promise<void> {
     const { target, id, status, detail, latency_ms: latency } = event.data;
-    if (status === HealthStatus.Off || status === HealthStatus.Checking) return;
+    if (status === HealthStatus.Checking) return;
     if (target === CheckTarget.McpServer && this.connectionServers.names().has(id)) return;
+    this.planRetry(target, id, status);
+    if (status === HealthStatus.Off) return;
     const at = event.at;
     const previous = this.store.db
       .select()
@@ -269,6 +370,22 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
         recovered: !nowFailing,
       },
     });
+  }
+
+  /** A `fail` starts or moves on the item's retries; an answer, or a sign-in to fix, ends them (Behavior 13). */
+  private planRetry(target: CheckTarget, id: string, status: HealthStatus): void {
+    const key = keyOf(target, id);
+    if (status !== HealthStatus.Fail) {
+      this.retries.delete(key);
+      return;
+    }
+    const retry = this.retries.get(key);
+    // Another event of the same check, or a check while a retry waits, moves nothing.
+    if (retry && retry.due !== null) return;
+    const ran = retry ? retry.ran + 1 : 0;
+    const wait = RETRY_AFTER_MS[ran];
+    if (wait === undefined) this.retries.delete(key);
+    else this.retries.set(key, { target, id, ran, due: Date.now() + wait });
   }
 
   private async nameOf(target: CheckTarget, id: string): Promise<string> {

@@ -46,6 +46,7 @@ import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/han
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
 import { headerSecrets } from '../secrets/header-secrets';
+import { scrubValues } from '../secrets/secret-values';
 import {
   configFile,
   type RegisteredServer,
@@ -1771,8 +1772,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         emit('connection.checked', {
           target: CheckTarget.McpServer,
           id: name,
-          status: server?.status === 'connected' ? HealthStatus.Ok : server ? HealthStatus.Auth : HealthStatus.Fail,
-          detail: server?.error ? scrub(server.error, secrets.get(name) ?? []) : null,
+          status:
+            server?.status === 'connected'
+              ? HealthStatus.Ok
+              : server?.status === 'needs-auth'
+                ? HealthStatus.Auth
+                : HealthStatus.Fail,
+          detail: server?.error ? scrubValues(server.error, secrets.get(name) ?? []) : null,
           latency_ms: null,
         });
       }
@@ -1906,13 +1912,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         scope: projectItem ? McpScope.Project : entry.scope,
         repo_id: projectItem?.repoId ?? null,
         transport,
-        target: scrub(target, secrets),
+        target: scrubValues(target, secrets),
         config_file: projectItem
           ? projectItem.file
           : configFile((owner as NonNullable<typeof owner>).account.configDir),
         auth: hasHeaders ? McpAuth.Headers : transport === McpTransport.Stdio ? McpAuth.None : McpAuth.Oauth,
         status: enabled ? reading.status : HealthStatus.Off,
-        status_detail: enabled && reading.detail !== null ? scrub(reading.detail, secrets) : null,
+        status_detail: enabled && reading.detail !== null ? scrubValues(reading.detail, secrets) : null,
         tools: enabled && reading.status === HealthStatus.Ok ? reading.tools : [],
         tool_count: enabled && reading.status === HealthStatus.Ok ? reading.tools.length : 0,
         env_keys: envKeys,
@@ -2046,13 +2052,6 @@ function nonBlank(values: Record<string, string>): Record<string, string> {
 function envSecrets(env: Record<string, string>): string[] {
   const values = Object.values(env);
   return [...values, ...values.flatMap(headerSecrets)];
-}
-
-/** No response carries an env var or header value (Behavior 15). */
-function scrub(text: string, secrets: string[]): string {
-  let out = text;
-  for (const secret of secrets) if (secret !== '') out = out.split(secret).join('***');
-  return out;
 }
 
 /** An address without its closing slash, so `https://host/mcp` and `https://host/mcp/` read as one. */

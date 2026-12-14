@@ -22,9 +22,13 @@ import { normalizeAddress } from './addresses';
 import {
   BROWSER_OPTIONS,
   type BrowserOptions,
+  chromeFrameworkMissing,
   DEFAULT_IDLE_MS,
   findChrome,
+  missingLibrary,
   openInDefaultBrowser,
+  runningChromeVersions,
+  runningProcesses,
 } from './browser-options';
 import { BrowserTab, type TabHooks } from './browser-tab';
 import { killOrphanChromes } from './orphans';
@@ -47,6 +51,7 @@ const LAUNCH_ARGS = [
   '--force-device-scale-factor=2',
 ];
 const CHROME_STOPPED = 'Chrome stopped. Close this tab and open a new one.';
+const UPDATE_WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, then try again.';
 
 type Slot = {
   sessionId: string;
@@ -70,6 +75,8 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private readonly slots = new Map<string, Slot>();
   private readonly byId = new Map<string, BrowserTab>();
   private readonly idleMs: number;
+  /** The Chrome processes running when a launch died for a missing library: none is tried again until they change. */
+  private refusedWith: string | null = null;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -163,6 +170,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const slot = await this.slotFor(sessionId);
+    if (!slot.context) await this.refuseWhileUpdateWaits();
     slot.context ??= this.launch(slot);
     const context = await slot.context;
     const page = slot.spare ?? (await context.newPage());
@@ -193,6 +201,31 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     return fresh;
   }
 
+  /**
+   * Throws while Chrome has an update waiting: its app names a framework that is not on disk, or a launch died for a
+   * missing library and the versions the running Chromes load have not changed since: Chrome was not relaunched.
+   */
+  private async refuseWhileUpdateWaits(): Promise<void> {
+    const executable = findChrome(this.options.chromePath);
+    if (executable === null) return;
+    const waiting =
+      (await chromeFrameworkMissing(executable)) ||
+      (this.refusedWith !== null && this.refusedWith === (await this.chromes(executable)));
+    if (waiting) throw new ApiError(503, ErrorCode.ChromeUpdateWaiting, UPDATE_WAITING);
+    this.refusedWith = null;
+  }
+
+  /** The versions the operator's Chromes of this app run, the console's own headless ones left out. */
+  private async chromes(executable: string): Promise<string> {
+    const processes = await (this.options.processes ?? runningProcesses)().catch(() => []);
+    const profiles = path.join(this.dataDir, 'browser');
+    return runningChromeVersions(
+      executable,
+      processes,
+      (command) => command.includes('--headless') || command.includes(profiles),
+    );
+  }
+
   /** Playwright loads with the first tab: its code takes over 100 ms of the daemon's thread to read. */
   private launch(slot: Slot): Promise<BrowserContext> {
     return import('playwright-core')
@@ -211,10 +244,16 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
         context.on('close', () => this.onChromeExit(slot));
         return context;
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         slot.context = null;
         if (slot.tabs.length === 0) this.slots.delete(slot.sessionId);
-        const reason = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+        const message = error instanceof Error ? error.message : String(error);
+        const executable = findChrome(this.options.chromePath);
+        if (missingLibrary(message) && executable !== null) {
+          this.refusedWith = await this.chromes(executable);
+          throw new ApiError(503, ErrorCode.ChromeUpdateWaiting, UPDATE_WAITING);
+        }
+        const reason = message.split('\n')[0];
         throw new ApiError(503, ErrorCode.ChromeMissing, `Chrome did not start: ${reason}`);
       });
   }
