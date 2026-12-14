@@ -4,7 +4,15 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { CONNECTOR_ORDER, ConnectorId, ErrorCode, HealthStatus, McpTransport, type WsEvent } from '@ops-console/shared';
+import {
+  CONNECTOR_ORDER,
+  ConnectorId,
+  DEFAULT_CONNECTOR_CONFIG,
+  ErrorCode,
+  HealthStatus,
+  McpTransport,
+  type WsEvent,
+} from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +20,7 @@ import { ApiError } from '../src/common/errors';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { ConnectorsService } from '../src/connectors/connectors.service';
 import { LoopbackGoogleAuth } from '../src/connectors/google-auth';
-import { connectors } from '../src/db/schema';
+import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -136,6 +144,53 @@ const checks = (events: WsEvent[]) =>
   events.flatMap((event) =>
     event.event === 'connection.checked' && event.data.target === 'connector' ? [event.data] : [],
   );
+const readJson = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined);
+
+/**
+ * Delete, and what it leaves: the Connector off with its default settings and no check, and, for `server`, no entry
+ * in any folder, no sign-in Claude Code kept there, no row in MCP servers and no Keychain item the console held for
+ * it. No answer read after it holds any of `secrets`.
+ */
+async function deleted(ctx: Ctx, id: ConnectorId, server: string | null, secrets: string[] = []): Promise<Row> {
+  const response = await api(ctx.daemon).delete(`/connectors/${id}`);
+  expect(response.status).toBe(200);
+  expect(response.body.data).toMatchObject({
+    status: 'off',
+    status_detail: null,
+    account_label: null,
+    login: null,
+    last_checked_at: null,
+    sign_in: null,
+    pick: null,
+    check: null,
+  });
+  const { secret_stored: _held, ...config } = response.body.data.config;
+  expect(config).toEqual(DEFAULT_CONNECTOR_CONFIG[id]);
+  if (server !== null) {
+    for (const key of [`mcp:${server}`, `mcp-argv:${server}`, `mcp-sign-in:${server}`, `mcp-client-secret:${server}`])
+      expect(ctx.keychain.values.has(key), key).toBe(false);
+    for (const dir of ctx.dirs) {
+      expect(readJson(path.join(dir, '.claude.json'))?.mcpServers?.[server], dir).toBeUndefined();
+      expect(readJson(path.join(dir, 'fake-mcp-auth.json')) ?? [], dir).not.toContain(server);
+      expect(readJson(path.join(dir, 'fake-mcp-client-secrets.json'))?.[server], dir).toBeUndefined();
+    }
+    expect(await mcpServer(ctx, server)).toBeUndefined();
+  }
+  const history = ctx.daemon.app
+    .get<Store>(STORE)
+    .db.select()
+    .from(healthChecks)
+    .all()
+    .filter((row) => row.targetId === id || row.targetId === server);
+  expect(history).toEqual([]);
+  const said = JSON.stringify([
+    response.body,
+    (await api(ctx.daemon).get('/connectors')).body,
+    (await api(ctx.daemon).get('/mcp-servers')).body,
+  ]);
+  for (const secret of secrets) expect(said).not.toContain(secret);
+  return response.body.data;
+}
 
 describe('listing', () => {
   it('returns every Connector in the fixed order, off, with their default config', async () => {
@@ -792,6 +847,52 @@ describe('disconnecting', () => {
   });
 });
 
+describe('deleting', () => {
+  it('answers with a Connector that never connected as it was, and refuses an unknown one', async () => {
+    const ctx = await start();
+    await deleted(ctx, ConnectorId.Sentry, 'sentry');
+    const unknown = await api(ctx.daemon).delete('/connectors/nope');
+    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'validation_failed']);
+  });
+
+  it("leaves the CLI signed in and GitHub's server gone, with the gh token copy it held", async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/github/connect', {});
+    await until(
+      () => mcpServer(ctx, 'github'),
+      (server) => server?.registered === true,
+      'the github registration',
+    );
+    await until(
+      () => one(ctx, 'github'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the sign-in',
+    );
+    await deleted(ctx, ConnectorId.Github, 'github', ['gho_example_token']);
+    expect(ctx.tools.github).toBe('octo-operator');
+  });
+
+  it('keeps the Atlassian server while Bitbucket still uses it, and deletes it with the last one', async () => {
+    const ctx = await start();
+    for (const dir of ctx.dirs) ctx.probe.set(dir, 'atlassian', { status: 'needs-auth' });
+    await api(ctx.daemon).post('/connectors/bitbucket/connect', {});
+    await until(
+      () => one(ctx, 'bitbucket'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    await api(ctx.daemon).post('/connectors/jira/connect', {});
+    await until(
+      () => one(ctx, 'jira'),
+      (row) => row.status === 'ok',
+      'the Jira check',
+    );
+    await deleted(ctx, ConnectorId.Jira, null);
+    expect(await mcpServer(ctx, 'atlassian')).toMatchObject({ registered: true });
+    await deleted(ctx, ConnectorId.Bitbucket, 'atlassian');
+  });
+});
+
 describe('needing a Connector', () => {
   it('refuses an action whose Connector is not ok, naming it', async () => {
     const ctx = await start();
@@ -1039,6 +1140,20 @@ describe('Google Connectors', () => {
     expect(registered(ctx, 'google-sheets').every((entry) => entry !== undefined)).toBe(true);
   });
 
+  it('Delete removes the refresh token and the server from every account, revokes nothing, and leaves the others', async () => {
+    const ctx = await start({ google: 'shipped' });
+    const google = ctx.google as FakeGoogle;
+    for (const id of ['google_docs', 'google_sheets']) {
+      await api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+      await signInAs(ctx, id, `${id}@example.com`);
+    }
+    const token = JSON.parse((await ctx.keychain.get('mcp:google-docs')) as string).GOOGLE_REFRESH_TOKEN as string;
+    await deleted(ctx, ConnectorId.GoogleDocs, 'google-docs', [token]);
+    expect(google.revoked.size).toBe(0);
+    expect(await one(ctx, 'google_sheets')).toMatchObject({ status: 'ok' });
+    expect(registered(ctx, 'google-sheets').every((entry) => entry !== undefined)).toBe(true);
+  });
+
   it('checks a connected Google Connector again in the background when its last check is old', async () => {
     const ctx = await start({ google: 'shipped' });
     const google = ctx.google as FakeGoogle;
@@ -1214,6 +1329,16 @@ describe('Slack app', () => {
     await api(ctx.daemon).post('/connectors/slack/connect', {});
     await connected(ctx);
     for (const dir of ctx.dirs) expect(slackIn(dir).oauth).toEqual({ clientId: OWN_ID, callbackPort: 3118 });
+  });
+
+  it("Delete signs Claude Code out of Slack in every account, removes the server and goes back to Claude's app", async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/connectors/slack/connect', { slack_app: 'own', client_id: OWN_ID });
+    await connected(ctx);
+    // Each account signed in to Slack on its own.
+    for (const dir of ctx.dirs) writeFileSync(path.join(dir, 'fake-mcp-auth.json'), JSON.stringify(['slack']));
+    const gone = await deleted(ctx, ConnectorId.Slack, 'slack');
+    expect(gone).toMatchObject({ via: 'Slack MCP', config: { slack_app: 'claude', client_id: '' } });
   });
 });
 
@@ -1818,6 +1943,44 @@ describe('Render Connector', () => {
     // GitHub's own token and server stay.
     expect(ctx.keychain.values.has('mcp:github')).toBe(true);
     expect((await one(ctx, 'github')).status).toBe('ok');
+  });
+
+  it('Delete removes the server everywhere, the key and the check history, connected or after a Disconnect', async () => {
+    const ctx = await start();
+    await connectWith(ctx, KEY);
+    await ready(ctx, 'the connect');
+    // The automatic checks kept a reading of the Connector and of its server.
+    ctx.daemon.app.get<Store>(STORE).write((tx) => {
+      for (const [target, id] of [
+        ['connector', 'render'],
+        ['mcp_server', 'render'],
+        ['connector', 'terraform'],
+      ] as const) {
+        tx.insert(healthChecks)
+          .values({ id: `${target}-${id}`, target, targetId: id, status: 'ok', checkedAt: new Date().toISOString() })
+          .run();
+      }
+    });
+    await deleted(ctx, ConnectorId.Render, 'render', [KEY]);
+    // Another Connector's history stays.
+    expect(
+      ctx.daemon.app
+        .get<Store>(STORE)
+        .db.select()
+        .from(healthChecks)
+        .all()
+        .map((row) => row.targetId),
+    ).toEqual(['terraform']);
+    expect(await filesHolding(ctx.daemon.dataDir, KEY)).toEqual([]);
+    const refused = await api(ctx.daemon).post('/connectors/render/connect', {});
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+
+    // Disconnect leaves the server listed as removed, its removal still running; Delete waits for it and takes the row.
+    await connectWith(ctx, NEW_KEY);
+    await ready(ctx, 'the second connect');
+    await api(ctx.daemon).delete('/connectors/render/credentials');
+    expect(await mcpServer(ctx, 'render')).toMatchObject({ registered: false });
+    await deleted(ctx, ConnectorId.Render, 'render', [NEW_KEY]);
   });
 });
 
@@ -2485,6 +2648,26 @@ describe('Jenkins Connector', () => {
     // Once disconnected, nothing is held and a Connect needs a token again.
     const refused = await connect(ctx, { url: jenkins.url, username: 'ops' });
     expect(refused.status).toBe(400);
+  });
+
+  it('Delete removes the server, the header with its token, the URL and the username, and leaves the other Connectors', async () => {
+    const ctx = await start();
+    const jenkins = await standIn();
+    await api(ctx.daemon).post('/connectors/render/connect', { api_key: 'rnd_marker7Qz93kLmWp2xVbN8' });
+    await until(
+      () => one(ctx, 'render'),
+      (row) => row.status === 'ok' && row.sign_in === null,
+      'the render connect',
+    );
+    await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN });
+    await ready(ctx, 'the connect');
+    // A Connector's server is deleted from its Connector, which clears what it keeps beside the server.
+    const refused = await api(ctx.daemon).delete('/mcp-servers/jenkins');
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'invalid_state']);
+    await deleted(ctx, ConnectorId.Jenkins, 'jenkins', [TOKEN, basic('ops', TOKEN)]);
+    expect(await filesHolding(ctx.daemon.dataDir, TOKEN)).toEqual([]);
+    expect(ctx.keychain.values.has('mcp:render')).toBe(true);
+    expect((await one(ctx, 'render')).status).toBe('ok');
   });
 });
 
@@ -3346,6 +3529,22 @@ describe('Microsoft 365 Connector', () => {
     expect(ctx.ms365.state().signedIn).toBe(true);
     await gone(ctx);
   });
+
+  it('Delete runs --logout and removes the server from every account and MCP servers; a failed --logout says so', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    await deleted(ctx, ConnectorId.Microsoft365, 'ms365');
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--logout']);
+    expect(ctx.ms365.state().signedIn).toBe(false);
+
+    ctx.ms365.set({ finish: null });
+    await signIn(ctx);
+    ctx.ms365.set({ logout: 'fail' });
+    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365');
+    expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
+    expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
+    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+  });
 });
 
 describe('Gmail Connector', () => {
@@ -3556,6 +3755,18 @@ describe('Gmail Connector', () => {
     await connect(ctx, {});
     await settledAs(ctx, 'ok', 'the connect again');
     expect(await mcpServer(ctx, 'gmail')).toMatchObject({ enabled: true });
+  });
+
+  it("Delete removes the server, the held secret, Claude Code's copy and sign-in in every folder, and the client ID", async () => {
+    const ctx = await start();
+    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
+    await settledAs(ctx, 'ok', 'the sign-in');
+    for (const dir of ctx.dirs) writeFileSync(path.join(dir, 'fake-mcp-auth.json'), JSON.stringify(['gmail']));
+    const gone = await deleted(ctx, ConnectorId.Gmail, 'gmail', [SECRET]);
+    expect(gone.config).toEqual({ client_id: '', secret_stored: false });
+    expect(await filesHolding(ctx.daemon.dataDir, SECRET)).toEqual([]);
+    const none = await connect(ctx, { client_secret: SECRET });
+    expect([none.status, none.body.error.code]).toEqual([400, 'validation_failed']);
   });
 
   it('Disconnect removes the server from every folder and the held secret, and keeps the client ID', async () => {
@@ -4105,6 +4316,15 @@ describe('CloudWatch logs Connector', () => {
     expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
   });
 
+  it('Delete clears the profile, region and groups and leaves the AWS profile signed in', async () => {
+    const ctx = await start();
+    signedIn(ctx);
+    await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: GROUPS });
+    registerEarlierCloudWatch(ctx.dirs);
+    await deleted(ctx, ConnectorId.CloudWatchLogs, 'cloudwatch');
+    expect(ctx.tools.awsSignedInProfiles.has('ops')).toBe(true);
+  });
+
   describe('the log group list', () => {
     const groups = (ctx: Ctx, query = '') => api(ctx.daemon).get(`/connectors/cloudwatch_logs/log-groups${query}`);
 
@@ -4409,6 +4629,21 @@ describe('Loki logs Connector', () => {
     expect(ctx.keychain.values.size).toBe(0);
     await ctx.daemon.app.get(McpServersService).settled();
     expect(registered(ctx)).not.toContain('grafana');
+  });
+
+  it("Delete removes Grafana's server, the console's sign-in and both setups' tokens, and both setups' settings", async () => {
+    const ctx = await start();
+    await connect(ctx);
+    await finish(ctx);
+    await status(ctx, 'ok');
+    await api(ctx.daemon).patch('/connectors/loki_logs', {
+      config: { parked: { url: 'http://localhost:3100', org_id: 'local-tenant' } },
+    });
+    ctx.keychain.values.set('connection:loki_logs_token_local', 'local-token-marker');
+    ctx.keychain.values.set('connection:loki_logs_token_prod', 'prod-token-marker');
+    expect(ctx.keychain.values.has('connection:loki_logs_oauth')).toBe(true);
+    await deleted(ctx, ConnectorId.LokiLogs, 'grafana', ['local-token-marker', 'prod-token-marker']);
+    expect([...ctx.keychain.values.keys()]).toEqual([]);
   });
 
   describe('the health check', () => {
@@ -4861,6 +5096,15 @@ describe('New Relic logs Connector with a User API key', () => {
       status: 'off',
       config: { region: 'JP', account_id: '1234567', route: 'mcp' },
     });
+    expect(ctx.keychain.values.has(KEYCHAIN_ITEM)).toBe(false);
+  });
+
+  it('Delete removes the key, and the Region, the account and the route go back to their defaults', async () => {
+    const ctx = await start();
+    ctx.nerdgraph.grant(KEY);
+    await withKey(ctx, { region: 'JP' });
+    await status(ctx, 'ok');
+    await deleted(ctx, ConnectorId.NewRelicLogs, 'newrelic', [KEY]);
     expect(ctx.keychain.values.has(KEYCHAIN_ITEM)).toBe(false);
   });
 

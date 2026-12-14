@@ -267,6 +267,32 @@ describe('the Daemon sign-in', () => {
     expect(await ctx.keychain.get(secretsKey('tracker'))).toBeNull();
   });
 
+  it('Delete removes the bridge from every account, the sign-in and the launcher items, and drops the server from the list', async () => {
+    const ctx = await start();
+    await signInOnce(ctx);
+    const { key, token } = await held(ctx);
+    const answer = await api(ctx.daemon).delete('/mcp-servers/tracker');
+    expect([answer.status, answer.body]).toEqual([204, {}]);
+    for (const key of ['mcp-sign-in:tracker', secretsKey('tracker'), argvKey('tracker')])
+      expect(await ctx.keychain.get(key), key).toBeNull();
+    for (const dir of ctx.dirs) expect((await registered(dir)).tracker, dir).toBeUndefined();
+    expect(await find(ctx)).toBeUndefined();
+    expect(JSON.stringify((await api(ctx.daemon).get('/mcp-servers')).body)).not.toContain(token);
+    // The bridge's own key fetches no token any more.
+    const refused = await api(ctx.daemon).post('/mcp-servers/tracker/bridge-token', { key, url: ctx.host.url });
+    expect(refused.status).toBe(403);
+  });
+
+  it('Delete of a removed server drops its row, and a name the list does not hold is not found', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).delete('/mcp-servers/tracker/credentials');
+    await ctx.daemon.app.get(McpServersService).settled();
+    expect(await find(ctx)).toMatchObject({ registered: false });
+    expect((await api(ctx.daemon).delete('/mcp-servers/tracker')).status).toBe(204);
+    expect(await find(ctx)).toBeUndefined();
+    expect((await api(ctx.daemon).delete('/mcp-servers/tracker')).status).toBe(404);
+  });
+
   it('refuses a token to a caller without the bridge key', async () => {
     const ctx = await start();
     await signInOnce(ctx);

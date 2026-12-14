@@ -29,7 +29,7 @@ import {
   SignInHolder,
   type UpdateMcpServer,
 } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
 import { ConsoleRelay, HOME_ID, type HubMode } from '../accounts/console-relay';
 import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from '../claude-cli/claude-cli';
@@ -40,7 +40,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
 import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
-import { disabledMcpServers, removedMcpServers } from '../db/schema';
+import { disabledMcpServers, healthChecks, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
@@ -1213,9 +1213,78 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .onConflictDoNothing()
         .run();
     });
-    // Where it is registered is read in turn, once every write queued before has landed.
-    this.queue = this.queue.then(() => this.inTurn(() => this.unregister(name, current.scope, repo)));
+    this.queue = this.queue.then(async () =>
+      this.announceRemoval(name, await this.removeInTurn(name, current.scope, repo)),
+    );
     return this.get(name);
+  }
+
+  /**
+   * Delete from MCP servers: Remove, waited for, and then everything the console keeps for the server goes, so it
+   * leaves the list. Refuses a name the list does not hold, and a Connector's server: the Connector's Delete clears
+   * what the Connector keeps beside it.
+   */
+  async delete(name: string): Promise<void> {
+    if (this.connectionNames().has(name)) throw new ApiError(404, ErrorCode.NotFound, `no MCP server named ${name}`);
+    const server = this.require(await this.servers(), name);
+    if (server.used_by !== null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        `${name} belongs to the ${labelOf(name)} Connector: delete it from the Connector`,
+      );
+    }
+    await this.purge(name);
+  }
+
+  /**
+   * Signs Claude Code out of `name` and removes it wherever it is registered, then drops every Keychain item the console
+   * holds for it (env vars, the registered command, the Daemon sign-in, the client secret), its refusal, its Removed and
+   * Disabled rows and its check history. A name nothing registers has only what is kept dropped. Throws
+   * `upstream_failed` when a removal fails; the server then lists as registered again, as after a failed Remove.
+   */
+  async purge(name: string): Promise<void> {
+    // A Remove still running in the background (a Disconnect's) finishes first, so this answers once it is gone.
+    await this.queue;
+    const current = (await this.servers()).find((server) => server.name === name);
+    if (current?.registered) {
+      const repo = this.repoFor(current.scope, current.repo_id ?? undefined);
+      this.leaving.add(name);
+      // Listed as removed while it goes, so no copy between folders puts it back.
+      this.store.write((tx) => {
+        tx.insert(removedMcpServers)
+          .values({ name, scope: current.scope, transport: current.transport, target: current.target })
+          .onConflictDoNothing()
+          .run();
+      });
+      const removal = this.queue.then(() => this.removeInTurn(name, current.scope, repo));
+      this.queue = removal.then(() => undefined);
+      const failure = await removal;
+      if (failure !== null) throw new ApiError(502, ErrorCode.UpstreamFailed, `${name} was not deleted: ${failure}`);
+    }
+    await this.dropEnv(name);
+    await this.hosted.forget(name);
+    this.hosted.unrefuse(name);
+    await this.keychain.delete(clientSecretKey(name));
+    this.checks.delete(name);
+    this.accountReads.delete(name);
+    this.store.write((tx) => {
+      tx.delete(removedMcpServers).where(eq(removedMcpServers.name, name)).run();
+      tx.delete(disabledMcpServers).where(eq(disabledMcpServers.name, name)).run();
+      tx.delete(healthChecks)
+        .where(and(eq(healthChecks.target, CheckTarget.McpServer), eq(healthChecks.targetId, name)))
+        .run();
+    });
+    this.invalidate();
+  }
+
+  /** Where it is registered is read in turn, once every write queued before has landed. */
+  private removeInTurn(
+    name: string,
+    scope: McpScope,
+    repo: { id: string; path: string } | null,
+  ): Promise<string | null> {
+    return this.inTurn(() => this.unregister(name, scope, repo));
   }
 
   /** Resolves once every background Remove has finished. */
@@ -1223,7 +1292,12 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return this.queue;
   }
 
-  private async unregister(name: string, scope: McpScope, repo: { id: string; path: string } | null): Promise<void> {
+  /** The reason it failed, or `null` once it is gone from every folder. */
+  private async unregister(
+    name: string,
+    scope: McpScope,
+    repo: { id: string; path: string } | null,
+  ): Promise<string | null> {
     let failure: string | null = null;
     try {
       const registered = await this.registrations(name);
@@ -1255,6 +1329,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       this.leaving.delete(name);
       this.invalidate();
     }
+    return failure;
+  }
+
+  /** What a background Remove ended with. */
+  private announceRemoval(name: string, failure: string | null): void {
     this.store.write((_tx, emit) =>
       emit('connection.checked', {
         target: CheckTarget.McpServer,

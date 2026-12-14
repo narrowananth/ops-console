@@ -377,11 +377,13 @@ Paste the client ID and the client secret in Gmail's pane and press Connect. The
 
 A sign-in Google refuses, for a redirect URL it does not know, an API not enabled or the AI-powered agent box not ticked, reads needs auth with the reason, and the client stays held for Reconnect. A client whose audience is External and in Testing ends its sign-in after 7 days; set it to Internal or publish it, then Reconnect. Reconnect with the same client signs in again. A new client ID or secret adds the server again in every Claude account, which ends the old sign-in. Disconnect removes the server and the secret and keeps the client ID; remove the app's access at myaccount.google.com/permissions to revoke it at Google.
 
-## Checks and Disconnect
+## Checks, Disconnect and Delete
 
 The console checks every Connector, MCP Server and Connection on a schedule, with no browser open. Integrations checks every hour unless you change it to 30 minutes, 2, 6, 12 or 24 hours, or off, and Connections every two hours. A list read also checks a connected Connector whose last check is older than 10 minutes, and Check now starts a run at once. A failing item shows why and since when, a red count appears on the sidebar entry, and an item that answers again reads Recovered for an hour. A Connector and the MCP Server it rides count as one item, so the count, the problem list and Needs attention agree; when only the server fails, the Connector shows the server's reason. A failing Connection also shows in a Session whose runs used it. With the alert switch on in Notifications, a desktop alert tells you when one breaks.
 
-Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off.
+Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off. Its settings stay for the next Connect: the profile, URL, organization, client ID or Slack app you chose.
+
+Delete removes everything the console keeps for a Connector, so you can connect it again with another account. Its MCP Server leaves the Claude Code home and every Claude account, and Claude Code's sign-in to it goes with it. The console deletes every Keychain item it holds for the Connector: keys, tokens, client secrets, its own sign-in and Google refresh tokens. The settings go back to their defaults, and the status and check history are cleared. Delete revokes nothing at the service, and the confirm says where to do that. Your own `pup`, `gh`, `glab`, `bkt`, `slashdocs` and `aws` stay signed in. For Microsoft 365, Delete has the server sign out first, and the server's own folder in `~/Library/Application Support/ms-365-mcp-server/` stays. Jira and Bitbucket share one MCP Server, which stays while the other one is connected. Delete appears on the row of a Connector that is off with something kept, failed or needs auth, and in the pane beside Disconnect.
 
 ## MCP Servers and Connections
 

@@ -45,7 +45,7 @@ import { bounded } from '../common/bounded';
 import { ApiError, validationFailed } from '../common/errors';
 import { mergeConfig } from '../common/merge-config';
 import { StartupRecovery } from '../common/recovery';
-import { connectors, scans } from '../db/schema';
+import { connectors, healthChecks, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { clientSecretKey } from '../mcp/client-secrets';
@@ -382,18 +382,8 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /** Clears what the console stored. The CLIs stay signed in for the operator's terminal. */
   async disconnect(id: ConnectorId): Promise<Connector> {
-    this.signIns.get(id)?.abort();
-    // Dropped now, not when the stopped sign-in settles: a Connect on another Google Connector must not be refused for it.
-    this.signIns.delete(id);
-    this.prompts.delete(id);
+    const signedOutThere = await this.stopUsing(id);
     const server = CONNECTOR_SERVERS[id];
-    // The server's own saved sign-in goes first; one that will not go does not keep the operator from disconnecting.
-    const signedOutThere =
-      id !== ConnectorId.Microsoft365 ||
-      (await this.microsoft365.logout().then(
-        () => true,
-        () => false,
-      ));
     // Google takes its access back first; a Google that does not answer does not keep the operator from disconnecting.
     // Google ties the grant to the account and the client, so while another Google Connector uses the same account,
     // revoking would sign that one out too.
@@ -425,6 +415,63 @@ export class ConnectorsService implements OnModuleDestroy {
     }
     // The client ID stays for the next Connect; the secret goes. Google keeps its grant until the operator removes it.
     if (id === ConnectorId.Gmail) await this.holdGmailSecret(null);
+    this.setOff(id, signedOutThere);
+    return this.get(id);
+  }
+
+  /**
+   * Delete: everything the console keeps for the Connector goes, back to a fresh Connect. Its MCP server leaves every
+   * folder with Claude Code's sign-in there and the console's Keychain items for it, unless another connected Connector
+   * rides it; its own Keychain items go, its config returns to the defaults, and its check history goes. Nothing is
+   * revoked at the service, and the CLIs stay signed in for the operator's terminal.
+   */
+  async delete(id: ConnectorId): Promise<Connector> {
+    const signedOutThere = await this.stopUsing(id);
+    const server = CONNECTOR_SERVERS[id];
+    if (server && !this.sharedServer(id, server.name)) {
+      // The sign-in already stopped: a server that would not go leaves the Connector off with its settings kept.
+      await this.mcp.purge(server.name).catch((error: unknown) => {
+        this.setOff(id, signedOutThere);
+        throw error;
+      });
+    }
+    if (id === ConnectorId.CloudWatchLogs) await this.dropEarlierCloudWatch().catch(() => {});
+    for (const key of OWN_KEYS[id] ?? []) await this.keychain.delete(key);
+    if (id === ConnectorId.Gmail) await this.holdGmailSecret(null);
+    this.store.write((tx) => {
+      tx.update(connectors)
+        .set({ config: JSON.stringify(DEFAULT_CONNECTOR_CONFIG[id]), lastCheckedAt: null })
+        .where(eq(connectors.id, id))
+        .run();
+      tx.delete(healthChecks)
+        .where(and(eq(healthChecks.target, CheckTarget.Connector), eq(healthChecks.targetId, id)))
+        .run();
+    });
+    this.setOff(id, signedOutThere);
+    return this.get(id);
+  }
+
+  /**
+   * What Disconnect and Delete both do first: a sign-in still waiting stops, and Microsoft 365's server signs out on
+   * this Mac. False when that sign-out failed.
+   */
+  private async stopUsing(id: ConnectorId): Promise<boolean> {
+    this.signIns.get(id)?.abort();
+    // Dropped now, not when the stopped sign-in settles: a Connect on another Google Connector must not be refused for it.
+    this.signIns.delete(id);
+    this.prompts.delete(id);
+    // The server's own saved sign-in goes first; one that will not go does not keep the operator from disconnecting.
+    return (
+      id !== ConnectorId.Microsoft365 ||
+      this.microsoft365.logout().then(
+        () => true,
+        () => false,
+      )
+    );
+  }
+
+  /** The Connector reads off, with no account and no check; a Microsoft 365 sign-out that failed says so. */
+  private setOff(id: ConnectorId, signedOutThere: boolean): void {
     this.picks.delete(id);
     this.checks.delete(id);
     this.store.write((tx) => {
@@ -438,7 +485,6 @@ export class ConnectorsService implements OnModuleDestroy {
         .where(eq(connectors.id, id))
         .run();
     });
-    return this.get(id);
   }
 
   /** Throws `tool_missing` for the first of `commands` not on the PATH. The console installs neither. */
@@ -1986,6 +2032,12 @@ const MICROSOFT_365_SIGN_IN_AGAIN = 'Microsoft 365 needs signing in again';
 /** Gmail's server reads `auth` once Claude Code's sign-in has ended, whatever the server said. */
 const gmailReading = (reading: Reading): Reading =>
   reading.status === HealthStatus.Auth ? { ...reading, detail: GMAIL_SIGN_IN_AGAIN } : reading;
+/** The Keychain items a Connector holds of its own, beside its MCP server's: Delete removes them. */
+const OWN_KEYS: Partial<Record<ConnectorId, string[]>> = {
+  [ConnectorId.LokiLogs]: [LOKI_OAUTH_KEY, lokiTokenKey('local'), lokiTokenKey('prod')],
+  [ConnectorId.NewRelicLogs]: [NEW_RELIC_KEY],
+};
+
 const MICROSOFT_365_SIGN_IN_KEPT =
   'The server could not sign out, so its saved sign-in may remain on this Mac. Run `npx -y @softeria/ms-365-mcp-server --logout` in a terminal to clear it.';
 

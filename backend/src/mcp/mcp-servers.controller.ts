@@ -69,6 +69,13 @@ export class McpServersController {
     return { data: { access_token: await this.servers.bridgeToken(name, key, url, refused) } };
   }
 
+  /** Delete: Remove, waited for, and everything the console keeps for the server goes; it leaves the list. */
+  @Delete(':name')
+  @HttpCode(204)
+  async delete(@Param() params: unknown): Promise<void> {
+    await this.servers.delete(parseInput(nameParams, params, 'params').name);
+  }
+
   @Delete(':name/credentials')
   async remove(@Param() params: unknown): Promise<{ data: McpServer }> {
     return { data: await this.servers.remove(parseInput(nameParams, params, 'params').name) };

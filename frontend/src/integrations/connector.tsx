@@ -17,6 +17,8 @@ import {
   useCancelConnectorSignIn,
   useConnectConnector,
   useConnectConnectorWith,
+  useConnectors,
+  useDeleteConnector,
   useDisconnectConnector,
   useMcpServers,
 } from '../lib/queries';
@@ -25,6 +27,7 @@ import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { AwsStep } from './aws-profile';
 import { AzureDevOpsStep } from './azure-devops-sign-in';
 import { GmailStep } from './gmail-client';
+import { DeleteSection, deletable, deleteText, RowDelete } from './integration-delete';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { JenkinsStep } from './jenkins-key';
 import { LogFolderStep, savedFolder } from './log-folder';
@@ -170,21 +173,41 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Gmail]: 'Stop Sessions using Gmail and remove its MCP Server and client secret. Asks first.',
 };
 
-/** One Connector: Connect, Reconnect or Disconnect. Nothing else is set here. */
-export function ConnectorDrawer({ connector, onBack }: { connector: Connector; onBack: () => void }) {
+/** One Connector: Connect, Reconnect, Disconnect or Delete. Nothing else is set here. */
+export function ConnectorDrawer({
+  connector,
+  onBack,
+  startDeleting = false,
+  onDeleteShown,
+}: {
+  connector: Connector;
+  onBack: () => void;
+  /** Opened from the row's Delete…: the confirm shows at once, and `onDeleteShown` follows. */
+  startDeleting?: boolean;
+  onDeleteShown?: () => void;
+}) {
   const connect = useConnectConnector();
   const connectWith = useConnectConnectorWith();
   const disconnect = useDisconnectConnector();
+  const remove = useDeleteConnector();
   const cancel = useCancelConnectorSignIn();
   const servers = useMcpServers();
+  const connectors = useConnectors();
   // The hosted server the Connector signs in to, with who holds that sign-in.
-  const hosted = servers.data?.data.find((item) => item.name === CONNECTOR_SERVERS[connector.id]?.name);
+  const serverName = CONNECTOR_SERVERS[connector.id]?.name;
+  const hosted = servers.data?.data.find((item) => item.name === serverName);
+  // A connected Connector riding the same server keeps it through a Delete.
+  const sharedWith =
+    connectors.data?.data.find(
+      (item) =>
+        item.id !== connector.id && item.status !== HealthStatus.Off && CONNECTOR_SERVERS[item.id]?.name === serverName,
+    )?.name ?? null;
   const [confirming, setConfirming] = useState(false);
   const saved = typeof connector.config.server === 'string' ? connector.config.server : '';
   const [server, setServer] = useState(saved);
   const asksServer = connector.id === ConnectorId.Slashdocs;
   const connected = connector.status !== HealthStatus.Off;
-  const error = connect.error ?? connectWith.error ?? disconnect.error ?? cancel.error;
+  const error = connect.error ?? connectWith.error ?? disconnect.error ?? remove.error ?? cancel.error;
   const onConnect = () =>
     asksServer && server.trim() !== saved
       ? connectWith.mutate({ id: connector.id, config: { server: server.trim() } })
@@ -315,6 +338,17 @@ export function ConnectorDrawer({ connector, onBack }: { connector: Connector; o
             </Button>
           </div>
         ))}
+      {deletable(connector, hosted) && (
+        <DeleteSection
+          name={connector.name}
+          blurb={`Removes everything the console keeps for ${connector.name}, so the next Connect starts fresh.`}
+          text={deleteText(connector, hosted, sharedWith)}
+          pending={remove.isPending}
+          startOpen={startDeleting}
+          onOpened={onDeleteShown}
+          onDelete={() => remove.mutate(connector.id)}
+        />
+      )}
     </div>
   );
 }
@@ -375,6 +409,7 @@ export function ConnectorRow({
   health,
   selected,
   onOpen,
+  onDelete,
 }: {
   connector: Connector;
   /** The hosted server it signs in to, when it has one. */
@@ -382,6 +417,8 @@ export function ConnectorRow({
   health?: HealthItem;
   selected: boolean;
   onOpen: () => void;
+  /** Opens the pane with Delete's confirm showing. */
+  onDelete: () => void;
 }) {
   const status = connectorStatus(connector);
   const missing = accountsToSignIn(hosted);
@@ -399,7 +436,14 @@ export function ConnectorRow({
       health={health}
       selected={selected}
       onOpen={onOpen}
-      action={<ConnectorAction connector={connector} hosted={hosted} onOpen={onOpen} />}
+      action={
+        <>
+          {connector.status !== HealthStatus.Ok && deletable(connector, hosted) && (
+            <RowDelete name={connector.name} onDelete={onDelete} />
+          )}
+          <ConnectorAction connector={connector} hosted={hosted} onOpen={onOpen} />
+        </>
+      }
     />
   );
 }

@@ -125,6 +125,7 @@ Envelopes, auth and shared error codes come from `01-base-daemon-setup`.
 | `POST /mcp-servers/:name/checks` | | `McpServer` as it reads now; a one-server read runs in the background (Reconnect). `invalid_state` for a removed server |
 | `POST /mcp-servers/:name/auth` | | 202; `connection.checked` reports the result. `invalid_state` for a removed stdio server |
 | `DELETE /mcp-servers/:name/credentials` | | `McpServer` with `registered: false`, `status: auth` (Remove) |
+| `DELETE /mcp-servers/:name` | | 204; the server leaves every folder and the list (Delete, [integration-delete](integration-delete.md)) |
 
 `env` is `{ "KEY": "value" }`; `headers` is `{ "Name": "value" }`. Neither is ever returned. Item responses are `{ "data": McpServer }`, as in the other specs; `DELETE …/credentials` answers 200 with the row. An unknown name answers `not_found`.
 
