@@ -126,6 +126,8 @@ Set it up in Integrations:
 
 `aws login` needs AWS CLI 2.32.0 or later. With an older CLI, Connect stops, names the installed version and the command that updates it, `brew upgrade awscli`. The console updates nothing.
 
+If you sign in to AWS through your organization's access portal (IAM Identity Center), `aws login` cannot use that sign-in: AWS answers it with Bad Request. Press Add an IAM Identity Center profile… under the Profile picker and enter what the portal shows: its address, such as `https://d-0123456789.awsapps.com/start`, its region, the account ID and the role you open the console with, and a name for the profile. The console appends an `sso-session` and a profile of that name to your AWS config (`AWS_CONFIG_FILE`, or `~/.aws/config`), changes nothing else there, and refuses a name already in it. The new profile is picked, and Connect signs it in with `aws sso login`. The AWS Connector's pane has the same button.
+
 One Connector reads one region. Each connected log source runs its own Scan schedule, with its own Check interval and daily scan time.
 
 ### What a Scan reads
@@ -360,7 +362,9 @@ Connected means the server starts. With Microsoft sign-in you have not signed in
 
 ### Outlook and Teams
 
-Outlook and Teams are two Connectors on Softeria's open-source server, `@softeria/ms-365-mcp-server`, which runs on your Mac with `npx` in organization mode. Each loads one app's tools: Outlook its mail, calendars and contacts (`--preset outlook`), Teams its chats, channels, meetings and presence (`--preset teams`). Teams needs a work or school account. You register no app: the server signs in through its own app, with the permissions that app declares for those tools and your tenant allows.
+Outlook and Teams are two Connectors on Softeria's open-source server, `@softeria/ms-365-mcp-server`, which runs on your Mac with `npx`. Each loads one app's tools: Outlook its mail, calendars and contacts (`--preset outlook`), Teams its chats, channels, meetings and presence (`--preset teams`).
+
+Outlook's pane asks which kind of Microsoft account you sign in with. Work or school runs the server in organization mode (`--org-mode`). Personal, for an outlook.com, hotmail.com or live.com account or a Microsoft account made on another address, runs it without: organization mode asks for permissions Microsoft refuses for a personal account, and Microsoft's page then says the code expired as soon as you enter it. The choice is kept once its sign-in finishes, and a change moves the server to the new mode. Teams always runs in organization mode and needs a work or school account: Microsoft's API has no Teams for personal accounts. You register no app: the server signs in through its own app, with the permissions that app declares for those tools and your tenant allows.
 
 Press Connect on either. The console runs the server's device code sign-in and shows the code, with Copy, and Open Microsoft. Enter the code on Microsoft's page and sign in; the pane updates on its own. The code works for about 15 minutes. If the sign-in has not finished by then, it stops and the pane asks you to press Connect for a new code. If your organization blocks apps users add themselves, Microsoft refuses the sign-in, the Connector reads needs auth with Microsoft's reason, and your tenant's admin must grant consent to the app before Connect works. Once signed in, the console registers the `outlook` or `teams` server in every Claude account, and the Connector shows the account's email. One sign-in serves every Claude account and CLIProxy.
 
