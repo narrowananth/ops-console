@@ -1929,11 +1929,17 @@ function awsReading(identity: { account: string; arn: string }): Reading {
   return { status: HealthStatus.Ok, detail: null, accountLabel: identity.account, login: principalOf(identity.arn) };
 }
 
-/** `role ShopReadOnly` for an assumed role, `user ops-bot` for an IAM user, `root`, or the ARN's resource as it is. */
+/** The role IAM Identity Center makes for a permission set: `AWSReservedSSO_<permission set>_<16 hex>`. */
+const IDENTITY_CENTER_ROLE = /^AWSReservedSSO_(.+)_[0-9a-f]{16}$/;
+
+/**
+ * `role ShopReadOnly` for an assumed role, with an Identity Center role named by its permission set, `user ops-bot`
+ * for an IAM user, `root`, or the ARN's resource as it is.
+ */
 function principalOf(arn: string): string {
   const resource = arn.split(':').slice(5).join(':');
   const [kind, ...rest] = resource.split('/');
-  if (kind === 'assumed-role' && rest[0]) return `role ${rest[0]}`;
+  if (kind === 'assumed-role' && rest[0]) return `role ${IDENTITY_CENTER_ROLE.exec(rest[0])?.[1] ?? rest[0]}`;
   if (kind === 'user' && rest.length > 0) return `user ${rest.at(-1)}`;
   return resource;
 }

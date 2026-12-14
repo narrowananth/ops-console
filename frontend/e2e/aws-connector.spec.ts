@@ -170,7 +170,8 @@ test('connected, the pane shows the account and the role, keeps the choices and 
     via: 'aws CLI + AWS MCP',
   });
   const { main, pane } = await openPane(page, connector, 'Manage');
-  await expect(pane.getByText('Signed in as role ShopReadOnly · 123456789012.')).toBeVisible();
+  await expect(pane.getByText('Signed in as role ShopReadOnly.')).toBeVisible();
+  await expect(pane.getByText('Account 123456789012')).toBeVisible();
   await expect(picker(pane, 'AWS profile')).toHaveText('shop-ro');
   await expect(picker(pane, 'AWS MCP Server region')).toHaveText('eu-west-1');
   await expect(picker(pane, 'Default region for AWS calls')).toHaveText('eu-north-1');

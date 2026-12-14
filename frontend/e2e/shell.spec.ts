@@ -303,7 +303,8 @@ test('slashdocs asks for its server, saves it, then connects through its CLI', a
   const step = drawer.getByRole('region', { name: 'Sign in' });
   await step.getByRole('button', { name: 'Connect', exact: true }).click();
 
-  await expect(step).toContainText('Signed in as operator@example.com · slashdocs.example.com.');
+  await expect(step.getByText('Signed in as operator@example.com.')).toBeVisible();
+  await expect(step.getByText('slashdocs.example.com', { exact: true })).toBeVisible();
   expect(calls).toEqual(['PATCH {"config":{"server":"slashdocs.example.com"}}', 'connect']);
 });
 

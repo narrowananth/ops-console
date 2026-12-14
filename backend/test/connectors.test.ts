@@ -2921,9 +2921,16 @@ describe('AWS Connector', () => {
     }
     expect(ctx.tools.awsSsoAdded).toHaveLength(1);
 
-    ctx.tools.awsIdentities.set('portal', { account: '123456789012', arn: ROLE_ARN });
+    // Identity Center's role for a permission set reads as the permission set.
+    ctx.tools.awsIdentities.set('portal', {
+      account: '123456789012',
+      arn: 'arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_DevOpsAccess_0123456789abcdef/operator',
+    });
     await connect(ctx, { ...body, profile: 'portal' });
-    await settledAs(ctx, 'ok', 'the sign-in');
+    expect(await settledAs(ctx, 'ok', 'the sign-in')).toMatchObject({
+      login: 'role DevOpsAccess',
+      account_label: '123456789012',
+    });
     expect(ctx.tools.awsLoginKinds).toEqual(['sso']);
     expect(ctx.tools.awsLogins).toEqual(['portal']);
   });
