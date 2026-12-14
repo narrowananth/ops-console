@@ -40,12 +40,14 @@ The Agent runs page says "Failed 2", and Accounts & Privacy › Usage says "gene
 - **No OS controls**: the console draws its own menus. Number inputs keep their box and lose the browser's spinner, and search boxes their clear button.
 - **Order**: named lists run A to Z (`CODING_STANDARDS`), so the tables do not sort by cost. The cost is a column.
 - **Class filter** takes several classes, so Error is one request.
+- **A subagent's tokens across runs**: a resumed subagent, or one still going in the background when its run ends, keeps naming the Agent call that first started it, so its usage often arrives in a later run. The console keeps which call started each subagent (`run_agents.tool_use_id`) and looks it up across the Session's runs, so those tokens count under the subagent and its type. Usage kept under a bare call id before the link was kept is shown under its subagent wherever the run detail is read. The Usage history (`usage_daily`) already added those tokens with no subagent type and keeps them that way. A call no subagent of the Session made still reads "not tracked".
 - **Subagent type filter** matches a failed subagent of that type, and a failed run whose last failed step ran in one. A link from Usage also sets the source to subagents, so its count and the rows agree.
 
 ## Not required
 
 - **Time, Repo and tool for runs before Run outcomes**: they have none. The time figures count only runs with an outcome, and say how many.
 - **Effort per run**: it needs a column the console does not have.
+- **One count per subagent across runs**: a subagent whose tokens arrive in a later run counts as an agent of its type in each run that has them.
 - **Live updates**: the two views refresh every 30 seconds, not on each event.
 
 ## Safety

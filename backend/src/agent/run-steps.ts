@@ -3,7 +3,7 @@ import { RunOutcome, type RunPurpose, type Subagent, SubagentStatus } from '@ops
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { redact } from '../action-log/redact';
 import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
-import { STORE, type Store, type Tx } from '../db/store';
+import { type Db, STORE, type Store, type Tx } from '../db/store';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
 import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
@@ -78,8 +78,11 @@ export class RunStepsLog implements OnModuleDestroy {
     });
   }
 
-  /** A subagent starts (the run's `task_started`): kept past the run, with how it ends. */
-  agentStarted(run: Run, agent: Subagent): void {
+  /**
+   * A subagent starts (the run's `task_started`): kept past the run, with how it ends and the tool call that started
+   * it, which its usage in a later run names.
+   */
+  agentStarted(run: Run, agent: Subagent, toolUseId: string | null): void {
     this.store.write((tx) =>
       tx
         .insert(runAgents)
@@ -93,9 +96,21 @@ export class RunStepsLog implements OnModuleDestroy {
           description: redact(agent.description).slice(0, 200),
           status: SubagentStatus.Working,
           startedAt: agent.started_at,
+          toolUseId,
         })
         .onConflictDoNothing()
         .run(),
+    );
+  }
+
+  /** The subagent a tool call of the Session started, in any run; null when none did. */
+  taskOfCall(sessionId: string, toolUseId: string): string | null {
+    return (
+      this.store.db
+        .select({ taskId: runAgents.taskId })
+        .from(runAgents)
+        .where(and(eq(runAgents.sessionId, sessionId), eq(runAgents.toolUseId, toolUseId)))
+        .get()?.taskId ?? null
     );
   }
 
@@ -364,18 +379,21 @@ export class RunStepsLog implements OnModuleDestroy {
   usageOf(runs: RunKey[]): UsageRow[] {
     const keys = keysOf(runs);
     if (keys === null) return [];
-    return this.store.db
+    const rows = this.store.db
       .select()
       .from(runUsage)
       .where(and(inArray(runUsage.sessionId, keys.sessions), inArray(runUsage.runStartedAt, keys.starts)))
       .all()
-      .filter((row) => keys.has(row.sessionId, row.runStartedAt))
-      .map(usageRowOf);
+      .filter((row) => keys.has(row.sessionId, row.runStartedAt));
+    return usageRowsOf(this.store.db, rows);
   }
 
   /** The usage of every run that ended since `since`, for the day's total. */
   usageRowsSince(since: string): UsageRow[] {
-    return this.store.db.select().from(runUsage).where(gte(runUsage.finishedAt, since)).all().map(usageRowOf);
+    return usageRowsOf(
+      this.store.db,
+      this.store.db.select().from(runUsage).where(gte(runUsage.finishedAt, since)).all(),
+    );
   }
 }
 
@@ -465,7 +483,8 @@ function endRun(tx: Tx, end: RunEnd): void {
     .get();
   if (!kept) return;
   const agents = tx.select().from(runAgents).where(ofRun(runAgents)).all();
-  addToHistory(tx, rollupOf({ usage: usageRowOf(usage), agents, kind, outcome: end.outcome }));
+  const row = usageRowOf(usage);
+  addToHistory(tx, rollupOf({ usage: linked(row, linksOf(tx, [row])), agents, kind, outcome: end.outcome }));
 }
 
 /** A run: the Session and the start that ties its steps and usage to it. */
@@ -518,4 +537,57 @@ function usageRowOf(row: typeof runUsage.$inferSelect): UsageRow {
     tokens: row.tokens,
     lines: row.breakdown === null ? null : (JSON.parse(row.breakdown) as UsageLine[]),
   };
+}
+
+/** Saved usage rows as the readers see them: each line under the subagent its tool call started. */
+function usageRowsOf(db: Db | Tx, rows: (typeof runUsage.$inferSelect)[]): UsageRow[] {
+  const usage = rows.map(usageRowOf);
+  const links = linksOf(db, usage);
+  return usage.map((row) => linked(row, links));
+}
+
+type Link = { taskId: string; type: string | null; description: string };
+
+/** Lines kept without a subagent type, keyed by Session and agent id (a call id or a task id), to the subagent. */
+function linksOf(db: Db | Tx, rows: UsageRow[]): Map<string, Link> {
+  const untyped = rows.flatMap((row) =>
+    (row.lines ?? []).flatMap((line) =>
+      line.agent_id !== null && line.agent_type === undefined ? [{ sessionId: row.sessionId, id: line.agent_id }] : [],
+    ),
+  );
+  if (untyped.length === 0) return new Map();
+  // By Session only: the ids could pass SQLite's limit on bound values.
+  const found = db
+    .select({
+      sessionId: runAgents.sessionId,
+      taskId: runAgents.taskId,
+      toolUseId: runAgents.toolUseId,
+      type: runAgents.type,
+      description: runAgents.description,
+    })
+    .from(runAgents)
+    .where(inArray(runAgents.sessionId, [...new Set(untyped.map((one) => one.sessionId))]))
+    .all();
+  const links = new Map<string, Link>();
+  for (const one of found) {
+    const link = { taskId: one.taskId, type: one.type, description: one.description };
+    links.set(`${one.sessionId}\u0000${one.taskId}`, link);
+    if (one.toolUseId !== null) links.set(`${one.sessionId}\u0000${one.toolUseId}`, link);
+  }
+  return links;
+}
+
+function linked(row: UsageRow, links: Map<string, Link>): UsageRow {
+  if (row.lines === null || links.size === 0) return row;
+  const lines = row.lines.map((line) => {
+    const link = line.agent_id === null ? undefined : links.get(`${row.sessionId}\u0000${line.agent_id}`);
+    if (!link || line.agent_type !== undefined) return line;
+    return {
+      ...line,
+      agent_id: link.taskId,
+      agent_type: link.type,
+      agent_description: line.agent_description ?? link.description.slice(0, 120),
+    };
+  });
+  return { ...row, lines: mergeLines(lines) };
 }

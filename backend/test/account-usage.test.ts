@@ -286,6 +286,7 @@ describe('what the rows add up to', () => {
       startedAt: at(6, 9),
       finishedAt: seconds === null ? null : new Date(new Date(at(6, 9)).getTime() + seconds * 1000).toISOString(),
       error: null,
+      toolUseId: null,
     });
     const started = [row('s1', 'a1', 6, [line(null, 100), line('t1', 50)])];
     const tasks = [
@@ -334,6 +335,7 @@ describe('what the rows add up to', () => {
       startedAt: at(6, 9),
       finishedAt: at(6, 10),
       error,
+      toolUseId: null,
     });
     const { usage } = historyOf([row('s1', 'a1', 6, [line(null, 100)])], [task('t1', 'ECONNRESET'), task('t2', null)]);
     const explore = usage.filter((one) => one.agentType === 'Explore');
@@ -467,5 +469,73 @@ describe('account usage from real runs', () => {
     expect(by('t3')?.finished_at).not.toBeNull();
     expect(by('t1')?.tokens).toBe(440);
     expect(by('t3')?.tokens).toBe(0);
+  });
+  it("counts a subagent's usage in a later run under the subagent: resumed under a new call, or still going in the background", async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    const id = daemon.createSession();
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Build the fix', type: 'general-purpose' } },
+      { task: { id: 't2', description: 'Watch the logs', type: 'Explore' } },
+      { usage: { id: 'm1', task: 't1', input: 100, output: 10 } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+      { text: 'started' },
+    );
+    await converse(daemon, id, 'go');
+    // SendMessage resumes t1 under its own call; t1's messages still name the call that started it, and so do t2's.
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Build the fix', type: 'general-purpose', toolUseId: 'tu-send' } },
+      { usage: { id: 'm2', toolUseId: 'tu-t1', input: 400, output: 40 } },
+      { usage: { id: 'm3', toolUseId: 'tu-t2', input: 200, output: 20 } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+      { text: 'finished' },
+    );
+    await converse(daemon, id, 'carry on');
+
+    const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
+    type Agent = { agent_id: string | null; type: string | null; status: string | null; tokens: number };
+    const later = (report.runs as { agents: Agent[] }[]).find((run) => run.agents.some((one) => one.tokens === 440));
+    expect(later?.agents.find((one) => one.agent_id === 't1')).toMatchObject({ status: 'done', tokens: 440 });
+    expect(later?.agents.find((one) => one.agent_id === 't2')).toMatchObject({ type: 'Explore', tokens: 220 });
+    expect(later?.agents.map((one) => one.agent_id).filter((one) => one?.startsWith('tu-'))).toEqual([]);
+    expect(report.subagent_types.find((one: { type: string | null }) => one.type === 'Explore')).toMatchObject({
+      tokens: 220,
+    });
+  });
+
+  it("shows usage kept under a subagent's call under the subagent, and a call no subagent made as not tracked", async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    const id = daemon.createSession();
+    daemon.sdk.script(
+      { task: { id: 't1', description: 'Review the diff', type: 'reviewer' } },
+      { usage: { id: 'm1', task: 't1', input: 100, output: 10 } },
+      { taskEnds: { id: 't1', status: 'completed' } },
+      { text: 'done' },
+    );
+    await converse(daemon, id, 'go');
+    // A run kept before the call was linked: its lines name the calls.
+    const lines = [
+      { agent_id: 'tu-t1', model: 'claude-sonnet-5-5', input: 300, output: 30, cache_read: 0, cache_write: 0 },
+      { agent_id: 'tu-nobody', model: 'claude-sonnet-5-5', input: 50, output: 5, cache_read: 0, cache_write: 0 },
+    ];
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.run(sql`update run_usage set breakdown = ${JSON.stringify(lines)} where session_id = ${id}`);
+    });
+
+    const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
+    const agents = report.runs[0].agents as {
+      agent_id: string | null;
+      type: string | null;
+      status: string | null;
+      tokens: number;
+    }[];
+    expect(agents.find((one) => one.agent_id === 't1')).toMatchObject({
+      type: 'reviewer',
+      status: 'done',
+      tokens: 330,
+    });
+    expect(agents.find((one) => one.agent_id === 'tu-nobody')).toMatchObject({ status: null, tokens: 55 });
+    expect(agents.some((one) => one.agent_id === 'tu-t1')).toBe(false);
   });
 });

@@ -77,7 +77,10 @@ export type Run = {
   sendQueuedAfter: boolean;
   /** The subagents the run started, by task id. */
   subagents: Map<string, Subagent>;
-  /** The subagent each Task call started: the call's tool use id to the subagent's task id. */
+  /**
+   * The subagent each Agent call started, this run's and the earlier ones its messages named: the call's tool use id to
+   * the subagent's task id, or to itself when no subagent of the Session has it.
+   */
   taskOfToolUse: Map<string, string>;
   /**
    * What each model message used, by message id, not yet saved. A message arrives once per content block with the same
