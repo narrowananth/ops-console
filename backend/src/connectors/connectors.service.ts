@@ -1,9 +1,11 @@
 import { opendir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   AWS_MCP_REGIONS,
   type AwsProfile,
+  type AwsSsoProfile,
   type AzureDevOpsAuth,
   awsServer,
   azureDevOpsOrganization,
@@ -27,6 +29,8 @@ import {
   type LogGroupPick,
   type LogSetup,
   type McpServer,
+  type MicrosoftAccount,
+  microsoftServer,
   NEW_RELIC_MCP_URLS,
   NEW_RELIC_REGIONS,
   type NewRelicRoute,
@@ -171,6 +175,8 @@ export class ConnectorsService implements OnModuleDestroy {
     if (id === ConnectorId.AzureDevOps) {
       throw validationFailed('the Azure DevOps organization and sign-in change through Connect');
     }
+    // The registered server runs in the account's mode: the two change together, when a sign-in lands.
+    if (id === ConnectorId.Outlook) throw validationFailed("Outlook's account changes through Connect");
     const row = this.row(id);
     const before = JSON.parse(row.config) as Record<string, unknown>;
     const merged = mergeConfig(before, changes);
@@ -459,7 +465,7 @@ export class ConnectorsService implements OnModuleDestroy {
     const app = microsoftApp(id);
     return (
       app === null ||
-      this.microsoft365.logout(app).then(
+      this.microsoft365.logout(app, this.microsoftAccount(id)).then(
         () => true,
         () => false,
       )
@@ -591,6 +597,29 @@ export class ConnectorsService implements OnModuleDestroy {
       await this.mcp.settled();
     }
     await this.mcp.ensureRegistered(server);
+  }
+
+  /** The kind of Microsoft account the Connector signs in with: Outlook's choice; Teams is always `work`. */
+  private microsoftAccount(id: ConnectorId): MicrosoftAccount {
+    if (id !== ConnectorId.Outlook) return 'work';
+    return connectorConfigSchemas[ConnectorId.Outlook].parse(JSON.parse(this.row(id).config)).account;
+  }
+
+  /**
+   * Registers Softeria's server for the app in the account's mode, again, in place, when the mode changed. Registering
+   * turns a server the operator turned off back on. The env names the app's own token files.
+   */
+  private async registerMicrosoft(
+    id: ConnectorId.Outlook | ConnectorId.Teams,
+    account: MicrosoftAccount,
+  ): Promise<void> {
+    const server = microsoftServer(id, account);
+    const found = await this.mcp.find(server.name);
+    if (found?.registered && found.target !== server.target) {
+      await this.mcp.remove(server.name).catch(ignoreMissing);
+      await this.mcp.settled();
+    }
+    await this.mcp.ensureRegistered(server, microsoftTokenEnv(microsoftApp(id) as MicrosoftApp));
   }
 
   private awsConfig(): AwsConfig {
@@ -977,15 +1006,17 @@ export class ConnectorsService implements OnModuleDestroy {
       case ConnectorId.Outlook:
       case ConnectorId.Teams: {
         const app = microsoftApp(id) as MicrosoftApp;
-        await this.microsoft365.login(app, signal, onPrompt);
+        // A newly chosen account is kept once its sign-in lands, with the server moved to its mode.
+        const account = (id === ConnectorId.Outlook ? input.microsoft_account : undefined) ?? this.microsoftAccount(id);
+        await this.microsoft365.login(app, account, signal, onPrompt);
         if (signal.aborted) return;
-        const signedIn = await this.microsoft365.verify(app);
+        const signedIn = await this.microsoft365.verify(app, account);
         if (!signedIn.signedIn) {
           if (signedIn.down) throw new Microsoft365Down(signedIn.reason);
           throw new ApiError(409, ErrorCode.InvalidState, signInAgain(id));
         }
-        // Registering turns a server the operator turned off back on. The env names the app's own token files.
-        await this.mcp.ensureRegistered(CONNECTOR_SERVERS[id] as McpSpec, microsoftTokenEnv(app));
+        await this.registerMicrosoft(id as ConnectorId.Outlook | ConnectorId.Teams, account);
+        if (id === ConnectorId.Outlook) this.setConfig(id, { account });
         return this.landed(id, signal, microsoftReading(signedIn.email));
       }
       case ConnectorId.CloudWatchLogs: {
@@ -1340,6 +1371,19 @@ export class ConnectorsService implements OnModuleDestroy {
     return this.tools.awsProfiles();
   }
 
+  /**
+   * Adds an IAM Identity Center profile to the AWS config, for an account whose browser sign-in comes through the AWS
+   * access portal: `aws login` refuses that sign-in, and Connect signs this profile in with `aws sso login`.
+   */
+  async addAwsSsoProfile(input: AwsSsoProfile): Promise<AwsProfile> {
+    await this.requireTools(['aws']);
+    if ((await this.tools.awsProfiles()).some((found) => found.name === input.profile)) {
+      throw new ApiError(409, ErrorCode.Duplicate, `The AWS CLI already has a profile ${input.profile}`);
+    }
+    await this.tools.awsAddSsoProfile(input);
+    return { name: input.profile, region: input.region };
+  }
+
   /** The folder dialog for the Log folder: the one folder chosen, or null when the operator closes it. */
   async pickLogFolder(): Promise<string | null> {
     const [chosen] = await this.picker.pick({
@@ -1481,7 +1525,7 @@ export class ConnectorsService implements OnModuleDestroy {
         const found = await this.mcp.find(name);
         if (!found?.registered) return down(`${name} is not registered`);
         if (!found.enabled) return down(`${name} is turned off in MCP servers`);
-        const signedIn = await this.microsoft365.verify(app);
+        const signedIn = await this.microsoft365.verify(app, this.microsoftAccount(id));
         // Signed in, but Graph did not answer or the sign-in was not saved: the server's own words, read `fail`.
         if (!signedIn.signedIn && signedIn.down) return down(signedIn.reason);
         this.keepCheck(id, signedIn.signedIn, signInAgain(id));
@@ -1750,7 +1794,9 @@ export class ConnectorsService implements OnModuleDestroy {
           ? slackConfig(row.config)
           : row.id === ConnectorId.LokiLogs || row.id === ConnectorId.OtelLogs
             ? withSetups(row.id, stored)
-            : stored;
+            : row.id === ConnectorId.Outlook
+              ? { account: 'work', ...stored }
+              : stored;
     const via =
       row.id === ConnectorId.NewRelicLogs && config.route === 'key'
         ? NEW_RELIC_API_VIA
@@ -1774,6 +1820,7 @@ export class ConnectorsService implements OnModuleDestroy {
       account_label: row.accountLabel,
       login: row.login,
       config,
+      customized: !isDeepStrictEqual(config, DEFAULT_CONNECTOR_CONFIG[row.id]),
       last_checked_at: row.lastCheckedAt,
       sign_in: this.prompts.get(row.id) ?? null,
       pick: pickOf(row),

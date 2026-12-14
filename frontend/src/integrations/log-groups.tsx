@@ -12,6 +12,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { useAwsProfiles, useLogGroups } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { AwsSsoProfileForm } from './aws-sso-profile';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
 const savedSchema = z.object({
@@ -141,6 +142,14 @@ export function CloudWatchStep({ connector, pending, cancelling, onConnect, onCa
             />
           </div>
         </div>
+        <AwsSsoProfileForm
+          region={region}
+          disabled={waiting}
+          onAdded={(name) => {
+            setProfilePick(name);
+            setRegionPick(null);
+          }}
+        />
         <p className="m-0 text-xs text-neutral-700">
           Use a profile with the <code className="font-mono">CloudWatchLogsReadOnlyAccess</code> policy. The console
           only reads logs.

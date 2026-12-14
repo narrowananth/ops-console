@@ -264,8 +264,8 @@ export const CONNECTOR_SERVERS: Partial<
     transport: McpTransport.Stdio,
     target: 'npx -y @azure-devops/mcp',
   },
-  // Softeria's server in org mode with one app's preset. Each keeps its own sign-in in its own token file
-  // (`MICROSOFT_TOKEN_ENV`), which the daemon starts with `--login`.
+  // Softeria's server with one app's preset, in org mode for a work or school account. Each keeps its own sign-in in its
+  // own token file (`MICROSOFT_TOKEN_ENV`), which the daemon starts with `--login`. Connect registers `microsoftServer`.
   [ConnectorId.Outlook]: {
     name: 'outlook',
     transport: McpTransport.Stdio,
@@ -324,6 +324,24 @@ export function awsServer(config: { profile: string; server_region: string; regi
     transport: McpTransport.Stdio,
     target: `${base.target} https://aws-mcp.${config.server_region}.api.aws/mcp --profile ${config.profile} --metadata AWS_REGION=${config.region}${readOnly}`,
   };
+}
+
+/**
+ * The Microsoft account Outlook signs in with. `work` is a work or school account and runs Softeria's server with
+ * `--org-mode`; `personal` is a Microsoft account (outlook.com, hotmail.com, live.com, or one made on another address),
+ * which refuses org mode's work-only scopes. Teams has no personal route: it is always `work`.
+ */
+export const MICROSOFT_ACCOUNTS = ['work', 'personal'] as const;
+
+export type MicrosoftAccount = (typeof MICROSOFT_ACCOUNTS)[number];
+
+/** The server Outlook or Teams registers: Softeria's, with the app's preset, in org mode for a `work` account. */
+export function microsoftServer(
+  id: ConnectorId.Outlook | ConnectorId.Teams,
+  account: MicrosoftAccount,
+): { name: string; transport: McpTransport; target: string } {
+  const base = CONNECTOR_SERVERS[id] as { name: string; transport: McpTransport; target: string };
+  return account === 'work' ? base : { ...base, target: base.target.replace(' --org-mode', '') };
 }
 
 /** How the Azure DevOps server signs in: its own Microsoft sign-in on first use, or a personal access token. */
@@ -426,6 +444,35 @@ const count = z.number().int().min(1);
 const awsName = z.string().regex(/^(?!-)[A-Za-z0-9_.@+=,-]*$/, 'letters, digits and . _ @ + = , -');
 /** An AWS region name, such as `eu-north-1` or `us-gov-west-1`. */
 export const awsRegion = z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d+$/, 'an AWS region such as eu-north-1');
+
+/**
+ * `POST /connectors/cloudwatch_logs/profiles`: an IAM Identity Center profile for the AWS CLI, made from what the AWS
+ * access portal shows: its start URL and region, and the account and role to sign in to. `region` is the profile's
+ * default region. Answers 201 with the profile as `GET` lists it; 409 `duplicate` when the AWS config already has the
+ * profile or its sso-session.
+ */
+export const awsSsoProfileSchema = z.strictObject({
+  profile: awsName.min(1, 'a profile name is required').max(64),
+  start_url: z
+    .string()
+    .trim()
+    .regex(
+      /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/,
+      'the access portal URL, such as https://d-0123456789.awsapps.com/start',
+    ),
+  sso_region: awsRegion,
+  account_id: z
+    .string()
+    .trim()
+    .regex(/^\d{12}$/, 'the 12-digit account ID'),
+  role_name: z
+    .string()
+    .trim()
+    .regex(/^[\w+=,.@-]{1,64}$/, 'a role name such as AdministratorAccess'),
+  region: awsRegion,
+});
+
+export type AwsSsoProfile = z.infer<typeof awsSsoProfileSchema>;
 
 /** Where a New Relic account lives: its data center. */
 export const NEW_RELIC_REGIONS = ['US', 'EU', 'JP'] as const;
@@ -579,7 +626,8 @@ export const connectorConfigSchemas = {
     organization: z.union([z.literal(''), z.string().regex(AZURE_DEVOPS_ORGANIZATION)]),
     auth: z.enum(AZURE_DEVOPS_AUTHS),
   }),
-  [ConnectorId.Outlook]: z.strictObject({}),
+  /** `account`: the kind of Microsoft account Outlook signs in with; `work` until one is chosen. */
+  [ConnectorId.Outlook]: z.strictObject({ account: z.enum(MICROSOFT_ACCOUNTS).default('work') }),
   [ConnectorId.Teams]: z.strictObject({}),
   [ConnectorId.Gmail]: z.strictObject({}),
 } satisfies Record<ConnectorId, z.ZodType>;
@@ -668,7 +716,7 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Jenkins]: { url: '', username: '' },
   [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: true },
   [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
-  [ConnectorId.Outlook]: {},
+  [ConnectorId.Outlook]: { account: 'work' },
   [ConnectorId.Teams]: {},
   [ConnectorId.Gmail]: {},
 };
@@ -706,6 +754,8 @@ export const connectBodySchema = z.object({
   organization: z.string().max(500).optional(),
   auth: z.enum(AZURE_DEVOPS_AUTHS).optional(),
   pat: z.string().trim().max(200).optional(),
+  /** Outlook: the kind of Microsoft account to sign in with. Left out keeps the one kept. */
+  microsoft_account: z.enum(MICROSOFT_ACCOUNTS).optional(),
   log_groups: z.array(logGroupSchema).optional(),
   /** OpenTelemetry: the Log folder, as the folder dialog answered. */
   folder: z.string().optional(),
@@ -782,6 +832,11 @@ export const connectorSchema = z.object({
   account_label: z.string().nullable(),
   login: z.string().nullable(),
   config: z.record(z.string(), z.unknown()),
+  /**
+   * Whether `config` differs from the Connector's defaults, read before masking: a stored secret that is an ordinary
+   * word such as `localhost` masks a default value in `config`, which then no longer matches the defaults.
+   */
+  customized: z.boolean().default(false),
   last_checked_at: z.string().nullable(),
   /** Set while a sign-in waits on the operator; `code` is the one-time code GitHub asks for, else `null`. */
   sign_in: z.object({ code: z.string().nullable(), url: z.string().nullable() }).nullable(),

@@ -5,6 +5,7 @@ import { Dropdown } from '../components/ui/dropdown';
 import { Toggle } from '../components/ui/toggle';
 import { useAwsProfiles } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { AwsSsoProfileForm } from './aws-sso-profile';
 import { profileOrder } from './log-groups';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
@@ -84,6 +85,15 @@ export function AwsStep({ connector, pending, cancelling, onConnect, onCancel }:
             />
           )}
         </div>
+        <AwsSsoProfileForm
+          region={region}
+          disabled={waiting}
+          onAdded={(name) => {
+            setProfilePick(name);
+            setRegionPick(null);
+            setServerPick(null);
+          }}
+        />
         <div className="grid grid-cols-2 gap-2">
           <div className="flex flex-col gap-1 text-xs">
             <span className="font-semibold" title="Where AWS's MCP Server runs. It runs in eight regions.">

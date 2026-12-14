@@ -1,4 +1,4 @@
-import { type AwsProfile, ErrorCode } from '@ops-console/shared';
+import { type AwsProfile, type AwsSsoProfile, ErrorCode } from '@ops-console/shared';
 import { ApiError } from '../../src/common/errors';
 import type { ConnectorTools, SignInPrompt } from '../../src/connectors/connector-tools';
 
@@ -32,6 +32,8 @@ export class FakeConnectorTools implements ConnectorTools {
   /** The AWS CLI's version, and the profiles in its config. */
   awsCliVersion: string | null = '2.32.1';
   awsConfigured: AwsProfile[] = [];
+  /** Each Identity Center profile added to the AWS config. */
+  readonly awsSsoAdded: AwsSsoProfile[] = [];
   /** Commands not on the PATH; `brew install` puts one there. */
   missing = new Set<string>();
   readonly brewed: string[] = [];
@@ -131,6 +133,12 @@ export class FakeConnectorTools implements ConnectorTools {
 
   async awsProfiles(): Promise<AwsProfile[]> {
     return this.awsConfigured;
+  }
+
+  async awsAddSsoProfile(input: AwsSsoProfile): Promise<void> {
+    this.awsSsoAdded.push(input);
+    this.awsConfigured.push({ name: input.profile, region: input.region });
+    this.awsSsoProfiles.add(input.profile);
   }
 
   async awsLogin(

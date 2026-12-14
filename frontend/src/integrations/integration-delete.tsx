@@ -2,7 +2,6 @@ import {
   CONNECTOR_SERVERS,
   type Connector,
   ConnectorId,
-  DEFAULT_CONNECTOR_CONFIG,
   HealthStatus,
   isGoogleConnector,
   type McpServer,
@@ -80,28 +79,17 @@ const OWN_CLI: Partial<Record<ConnectorId, string>> = {
 /** Connectors with nothing to sign in to at a service. */
 const NO_SERVICE = [ConnectorId.Shopify, ConnectorId.OtelLogs];
 
-/** Key order aside, the same JSON value. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
 /**
  * Whether Delete has anything to remove: the Connector is in use, its settings differ from the defaults, a secret is
  * held, or MCP servers still lists its server as removed after a Disconnect.
  */
 export function deletable(connector: Connector, hosted: McpServer | undefined): boolean {
-  const { secret_stored: held, ...config } = connector.config;
   return (
     connector.status !== HealthStatus.Off ||
     connector.sign_in !== null ||
-    held === true ||
+    connector.config.secret_stored === true ||
     (hosted !== undefined && !hosted.registered) ||
-    canonical(config) !== canonical(DEFAULT_CONNECTOR_CONFIG[connector.id])
+    connector.customized
   );
 }
 

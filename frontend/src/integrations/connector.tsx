@@ -34,6 +34,7 @@ import { CloudWatchStep, savedCloudWatch } from './log-groups';
 import { logSetupLine } from './log-setup';
 import { LokiStep } from './loki-logs';
 import { NewRelicStep } from './new-relic-logs';
+import { OutlookStep } from './outlook-sign-in';
 import { RenderStep } from './render-key';
 import { RECONNECTS, SignInStep, waitingTip } from './sign-in-step';
 import { SlackStep } from './slack-app';
@@ -58,7 +59,7 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.AzureDevOps]:
     "Not set up yet. Enter your organization and choose a sign-in, then Connect adds Microsoft's MCP Server.",
   [ConnectorId.Outlook]:
-    'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Outlook MCP Server.',
+    'Not set up yet. Choose your kind of Microsoft account; Connect shows a code to enter at Microsoft, then adds the Outlook MCP Server.',
   [ConnectorId.Teams]: 'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Teams MCP Server.',
   [ConnectorId.Gmail]: "Not set up yet. Connect opens Google's sign-in, read only, then adds the Gmail MCP Server.",
 };
@@ -130,7 +131,7 @@ const NOTES: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Outlook]:
     "Uses Softeria's open-source server and its sign-in app, with Outlook's tools only. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and send mail, manage your calendar and read and change your contacts.",
   [ConnectorId.Teams]:
-    "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
+    "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account: Microsoft's API has no Teams for personal accounts, and its sign-in page says the code expired if you use one. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
   [ConnectorId.AzureDevOps]:
     'Sessions can read and change your repositories, pull requests, work items, pipelines, wiki and test plans, as far as the sign-in allows.',
   [ConnectorId.Aws]:
@@ -272,6 +273,8 @@ export function ConnectorDrawer({
           <AzureDevOpsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
+        ) : connector.id === ConnectorId.Outlook ? (
+          <OutlookStep {...logPane} />
         ) : (
           <SignInStep
             connector={connector}

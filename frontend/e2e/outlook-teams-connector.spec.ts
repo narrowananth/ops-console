@@ -20,7 +20,7 @@ const APPS = [
     name: 'Teams',
     via: 'Teams MCP (Softeria)',
     other: 'Outlook',
-    note: "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
+    note: "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account: Microsoft's API has no Teams for personal accounts, and its sign-in page says the code expired if you use one. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
   },
 ] as const;
 
@@ -200,3 +200,21 @@ for (const app of APPS) {
     });
   });
 }
+
+test('Outlook asks for the kind of Microsoft account and sends it with Connect; Teams asks nothing', async ({
+  page,
+}) => {
+  const connector = connectorOf(APPS[0], { config: { account: 'work' } });
+  await page.route('**/api/connectors/outlook/connect', (route) => route.fulfill({ status: 202 }));
+  const { pane } = await openPane(page, APPS[0], connector, 'Connect');
+  const account = pane.getByRole('group', { name: 'Account' });
+  await expect(account.getByRole('radio', { name: 'Work or school' })).toBeChecked();
+  await account.getByText('Personal', { exact: true }).click();
+  await expect(pane.getByText(/outlook\.com, hotmail\.com, live\.com/)).toBeVisible();
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/connectors/outlook/connect'));
+  await connectButton(pane).click();
+  expect((await sent).postDataJSON()).toEqual({ microsoft_account: 'personal' });
+
+  const teams = await openPane(page, APPS[1], connectorOf(APPS[1]), 'Connect');
+  await expect(teams.pane.getByRole('group', { name: 'Account' })).toHaveCount(0);
+});
