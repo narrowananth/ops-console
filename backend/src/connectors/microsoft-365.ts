@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { ErrorCode } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
@@ -21,27 +23,48 @@ export class Microsoft365Down extends ApiError {
   }
 }
 
-/** Softeria's server run as a command: its device code sign-in, its check and its sign-out. Tests run a scripted fake. */
+/** The Microsoft apps a Connector reaches, each one of Softeria's app-scoped presets. */
+export type MicrosoftApp = 'outlook' | 'teams';
+
+/**
+ * Where each app's sign-in is kept: a token file and a selected-account file of its own, in a folder of its own beside
+ * the server's default one, so signing one app out leaves the other signed in. The server reads both from its env.
+ */
+export function microsoftTokenEnv(app: MicrosoftApp, home: string = homedir()): Record<string, string> {
+  const folder = join(home, 'Library', 'Application Support', 'ms-365-mcp-server', `ops-console-${app}`);
+  return {
+    MS365_MCP_TOKEN_CACHE_PATH: join(folder, '.token-cache.json'),
+    MS365_MCP_SELECTED_ACCOUNT_PATH: join(folder, '.selected-account.json'),
+  };
+}
+
+/**
+ * Softeria's server run as a command for one app: its device code sign-in, its check and its sign-out. Tests run a
+ * scripted fake.
+ */
 export interface Microsoft365Cli {
   /**
    * `--login`: ends when the operator finishes at Microsoft, on `signal`, or once the code expires. `onPrompt` gets the code
    * and the link each time the output names a new one. Throws with Microsoft's reason when the sign-in is refused, and
    * `Microsoft365Down` when the command could not sign in for another reason.
    */
-  login(signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
+  login(app: MicrosoftApp, signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void>;
   /** `--verify-login`. Throws when the command cannot run. */
-  verify(): Promise<Microsoft365SignIn>;
-  /** `--logout`: clears the server's saved sign-in. Throws when it fails. */
-  logout(): Promise<void>;
+  verify(app: MicrosoftApp): Promise<Microsoft365SignIn>;
+  /** `--logout`: clears the app's saved sign-in. Throws when it fails. */
+  logout(app: MicrosoftApp): Promise<void>;
 }
 
 const PACKAGE = ['-y', '@softeria/ms-365-mcp-server', '--org-mode'];
+/** What each app is called in what the Connector reads. */
+const APP_NAMES: Record<MicrosoftApp, string> = { outlook: 'Outlook', teams: 'Teams' };
 /**
  * How long Microsoft's device code lives: the `expires_in` of its device code answer, 900 seconds. `--login` prints only
  * MSAL's message, which does not say, so the sign-in waits this long.
  */
 const CODE_LIFETIME_MS = 15 * 60_000;
-const CODE_EXPIRED = `Microsoft 365 sign-in did not finish within ${CODE_LIFETIME_MS / 60_000} minutes. That code has expired. Press Connect for a new code.`;
+const codeExpired = (app: MicrosoftApp) =>
+  `${APP_NAMES[app]} sign-in did not finish within ${CODE_LIFETIME_MS / 60_000} minutes. That code has expired. Press Connect for a new code.`;
 /** `npx` may install the package first. */
 const COMMAND_TIMEOUT_MS = 120_000;
 /** How long a stopped command has to exit on SIGTERM before it gets SIGKILL. */
@@ -49,40 +72,44 @@ const KILL_GRACE_MS = 2_000;
 /** What is kept of each stream: the code, the link and the last lines say all the console reads. */
 const OUTPUT_CAP = 1024 * 1024;
 
-/** The real one: `npx -y @softeria/ms-365-mcp-server --org-mode <flag>`; `command` and `args` replace `npx` in tests. */
+/**
+ * The real one: `npx -y @softeria/ms-365-mcp-server --org-mode --preset <app> <flag>`, with the app's token files; `command`
+ * and `args` replace `npx` in tests, and `home` the folder the token files sit under.
+ */
 export class NpxMicrosoft365 implements Microsoft365Cli {
   constructor(
     private readonly options: {
       command?: string;
       args?: string[];
       env?: Record<string, string>;
+      home?: string;
       signInMs?: number;
       commandMs?: number;
     } = {},
   ) {}
 
-  async login(signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void> {
+  async login(app: MicrosoftApp, signal: AbortSignal, onPrompt: (prompt: SignInPrompt) => void): Promise<void> {
     const signInMs = this.options.signInMs ?? CODE_LIFETIME_MS;
-    const { code, output, timedOut } = await this.run('--login', { signal, timeoutMs: signInMs, onPrompt });
+    const { code, output, timedOut } = await this.run(app, '--login', { signal, timeoutMs: signInMs, onPrompt });
     if (signal.aborted) throw signal.reason ?? new Error('aborted');
-    if (timedOut) throw new ApiError(409, ErrorCode.InvalidState, CODE_EXPIRED);
+    if (timedOut) throw new ApiError(409, ErrorCode.InvalidState, codeExpired(app));
     if (code === 0) return;
-    const failure = loginFailure(output.stderr);
+    const failure = loginFailure(app, output.stderr);
     throw failure.down
       ? new Microsoft365Down(failure.detail)
       : new ApiError(409, ErrorCode.InvalidState, failure.detail);
   }
 
-  async verify(): Promise<Microsoft365SignIn> {
-    const { code, output } = await this.run('--verify-login');
+  async verify(app: MicrosoftApp): Promise<Microsoft365SignIn> {
+    const { code, output } = await this.run(app, '--verify-login');
     const verified = code === 0 ? verifiedSignIn(output.stdout) : null;
     if (verified === null)
       throw new ApiError(502, ErrorCode.UpstreamFailed, '`ms-365-mcp-server --verify-login` failed');
     return verified;
   }
 
-  async logout(): Promise<void> {
-    const { code } = await this.run('--logout');
+  async logout(app: MicrosoftApp): Promise<void> {
+    const { code } = await this.run(app, '--logout');
     if (code !== 0) throw new ApiError(502, ErrorCode.UpstreamFailed, '`ms-365-mcp-server --logout` failed');
   }
 
@@ -92,6 +119,7 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
    * `onPrompt`, the limit counts again from when the first code shows.
    */
   private run(
+    app: MicrosoftApp,
     flag: string,
     options: { signal?: AbortSignal; timeoutMs?: number; onPrompt?: (prompt: SignInPrompt) => void } = {},
   ): Promise<{ code: number | null; output: { stdout: string; stderr: string }; timedOut: boolean }> {
@@ -102,8 +130,8 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
       let stopping: NodeJS.Timeout | undefined;
       const output = { stdout: '', stderr: '' };
       // Its own process group, so a stop reaches the server `npx` started as well.
-      const child = spawn(command, [...args, ...PACKAGE, flag], {
-        env: { ...process.env, ...env },
+      const child = spawn(command, [...args, ...PACKAGE, '--preset', app, flag], {
+        env: { ...process.env, ...microsoftTokenEnv(app, this.options.home), ...env },
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -218,7 +246,7 @@ export function verifiedSignIn(stdout: string): Microsoft365SignIn | null {
 /** Microsoft's codes for a tenant that lets no user consent to the app, or asks an admin to approve it. */
 const CONSENT = /AADSTS(?:65001|90094|90095)\b|admin approval|not consented/i;
 const REASON_CAP = 300;
-const NPX_FAILED = 'npx could not start the Microsoft 365 server';
+const npxFailed = (app: MicrosoftApp) => `npx could not start the ${APP_NAMES[app]} server`;
 
 /** A line of output with the paths on this Mac taken out and the trace ids cut, capped. */
 function shown(line: string): string {
@@ -233,7 +261,7 @@ function shown(line: string): string {
  * What a failed `--login` reads as. Microsoft refusing the sign-in is `auth`, with the admin's part when it is consent;
  * `npx` failing to start the server, or the server failing to save the sign-in, is `down`.
  */
-export function loginFailure(stderr: string): { down: boolean; detail: string } {
+export function loginFailure(app: MicrosoftApp, stderr: string): { down: boolean; detail: string } {
   const lines = stderr
     .split('\n')
     .map((line) => line.trim())
@@ -249,12 +277,12 @@ export function loginFailure(stderr: string): { down: boolean; detail: string } 
   if (unsaved !== undefined) {
     return {
       down: true,
-      detail: `The Microsoft 365 server signed in but could not save the sign-in: ${shown(unsaved)}`,
+      detail: `The ${APP_NAMES[app]} server signed in but could not save the sign-in: ${shown(unsaved)}`,
     };
   }
   const npm = lines.find((line) => /^npm (?:error|ERR!)/i.test(line));
-  if (npm !== undefined) return { down: true, detail: `${NPX_FAILED}: ${shown(npm)}` };
+  if (npm !== undefined) return { down: true, detail: `${npxFailed(app)}: ${shown(npm)}` };
   const said = lines.at(-1);
-  if (said === undefined) return { down: true, detail: NPX_FAILED };
-  return { down: false, detail: `Microsoft 365 sign-in did not finish: ${shown(said)}` };
+  if (said === undefined) return { down: true, detail: npxFailed(app) };
+  return { down: false, detail: `${APP_NAMES[app]} sign-in did not finish: ${shown(said)}` };
 }

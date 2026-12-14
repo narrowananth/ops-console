@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SignInPrompt } from '../src/connectors/connector-tools';
-import { deviceSignInPrompt, loginFailure, verifiedSignIn } from '../src/connectors/microsoft-365';
+import { deviceSignInPrompt, loginFailure, microsoftTokenEnv, verifiedSignIn } from '../src/connectors/microsoft-365';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
 
 /** What `--login` printed in Softeria's 0.204.1: MSAL's device code message, then the result of `--verify-login`. */
@@ -101,36 +101,39 @@ describe('what `--verify-login` and a failed `--login` say', () => {
   it("keeps Microsoft's reason as a refusal, and tells an operator whose tenant refused consent what to do", () => {
     const consent =
       "npm warn exec The following package was not found and will be installed\nAADSTS65001: The user or administrator has not consented to use the application with ID '084a3e9f-a9f4-43f7-89f9-d229cf97853e' named 'ms-365-mcp-server'. Send an interactive authorization request for this user and resource. Trace ID: 1f0c Correlation ID: 9d2e Timestamp: 2026-12-12 10:00:00Z\n";
-    expect(loginFailure(consent)).toEqual({
+    expect(loginFailure('outlook', consent)).toEqual({
       down: false,
       detail:
         "Microsoft refused the sign-in: AADSTS65001: The user or administrator has not consented to use the application with ID '084a3e9f-a9f4-43f7-89f9-d229cf97853e' named 'ms-365-mcp-server'. Send an interactive authorization request for this user and resource. Your tenant's admin must grant consent to the app; Connect works once they have.",
     });
     expect(
-      loginFailure('AADSTS90094: An administrator of Example has set a policy that requires admin approval.').detail,
+      loginFailure('teams', 'AADSTS90094: An administrator of Example has set a policy that requires admin approval.')
+        .detail,
     ).toContain("Your tenant's admin must grant consent to the app");
-    expect(loginFailure('Error in device code flow: AADSTS70016: The device code expired.\n')).toEqual({
+    expect(loginFailure('outlook', 'Error in device code flow: AADSTS70016: The device code expired.\n')).toEqual({
       down: false,
       detail: 'Microsoft refused the sign-in: Error in device code flow: AADSTS70016: The device code expired.',
     });
-    expect(loginFailure(`AADSTS50020: ${'x'.repeat(2000)}`).detail.length).toBeLessThan(400);
+    expect(loginFailure('outlook', `AADSTS50020: ${'x'.repeat(2000)}`).detail.length).toBeLessThan(400);
   });
 
   it('reads an npx that could not start the server, or a sign-in the server could not save, as down, with no local path', () => {
     expect(
       loginFailure(
+        'outlook',
         'npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/@softeria%2fms-365-mcp-server failed\nnpm error A complete log of this run can be found in: /Users/operator/.npm/_logs/2026-12-12-debug-0.log\n',
       ),
-    ).toEqual({ down: true, detail: 'npx could not start the Microsoft 365 server: npm error code ENOTFOUND' });
-    expect(loginFailure('')).toEqual({ down: true, detail: 'npx could not start the Microsoft 365 server' });
+    ).toEqual({ down: true, detail: 'npx could not start the Outlook server: npm error code ENOTFOUND' });
+    expect(loginFailure('teams', '')).toEqual({ down: true, detail: 'npx could not start the Teams server' });
     expect(
       loginFailure(
+        'teams',
         "Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '/Users/operator/Library/Application Support/ms-365-mcp-server/.token-cache.json'), so the sign-in cannot be confirmed as saved.\n",
       ),
     ).toEqual({
       down: true,
       detail:
-        "The Microsoft 365 server signed in but could not save the sign-in: Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '[path]'), so the sign-in cannot be confirmed as saved.",
+        "The Teams server signed in but could not save the sign-in: Signed in as 'operator@example.com', but the auth cache could not be read back (EACCES: permission denied, open '[path]'), so the sign-in cannot be confirmed as saved.",
     });
   });
 });
@@ -163,7 +166,7 @@ describe('how long `--login` waits', () => {
     });
     let settled = false;
     const login = ms365.cli
-      .login(new AbortController().signal, (prompt) => {
+      .login('teams', new AbortController().signal, (prompt) => {
         if (prompt.code !== null) shown(prompt);
       })
       .finally(() => {
@@ -178,7 +181,39 @@ describe('how long `--login` waits', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000 + 3_000);
     await expect(login).rejects.toThrow(
-      'Microsoft 365 sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.',
+      'Teams sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.',
     );
+  });
+});
+
+describe("each app's own sign-in", () => {
+  it('keeps the token and selected-account files of each app in a folder of its own', () => {
+    expect(microsoftTokenEnv('outlook', '/Users/operator')).toEqual({
+      MS365_MCP_TOKEN_CACHE_PATH:
+        '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.token-cache.json',
+      MS365_MCP_SELECTED_ACCOUNT_PATH:
+        '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.selected-account.json',
+    });
+    expect(microsoftTokenEnv('teams', '/Users/operator').MS365_MCP_TOKEN_CACHE_PATH).toBe(
+      '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-teams/.token-cache.json',
+    );
+  });
+
+  it("runs the server with the app's preset and token file, so signing one app out leaves the other signed in", async () => {
+    const ms365 = await FakeMicrosoft365.start();
+    ms365.set({ signedIn: { outlook: true, teams: true } });
+    await ms365.cli.logout('outlook');
+    expect(await ms365.cli.verify('outlook')).toMatchObject({ signedIn: false });
+    expect(await ms365.cli.verify('teams')).toEqual({ signedIn: true, email: 'operator@example.com' });
+    expect(ms365.state().runs).toEqual([
+      ['-y', '@softeria/ms-365-mcp-server', '--org-mode', '--preset', 'outlook', '--logout'],
+      ['-y', '@softeria/ms-365-mcp-server', '--org-mode', '--preset', 'outlook', '--verify-login'],
+      ['-y', '@softeria/ms-365-mcp-server', '--org-mode', '--preset', 'teams', '--verify-login'],
+    ]);
+    expect(ms365.state().tokenFiles).toEqual([
+      microsoftTokenEnv('outlook', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
+      microsoftTokenEnv('outlook', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
+      microsoftTokenEnv('teams', ms365.home).MS365_MCP_TOKEN_CACHE_PATH,
+    ]);
   });
 });

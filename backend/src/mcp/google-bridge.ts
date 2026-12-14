@@ -13,7 +13,7 @@ export const GOOGLE_ENV = {
 export type GoogleEndpoints = { token: string; hosts: GoogleHosts };
 
 const DEFAULT_ENDPOINTS: GoogleEndpoints = { token: 'https://oauth2.googleapis.com/token', hosts: GOOGLE_HOSTS };
-const PRODUCTS: GoogleProduct[] = ['docs', 'sheets', 'drive'];
+const PRODUCTS: GoogleProduct[] = ['docs', 'sheets', 'drive', 'gmail'];
 const EARLY_MS = 60_000;
 const CALL_TIMEOUT_MS = 30_000;
 const PROTOCOL = '2025-06-18';
@@ -28,7 +28,7 @@ const request = z.object({
 });
 
 /**
- * `ops-console google-mcp <docs|sheets|drive>`: a stdio MCP server whose tools call that product's Google REST API with
+ * `ops-console google-mcp <docs|sheets|drive|gmail>`: a stdio MCP server whose tools call that product's Google REST API with
  * an access token it mints from the console's refresh token. Nothing is kept on disk, and stdout carries only the
  * protocol. Ends when stdin does; resolves with the exit code.
  */

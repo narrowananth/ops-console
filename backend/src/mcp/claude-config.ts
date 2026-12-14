@@ -12,10 +12,7 @@ const entrySchema = z
     url: z.string().optional(),
     headers: z.record(z.string(), z.string()).optional(),
     env: z.record(z.string(), z.string()).optional(),
-    oauth: z
-      .object({ clientId: z.string().optional(), callbackPort: z.number().optional(), scopes: z.string().optional() })
-      .loose()
-      .optional(),
+    oauth: z.object({ clientId: z.string().optional(), callbackPort: z.number().optional() }).loose().optional(),
   })
   .loose();
 
@@ -94,11 +91,8 @@ export async function readRegistered(configDir: string, localDir: string): Promi
 }
 
 function oauthOf(entry: z.infer<typeof entrySchema>): McpOAuthClient | null {
-  const { clientId, callbackPort, scopes } = entry.oauth ?? {};
-  if (!clientId || !callbackPort) return null;
-  return scopes
-    ? { client_id: clientId, callback_port: callbackPort, scopes }
-    : { client_id: clientId, callback_port: callbackPort };
+  const { clientId, callbackPort } = entry.oauth ?? {};
+  return clientId && callbackPort ? { client_id: clientId, callback_port: callbackPort } : null;
 }
 
 const projectFileSchema = z.object({ mcpServers: z.record(z.string(), entrySchema).optional() }).loose();

@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 // Softeria's `ms-365-mcp-server` for its `--login`, `--verify-login` and `--logout` commands, over a state file.
 //
-// MS365_FAKE_STATE: a JSON file { signedIn, email, prompt: "msal" | "reordered" | "none", code, split, gap,
+// MS365_FAKE_STATE: a JSON file { signedIn: { outlook, teams }, email, prompt: "msal" | "reordered" | "none", code, split, gap,
 //   finish: null | "ok" | "refuse" | "unsaved" | "npm", verify: "ok" | "crash" | "graph" | "hang",
-//   logout: "ok" | "fail", ignoreTerm, runs: [[...args]], logins: [pid] }. `--login` prints the device code message,
+//   logout: "ok" | "fail", ignoreTerm, runs: [[...args]], tokenFiles: [path], logins: [pid] }. The app is the one
+//   `--preset` names, and its sign-in is kept apart from the other's, as the server keeps it in the token file its env names. `--login` prints the device code message,
 //   naming `code`, as `prompt` says, in two writes cut at `split` characters and `gap` ms apart, then waits until a
-//   test sets `finish`. With `ignoreTerm` the command ignores SIGTERM. Each run's arguments are appended to `runs`, and
-//   each `--login`'s process id to `logins`.
+//   test sets `finish`. With `ignoreTerm` the command ignores SIGTERM. Each run's arguments are appended to `runs`, its
+//   MS365_MCP_TOKEN_CACHE_PATH to `tokenFiles`, and each `--login`'s process id to `logins`.
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const file = process.env.MS365_FAKE_STATE;
 const read = () => JSON.parse(readFileSync(file, 'utf8'));
 const write = (patch) => writeFileSync(file, JSON.stringify({ ...read(), ...patch }));
 const args = process.argv.slice(2);
-write({ runs: [...read().runs, args] });
+const app = args[args.indexOf('--preset') + 1];
+const signIn = (signedIn) => write({ signedIn: { ...read().signedIn, [app]: signedIn } });
+write({
+  runs: [...read().runs, args],
+  tokenFiles: [...read().tokenFiles, process.env.MS365_MCP_TOKEN_CACHE_PATH ?? ''],
+});
 if (read().ignoreTerm) process.on('SIGTERM', () => {});
 
 const PROMPTS = {
@@ -28,7 +34,7 @@ const UNSAVED =
   "Signed in as 'operator@example.com', but the refresh token was not written to the auth cache, so access would stop working when this access token expires.";
 
 const verified = (state) =>
-  state.signedIn
+  state.signedIn[app]
     ? {
         success: true,
         message: 'Login successful',
@@ -65,7 +71,8 @@ if (args.includes('--login')) {
         'npm error A complete log of this run can be found in: /Users/operator/.npm/_logs/2026-12-12-debug-0.log',
       ]);
     }
-    write({ signedIn: true, finish: null });
+    write({ finish: null });
+    signIn(true);
     process.stdout.write(`${JSON.stringify(verified(read()))}\n`);
     process.exit(0);
   }, 25);
@@ -80,7 +87,7 @@ if (args.includes('--login')) {
   } else process.stdout.write(`${JSON.stringify(verified(state))}\n`);
 } else if (args.includes('--logout')) {
   if (read().logout === 'fail') fail(['Error during logout: the credential store could not be opened']);
-  write({ signedIn: false });
+  signIn(false);
   process.stdout.write(`${JSON.stringify({ message: 'Logged out successfully' })}\n`);
 } else {
   fail([`ms-365 fake: no command in ${args.join(' ')}`]);

@@ -24,7 +24,7 @@ export class ConnectorsModule {
     hosts?: HostedHosts;
     /** The folder dialog of the OpenTelemetry pane. */
     folderPicker?: FolderPicker;
-    /** Softeria's Microsoft 365 server, run for its sign-in, check and sign-out. */
+    /** Softeria's Microsoft 365 server, run for Outlook's and Teams's sign-in, check and sign-out. */
     microsoft365?: Microsoft365Cli;
   }): DynamicModule {
     const hosts = config.hosts ?? {};

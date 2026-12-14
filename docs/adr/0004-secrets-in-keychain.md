@@ -18,7 +18,7 @@ Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenki
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
-`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`. The client secret of a server Claude Code signs in to with the operator's own OAuth client, the Gmail Connector's, is `mcp-client-secret:<name>`; Claude Code keeps its own copy in its Keychain item for each folder, never in its config. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
+`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
 
 Each ad hoc release is a new app, and macOS asks for the login password once per Keychain item an app did not
@@ -60,9 +60,11 @@ the folder in `mcp-files`. The data folder is readable to a run's commands ([ADR
 so a run can read the copy while the server runs.
 
 A server that signs in by itself keeps its own sign-in, and the console stores nothing for it. Softeria's Microsoft 365
-server, the one the Microsoft 365 Connector registers, runs its own device code sign-in and keeps the tokens in an
-encrypted file (AES-256-GCM) in its own folder, `~/Library/Application Support/ms-365-mcp-server/`. Only the file's
-32-byte key sits in the login Keychain, in an item the server owns. `keytar` is optional for the server: when it does
+server, which the Outlook and Teams Connectors each register, runs its own device code sign-in and keeps the tokens in an
+encrypted file (AES-256-GCM). Each Connector has its own file, in `~/Library/Application Support/ms-365-mcp-server/ops-console-outlook/`
+or `ops-console-teams/`, named to the server by `MS365_MCP_TOKEN_CACHE_PATH` and `MS365_MCP_SELECTED_ACCOUNT_PATH` in its
+env, so signing one out leaves the other signed in. Only the file's 32-byte key sits in the login Keychain, in an item
+the server owns and both share. `keytar` is optional for the server: when it does
 not load, the key sits in a `.cache-key` file beside the tokens, and anything that reads that folder reads both. The
 console accepts this and adds no guard for it. Microsoft hands out a new refresh token at each refresh and the server writes it to its
 file, so that file is the one copy that stays current. A run's commands can read the file and the key as the operator
@@ -79,7 +81,7 @@ file, so that file is the one copy that stays current. A run's commands can read
 - **Files in `~/.ops-console/secrets` with mode 600**, as the design shows: simple, but any process
   running as the operator can read them, and they end up in backups.
 - **Encrypted column in `state.db`**: puts the key next to the data it protects.
-- **The Microsoft 365 server's tokens copied into the console's Keychain**, as every other Connector's credential is:
+- **The Outlook and Teams servers' tokens copied into the console's Keychain**, as every other Connector's credential is:
   one store for every secret. It lost because the server reads only its own store, and two copies of a refresh token
   Microsoft replaces at each refresh drift apart at the first one, leaving the console's copy dead.
 - **Keeping file-only servers out of the console**: no key ever on disk, but Firebase could only be

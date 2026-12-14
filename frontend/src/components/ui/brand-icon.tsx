@@ -38,7 +38,8 @@ export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Jenkins]: 'jenkins',
   [ConnectorId.Aws]: 'aws',
   [ConnectorId.AzureDevOps]: 'azuredevops',
-  [ConnectorId.Microsoft365]: 'microsoft',
+  [ConnectorId.Outlook]: 'microsoft',
+  [ConnectorId.Teams]: 'microsoft',
   [ConnectorId.Gmail]: 'gmail',
 };
 
@@ -76,7 +77,7 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/cloudflare/, 'cloudflare'],
   [/jenkins/, 'jenkins'],
   [/azure-devops|azuredevops/, 'azuredevops'],
-  [/ms-?365|microsoft-?365/, 'microsoft'],
+  [/ms-?365|microsoft-?365|outlook|\bteams\b/, 'microsoft'],
   [/supabase/, 'supabase'],
   [/cloudwatch/, 'cloudwatch'],
   [/docker/, 'docker'],

@@ -285,21 +285,18 @@ describe("every Session's chat gets the Setup tools", () => {
 });
 
 describe('the agent connects a Connector', () => {
-  it("starts Microsoft 365's sign-in and answers with the code and the link, for the Session and the pane", async () => {
+  it("starts Teams's sign-in and answers with the code and the link, for the Session and the pane", async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
-    const held = await ctx.call(id, 'connect_connector', { id: 'microsoft_365' });
+    const held = await ctx.call(id, 'connect_connector', { id: 'teams' });
     const answer = await held.run();
     const prompt = { code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' };
-    expect(JSON.parse(answer.content[0]?.text ?? '')).toEqual({ started: 'microsoft_365', sign_in: prompt });
-    const pane = (await ctx.http.get('/connectors')).body.data.find(
-      (row: { id: string }) => row.id === 'microsoft_365',
-    );
+    expect(JSON.parse(answer.content[0]?.text ?? '')).toEqual({ started: 'teams', sign_in: prompt });
+    const pane = (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'teams');
     expect(pane.sign_in).toEqual(prompt);
     ctx.ms365.set({ finish: 'ok' });
     const done = await until(
-      async () =>
-        (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'microsoft_365'),
+      async () => (await ctx.http.get('/connectors')).body.data.find((row: { id: string }) => row.id === 'teams'),
       (row) => row.status === HealthStatus.Ok,
       'the sign-in',
     );
@@ -318,10 +315,10 @@ describe('the agent connects a Connector whose output arrives in pieces', () => 
       const ctx = await start();
       ctx.ms365.set({ prompt: kind, split, gap: 400 });
       const id = await ctx.session(AccessMode.Full);
-      const held = await ctx.call(id, 'connect_connector', { id: 'microsoft_365' });
+      const held = await ctx.call(id, 'connect_connector', { id: 'outlook' });
       const answer = await held.run();
       expect(JSON.parse(answer.content[0]?.text ?? ''), kind).toEqual({
-        started: 'microsoft_365',
+        started: 'outlook',
         sign_in: { code: prompt.code, url },
       });
       await ctx.daemon.stop();

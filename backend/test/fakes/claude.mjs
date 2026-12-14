@@ -3,8 +3,7 @@
 // Sign-in state lives in `fake-auth.json` in the config dir: `CLAUDE_CONFIG_DIR`, or `FAKE_CLAUDE_HOME` for the
 // operator's own setup. `mcp add` and `remove` edit `.claude.json` there, in Claude Code's shape. `mcp login` records
 // the server in `fake-mcp-auth.json`; `mcp-fail-add` in the dir makes `mcp add` fail, `FAKE_MCP_LOGIN=fail` makes login fail, `hang` makes it wait,
-// and login without a terminal fails as the real one does. `mcp add-json --client-secret` takes the secret from
-// `MCP_CLIENT_SECRET` and keeps it in `fake-mcp-client-secrets.json`, the stand-in for Claude Code's Keychain item.
+// and login without a terminal fails as the real one does.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -102,14 +101,12 @@ To remove this server, run: claude mcp remove "sentry" -s local
 } else if (command === 'get') {
   console.error(`No MCP server found with name: ${rest[0]}`);
   process.exit(1);
-} else if (command === 'add' || command === 'add-json' || command === 'remove') {
+} else if (command === 'add' || command === 'remove') {
   if (process.env.FAKE_CLAUDE_RECORD)
     appendFileSync(process.env.FAKE_CLAUDE_RECORD, `${JSON.stringify([command, ...rest])}\n`);
   const dir = process.env.CLAUDE_CONFIG_DIR;
   if (dir) {
-    if (command !== 'remove' && existsSync(path.join(dir, 'mcp-fail-add'))) process.exit(1);
-    const secretsFile = path.join(dir, 'fake-mcp-client-secrets.json');
-    const secrets = existsSync(secretsFile) ? JSON.parse(readFileSync(secretsFile, 'utf8')) : {};
+    if (command === 'add' && existsSync(path.join(dir, 'mcp-fail-add'))) process.exit(1);
     const file = path.join(dir, '.claude.json');
     const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
     const scopeAt = rest.indexOf('--scope');
@@ -124,18 +121,6 @@ To remove this server, run: claude mcp remove "sentry" -s local
     holder.mcpServers ??= {};
     if (command === 'remove') {
       delete holder.mcpServers[rest[0]];
-      delete secrets[rest[0]];
-    } else if (command === 'add-json') {
-      const positional = rest.filter((arg, at) => !arg.startsWith('-') && rest[at - 1] !== '--scope');
-      const [name, json] = positional;
-      if (rest.includes('--client-secret')) {
-        if (!process.env.MCP_CLIENT_SECRET) {
-          console.error('No TTY available to prompt for client secret. Set MCP_CLIENT_SECRET env var instead.');
-          process.exit(1);
-        }
-        secrets[name] = process.env.MCP_CLIENT_SECRET;
-      }
-      holder.mcpServers[name] = JSON.parse(json);
     } else {
       const dash = rest.indexOf('--');
       const options = dash === -1 ? rest : rest.slice(0, dash);
@@ -168,7 +153,6 @@ To remove this server, run: claude mcp remove "sentry" -s local
     if (project) writeFileSync(projectFile, JSON.stringify(project, null, 2));
     mkdirSync(dir, { recursive: true });
     writeFileSync(file, JSON.stringify(config, null, 2));
-    if (Object.keys(secrets).length > 0 || existsSync(secretsFile)) writeFileSync(secretsFile, JSON.stringify(secrets));
   }
 } else if (command === 'login' || command === 'logout') {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'fake-mcp-auth.json');

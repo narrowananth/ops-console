@@ -54,7 +54,7 @@ const MEMBERS: Record<Exclude<ServiceGroup, ServiceGroup.More>, ConnectorId[]> =
     ConnectorId.Stripe,
     ConnectorId.Shopify,
   ],
-  [ServiceGroup.Chat]: [ConnectorId.Slack, ConnectorId.Microsoft365, ConnectorId.Gmail],
+  [ServiceGroup.Chat]: [ConnectorId.Slack, ConnectorId.Teams, ConnectorId.Outlook, ConnectorId.Gmail],
 };
 
 /** The group a Connector is listed in; one the lists do not name goes in More services, so a new one always shows. */

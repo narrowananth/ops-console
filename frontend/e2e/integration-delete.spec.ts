@@ -119,13 +119,11 @@ test('a connected pane shows Delete… beside Disconnect…, and the confirm say
   await expect(pane.getByRole('button', { name: 'Delete…' })).toBeVisible();
 });
 
-test('Jira keeps the Atlassian server while Bitbucket uses it, and Microsoft 365 says its folder stays', async ({
-  page,
-}) => {
+test('Jira keeps the Atlassian server while Bitbucket uses it, and Outlook says its folder stays', async ({ page }) => {
   const { main, pane } = await integrations(page, [
     connector('jira', 'Jira', 'Atlassian MCP', { status: 'fail' }),
     connector('bitbucket', 'Bitbucket', 'bkt CLI + Atlassian MCP', { status: 'ok', login: 'bb' }),
-    connector('microsoft_365', 'Microsoft 365', 'Microsoft 365 MCP (Softeria)', { status: 'auth' }),
+    connector('outlook', 'Outlook', 'Outlook MCP (Softeria)', { status: 'auth' }),
   ]);
   await main.getByRole('listitem', { name: 'Jira' }).getByRole('button', { name: 'Delete…' }).click();
   await expect(pane.getByText(/The atlassian MCP Server stays while Bitbucket uses it\./)).toBeVisible();
@@ -135,6 +133,6 @@ test('Jira keeps the Atlassian server while Bitbucket uses it, and Microsoft 365
   await expect(pane.getByText('Delete Jira?')).toHaveCount(0);
   await main.getByRole('listitem', { name: 'Jira' }).getByRole('button', { name: 'Delete…' }).click();
   await expect(pane.getByText('Delete Jira?')).toBeVisible();
-  await main.getByRole('listitem', { name: 'Microsoft 365' }).getByRole('button', { name: 'Delete…' }).click();
+  await main.getByRole('listitem', { name: 'Outlook' }).getByRole('button', { name: 'Delete…' }).click();
   await expect(pane.getByText(/Runs the server's --logout first\. .*ms-365-mcp-server, stays\./)).toBeVisible();
 });

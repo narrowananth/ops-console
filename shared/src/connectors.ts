@@ -45,27 +45,35 @@ export enum ConnectorId {
   Aws = 'aws',
   /** Azure DevOps's repositories, work items, pipelines, wiki and test plans, through Microsoft's local MCP server. */
   AzureDevOps = 'azure_devops',
-  /** Mail, calendars, Teams, OneDrive and SharePoint, through Softeria's local MCP server and its own sign-in. */
-  Microsoft365 = 'microsoft_365',
-  /** Gmail, through Google's hosted Gmail MCP server, the operator's own Google OAuth client and Claude Code's sign-in. */
+  /** Outlook's mail, calendars and contacts, through Softeria's local MCP server with its `outlook` tools and its own sign-in. */
+  Outlook = 'outlook',
+  /** Teams's chats, channels, meetings and presence, through Softeria's local MCP server with its `teams` tools and its own sign-in. */
+  Teams = 'teams',
+  /** Gmail, read only, through the console's Google bridge and the Google client the build ships, as Google Docs. */
   Gmail = 'gmail',
 }
 
 export const CONNECTOR_ORDER: ConnectorId[] = Object.values(ConnectorId);
 
 /** The Connectors that sign in to Google with the client the build ships. */
-const GOOGLE_CONNECTORS: ConnectorId[] = [ConnectorId.GoogleDocs, ConnectorId.GoogleSheets, ConnectorId.GoogleDrive];
+const GOOGLE_CONNECTORS: ConnectorId[] = [
+  ConnectorId.GoogleDocs,
+  ConnectorId.GoogleSheets,
+  ConnectorId.GoogleDrive,
+  ConnectorId.Gmail,
+];
 
 export const isGoogleConnector = (id: ConnectorId): boolean => GOOGLE_CONNECTORS.includes(id);
 
 /**
- * The scopes each Google Connector asks for: the one its tools need (Docs and Sheets read and write, Drive only reads),
- * and `openid email` to show which Google account signed in.
+ * The scopes each Google Connector asks for: the one its tools need (Docs and Sheets read and write, Drive and Gmail only
+ * read), and `openid email` to show which Google account signed in.
  */
 export const GOOGLE_SCOPES: Record<string, string[]> = {
   [ConnectorId.GoogleDocs]: ['openid', 'email', 'https://www.googleapis.com/auth/documents'],
   [ConnectorId.GoogleSheets]: ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets'],
   [ConnectorId.GoogleDrive]: ['openid', 'email', 'https://www.googleapis.com/auth/drive.readonly'],
+  [ConnectorId.Gmail]: ['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly'],
 };
 
 export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
@@ -96,7 +104,8 @@ export const CONNECTOR_NAMES: Record<ConnectorId, string> = {
   [ConnectorId.Jenkins]: 'Jenkins',
   [ConnectorId.Aws]: 'AWS',
   [ConnectorId.AzureDevOps]: 'Azure DevOps',
-  [ConnectorId.Microsoft365]: 'Microsoft 365',
+  [ConnectorId.Outlook]: 'Outlook',
+  [ConnectorId.Teams]: 'Teams',
   [ConnectorId.Gmail]: 'Gmail',
 };
 
@@ -129,16 +138,16 @@ export const CONNECTOR_VIA: Record<ConnectorId, string> = {
   [ConnectorId.Jenkins]: 'Jenkins MCP plugin',
   [ConnectorId.Aws]: 'aws CLI + AWS MCP',
   [ConnectorId.AzureDevOps]: 'Azure DevOps MCP',
-  [ConnectorId.Microsoft365]: 'Microsoft 365 MCP (Softeria)',
-  [ConnectorId.Gmail]: 'Gmail MCP · your own Google client',
+  [ConnectorId.Outlook]: 'Outlook MCP (Softeria)',
+  [ConnectorId.Teams]: 'Teams MCP (Softeria)',
+  [ConnectorId.Gmail]: 'Gmail API · read only',
 };
 
 /**
  * An OAuth app the service registered for MCP clients, for a server that offers no dynamic client registration. Its
- * one allowed redirect is `http://localhost:<callback_port>/callback`. `scopes`, space-separated, pins what the sign-in
- * asks for.
+ * one allowed redirect is `http://localhost:<callback_port>/callback`.
  */
-export type McpOAuthClient = { client_id: string; callback_port: number; scopes?: string };
+export type McpOAuthClient = { client_id: string; callback_port: number };
 
 /** The Slack app the Slack Connector signs in through: Claude's, the one Claude Code's Slack plugin uses, or the operator's own. */
 export const SLACK_APPS = ['claude', 'own'] as const;
@@ -159,43 +168,6 @@ export function slackOAuthClient(config: { slack_app: SlackApp; client_id: strin
   return {
     client_id: config.slack_app === 'own' ? config.client_id : CLAUDE_SLACK_CLIENT_ID,
     callback_port: SLACK_CALLBACK_PORT,
-  };
-}
-
-/** A Google OAuth client's ID. It names the client and is not a secret. */
-export const GMAIL_CLIENT_ID = /^[A-Za-z0-9-]+\.apps\.googleusercontent\.com$/;
-
-/** How long a Google client secret Connect takes may be, trimmed. */
-export const GMAIL_SECRET_LENGTH = { min: 8, max: 200 } as const;
-
-/** What Gmail reads once a sign-in that worked has ended. */
-export const GMAIL_SIGN_IN_AGAIN = 'Gmail needs signing in again';
-
-/** The redirect the operator's Google client must allow: the one Claude Code builds for this callback port. */
-const GMAIL_CALLBACK_PORT = 3119;
-export const GMAIL_REDIRECT_URL = `http://localhost:${GMAIL_CALLBACK_PORT}/callback`;
-
-/** Read, compose and send, modify, and basic settings (filters): everything the operator's rights allow. */
-const GMAIL_SCOPES = ['gmail.readonly', 'gmail.compose', 'gmail.modify', 'gmail.settings.basic']
-  .map((scope) => `https://www.googleapis.com/auth/${scope}`)
-  .join(' ');
-
-/**
- * The server the Gmail Connector registers: Google's, at the address with the send tools, signed in by Claude Code with
- * the operator's own client. Its secret reaches Claude Code only when the server is added (`mcp-client-secret:gmail`).
- */
-export function gmailServer(clientId: string): {
-  name: string;
-  transport: McpTransport;
-  target: string;
-  oauth: McpOAuthClient;
-} {
-  const base = CONNECTOR_SERVERS[ConnectorId.Gmail] as { name: string; target: string };
-  return {
-    name: base.name,
-    transport: McpTransport.Http,
-    target: base.target,
-    oauth: { client_id: clientId, callback_port: GMAIL_CALLBACK_PORT, scopes: GMAIL_SCOPES },
   };
 }
 
@@ -246,6 +218,7 @@ export const CONNECTOR_SERVERS: Partial<
     transport: McpTransport.Stdio,
     target: 'ops-console google-mcp drive',
   },
+  [ConnectorId.Gmail]: { name: 'gmail', transport: McpTransport.Stdio, target: 'ops-console google-mcp gmail' },
   // Grafana Cloud's hosted server. The console signs in to it itself and registers it for the agent.
   [ConnectorId.LokiLogs]: { name: 'grafana', transport: McpTransport.Http, target: 'https://mcp.grafana.com/mcp' },
   // New Relic's hosted server; Connect registers the address of the Region chosen.
@@ -291,17 +264,17 @@ export const CONNECTOR_SERVERS: Partial<
     transport: McpTransport.Stdio,
     target: 'npx -y @azure-devops/mcp',
   },
-  // Softeria's server in org mode, every tool loaded. It keeps its own sign-in, which the daemon starts with `--login`.
-  [ConnectorId.Microsoft365]: {
-    name: 'ms365',
+  // Softeria's server in org mode with one app's preset. Each keeps its own sign-in in its own token file
+  // (`MICROSOFT_TOKEN_ENV`), which the daemon starts with `--login`.
+  [ConnectorId.Outlook]: {
+    name: 'outlook',
     transport: McpTransport.Stdio,
-    target: 'npx -y @softeria/ms-365-mcp-server --org-mode',
+    target: 'npx -y @softeria/ms-365-mcp-server --org-mode --preset outlook',
   },
-  // Google's hosted server; Connect registers `gmailServer` with the operator's client.
-  [ConnectorId.Gmail]: {
-    name: 'gmail',
-    transport: McpTransport.Http,
-    target: 'https://gmailmcp.googleapis.com/mcp/v1',
+  [ConnectorId.Teams]: {
+    name: 'teams',
+    transport: McpTransport.Stdio,
+    target: 'npx -y @softeria/ms-365-mcp-server --org-mode --preset teams',
   },
 };
 
@@ -606,9 +579,9 @@ export const connectorConfigSchemas = {
     organization: z.union([z.literal(''), z.string().regex(AZURE_DEVOPS_ORGANIZATION)]),
     auth: z.enum(AZURE_DEVOPS_AUTHS),
   }),
-  [ConnectorId.Microsoft365]: z.strictObject({}),
-  /** `client_id`: the operator's Google OAuth client, empty until the first Connect; its secret is in the Keychain. */
-  [ConnectorId.Gmail]: z.strictObject({ client_id: z.union([z.literal(''), z.string().regex(GMAIL_CLIENT_ID)]) }),
+  [ConnectorId.Outlook]: z.strictObject({}),
+  [ConnectorId.Teams]: z.strictObject({}),
+  [ConnectorId.Gmail]: z.strictObject({}),
 } satisfies Record<ConnectorId, z.ZodType>;
 
 export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknown>> = {
@@ -695,8 +668,9 @@ export const DEFAULT_CONNECTOR_CONFIG: Record<ConnectorId, Record<string, unknow
   [ConnectorId.Jenkins]: { url: '', username: '' },
   [ConnectorId.Aws]: { profile: '', server_region: '', region: '', allow_writes: true },
   [ConnectorId.AzureDevOps]: { organization: '', auth: 'interactive' },
-  [ConnectorId.Microsoft365]: {},
-  [ConnectorId.Gmail]: { client_id: '' },
+  [ConnectorId.Outlook]: {},
+  [ConnectorId.Teams]: {},
+  [ConnectorId.Gmail]: {},
 };
 
 /**
@@ -717,15 +691,9 @@ export const connectBodySchema = z.object({
   username: z.string().trim().min(1).max(200).optional(),
   /** Loki: the data source to read, when the stack has several. */
   datasource_uid: z.string().optional(),
-  /** Slack: the Slack app to sign in through. Left out keeps the one kept. */
+  /** Slack: the Slack app to sign in through, and the operator's own app's client ID. Left out keeps the ones kept. */
   slack_app: z.enum(SLACK_APPS).optional(),
-  /**
-   * Slack: the operator's own app's client ID (`SLACK_CLIENT_ID`). Gmail: the operator's Google client ID
-   * (`GMAIL_CLIENT_ID`). Each Connector checks its own shape; left out keeps the one kept.
-   */
-  client_id: z.string().trim().max(200).optional(),
-  /** Gmail: the Google client's secret, which goes to the Keychain; left out keeps the one held. */
-  client_secret: z.string().trim().min(GMAIL_SECRET_LENGTH.min).max(GMAIL_SECRET_LENGTH.max).optional(),
+  client_id: z.string().trim().regex(SLACK_CLIENT_ID).optional(),
   /** CloudWatch and AWS: the AWS profile to sign in. */
   profile: z.string().optional(),
   /** AWS: the AWS MCP Server's region (one of `AWS_MCP_REGIONS`), and whether Sessions may change AWS. */

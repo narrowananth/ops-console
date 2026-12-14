@@ -26,7 +26,6 @@ import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
 import { AwsStep } from './aws-profile';
 import { AzureDevOpsStep } from './azure-devops-sign-in';
-import { GmailStep } from './gmail-client';
 import { DeleteSection, deletable, deleteText, RowDelete } from './integration-delete';
 import { IntegrationRow, rowAction, rowActionAttention } from './integration-row';
 import { JenkinsStep } from './jenkins-key';
@@ -58,10 +57,10 @@ const NOT_SET_UP: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Aws]: "Not set up yet. Connect signs the AWS profile in, in your browser, and adds AWS's MCP Server.",
   [ConnectorId.AzureDevOps]:
     "Not set up yet. Enter your organization and choose a sign-in, then Connect adds Microsoft's MCP Server.",
-  [ConnectorId.Microsoft365]:
-    'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Microsoft 365 MCP Server.',
-  [ConnectorId.Gmail]:
-    "Not set up yet. Enter your Google client's ID and secret, then Connect adds Google's Gmail MCP Server and opens Google's sign-in.",
+  [ConnectorId.Outlook]:
+    'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Outlook MCP Server.',
+  [ConnectorId.Teams]: 'Not set up yet. Connect shows a code to enter at Microsoft, then adds the Teams MCP Server.',
+  [ConnectorId.Gmail]: "Not set up yet. Connect opens Google's sign-in, read only, then adds the Gmail MCP Server.",
 };
 
 /** The row and the pane read the same: signing in, not connected, or the check's status. */
@@ -83,10 +82,10 @@ function connectorStatus(connector: Connector): StatusLook {
 
 /** What Disconnect says for a Connector that reads logs. */
 const DISCONNECT: Partial<Record<ConnectorId, string>> = {
-  [ConnectorId.Microsoft365]:
-    'Signs the server out on this Mac. Remove its access in My Apps to revoke it at Microsoft.',
-  [ConnectorId.Gmail]:
-    "Stops Sessions using Gmail and removes Google's Gmail MCP Server from every Claude account and the client secret from the Keychain. The client ID stays for the next Connect. Google keeps the access you granted: remove it at myaccount.google.com/permissions. The client stays in your Cloud project.",
+  [ConnectorId.Outlook]:
+    'Signs the Outlook server out on this Mac. Teams stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
+  [ConnectorId.Teams]:
+    'Signs the Teams server out on this Mac. Outlook stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
   [ConnectorId.AzureDevOps]:
     "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
@@ -127,9 +126,11 @@ const NEW_RELIC_KEY_DISCONNECT =
 /** What a pane says under its sign-in step about what Sessions do with the service. */
 const NOTES: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Gmail]:
-    'An External client in Testing signs you out after 7 days. Sessions can read your mail, send, reply and forward as you, write drafts, label, trash or mark spam, and create filters.',
-  [ConnectorId.Microsoft365]:
-    "Uses Softeria's open-source server and its sign-in app. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and send mail, read and post in Teams, manage your calendar, and read and change files in OneDrive and SharePoint.",
+    'Read only. Sessions can search and read your mail and threads and list your labels. They cannot send, draft, label, archive or delete.',
+  [ConnectorId.Outlook]:
+    "Uses Softeria's open-source server and its sign-in app, with Outlook's tools only. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and send mail, manage your calendar and read and change your contacts.",
+  [ConnectorId.Teams]:
+    "Uses Softeria's open-source server and its sign-in app, with Teams's tools only. Needs a work or school account. If your organization blocks apps users add themselves, ask your admin to grant consent first. Sessions can read and post in chats and channels, and manage meetings and your presence.",
   [ConnectorId.AzureDevOps]:
     'Sessions can read and change your repositories, pull requests, work items, pipelines, wiki and test plans, as far as the sign-in allows.',
   [ConnectorId.Aws]:
@@ -169,8 +170,8 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
   [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
   [ConnectorId.AzureDevOps]: 'Stop Sessions using Azure DevOps and remove its MCP Server and any token. Asks first.',
-  [ConnectorId.Microsoft365]: 'Sign the Microsoft 365 server out on this Mac and remove it. Asks first.',
-  [ConnectorId.Gmail]: 'Stop Sessions using Gmail and remove its MCP Server and client secret. Asks first.',
+  [ConnectorId.Outlook]: 'Sign the Outlook server out on this Mac and remove it. Asks first.',
+  [ConnectorId.Teams]: 'Sign the Teams server out on this Mac and remove it. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect, Disconnect or Delete. Nothing else is set here. */
@@ -271,8 +272,6 @@ export function ConnectorDrawer({
           <AzureDevOpsStep {...logPane} />
         ) : connector.id === ConnectorId.Slack ? (
           <SlackStep {...logPane} />
-        ) : connector.id === ConnectorId.Gmail ? (
-          <GmailStep {...logPane} />
         ) : (
           <SignInStep
             connector={connector}

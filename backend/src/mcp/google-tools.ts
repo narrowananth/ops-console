@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export type GoogleProduct = 'docs' | 'sheets' | 'drive';
+export type GoogleProduct = 'docs' | 'sheets' | 'drive' | 'gmail';
 
 /** Where each product's REST API lives. Tests point it at a stand-in for Google. */
 export type GoogleHosts = Record<GoogleProduct, string>;
@@ -9,6 +9,7 @@ export const GOOGLE_HOSTS: GoogleHosts = {
   docs: 'https://docs.googleapis.com/v1',
   sheets: 'https://sheets.googleapis.com/v4',
   drive: 'https://www.googleapis.com/drive/v3',
+  gmail: 'https://gmail.googleapis.com/gmail/v1',
 };
 
 /** One authorized call to Google; it resolves with the parsed JSON, or the body as text when `text` is set. */
@@ -364,7 +365,171 @@ const driveTools = (): GoogleTool[] => [
   }),
 ];
 
+// Gmail: read-only, as the scope it signs in with. The console offers no tool that sends, drafts, labels or deletes.
+
+type Part = { mimeType?: string; filename?: string; body?: { data?: string; size?: number }; parts?: Part[] };
+const part: z.ZodType<Part> = z.lazy(() =>
+  z.object({
+    mimeType: z.string().optional(),
+    filename: z.string().optional(),
+    body: z.object({ data: z.string().optional(), size: z.number().optional() }).optional(),
+    parts: z.array(part).optional(),
+  }),
+);
+const messageAnswer = z.object({
+  id: z.string(),
+  threadId: z.string().optional(),
+  labelIds: z.array(z.string()).optional(),
+  snippet: z.string().optional(),
+  payload: z
+    .object({
+      headers: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
+      mimeType: z.string().optional(),
+      filename: z.string().optional(),
+      body: z.object({ data: z.string().optional(), size: z.number().optional() }).optional(),
+      parts: z.array(part).optional(),
+    })
+    .optional(),
+});
+type Message = z.infer<typeof messageAnswer>;
+
+/** The headers a message shows, in this order. */
+const SHOWN_HEADERS = ['From', 'To', 'Cc', 'Date', 'Subject'];
+
+const headerOf = (message: Message, name: string) =>
+  message.payload?.headers?.find((header) => header.name.toLowerCase() === name.toLowerCase())?.value;
+
+const decoded = (data: string | undefined) => (data ? Buffer.from(data, 'base64url').toString('utf8') : '');
+
+/** Every part of a message, the top one first. */
+function partsOf(root: Part | undefined): Part[] {
+  if (root === undefined) return [];
+  return [root, ...(root.parts ?? []).flatMap(partsOf)];
+}
+
+/** A message's text: its plain part, or else its HTML part with the tags taken out. */
+function bodyOf(message: Message): string {
+  const parts = partsOf(message.payload);
+  const plain = parts.find((one) => one.mimeType === 'text/plain' && !one.filename);
+  if (plain) return decoded(plain.body?.data);
+  const html = parts.find((one) => one.mimeType === 'text/html' && !one.filename);
+  if (!html) return message.snippet ?? '';
+  return decoded(html.body?.data)
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** A message as text: its ids and labels, the headers, the attachments' names and sizes, and the body. */
+function describeMessage(message: Message): string {
+  const attachments = partsOf(message.payload)
+    .filter((one) => one.filename)
+    .map((one) => `${one.filename} (${one.mimeType ?? 'unknown'}, ${one.body?.size ?? 0} bytes)`);
+  return [
+    `id: ${message.id}`,
+    `thread: ${message.threadId ?? 'n/a'}`,
+    `labels: ${(message.labelIds ?? []).join(', ') || 'none'}`,
+    ...SHOWN_HEADERS.flatMap((name) => {
+      const value = headerOf(message, name);
+      return value === undefined ? [] : [`${name.toLowerCase()}: ${value}`];
+    }),
+    ...(attachments.length > 0 ? [`attachments: ${attachments.join('; ')}`] : []),
+    '',
+    bodyOf(message),
+  ].join('\n');
+}
+
+/** The id inside a Gmail link (`…#inbox/<id>`), or the id as given. */
+const mailIdOf = (reference: string) => /#[^/]+\/([\w-]+)$/.exec(reference.trim())?.[1] ?? reference.trim();
+
+const METADATA = `format=metadata&${['From', 'Date', 'Subject'].map((name) => `metadataHeaders=${name}`).join('&')}`;
+
+const gmailTools = (): GoogleTool[] => [
+  tool({
+    name: 'search_messages',
+    description:
+      "Lists mail in the signed-in account, newest first, one per line: id, thread id, date, sender, subject. `query` is Gmail's search syntax, such as `from:alerts@example.com newer_than:2d`, `subject:invoice has:attachment` or `label:inbox is:unread`. Spam and trash stay out.",
+    readOnly: true,
+    schema: z.object({
+      query: z.string().optional(),
+      max_results: z.number().int().min(1).max(50).optional().describe('How many messages, up to 50 (default 20)'),
+    }),
+    async run({ query, max_results }, { api, hosts }) {
+      const q = query?.trim() ? `&q=${enc(query)}` : '';
+      const list = z
+        .object({ messages: z.array(z.object({ id: z.string() })).optional() })
+        .parse(await api(`${hosts.gmail}/users/me/messages?maxResults=${max_results ?? 20}${q}`));
+      const ids = (list.messages ?? []).map((message) => message.id);
+      if (ids.length === 0) return 'No messages match.';
+      const found = await Promise.all(
+        ids.map(async (id) =>
+          messageAnswer.parse(await api(`${hosts.gmail}/users/me/messages/${enc(id)}?${METADATA}`)),
+        ),
+      );
+      return found
+        .map((message) =>
+          [
+            message.id,
+            message.threadId ?? '',
+            headerOf(message, 'Date') ?? '',
+            headerOf(message, 'From') ?? '',
+            headerOf(message, 'Subject') ?? '',
+          ].join('\t'),
+        )
+        .join('\n');
+    },
+  }),
+  tool({
+    name: 'read_message',
+    description:
+      "Reads one mail: its headers, labels, the names and sizes of its attachments, and its text. An attachment's content is not read.",
+    readOnly: true,
+    schema: z.object({ message: z.string().min(1).describe('The message: its id, or its Gmail link') }),
+    async run({ message }, { api, hosts }) {
+      const found = messageAnswer.parse(
+        await api(`${hosts.gmail}/users/me/messages/${enc(mailIdOf(message))}?format=full`),
+      );
+      return clip(describeMessage(found));
+    },
+  }),
+  tool({
+    name: 'read_thread',
+    description: 'Reads every mail of a thread, oldest first, as read_message does.',
+    readOnly: true,
+    schema: z.object({ thread: z.string().min(1).describe('The thread: its id, or its Gmail link') }),
+    async run({ thread }, { api, hosts }) {
+      const found = z
+        .object({ messages: z.array(messageAnswer).optional() })
+        .parse(await api(`${hosts.gmail}/users/me/threads/${enc(mailIdOf(thread))}?format=full`));
+      return clip((found.messages ?? []).map(describeMessage).join('\n\n---\n\n'));
+    },
+  }),
+  tool({
+    name: 'list_labels',
+    description:
+      "Lists the account's labels, one per line: id, name, kind. search_messages finds a label's mail with `label:<name>`.",
+    readOnly: true,
+    schema: z.object({}),
+    async run(_args, { api, hosts }) {
+      const answer = z
+        .object({
+          labels: z.array(z.object({ id: z.string(), name: z.string(), type: z.string().optional() })).optional(),
+        })
+        .parse(await api(`${hosts.gmail}/users/me/labels`));
+      return (answer.labels ?? []).map((label) => [label.id, label.name, label.type ?? ''].join('\t')).join('\n');
+    },
+  }),
+];
+
 /** The tools a Google Connector offers the agent. */
 export function googleTools(product: GoogleProduct): GoogleTool[] {
-  return { docs: docsTools, sheets: sheetsTools, drive: driveTools }[product]();
+  return { docs: docsTools, sheets: sheetsTools, drive: driveTools, gmail: gmailTools }[product]();
 }

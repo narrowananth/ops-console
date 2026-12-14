@@ -57,7 +57,6 @@ import {
   writeEntries,
   writeEntry,
 } from './claude-config';
-import { clientSecretKey, takesClientSecret } from './client-secrets';
 import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
@@ -595,8 +594,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         folder: Account,
         item: { scope: McpScope; name: string; entry: unknown | null; keep?: boolean },
       ) => changes.set(folder.id, [...(changes.get(folder.id) ?? []), item]);
-      // A server Claude Code signs in to with a client secret is added through `claude mcp`, which takes the secret.
-      const secretAdds: { target: Account; entry: RegisteredServer }[] = [];
       const rawOf = (folder: Account, entry: RegisteredServer) =>
         held.get(folder.id)?.raw.find((item) => item.scope === entry.scope && item.name === entry.name)?.entry ?? null;
 
@@ -615,10 +612,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         if (copy === null) continue;
         for (const target of targets) {
           const there = (held.get(target.id)?.entries ?? []).filter((entry) => entry.name === name);
-          if (there.length === 0 && (await this.secretRoute(pick.entry))) {
-            secretAdds.push({ target, entry: pick.entry });
-            continue;
-          }
           if (there.length === 0) {
             change(target, { scope: pick.entry.scope, name, entry: copy, keep: true });
             continue;
@@ -638,13 +631,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       }
 
       let copied = false;
-      for (const { target, entry } of secretAdds) {
-        try {
-          if (await this.addWithSecret(entry, target)) copied = true;
-        } catch (error) {
-          this.logger.warn(`could not add ${entry.name} to ${target.label}'s config: ${String(error)}`);
-        }
-      }
       for (const target of targets) {
         const list = changes.get(target.id) ?? [];
         // One write per folder: Claude Code rewrites the file too, and each write is a chance to cross one of its own.
@@ -659,27 +645,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       }
       if (copied) this.invalidate();
     });
-  }
-
-  /** The client secret the console holds for a server, to scrub from what the server says; none for most servers. */
-  private async clientSecretOf(name: string): Promise<string[]> {
-    if (!takesClientSecret(name)) return [];
-    const secret = await this.keychain.get(clientSecretKey(name)).catch(() => null);
-    return secret === null ? [] : [secret];
-  }
-
-  /** Whether an entry is the Connector's: an http or sse server of its name whose client secret the console holds. */
-  private async secretRoute(entry: RegisteredServer): Promise<boolean> {
-    return entry.transport !== McpTransport.Stdio && (await this.clientSecretOf(entry.name)).length > 0;
-  }
-
-  /** Adds a server that takes a client secret to one folder, as another folder registers it, with the secret held. */
-  private async addWithSecret(entry: RegisteredServer, folder: Account): Promise<boolean> {
-    const [secret] = await this.clientSecretOf(entry.name);
-    if (secret === undefined || entry.transport === McpTransport.Stdio || entry.url === null) return false;
-    const { name, scope, transport, url, headers, oauth } = entry;
-    await this.claude.mcpAdd({ name, scope, transport, url, headers, oauth }, await this.target(folder), secret);
-    return true;
   }
 
   /**
@@ -1266,7 +1231,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.dropEnv(name);
     await this.hosted.forget(name);
     this.hosted.unrefuse(name);
-    await this.keychain.delete(clientSecretKey(name));
     this.checks.delete(name);
     this.accountReads.delete(name);
     this.store.write((tx) => {
@@ -1383,9 +1347,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       throw new ApiError(400, ErrorCode.ValidationFailed, 'env vars are for stdio servers');
     }
     const spec = await this.specOf(name, scope, transport, target, env, headers, oauth);
-    // Claude Code takes a client secret only as a server is added, and keeps it per folder: every folder adds it itself.
-    // A server of the same name added by hand, with no secret held, registers as any other.
-    const [secret] = spec.transport === 'stdio' ? [] : await this.clientSecretOf(name);
     const touched: Account[] = [];
     const local = await this.localDir();
     await this.homeReady();
@@ -1401,18 +1362,17 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         const where = await this.target(first, repo);
         const old = previous?.find((item) => item.account.id === first.id) ?? (repo ? previous?.[0] : undefined);
         if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
-        await this.claude.mcpAdd(spec, where, secret);
+        await this.claude.mcpAdd(spec, where);
         touched.push(first);
       }
-      const written =
-        first && !repo && secret === undefined ? await readEntry(first.configDir, local, spec.scope, name) : null;
+      const written = first && !repo ? await readEntry(first.configDir, local, spec.scope, name) : null;
       const results = await Promise.allSettled(
         others.map(async (account) => {
           const old = previous?.find((item) => item.account.id === account.id);
           if (written === null) {
             const where = await this.target(account);
             if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
-            await this.claude.mcpAdd(spec, where, secret);
+            await this.claude.mcpAdd(spec, where);
           } else {
             try {
               if (old && old.entry.scope !== spec.scope)
@@ -1431,7 +1391,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       // A new server leaves no trace (Behavior 5); an edit that fails part way is for the operator to retry.
       if (previous === null) {
         for (const account of touched) {
-          if (account.id === touched[0]?.id || secret !== undefined) {
+          if (account.id === touched[0]?.id) {
             await this.claude.mcpRemove(name, spec.scope, await this.target(account, repo)).catch(() => {});
           } else {
             await writeEntry(account.configDir, local, spec.scope, name, null).catch(() => {});
@@ -1757,14 +1717,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     if (moved.length === 0) return;
     // The keys are read from the Keychain, not the in-memory copy: after a restart that copy is empty until first used.
     const secrets = new Map(
-      await Promise.all(
-        moved.map(
-          async (name): Promise<[string, string[]]> => [
-            name,
-            [...envSecrets(await this.storedEnv(name)), ...(await this.clientSecretOf(name))],
-          ],
-        ),
-      ),
+      await Promise.all(moved.map(async (name) => [name, envSecrets(await this.storedEnv(name))] as const)),
     );
     this.store.write((_tx, emit) => {
       for (const name of moved) {
@@ -1881,11 +1834,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states.find((s) => s.status !== HealthStatus.Auth) ??
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
-      const secrets = [
-        ...Object.values(entry.headers),
-        ...envSecrets(unwrapped ? await this.storedEnv(name) : {}),
-        ...(await this.clientSecretOf(name)),
-      ];
+      const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
       const hasHeaders = Object.keys(entry.headers).length > 0;
       const signIn: McpSignIn | null = bridged
         ? {

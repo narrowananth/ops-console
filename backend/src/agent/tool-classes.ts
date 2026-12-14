@@ -59,7 +59,7 @@ const AZURE_DEVOPS_SHOWN = [
   'query',
 ];
 
-/** The ids a Microsoft 365 call's row shows: the team, channel or chat, the mailbox and folder, the item or site. */
+/** The ids an Outlook or Teams call's row shows: the team, channel or chat, the mailbox and folder, the item or site. */
 const MICROSOFT_365_IDS = [
   'teamId',
   'channelId',
@@ -95,7 +95,7 @@ const addressesOf = (value: unknown): string[] =>
     : [];
 
 /**
- * A Microsoft 365 call's row: the ids, a mail's or event's subject, its recipients or attendees, and a search's text.
+ * An Outlook or Teams call's row, from Softeria's server: the ids, a mail's or event's subject, its recipients or attendees, and a search's text.
  * Never a message's body, a chat or channel message's text, an attachment or a file's content.
  */
 function microsoft365Pieces(input: Record<string, unknown>): string[] {
@@ -122,50 +122,6 @@ function microsoft365Pieces(input: Record<string, unknown>): string[] {
     ...(Array.isArray(requests) ? requests.map((request) => fieldOf(fieldOf(request, 'query'), 'queryString')) : []),
   ];
   for (const text of searches) if (typeof text === 'string') out.push(piece('search', text));
-  return out.slice(0, PIECES);
-}
-
-/** The ids a Gmail call's row shows: the thread, message, draft or label it acts on, and the mail it replies to. */
-const GMAIL_IDS = ['threadId', 'messageId', 'draftId', 'labelId', 'replyToMessageId', 'replyThreadId'];
-
-/** A list of strings, or one string as a list of one. */
-const strings = (value: unknown): string[] =>
-  typeof value === 'string'
-    ? [value]
-    : Array.isArray(value)
-      ? value.filter((item): item is string => typeof item === 'string')
-      : [];
-
-/**
- * A Gmail call's row: the ids, a sensitive label's option, the label ids added or removed, a search's or filter's
- * query, a new label's name, a mail's or filter's subject, the recipients and a filter's sender. Labels come before the
- * text, so the cap never cuts what a filter does. Never a mail's body, HTML body or forwarded text, or an attachment.
- */
-function gmailPieces(input: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  const criteria = fieldOf(input, 'criteria');
-  const action = fieldOf(input, 'action');
-  for (const key of GMAIL_IDS) {
-    const value = input[key];
-    if (typeof value === 'string' || typeof value === 'number') out.push(piece(key, value));
-  }
-  if (typeof input.labelOption === 'string') out.push(`labelOption ${cap(redact(input.labelOption))}`);
-  for (const key of ['labelIds', 'addLabelIds', 'removeLabelIds']) {
-    const ids = [...strings(input[key]), ...strings(fieldOf(action, key))];
-    if (ids.length > 0) out.push(`${key} ${cap(redact(ids.join(', ')))}`);
-  }
-  for (const text of [
-    input.query,
-    fieldOf(criteria, 'query'),
-    input.displayName,
-    input.subject,
-    fieldOf(criteria, 'subject'),
-  ])
-    if (typeof text === 'string') out.push(piece('text', text));
-  const to = [...['to', 'cc', 'bcc'].flatMap((key) => strings(input[key])), ...strings(fieldOf(criteria, 'to'))];
-  if (to.length > 0) out.push(`to ${cap(redact(to.join(', ')))}`);
-  const from = fieldOf(criteria, 'from');
-  if (typeof from === 'string') out.push(`from ${cap(redact(from))}`);
   return out.slice(0, PIECES);
 }
 
@@ -219,19 +175,26 @@ const SERVERS: Record<string, ClassedServer> = {
       /^(?:ado(?:[_-]\w+)?|azure[_-]?devops(?:[_-]mcp)?|claude_ai_azure[_-]?devops(?:_\w+)?|plugin_[\w-]*_(?:ado|azure[_-]?devops))$/i,
     shown: () => AZURE_DEVOPS_SHOWN,
   },
-  // Softeria's server, also when added by hand as `ms-365`, `microsoft365` and the like, or through a plugin.
-  [serverOf(ConnectorId.Microsoft365)]: {
+  // Softeria's server with the Outlook tools, also when added by hand as `outlook-mcp` and the like, or through a plugin.
+  [serverOf(ConnectorId.Outlook)]: {
+    service: 'Outlook',
+    alias:
+      /^(?:(?:softeria[_-])?outlook(?:[_-]mcp(?:[_-]server)?)?|plugin_[\w-]*_outlook(?:[_-]mcp(?:[_-]server)?)?)$/i,
+    pieces: microsoft365Pieces,
+  },
+  // Softeria's server with the Teams tools, also when added by hand as `ms-teams`, `teams-mcp` and the like.
+  [serverOf(ConnectorId.Teams)]: {
+    service: 'Teams',
+    alias:
+      /^(?:(?:softeria[_-]|ms[_-]?|microsoft[_-]?)?teams(?:[_-]mcp(?:[_-]server)?)?|plugin_[\w-]*_(?:ms[_-]?|microsoft[_-]?)?teams(?:[_-]mcp(?:[_-]server)?)?)$/i,
+    pieces: microsoft365Pieces,
+  },
+  // Softeria's server with all its tools, added by hand as `ms365`, `ms-365`, `microsoft365` and the like, or through a plugin.
+  ms365: {
     service: 'Microsoft 365',
     alias:
       /^(?:(?:softeria[_-])?ms[_-]?365(?:[_-][\w-]+)?|microsoft[_-]?365(?:[_-]mcp(?:[_-]server)?)?|plugin_[\w-]*_(?:ms[_-]?365|microsoft[_-]?365)(?:[_-]mcp(?:[_-]server)?)?)$/i,
     pieces: microsoft365Pieces,
-  },
-  // Google's server, also as a claude.ai connector, through a plugin, or added by hand as `gmail-work` or `google-gmail`.
-  [serverOf(ConnectorId.Gmail)]: {
-    service: 'Gmail',
-    alias:
-      /^(?:gmail(?:[_-][\w-]+)?|google[_-]?gmail(?:[_-]mcp)?|claude_ai_gmail(?:_\w+)?|plugin_[\w-]*_gmail(?:[_-]mcp)?)$/i,
-    pieces: gmailPieces,
   },
 };
 

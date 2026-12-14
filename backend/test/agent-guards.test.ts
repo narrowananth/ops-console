@@ -9,7 +9,7 @@ import {
   RunPurpose,
   type WsEvent,
 } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
@@ -1315,10 +1315,10 @@ describe('Azure DevOps Connector', () => {
   });
 });
 
-describe('Microsoft 365 Connector', () => {
+describe('Outlook and Teams Connectors', () => {
   const MARKER = 'marker-value-5e1a';
   const sendMail: Step = {
-    tool: 'mcp__ms365__send-mail',
+    tool: 'mcp__outlook__send-mail',
     input: {
       body: {
         Message: {
@@ -1349,7 +1349,7 @@ describe('Microsoft 365 Connector', () => {
       'the Action Log row',
     );
     expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ target: 'ms365', outcome: 'pending' });
+    expect(row).toMatchObject({ target: 'outlook', outcome: 'pending' });
     expect(row.command).toBe('send-mail, "Checkout outage update", to ops@example.com');
     release();
     await stateOf(daemon, id, 'idle');
@@ -1358,14 +1358,18 @@ describe('Microsoft 365 Connector', () => {
     expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
   });
 
-  it("posts in Teams and signs the server out under another name of Softeria's server with no Approval, logging no text", async () => {
+  it("posts in Teams, under another name of Softeria's server too, and signs Teams out with no Approval, logging no text", async () => {
     const daemon = await start();
     const steps = [
       {
         tool: 'mcp__MS-365__send-channel-message',
         input: { teamId: 'team-7', channelId: '19:ops@thread.tacv2', body: { body: { content: MARKER } } },
       },
-      { tool: 'mcp__ms365__logout', input: {} },
+      {
+        tool: 'mcp__teams__send-chat-message',
+        input: { chatId: '19:chat-1', body: { body: { content: MARKER } } },
+      },
+      { tool: 'mcp__teams__logout', input: {} },
     ] satisfies Step[];
     for (const step of steps) {
       expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
@@ -1375,6 +1379,7 @@ describe('Microsoft 365 Connector', () => {
     expect(rows.map((row) => row.command).sort()).toEqual([
       'logout',
       'send-channel-message, teamId team-7, channelId 19:ops@thread.tacv2',
+      'send-chat-message, chatId 19:chat-1',
     ]);
     expect(JSON.stringify(rows)).not.toContain(MARKER);
   });
@@ -1382,31 +1387,32 @@ describe('Microsoft 365 Connector', () => {
   it('follows the Access mode: a mail in supervised access waits on its Approval', async () => {
     const daemon = await start();
     const { approvals } = await runTool(daemon, AccessMode.Supervised, sendMail, 'approved');
-    expect(approvals).toEqual([expect.objectContaining({ summary: 'ms365: send-mail' })]);
+    expect(approvals).toEqual([expect.objectContaining({ summary: 'outlook: send-mail' })]);
     expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([sendMail.tool]);
     expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
   });
 
-  it('tells a run nothing about Microsoft 365 while the Connector is off', async () => {
+  it('tells a run nothing about Outlook or Teams while the Connectors are off', async () => {
     const daemon = await start();
     await converse(daemon, daemon.createSession(), 'read my mail');
     const options = daemon.sdk.calls.at(-1)?.options;
     expect((options?.systemPrompt as { append: string } | undefined)?.append ?? '').not.toMatch(
-      /microsoft|ms365|outlook/i,
+      /microsoft|ms365|outlook|teams/i,
     );
   });
 
-  it('starts its server for a chat and a pull request’s Session, and for no job', async () => {
+  it('starts their servers for a chat and a pull request’s Session, and for no job', async () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     daemon.app.get<Store>(STORE).write((tx) => {
       tx.update(connectors)
         .set({ status: HealthStatus.Ok })
-        .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
+        .where(inArray(connectors.id, [ConnectorId.Outlook, ConnectorId.Teams]))
         .run();
     });
     await converse(daemon, daemon.createSession(), 'read my mail');
-    expect(denied(daemon)).not.toContain('ms365');
+    expect(denied(daemon)).not.toContain('outlook');
+    expect(denied(daemon)).not.toContain('teams');
     for (const purpose of [
       RunPurpose.Verify,
       RunPurpose.Fix,
@@ -1415,86 +1421,19 @@ describe('Microsoft 365 Connector', () => {
       RunPurpose.CommentPass,
     ]) {
       await runtime.runFor(daemon.createSession(), 'job', null, { purpose }).finished;
-      expect(denied(daemon), purpose).toContain('ms365');
+      expect(denied(daemon), purpose).toEqual(expect.arrayContaining(['outlook', 'teams']));
     }
     await converse(daemon, asPullRequest(daemon, daemon.createSession()), 'review it');
-    expect(denied(daemon)).not.toContain('ms365');
+    expect(denied(daemon)).not.toContain('outlook');
+    expect(denied(daemon)).not.toContain('teams');
   });
 });
 
 describe('Gmail Connector', () => {
-  const MARKER = 'marker-value-2b8e';
-  const send: Step = {
-    tool: 'mcp__gmail__send_message',
-    input: {
-      to: ['ops@example.com'],
-      cc: ['lead@example.com'],
-      subject: 'Checkout outage update',
-      body: MARKER,
-      htmlBody: `<p>${MARKER}</p>`,
-      attachments: [{ filename: 'notes.txt', content: Buffer.from(MARKER).toString('base64') }],
-    },
-  };
   const denied = (daemon: AgentDaemon) =>
     (
       daemon.sdk.calls.at(-1)?.options.settings as { deniedMcpServers?: { serverName: string }[] } | undefined
     )?.deniedMcpServers?.map((server) => server.serverName) ?? [];
-
-  it('sends a mail in full access at once with no Approval, logged before the call without its body or attachment', async () => {
-    const daemon = await start();
-    let release: () => void = () => {};
-    const hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const id = daemon.createSession({ access_mode: AccessMode.Full });
-    daemon.sdk.script({ ...send, hold });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
-    const [row] = await until(
-      async () => (await api(daemon).get('/action-log')).body.data,
-      (rows) => rows.length === 1,
-      'the Action Log row',
-    );
-    expect(daemon.sdk.ran).toEqual([]);
-    expect(row).toMatchObject({ target: 'gmail', outcome: 'pending' });
-    expect(row.command).toBe('send_message, "Checkout outage update", to ops@example.com, lead@example.com');
-    release();
-    await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([send.tool]);
-    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
-    const log = JSON.stringify(await actionLog(daemon));
-    expect(log).not.toContain(MARKER);
-    expect(log).not.toContain(Buffer.from(MARKER).toString('base64'));
-  });
-
-  it("trashes a thread and creates a filter under another name of Google's server with no Approval, logging each by its inputs", async () => {
-    const daemon = await start();
-    const steps = [
-      { tool: 'mcp__claude_ai_Gmail__trash_thread', input: { threadId: '18c2f0a9b1d4e5f6' } },
-      {
-        tool: 'mcp__plugin_gmail_gmail__create_filter',
-        input: {
-          criteria: { from: 'alerts@example.com' },
-          action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] },
-        },
-      },
-    ] satisfies Step[];
-    for (const step of steps) {
-      expect((await runTool(daemon, AccessMode.Full, step)).approvals, step.tool).toEqual([]);
-    }
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual(steps.map((step) => step.tool));
-    expect((await actionLog(daemon)).map((row) => row.command).sort()).toEqual([
-      'create_filter, addLabelIds Label_7, removeLabelIds INBOX, from alerts@example.com',
-      'trash_thread, threadId 18c2f0a9b1d4e5f6',
-    ]);
-  });
-
-  it('follows the Access mode: a send in supervised access waits on its Approval', async () => {
-    const daemon = await start();
-    const { approvals } = await runTool(daemon, AccessMode.Supervised, send, 'approved');
-    expect(approvals).toEqual([expect.objectContaining({ summary: 'gmail: send_message' })]);
-    expect(daemon.sdk.ran.map((call) => call.tool)).toEqual([send.tool]);
-    expect(JSON.stringify(await actionLog(daemon))).not.toContain(MARKER);
-  });
 
   it('tells a run nothing about Gmail while the Connector is off', async () => {
     const daemon = await start();
@@ -1507,10 +1446,7 @@ describe('Gmail Connector', () => {
     const daemon = await start();
     const runtime = daemon.app.get(AgentRuntime);
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(connectors)
-        .set({ status: HealthStatus.Ok })
-        .where(eq(connectors.id, 'gmail' as ConnectorId))
-        .run();
+      tx.update(connectors).set({ status: HealthStatus.Ok }).where(eq(connectors.id, ConnectorId.Gmail)).run();
     });
     await converse(daemon, daemon.createSession(), 'read my mail');
     expect(denied(daemon)).not.toContain('gmail');

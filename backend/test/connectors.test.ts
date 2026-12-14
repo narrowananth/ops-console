@@ -20,6 +20,7 @@ import { ApiError } from '../src/common/errors';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { ConnectorsService } from '../src/connectors/connectors.service';
 import { LoopbackGoogleAuth } from '../src/connectors/google-auth';
+import { microsoftTokenEnv } from '../src/connectors/microsoft-365';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN } from '../src/keychain/keychain';
@@ -164,15 +165,13 @@ async function deleted(ctx: Ctx, id: ConnectorId, server: string | null, secrets
     pick: null,
     check: null,
   });
-  const { secret_stored: _held, ...config } = response.body.data.config;
-  expect(config).toEqual(DEFAULT_CONNECTOR_CONFIG[id]);
+  expect(response.body.data.config).toEqual(DEFAULT_CONNECTOR_CONFIG[id]);
   if (server !== null) {
-    for (const key of [`mcp:${server}`, `mcp-argv:${server}`, `mcp-sign-in:${server}`, `mcp-client-secret:${server}`])
+    for (const key of [`mcp:${server}`, `mcp-argv:${server}`, `mcp-sign-in:${server}`])
       expect(ctx.keychain.values.has(key), key).toBe(false);
     for (const dir of ctx.dirs) {
       expect(readJson(path.join(dir, '.claude.json'))?.mcpServers?.[server], dir).toBeUndefined();
       expect(readJson(path.join(dir, 'fake-mcp-auth.json')) ?? [], dir).not.toContain(server);
-      expect(readJson(path.join(dir, 'fake-mcp-client-secrets.json'))?.[server], dir).toBeUndefined();
     }
     expect(await mcpServer(ctx, server)).toBeUndefined();
   }
@@ -945,16 +944,19 @@ describe('Google Connectors', () => {
   const registered = (ctx: Ctx, name: string) =>
     ctx.dirs.map((dir) => JSON.parse(readFileSync(path.join(dir, '.claude.json'), 'utf8')).mcpServers?.[name]);
 
-  it('lists the three after slashdocs, off, with an empty config', async () => {
+  it('lists the three after slashdocs, and Gmail last, off, with an empty config', async () => {
     const ctx = await start({ google: 'shipped' });
     const rows = await list(ctx);
-    expect(rows).toHaveLength(29);
-    expect(rows.slice(-20, -17).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
+    expect(rows).toHaveLength(30);
+    expect(rows.slice(-21, -18).map((row) => [row.id, row.name, row.via, row.status, row.config])).toEqual([
       ['google_docs', 'Google Docs', 'Google Docs API', 'off', {}],
       ['google_sheets', 'Google Sheets', 'Google Sheets API', 'off', {}],
       ['google_drive', 'Google Drive', 'Google Drive API', 'off', {}],
     ]);
-    expect(rows.map((row) => row.id).slice(-21)).toEqual([
+    expect([rows.at(-1)].map((row) => [row?.id, row?.name, row?.via, row?.status, row?.config])).toEqual([
+      ['gmail', 'Gmail', 'Gmail API · read only', 'off', {}],
+    ]);
+    expect(rows.map((row) => row.id).slice(-22)).toEqual([
       'slashdocs',
       ...GOOGLE,
       'otel_logs',
@@ -972,7 +974,8 @@ describe('Google Connectors', () => {
       'jenkins',
       'aws',
       'azure_devops',
-      'microsoft_365',
+      'outlook',
+      'teams',
       'gmail',
     ]);
     // Nothing is typed in the pane.
@@ -1029,6 +1032,34 @@ describe('Google Connectors', () => {
     for (const dir of ctx.dirs) {
       expect(readFileSync(path.join(dir, '.claude.json'), 'utf8')).not.toContain(env.GOOGLE_REFRESH_TOKEN);
     }
+  });
+
+  it('signs Gmail in with the same client, asking only to read mail, and registers the bridge for gmail', async () => {
+    const ctx = await start({ google: 'shipped' });
+    const google = ctx.google as FakeGoogle;
+    expect((await api(ctx.daemon).post('/connectors/gmail/connect', {})).status).toBe(202);
+    await signInAs(ctx, 'gmail', 'mail@example.com');
+    expect(await one(ctx, 'gmail')).toMatchObject({
+      status: 'ok',
+      account_label: 'mail@example.com',
+      login: 'mail@example.com',
+      config: {},
+    });
+    expect(google.scopes[0]).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly']);
+    for (const entry of registered(ctx, 'gmail')) {
+      expect(entry).toMatchObject({
+        command: '/opt/ops-console',
+        args: ['mcp-exec', 'gmail', '--', '/opt/ops-console', 'google-mcp', 'gmail'],
+      });
+    }
+    expect(JSON.parse((await ctx.keychain.get('mcp:gmail')) as string)).toEqual({
+      GOOGLE_CLIENT_ID: google.client.clientId,
+      GOOGLE_CLIENT_SECRET: google.client.clientSecret,
+      GOOGLE_REFRESH_TOKEN: google.refreshToken,
+    });
+    // Nothing is typed in the pane: no client of the operator's own.
+    expect((await api(ctx.daemon).patch('/connectors/gmail', { config: { client_id: 'x' } })).status).toBe(400);
+    expect((await api(ctx.daemon).post('/connectors/gmail/checks')).body.data).toMatchObject({ status: 'ok' });
   });
 
   it('signs each Connector in on its own, as a different Google account, and two may wait at once', async () => {
@@ -1347,7 +1378,7 @@ describe('Figma Connector', () => {
 
   it('lists Figma after the log sources, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-13)).toMatchObject({
+    expect((await list(ctx)).at(-14)).toMatchObject({
       id: 'figma',
       name: 'Figma',
       via: 'Figma MCP',
@@ -1456,7 +1487,7 @@ describe('Notion Connector', () => {
 
   it('lists Notion before Shortcut, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-12)).toMatchObject({
+    expect((await list(ctx)).at(-13)).toMatchObject({
       id: 'notion',
       name: 'Notion',
       via: 'Notion MCP',
@@ -1566,7 +1597,7 @@ describe('Shortcut Connector', () => {
 
   it('lists Shortcut before Render, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-11)).toMatchObject({
+    expect((await list(ctx)).at(-12)).toMatchObject({
       id: 'shortcut',
       name: 'Shortcut',
       via: 'Shortcut MCP',
@@ -1701,7 +1732,7 @@ describe('Render Connector', () => {
 
   it('lists Render before Terraform, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-10)).toMatchObject({
+    expect((await list(ctx)).at(-11)).toMatchObject({
       id: 'render',
       name: 'Render',
       via: 'Render MCP',
@@ -2016,7 +2047,7 @@ describe('Terraform Connector', () => {
 
   it('lists Terraform before Vercel, off, with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-9)).toMatchObject({
+    expect((await list(ctx)).at(-10)).toMatchObject({
       id: 'terraform',
       name: 'Terraform',
       via: 'Terraform MCP',
@@ -2182,7 +2213,7 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
 
   it('lists Vercel, Cloudflare and Stripe before Jenkins, off, each with an empty config that takes no field', async () => {
     const ctx = await start();
-    expect((await list(ctx)).slice(-8, -5)).toMatchObject(
+    expect((await list(ctx)).slice(-9, -6)).toMatchObject(
       HOSTED.map(({ id, name }) => ({ id, name, via: `${name} MCP`, status: 'off', config: {} })),
     );
     for (const { id } of HOSTED) {
@@ -2360,7 +2391,7 @@ describe('Jenkins Connector', () => {
 
   it('lists Jenkins before AWS, off, with a URL and username that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-5)).toMatchObject({
+    expect((await list(ctx)).at(-6)).toMatchObject({
       id: 'jenkins',
       name: 'Jenkins',
       via: 'Jenkins MCP plugin',
@@ -2700,7 +2731,7 @@ describe('AWS Connector', () => {
 
   it('lists AWS before Azure DevOps, off, writes on, with a profile, two regions and a switch that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-4)).toMatchObject({
+    expect((await list(ctx)).at(-5)).toMatchObject({
       id: 'aws',
       name: 'AWS',
       via: 'aws CLI + AWS MCP',
@@ -2965,9 +2996,9 @@ describe('Azure DevOps Connector', () => {
     return found;
   };
 
-  it('lists Azure DevOps before Microsoft 365, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
+  it('lists Azure DevOps before Outlook, off, on the Microsoft sign-in, with fields that change only through Connect', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-3)).toMatchObject({
+    expect((await list(ctx)).at(-4)).toMatchObject({
       id: 'azure_devops',
       name: 'Azure DevOps',
       via: 'Azure DevOps MCP',
@@ -3207,11 +3238,11 @@ describe('Azure DevOps Connector', () => {
   });
 });
 
-describe('Microsoft 365 Connector', () => {
-  const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode';
+describe('Outlook and Teams Connectors', () => {
+  const TARGET = 'npx -y @softeria/ms-365-mcp-server --org-mode --preset outlook';
   const CONSENT = "Your tenant's admin must grant consent to the app; Connect works once they have.";
   const EXPIRED =
-    'Microsoft 365 sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
+    'Outlook sign-in did not finish within 15 minutes. That code has expired. Press Connect for a new code.';
   const alive = (pid: number) => {
     try {
       process.kill(pid, 0);
@@ -3220,20 +3251,20 @@ describe('Microsoft 365 Connector', () => {
       return false;
     }
   };
-  const serverIn = (dir: string) => {
+  const serverIn = (dir: string, name = 'outlook') => {
     const file = path.join(dir, '.claude.json');
-    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.ms365 : undefined;
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers?.[name] : undefined;
   };
-  const connect = (ctx: Ctx) => api(ctx.daemon).post('/connectors/microsoft_365/connect', {});
-  const settledAs = (ctx: Ctx, status: string, why: string) =>
+  const connect = (ctx: Ctx, id = 'outlook') => api(ctx.daemon).post(`/connectors/${id}/connect`, {});
+  const settledAs = (ctx: Ctx, status: string, why: string, id = 'outlook') =>
     until(
-      () => one(ctx, 'microsoft_365'),
+      () => one(ctx, id),
       (row) => row.status === status && row.sign_in === null,
       why,
     );
-  const waiting = (ctx: Ctx) =>
+  const waiting = (ctx: Ctx, id = 'outlook') =>
     until(
-      () => one(ctx, 'microsoft_365'),
+      () => one(ctx, id),
       (row) => {
         const prompt = row.sign_in as { code: string | null; url: string | null } | null;
         return prompt?.code != null && prompt.url != null;
@@ -3241,43 +3272,51 @@ describe('Microsoft 365 Connector', () => {
       'the device code and link',
     );
   /** Connect, the code entered at Microsoft, and the Connector connected. */
-  const signIn = async (ctx: Ctx) => {
-    expect((await connect(ctx)).status).toBe(202);
-    await waiting(ctx);
+  const signIn = async (ctx: Ctx, id = 'outlook') => {
+    expect((await connect(ctx, id)).status).toBe(202);
+    await waiting(ctx, id);
     ctx.ms365.set({ finish: 'ok' });
-    return settledAs(ctx, 'ok', 'the sign-in');
+    return settledAs(ctx, 'ok', 'the sign-in', id);
   };
+  const signedIn = (ctx: Ctx) => ctx.ms365.state().signedIn;
   /** The server leaves every account in the background after Disconnect answers; MCP servers keeps it as removed. */
   const gone = async (ctx: Ctx) => {
     await until(
-      async () => [(await mcpServer(ctx, 'ms365'))?.registered, ...ctx.dirs.map(serverIn)],
+      async () => [(await mcpServer(ctx, 'outlook'))?.registered, ...ctx.dirs.map((dir) => serverIn(dir))],
       (left) => left.every((entry) => entry === undefined || entry === false),
       'the server removed',
     );
   };
   const flags = (ctx: Ctx) => ctx.ms365.state().runs.map((args) => args.filter((arg) => arg.startsWith('--')));
 
-  it('lists Microsoft 365 last but one, off, with an empty config any field of which is refused', async () => {
+  it('lists Outlook and Teams after Azure DevOps, off, with an empty config any field of which is refused', async () => {
     const ctx = await start();
-    expect((await list(ctx)).at(-2)).toMatchObject({
-      id: 'microsoft_365',
-      name: 'Microsoft 365',
-      via: 'Microsoft 365 MCP (Softeria)',
-      status: 'off',
-      account_label: null,
-      sign_in: null,
-      config: {},
-    });
-    const bad = await api(ctx.daemon).patch('/connectors/microsoft_365', { config: { client_id: 'x' } });
-    expect([bad.status, bad.body.error.code]).toEqual([400, 'validation_failed']);
+    const rows = await list(ctx);
+    expect(rows.slice(-4, -1).map((row) => row.id)).toEqual(['azure_devops', 'outlook', 'teams']);
+    for (const [id, name] of [
+      ['outlook', 'Outlook'],
+      ['teams', 'Teams'],
+    ]) {
+      expect(rows.find((row) => row.id === id)).toMatchObject({
+        id,
+        name,
+        via: `${name} MCP (Softeria)`,
+        status: 'off',
+        account_label: null,
+        sign_in: null,
+        config: {},
+      });
+      const bad = await api(ctx.daemon).patch(`/connectors/${id}`, { config: { client_id: 'x' } });
+      expect([bad.status, bad.body.error.code]).toEqual([400, 'validation_failed']);
+    }
     expect(ctx.ms365.state().runs).toEqual([]);
   });
 
-  it("shows the device code and Microsoft's link while the sign-in waits, then registers ms365 in every account and reads connected as the email", async () => {
+  it("shows the device code and Microsoft's link while the sign-in waits, then registers outlook in every account and reads connected as the email", async () => {
     const ctx = await start();
     expect((await connect(ctx)).status).toBe(202);
     expect((await waiting(ctx)).sign_in).toEqual({ code: 'FX7Q2M9KD', url: 'https://microsoft.com/devicelogin' });
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
 
     ctx.ms365.set({ finish: 'ok' });
     const row = await settledAs(ctx, 'ok', 'the sign-in');
@@ -3288,18 +3327,64 @@ describe('Microsoft 365 Connector', () => {
       config: {},
     });
     expect(flags(ctx)).toEqual([
-      ['--org-mode', '--login'],
-      ['--org-mode', '--verify-login'],
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--verify-login'],
     ]);
+    expect(ctx.ms365.state().runs.every((args) => args[args.indexOf('--preset') + 1] === 'outlook')).toBe(true);
+    // The server is started by the launcher, with the env naming Outlook's own token files.
     for (const dir of ctx.dirs) {
       expect(serverIn(dir)).toMatchObject({
-        command: 'npx',
-        args: ['-y', '@softeria/ms-365-mcp-server', '--org-mode'],
+        command: '/opt/ops-console',
+        args: [
+          'mcp-exec',
+          'outlook',
+          '--',
+          'npx',
+          '-y',
+          '@softeria/ms-365-mcp-server',
+          '--org-mode',
+          '--preset',
+          'outlook',
+        ],
       });
     }
-    expect(await mcpServer(ctx, 'ms365')).toMatchObject({ target: TARGET, used_by: 'microsoft_365', env_keys: [] });
-    // The console stores nothing of the sign-in.
-    expect([...ctx.keychain.values.keys()].filter((key) => /ms365|microsoft/i.test(key))).toEqual([]);
+    expect(await mcpServer(ctx, 'outlook')).toMatchObject({
+      target: TARGET,
+      used_by: 'outlook',
+      env_keys: ['MS365_MCP_SELECTED_ACCOUNT_PATH', 'MS365_MCP_TOKEN_CACHE_PATH'],
+    });
+    // The console stores no token: only where the server keeps Outlook's sign-in.
+    expect(JSON.parse((await ctx.keychain.get('mcp:outlook')) as string)).toEqual(microsoftTokenEnv('outlook'));
+  });
+
+  it('signs Teams in on its own: its preset, its token file, its server; signing Outlook out leaves Teams signed in', async () => {
+    const ctx = await start();
+    await signIn(ctx);
+    const teams = await signIn(ctx, 'teams');
+    expect(teams).toMatchObject({ account_label: 'operator@example.com', config: {} });
+    expect(signedIn(ctx)).toEqual({ outlook: true, teams: true });
+    expect(
+      ctx.ms365
+        .state()
+        .runs.slice(-2)
+        .map((args) => args.slice(-3)),
+    ).toEqual([
+      ['--preset', 'teams', '--login'],
+      ['--preset', 'teams', '--verify-login'],
+    ]);
+    expect(await mcpServer(ctx, 'teams')).toMatchObject({
+      target: 'npx -y @softeria/ms-365-mcp-server --org-mode --preset teams',
+      used_by: 'teams',
+    });
+    expect(JSON.parse((await ctx.keychain.get('mcp:teams')) as string)).toEqual(microsoftTokenEnv('teams'));
+    for (const dir of ctx.dirs) expect(serverIn(dir, 'teams')).toBeDefined();
+
+    await api(ctx.daemon).delete('/connectors/outlook/credentials');
+    expect(signedIn(ctx)).toEqual({ outlook: false, teams: true });
+    expect(ctx.ms365.state().runs.at(-1)?.slice(-3)).toEqual(['--preset', 'outlook', '--logout']);
+    expect((await api(ctx.daemon).post('/connectors/teams/checks')).body.data).toMatchObject({ status: 'ok' });
+    await gone(ctx);
+    for (const dir of ctx.dirs) expect(serverIn(dir, 'teams')).toBeDefined();
   });
 
   it('reads the code and link when the output words them another way', async () => {
@@ -3313,19 +3398,19 @@ describe('Microsoft 365 Connector', () => {
     const ctx = await start();
     await connect(ctx);
     await waiting(ctx);
-    const cancelled = await api(ctx.daemon).delete('/connectors/microsoft_365/sign-in');
+    const cancelled = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
     expect(cancelled.body.data).toMatchObject({ status: 'off', status_detail: null, sign_in: null });
     // The stopped command signs nobody in when Microsoft finishes afterwards.
     ctx.ms365.set({ finish: 'ok' });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(ctx.ms365.state().signedIn).toBe(false);
-    expect(await one(ctx, 'microsoft_365')).toMatchObject({ status: 'off', sign_in: null });
+    expect(signedIn(ctx).outlook).toBe(false);
+    expect(await one(ctx, 'outlook')).toMatchObject({ status: 'off', sign_in: null });
 
     ctx.ms365.set({ finish: null });
     await signIn(ctx);
     await connect(ctx);
     await waiting(ctx);
-    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365/sign-in');
+    const kept = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
     expect(kept.body.data).toMatchObject({ status: 'ok', account_label: 'operator@example.com', sign_in: null });
   });
 
@@ -3336,7 +3421,7 @@ describe('Microsoft 365 Connector', () => {
       status_detail: EXPIRED,
       sign_in: null,
     });
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
   });
 
   it('a second Connect stops the waiting --login, and only its own code shows', async () => {
@@ -3347,7 +3432,7 @@ describe('Microsoft 365 Connector', () => {
     ctx.ms365.set({ code: 'NW3R8T6YP' });
     expect((await connect(ctx)).status).toBe(202);
     const row = await until(
-      () => one(ctx, 'microsoft_365'),
+      () => one(ctx, 'outlook'),
       (row) => (row.sign_in as { code: string | null } | null)?.code === 'NW3R8T6YP',
       'the second code',
     );
@@ -3361,9 +3446,9 @@ describe('Microsoft 365 Connector', () => {
     ctx.ms365.set({ finish: 'ok' });
     await settledAs(ctx, 'ok', 'the second sign-in');
     expect(flags(ctx)).toEqual([
-      ['--org-mode', '--login'],
-      ['--org-mode', '--login'],
-      ['--org-mode', '--verify-login'],
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--login'],
+      ['--org-mode', '--preset', '--verify-login'],
     ]);
   });
 
@@ -3376,7 +3461,7 @@ describe('Microsoft 365 Connector', () => {
     expect(row.status_detail).toContain('AADSTS65001: The user or administrator has not consented');
     expect(row.status_detail).toContain(CONSENT);
     expect(row.status_detail).not.toContain('npm warn');
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
     for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
   });
 
@@ -3386,7 +3471,7 @@ describe('Microsoft 365 Connector', () => {
     await waiting(ctx);
     ctx.ms365.set({ finish: 'npm' });
     const npx = await settledAs(ctx, 'fail', 'the npx failure');
-    expect(npx.status_detail).toBe('npx could not start the Microsoft 365 server: npm error code ENOTFOUND');
+    expect(npx.status_detail).toBe('npx could not start the Outlook server: npm error code ENOTFOUND');
 
     ctx.ms365.set({ finish: null });
     await connect(ctx);
@@ -3394,16 +3479,16 @@ describe('Microsoft 365 Connector', () => {
     ctx.ms365.set({ finish: 'unsaved' });
     const unsaved = await settledAs(ctx, 'fail', 'the unsaved sign-in');
     expect(unsaved.status_detail).toMatch(
-      /^The Microsoft 365 server signed in but could not save the sign-in: .*refresh token was not written/,
+      /^The Outlook server signed in but could not save the sign-in: .*refresh token was not written/,
     );
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
   });
 
   it('reads fail, not auth, when the server is signed in but Graph does not answer', async () => {
     const ctx = await start();
     await signIn(ctx);
     ctx.ms365.set({ verify: 'graph' });
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'fail',
       status_detail: 'Login successful but Graph API access failed: 503',
     });
@@ -3417,19 +3502,16 @@ describe('Microsoft 365 Connector', () => {
 
     ctx.ms365.set({ ignoreTerm: false, finish: null });
     ctx.daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(connectors)
-        .set({ status: HealthStatus.Ok })
-        .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
-        .run();
+      tx.update(connectors).set({ status: HealthStatus.Ok }).where(eq(connectors.id, ConnectorId.Outlook)).run();
     });
     await ctx.daemon.app.get(McpServersService).ensureRegistered({
-      name: 'ms365',
+      name: 'outlook',
       transport: McpTransport.Stdio,
-      target: 'npx -y @softeria/ms-365-mcp-server --org-mode',
+      target: TARGET,
     });
     ctx.ms365.set({ ignoreTerm: true, verify: 'hang' });
     const started = Date.now();
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'fail',
     });
     expect(Date.now() - started).toBeLessThan(15_000);
@@ -3446,7 +3528,7 @@ describe('Microsoft 365 Connector', () => {
     ctx.tools.missing.delete('npx');
     await signIn(ctx);
     ctx.tools.missing.add('npx');
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'fail',
       status_detail: refused.body.error.message,
     });
@@ -3455,20 +3537,20 @@ describe('Microsoft 365 Connector', () => {
   it('checks with --verify-login: signed out by the agent, or refused at Microsoft, reads auth, and Reconnect starts a new code', async () => {
     const ctx = await start();
     await signIn(ctx);
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'ok',
       account_label: 'operator@example.com',
     });
     // The agent called the server's `logout` tool: the server's store is empty.
-    ctx.ms365.set({ signedIn: false });
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    ctx.ms365.set({ signedIn: { outlook: false, teams: false } });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'auth',
-      status_detail: 'Microsoft 365 needs signing in again',
+      status_detail: 'Outlook needs signing in again',
       account_label: null,
     });
     // A command that cannot run reads fail with what failed.
     ctx.ms365.set({ verify: 'crash' });
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'fail',
     });
     ctx.ms365.set({ verify: 'ok' });
@@ -3479,389 +3561,71 @@ describe('Microsoft 365 Connector', () => {
     await settledAs(ctx, 'ok', 'the new sign-in');
   });
 
-  it('checks a connected Microsoft 365 again in the background when its last check is older than 10 minutes', async () => {
+  it('checks a connected Outlook again in the background when its last check is older than 10 minutes', async () => {
     const ctx = await start();
     await signIn(ctx);
-    ctx.ms365.set({ signedIn: false });
+    ctx.ms365.set({ signedIn: { outlook: false, teams: false } });
     const age = (minutes: number) =>
       ctx.daemon.app.get<Store>(STORE).write((tx) => {
         tx.update(connectors)
           .set({ lastCheckedAt: new Date(Date.now() - minutes * 60_000).toISOString() })
-          .where(eq(connectors.id, 'microsoft_365' as ConnectorId))
+          .where(eq(connectors.id, ConnectorId.Outlook))
           .run();
       });
     age(5);
     await list(ctx);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect((await one(ctx, 'microsoft_365')).status).toBe('ok');
+    expect((await one(ctx, 'outlook')).status).toBe('ok');
     age(11);
     await list(ctx);
     await settledAs(ctx, 'auth', 'the background check');
   });
 
-  it('reads fail while ms365 is turned off in MCP servers, and Connect turns it back on', async () => {
+  it('reads fail while outlook is turned off in MCP servers, and Connect turns it back on', async () => {
     const ctx = await start();
     await signIn(ctx);
-    await api(ctx.daemon).patch('/mcp-servers/ms365', { enabled: false });
-    expect((await api(ctx.daemon).post('/connectors/microsoft_365/checks')).body.data).toMatchObject({
+    await api(ctx.daemon).patch('/mcp-servers/outlook', { enabled: false });
+    expect((await api(ctx.daemon).post('/connectors/outlook/checks')).body.data).toMatchObject({
       status: 'fail',
-      status_detail: 'ms365 is turned off in MCP servers',
+      status_detail: 'outlook is turned off in MCP servers',
     });
     await signIn(ctx);
-    expect(await mcpServer(ctx, 'ms365')).toMatchObject({ enabled: true });
+    expect(await mcpServer(ctx, 'outlook')).toMatchObject({ enabled: true });
   });
 
   it('Disconnect signs the server out, removes it from every account and sets the Connector off; a failed --logout does not stop it', async () => {
     const ctx = await start();
     await signIn(ctx);
-    const off = await api(ctx.daemon).delete('/connectors/microsoft_365/credentials');
+    const off = await api(ctx.daemon).delete('/connectors/outlook/credentials');
     expect(off.body.data).toMatchObject({ status: 'off', status_detail: null, account_label: null, login: null });
-    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--logout']);
-    expect(ctx.ms365.state().signedIn).toBe(false);
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--preset', '--logout']);
+    expect(signedIn(ctx).outlook).toBe(false);
     await gone(ctx);
 
     ctx.ms365.set({ finish: null });
     await signIn(ctx);
     ctx.ms365.set({ logout: 'fail' });
-    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365/credentials');
+    const kept = await api(ctx.daemon).delete('/connectors/outlook/credentials');
     expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
     expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
-    expect(ctx.ms365.state().signedIn).toBe(true);
+    expect(signedIn(ctx).outlook).toBe(true);
     await gone(ctx);
   });
 
   it('Delete runs --logout and removes the server from every account and MCP servers; a failed --logout says so', async () => {
     const ctx = await start();
     await signIn(ctx);
-    await deleted(ctx, ConnectorId.Microsoft365, 'ms365');
-    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--logout']);
-    expect(ctx.ms365.state().signedIn).toBe(false);
+    await deleted(ctx, ConnectorId.Outlook, 'outlook');
+    expect(flags(ctx).at(-1)).toEqual(['--org-mode', '--preset', '--logout']);
+    expect(signedIn(ctx).outlook).toBe(false);
 
     ctx.ms365.set({ finish: null });
     await signIn(ctx);
     ctx.ms365.set({ logout: 'fail' });
-    const kept = await api(ctx.daemon).delete('/connectors/microsoft_365');
+    const kept = await api(ctx.daemon).delete('/connectors/outlook');
     expect(kept.body.data).toMatchObject({ status: 'off', account_label: null });
     expect(kept.body.data.status_detail).toMatch(/saved sign-in may remain/);
-    expect(await mcpServer(ctx, 'ms365')).toBeUndefined();
-  });
-});
-
-describe('Gmail Connector', () => {
-  const CLIENT_ID = '123456789012-abc123def456.apps.googleusercontent.com';
-  const OTHER_ID = '210987654321-zyx987.apps.googleusercontent.com';
-  const SECRET = 'GOCSPX-marker9Hq2Lx7Vb4Tn';
-  const NEW_SECRET = 'GOCSPX-marker3Kd8Wm1Zr6Pe';
-  const SECRET_KEY = 'mcp-client-secret:gmail';
-  const SCOPES = [
-    'https://www.googleapis.com/auth/gmail.readonly',
-    'https://www.googleapis.com/auth/gmail.compose',
-    'https://www.googleapis.com/auth/gmail.modify',
-    'https://www.googleapis.com/auth/gmail.settings.basic',
-  ].join(' ');
-  const read = (file: string) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined);
-  const serverIn = (dir: string) => read(path.join(dir, '.claude.json'))?.mcpServers?.gmail;
-  /** The secret Claude Code keeps for the folder's `gmail` server, in the fake's stand-in for its Keychain item. */
-  const secretIn = (dir: string) => read(path.join(dir, 'fake-mcp-client-secrets.json'))?.gmail;
-  const connect = (ctx: Ctx, body: Record<string, unknown>) => api(ctx.daemon).post('/connectors/gmail/connect', body);
-  const settledAs = (ctx: Ctx, status: string, why: string) =>
-    until(
-      () => one(ctx, 'gmail'),
-      (row) => row.status === status && row.sign_in === null,
-      why,
-    );
-  /** Runs `work` with the fake Claude CLI writing each call's arguments to a file under the data folder. */
-  const recording = async (ctx: Ctx, work: (calls: () => Promise<string[][]>) => Promise<void>) => {
-    const record = path.join(ctx.daemon.dataDir, 'claude-calls.jsonl');
-    process.env.FAKE_CLAUDE_RECORD = record;
-    try {
-      await work(async () =>
-        (await readFile(record, 'utf8').catch(() => ''))
-          .split('\n')
-          .filter((line) => line !== '')
-          .map((line) => JSON.parse(line) as string[]),
-      );
-    } finally {
-      delete process.env.FAKE_CLAUDE_RECORD;
-    }
-  };
-  /** Every file under the data folder that holds `text`, but Claude Code's own Keychain item as the fake keeps it. */
-  const filesHolding = async (root: string, text: string): Promise<string[]> => {
-    const found: string[] = [];
-    const walk = async (dir: string): Promise<void> => {
-      for (const entry of await readdir(dir, { withFileTypes: true })) {
-        const file = path.join(dir, entry.name);
-        if (entry.isDirectory()) await walk(file);
-        else if (
-          entry.isFile() &&
-          entry.name !== 'fake-mcp-client-secrets.json' &&
-          (await readFile(file)).includes(text)
-        )
-          found.push(file);
-      }
-    };
-    await walk(root);
-    return found;
-  };
-
-  it('lists Gmail last, off, with no client ID and no secret held, and a config no PATCH changes', async () => {
-    const ctx = await start();
-    expect((await list(ctx)).at(-1)).toMatchObject({
-      id: 'gmail',
-      name: 'Gmail',
-      via: 'Gmail MCP · your own Google client',
-      status: 'off',
-      sign_in: null,
-      config: { client_id: '', secret_stored: false },
-    });
-    for (const config of [{ client_id: CLIENT_ID }, { client_secret: SECRET }, {}]) {
-      const bad = await api(ctx.daemon).patch('/connectors/gmail', { config });
-      expect([bad.status, bad.body.error?.code], JSON.stringify(config)).toEqual([400, 'validation_failed']);
-      expect(JSON.stringify(bad.body)).not.toContain(SECRET);
-    }
-    expect((await one(ctx, 'gmail')).config).toEqual({ client_id: '', secret_stored: false });
-  });
-
-  it('refuses a client ID or secret of the wrong shape, or none, before anything starts', async () => {
-    const ctx = await start();
-    const good = { client_id: CLIENT_ID, client_secret: SECRET };
-    for (const body of [
-      {},
-      { client_id: CLIENT_ID },
-      { client_secret: SECRET },
-      { ...good, client_id: '1234567890.1234567890123' },
-      { ...good, client_id: 'abc.apps.googleusercontent.com.example.com' },
-      { ...good, client_id: `${'1'.repeat(180)}.apps.googleusercontent.com` },
-      { ...good, client_secret: 'k'.repeat(7) },
-      { ...good, client_secret: `${'k'.repeat(201)}${SECRET}` },
-    ]) {
-      const refused = await connect(ctx, body);
-      expect(refused.status, JSON.stringify(body)).toBe(400);
-      expect(refused.body.error.code).toBe('validation_failed');
-      expect(JSON.stringify(refused.body)).not.toContain(SECRET);
-    }
-    expect(await one(ctx, 'gmail')).toMatchObject({
-      status: 'off',
-      sign_in: null,
-      config: { client_id: '', secret_stored: false },
-    });
-    expect(ctx.keychain.values.has(SECRET_KEY)).toBe(false);
-    expect(await mcpServer(ctx, 'gmail')).toBeUndefined();
-    for (const dir of ctx.dirs) expect(serverIn(dir)).toBeUndefined();
-  });
-
-  it("registers Google's server in every folder with add-json, the secret in that command's environment only, and connects once signed in", async () => {
-    const ctx = await start();
-    await recording(ctx, async (calls) => {
-      expect((await connect(ctx, { client_id: ` ${CLIENT_ID} `, client_secret: ` ${SECRET} ` })).status).toBe(202);
-      expect(await settledAs(ctx, 'ok', 'the sign-in')).toMatchObject({
-        via: 'Gmail MCP · your own Google client',
-        config: { client_id: CLIENT_ID, secret_stored: true },
-      });
-      for (const dir of ctx.dirs) {
-        expect(serverIn(dir)).toEqual({
-          type: 'http',
-          url: 'https://gmailmcp.googleapis.com/mcp/v1',
-          oauth: { clientId: CLIENT_ID, callbackPort: 3119, scopes: SCOPES },
-        });
-        // Claude Code keeps its own copy, out of its config.
-        expect(secretIn(dir)).toBe(SECRET);
-      }
-      const adds = (await calls()).filter(([command]) => command === 'add-json');
-      expect(adds).toHaveLength(ctx.dirs.length);
-      for (const add of adds) expect(add).toContain('--client-secret');
-      expect(JSON.stringify(await calls())).not.toContain(SECRET);
-    });
-    expect(ctx.keychain.values.get(SECRET_KEY)).toBe(SECRET);
-    expect(await mcpServer(ctx, 'gmail')).toMatchObject({ transport: 'http', used_by: 'gmail' });
-  });
-
-  it('signs in again and registers nothing when Reconnect keeps the client; a new secret or client ID adds the server again in every folder', async () => {
-    const ctx = await start();
-    await recording(ctx, async (calls) => {
-      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-      await settledAs(ctx, 'ok', 'the sign-in');
-      const before = await calls();
-      await connect(ctx, {});
-      await settledAs(ctx, 'ok', 'Reconnect');
-      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-      await settledAs(ctx, 'ok', 'Reconnect with the same client');
-      expect(await calls()).toEqual(before);
-
-      await connect(ctx, { client_secret: NEW_SECRET });
-      await until(
-        async () => ctx.dirs.map(secretIn),
-        (held) => held.every((secret) => secret === NEW_SECRET),
-        'the new secret in every folder',
-      );
-      await settledAs(ctx, 'ok', 'the new secret');
-      const removed = (await calls()).slice(before.length).filter(([command]) => command === 'remove');
-      expect(removed.length).toBeGreaterThanOrEqual(ctx.dirs.length);
-      expect(ctx.keychain.values.get(SECRET_KEY)).toBe(NEW_SECRET);
-
-      await connect(ctx, { client_id: OTHER_ID });
-      await until(
-        async () => ctx.dirs.map((dir) => serverIn(dir)?.oauth?.clientId),
-        (ids) => ids.every((id) => id === OTHER_ID),
-        'the new client in every folder',
-      );
-      expect(await settledAs(ctx, 'ok', 'the new client')).toMatchObject({
-        config: { client_id: OTHER_ID, secret_stored: true },
-      });
-      for (const dir of ctx.dirs) expect(secretIn(dir)).toBe(NEW_SECRET);
-    });
-  });
-
-  it("keeps the client when Google refuses the sign-in, with Claude Code's reason, and Reconnect tries again", async () => {
-    const ctx = await start();
-    process.env.FAKE_MCP_LOGIN = 'fail';
-    try {
-      for (const dir of ctx.dirs) ctx.probe.set(dir, 'gmail', { status: 'needs-auth' });
-      await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-      const failed = await until(
-        () => one(ctx, 'gmail'),
-        (row) => row.status === 'auth' && row.sign_in === null && row.status_detail !== null,
-        'the refusal',
-      );
-      expect(failed.status_detail).toContain('Incompatible auth server');
-      expect(failed.config).toEqual({ client_id: CLIENT_ID, secret_stored: true });
-    } finally {
-      delete process.env.FAKE_MCP_LOGIN;
-    }
-    await connect(ctx, {});
-    await settledAs(ctx, 'ok', 'Reconnect');
-  });
-
-  it('reads auth once the sign-in ends, fail while the server is turned off, and Connect recovers both', async () => {
-    const ctx = await start();
-    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-    await settledAs(ctx, 'ok', 'the sign-in');
-    for (const dir of ctx.dirs) {
-      ctx.probe.set(dir, 'gmail', { status: 'needs-auth' });
-      writeFileSync(path.join(dir, 'fake-mcp-auth.json'), '[]');
-    }
-    expect((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body.data).toMatchObject({
-      status: 'auth',
-      status_detail: 'Gmail needs signing in again',
-    });
-    await connect(ctx, {});
-    await settledAs(ctx, 'ok', 'Reconnect');
-
-    await api(ctx.daemon).patch('/mcp-servers/gmail', { enabled: false });
-    expect((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body.data).toMatchObject({
-      status: 'fail',
-      status_detail: 'gmail is turned off in MCP servers',
-    });
-    await connect(ctx, {});
-    await settledAs(ctx, 'ok', 'the connect again');
-    expect(await mcpServer(ctx, 'gmail')).toMatchObject({ enabled: true });
-  });
-
-  it("Delete removes the server, the held secret, Claude Code's copy and sign-in in every folder, and the client ID", async () => {
-    const ctx = await start();
-    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-    await settledAs(ctx, 'ok', 'the sign-in');
-    for (const dir of ctx.dirs) writeFileSync(path.join(dir, 'fake-mcp-auth.json'), JSON.stringify(['gmail']));
-    const gone = await deleted(ctx, ConnectorId.Gmail, 'gmail', [SECRET]);
-    expect(gone.config).toEqual({ client_id: '', secret_stored: false });
-    expect(await filesHolding(ctx.daemon.dataDir, SECRET)).toEqual([]);
-    const none = await connect(ctx, { client_secret: SECRET });
-    expect([none.status, none.body.error.code]).toEqual([400, 'validation_failed']);
-  });
-
-  it('Disconnect removes the server from every folder and the held secret, and keeps the client ID', async () => {
-    const ctx = await start();
-    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-    await settledAs(ctx, 'ok', 'the sign-in');
-    expect((await api(ctx.daemon).delete('/connectors/gmail/credentials')).body.data).toMatchObject({
-      status: 'off',
-      config: { client_id: CLIENT_ID, secret_stored: false },
-    });
-    await ctx.daemon.app.get(McpServersService).settled();
-    for (const dir of ctx.dirs) {
-      expect(serverIn(dir)).toBeUndefined();
-      expect(secretIn(dir)).toBeUndefined();
-    }
-    expect(ctx.keychain.values.has(SECRET_KEY)).toBe(false);
-
-    const none = await connect(ctx, {});
-    expect([none.status, none.body.error.code]).toEqual([400, 'validation_failed']);
-    await connect(ctx, { client_secret: SECRET });
-    await settledAs(ctx, 'ok', 'Connect with the kept client ID');
-    for (const dir of ctx.dirs) expect(serverIn(dir).oauth.clientId).toBe(CLIENT_ID);
-  });
-
-  it('leaves a gmail server added by hand as any other: registered in every folder with no secret, and copied to one that lacks it', async () => {
-    const ctx = await start();
-    const added = await api(ctx.daemon).post('/mcp-servers', {
-      name: 'gmail',
-      transport: 'http',
-      target: 'https://mcp.example.com/gmail',
-      scope: 'user',
-    });
-    expect(added.status).toBe(201);
-    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ url: 'https://mcp.example.com/gmail' });
-    const more = await api(ctx.daemon).post('/agent-accounts');
-    const third = path.join(ctx.daemon.dataDir, 'accounts', more.body.data.account.id);
-    await signIn(third, 'third@example.com', 'pro');
-    await api(ctx.daemon).post(`/agent-accounts/${more.body.data.account.id}/checks`);
-    await until(
-      async () => serverIn(third),
-      (server) => server?.url === 'https://mcp.example.com/gmail',
-      'the hand-added server copied to the new account',
-    );
-  });
-
-  it('adds the server, with its secret, to a Claude account added after Connect', async () => {
-    const ctx = await start();
-    await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET });
-    await settledAs(ctx, 'ok', 'the sign-in');
-    const added = await api(ctx.daemon).post('/agent-accounts');
-    const third = path.join(ctx.daemon.dataDir, 'accounts', added.body.data.account.id);
-    await signIn(third, 'third@example.com', 'pro');
-    await api(ctx.daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
-    await until(
-      async () => [serverIn(third), secretIn(third)],
-      ([server, secret]) => server?.oauth?.clientId === CLIENT_ID && secret === SECRET,
-      'the server in the new account',
-    );
-  });
-
-  it('never lets the client secret out: not in a response, an event, the log, a row, a config file or an argument', async () => {
-    const ctx = await start();
-    const { events, close } = await listen(ctx.daemon);
-    const bodies: unknown[] = [];
-    await recording(ctx, async () => {
-      // A server that echoes the secret in its failure reads without it.
-      for (const dir of ctx.dirs) {
-        ctx.probe.set(dir, 'gmail', { status: 'failed', error: `invalid_client for client_secret=${SECRET}` });
-      }
-      bodies.push((await connect(ctx, { client_id: CLIENT_ID, client_secret: SECRET })).body);
-      await until(
-        () => one(ctx, 'gmail'),
-        (row) => row.status !== 'off' && row.sign_in === null,
-        'the failed sign-in',
-      );
-      bodies.push((await api(ctx.daemon).post('/connectors/gmail/checks', {})).body);
-      bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
-      bodies.push((await api(ctx.daemon).get('/mcp-servers/gmail')).body);
-      bodies.push((await connect(ctx, { client_id: CLIENT_ID, client_secret: `${'k'.repeat(201)}${SECRET}` })).body);
-      bodies.push((await api(ctx.daemon).patch('/connectors/gmail', { config: { client_secret: SECRET } })).body);
-      for (const dir of ctx.dirs) ctx.probe.set(dir, 'gmail', {});
-      bodies.push((await api(ctx.daemon).post('/mcp-servers/gmail/checks', {})).body);
-      await connect(ctx, { client_secret: SECRET });
-      await settledAs(ctx, 'ok', 'the second connect');
-      bodies.push((await api(ctx.daemon).get('/connectors')).body, (await api(ctx.daemon).get('/mcp-servers')).body);
-      bodies.push((await api(ctx.daemon).delete('/connectors/gmail/credentials')).body);
-      await ctx.daemon.app.get(McpServersService).settled();
-    });
-    close();
-
-    expect(JSON.stringify(bodies)).not.toContain(SECRET);
-    expect(JSON.stringify(events)).not.toContain(SECRET);
-    expect(ctx.daemon.log.join('\n')).not.toContain(SECRET);
-    // The rows, the Claude Code configs and the record of every `claude` argument.
-    expect(await filesHolding(ctx.daemon.dataDir, SECRET)).toEqual([]);
+    expect(await mcpServer(ctx, 'outlook')).toBeUndefined();
   });
 });
 
@@ -4746,7 +4510,7 @@ describe('New Relic logs Connector', () => {
       'reports_folder',
       'route',
     ]);
-    expect((await list(ctx)).at(-14)?.id).toBe('new_relic_logs');
+    expect((await list(ctx)).at(-15)?.id).toBe('new_relic_logs');
   });
 
   it('signs in through Claude Code with the Region’s address, reads the one account, and never signs in itself', async () => {

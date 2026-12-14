@@ -2,10 +2,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { NpxMicrosoft365 } from '../../src/connectors/microsoft-365';
+import { type MicrosoftApp, NpxMicrosoft365 } from '../../src/connectors/microsoft-365';
 
 export type FakeMicrosoft365State = {
-  signedIn: boolean;
+  /** Each app's own saved sign-in, in its own token file. */
+  signedIn: Record<MicrosoftApp, boolean>;
   email: string;
   prompt: 'msal' | 'reordered' | 'none';
   /** The device code the next `--login` prints. */
@@ -25,6 +26,8 @@ export type FakeMicrosoft365State = {
   ignoreTerm: boolean;
   /** The arguments of each run of the server's command. */
   runs: string[][];
+  /** The token file each run was handed in `MS365_MCP_TOKEN_CACHE_PATH`. */
+  tokenFiles: string[];
   /** The process id of each `--login`. */
   logins: number[];
 };
@@ -34,6 +37,8 @@ export class FakeMicrosoft365 {
   private constructor(
     private readonly file: string,
     readonly cli: NpxMicrosoft365,
+    /** The folder the app's token files sit under, in place of the home folder. */
+    readonly home: string,
   ) {}
 
   /** `signInMs` shortens how long a `--login` may wait, `commandMs` any other command. */
@@ -41,7 +46,7 @@ export class FakeMicrosoft365 {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'fake-ms365-'));
     const file = path.join(dir, 'state.json');
     const state: FakeMicrosoft365State = {
-      signedIn: false,
+      signedIn: { outlook: false, teams: false },
       email: 'operator@example.com',
       prompt: 'msal',
       code: 'FX7Q2M9KD',
@@ -52,6 +57,7 @@ export class FakeMicrosoft365 {
       logout: 'ok',
       ignoreTerm: false,
       runs: [],
+      tokenFiles: [],
       logins: [],
     };
     writeFileSync(file, JSON.stringify(state));
@@ -59,10 +65,11 @@ export class FakeMicrosoft365 {
       command: process.execPath,
       args: [path.join(import.meta.dirname, 'ms-365.mjs')],
       env: { MS365_FAKE_STATE: file },
+      home: dir,
       ...(signInMs === undefined ? {} : { signInMs }),
       ...(commandMs === undefined ? {} : { commandMs }),
     });
-    return new FakeMicrosoft365(file, cli);
+    return new FakeMicrosoft365(file, cli, dir);
   }
 
   state(): FakeMicrosoft365State {

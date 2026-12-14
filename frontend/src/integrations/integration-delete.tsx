@@ -23,7 +23,7 @@ const SECRETS: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Terraform]: 'the API token',
   [ConnectorId.Jenkins]: 'the API token',
   [ConnectorId.AzureDevOps]: 'any personal access token',
-  [ConnectorId.Gmail]: 'the client secret, with the copy Claude Code keeps in each account',
+  [ConnectorId.Gmail]: 'the Google refresh token',
 };
 
 /** The settings Delete puts back to their defaults. */
@@ -43,7 +43,6 @@ const SETTINGS: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Jenkins]: 'the URL and username',
   [ConnectorId.Aws]: 'the profile and regions',
   [ConnectorId.AzureDevOps]: 'the organization and sign-in',
-  [ConnectorId.Gmail]: 'the client ID',
 };
 
 const GOOGLE_GRANT = 'Google keeps the access you granted: remove it at myaccount.google.com/permissions.';
@@ -59,8 +58,10 @@ const REVOKE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.GoogleDocs]: GOOGLE_GRANT,
   [ConnectorId.GoogleSheets]: GOOGLE_GRANT,
   [ConnectorId.GoogleDrive]: GOOGLE_GRANT,
-  [ConnectorId.Gmail]: `${GOOGLE_GRANT} The client stays in your Cloud project.`,
-  [ConnectorId.Microsoft365]:
+  [ConnectorId.Gmail]: GOOGLE_GRANT,
+  [ConnectorId.Outlook]:
+    "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
+  [ConnectorId.Teams]:
     "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
   [ConnectorId.Stripe]: 'Revoke the session under OAuth sessions in your Stripe user settings.',
 };

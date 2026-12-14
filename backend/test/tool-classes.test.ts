@@ -368,7 +368,7 @@ describe('the Action Log summary of an Azure DevOps call', () => {
   });
 });
 
-describe('the Action Log summary of a Microsoft 365 call', () => {
+describe('the Action Log summary of an Outlook or Teams call', () => {
   const MARKER = 'marker-value-7c2d';
   const mail = {
     body: {
@@ -384,14 +384,14 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
   };
 
   it("shows a mail's subject and recipients, never its body or attachment", () => {
-    expect(callSummary('ms365', 'send-mail', mail)).toBe(
+    expect(callSummary('outlook', 'send-mail', mail)).toBe(
       'send-mail, "Checkout outage update", to ops@example.com, lead@example.com',
     );
-    expect(callSummary('ms365', 'reply-mail-message', { messageId: 'AAMkAD12', body: { comment: MARKER } })).toBe(
+    expect(callSummary('outlook', 'reply-mail-message', { messageId: 'AAMkAD12', body: { comment: MARKER } })).toBe(
       'reply-mail-message, messageId AAMkAD12',
     );
     expect(
-      callSummary('ms365', 'list-shared-mailbox-folder-messages', {
+      callSummary('outlook', 'list-shared-mailbox-folder-messages', {
         userId: 'support@example.com',
         mailFolderId: 'inbox',
         $top: 10,
@@ -401,20 +401,20 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
 
   it('shows the team, channel or chat of a Teams message, never its text', () => {
     expect(
-      callSummary('ms365', 'send-channel-message', {
+      callSummary('teams', 'send-channel-message', {
         teamId: 'team-7',
         channelId: '19:abc@thread.tacv2',
         body: { body: { content: MARKER } },
       }),
     ).toBe('send-channel-message, teamId team-7, channelId 19:abc@thread.tacv2');
     expect(
-      callSummary('ms365', 'send-chat-message', { chatId: '19:chat-1', body: { body: { content: MARKER } } }),
+      callSummary('teams', 'send-chat-message', { chatId: '19:chat-1', body: { body: { content: MARKER } } }),
     ).toBe('send-chat-message, chatId 19:chat-1');
   });
 
   it("shows an event's subject and attendees, a drive item and a site by id, never a file's content", () => {
     expect(
-      callSummary('ms365', 'create-calendar-event', {
+      callSummary('outlook', 'create-calendar-event', {
         body: {
           subject: 'Incident review',
           body: { content: MARKER },
@@ -423,15 +423,15 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
       }),
     ).toBe('create-calendar-event, "Incident review", to ops@example.com');
     expect(
-      callSummary('ms365', 'upload-file-content', { driveId: 'b!drive', driveItemId: '01ITEM', body: MARKER }),
+      callSummary('outlook', 'upload-file-content', { driveId: 'b!drive', driveItemId: '01ITEM', body: MARKER }),
     ).toBe('upload-file-content, driveId b!drive, driveItemId 01ITEM');
-    expect(callSummary('ms365', 'list-sharepoint-site-items', { siteId: 'example.sharepoint.com,1,2' })).toBe(
+    expect(callSummary('outlook', 'list-sharepoint-site-items', { siteId: 'example.sharepoint.com,1,2' })).toBe(
       'list-sharepoint-site-items, siteId example.sharepoint.com,1,2',
     );
-    expect(callSummary('ms365', 'get-my-profile', {})).toBe('get-my-profile');
+    expect(callSummary('outlook', 'get-my-profile', {})).toBe('get-my-profile');
     // As many pieces as any other summary shows, however many the call names.
     expect(
-      callSummary('ms365', 'move-mail-message', {
+      callSummary('outlook', 'move-mail-message', {
         userId: 'support@example.com',
         mailFolderId: 'inbox',
         messageId: 'AAMkAD12',
@@ -444,24 +444,24 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
   });
 
   it("shows a search's text, capped and redacted", () => {
-    expect(callSummary('ms365', 'list-mail-messages', { $search: '"checkout timeout"', $top: 5 })).toBe(
+    expect(callSummary('outlook', 'list-mail-messages', { $search: '"checkout timeout"', $top: 5 })).toBe(
       'list-mail-messages, ""checkout timeout""',
     );
     expect(
-      callSummary('ms365', 'search-query', {
+      callSummary('outlook', 'search-query', {
         body: { requests: [{ entityTypes: ['driveItem'], query: { queryString: 'runbook deploy' } }] },
       }),
     ).toBe('search-query, "runbook deploy"');
-    expect(callSummary('ms365', 'search-files', { queryString: 'runbook deploy' })).toBe(
+    expect(callSummary('outlook', 'search-files', { queryString: 'runbook deploy' })).toBe(
       'search-files, "runbook deploy"',
     );
-    expect(callSummary('ms365', 'search-onedrive-files', { driveId: 'b!drive', q: 'quarterly report' })).toBe(
+    expect(callSummary('outlook', 'search-onedrive-files', { driveId: 'b!drive', q: 'quarterly report' })).toBe(
       'search-onedrive-files, driveId b!drive, "quarterly report"',
     );
-    const long = callSummary('ms365', 'search-files', { queryString: 'x'.repeat(5000) });
+    const long = callSummary('outlook', 'search-files', { queryString: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(callSummary('ms365', 'list-mail-messages', { $search: 'password=hunter2' })).not.toContain('hunter2');
+    expect(callSummary('outlook', 'list-mail-messages', { $search: 'password=hunter2' })).not.toContain('hunter2');
   });
 
   it("logs a call to Softeria's server under another name the same way, in any case", () => {
@@ -482,131 +482,25 @@ describe('the Action Log summary of a Microsoft 365 call', () => {
       );
       expect(isClassedTool(`mcp__${server}__send-mail`), server).toBe(true);
     }
-    for (const server of ['claude_ai_Microsoft_365', 'ms3650', 'my-ms365', 'outlook', 'teams']) {
+    for (const server of ['claude_ai_Microsoft_365', 'ms3650', 'my-ms365', 'outlooker', 'my-teams']) {
       expect(isClassedTool(`mcp__${server}__send-mail`), server).toBe(false);
     }
     expect(toolNote('ms365')).toBeNull();
   });
-});
 
-describe('the Action Log summary of a Gmail call', () => {
-  const MARKER = 'marker-value-9a3f';
-  const mail = {
-    to: ['ops@example.com'],
-    cc: ['lead@example.com'],
-    bcc: ['audit@example.com'],
-    subject: 'Checkout outage update',
-    body: MARKER,
-    htmlBody: `<p>${MARKER}</p>`,
-    attachments: [{ filename: 'notes.txt', content: MARKER, mimeType: 'text/plain' }],
-  };
-
-  it("shows a draft's subject and recipients, never its body or attachment", () => {
-    expect(callSummary('gmail', 'create_draft', mail)).toBe(
-      'create_draft, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
-    );
-    expect(callSummary('gmail', 'update_draft', { draftId: 'r-4417', ...mail })).toBe(
-      'update_draft, draftId r-4417, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
-    );
-    expect(callSummary('gmail', 'create_draft', { replyToMessageId: '18c2f0a9', body: MARKER })).toBe(
-      'create_draft, replyToMessageId 18c2f0a9',
-    );
-    for (const tool of ['create_draft', 'update_draft']) {
-      expect(callSummary('gmail', tool, { draftId: 'r-1', ...mail }), tool).not.toContain(MARKER);
-    }
-  });
-
-  it('shows a send, reply or forward by its message, subject and recipients, never its text or attachment', () => {
-    expect(callSummary('gmail', 'send_message', { ...mail, replyThreadId: '18c2f0a9' })).toBe(
-      'send_message, replyThreadId 18c2f0a9, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
-    );
-    expect(callSummary('gmail', 'send_message', { draftId: 'r-4417' })).toBe('send_message, draftId r-4417');
-    // A recipient sent as one string is logged as a list of one is.
-    expect(callSummary('gmail', 'send_message', { to: 'ops@example.com', cc: 'lead@example.com', body: MARKER })).toBe(
-      'send_message, to ops@example.com, lead@example.com',
-    );
-    expect(
-      callSummary('gmail', 'reply', {
-        messageId: '18c3',
-        replyAll: true,
-        body: MARKER,
-        htmlBody: MARKER,
-        cc: ['lead@example.com'],
-      }),
-    ).toBe('reply, messageId 18c3, to lead@example.com');
-    expect(
-      callSummary('gmail', 'forward', {
-        messageId: '18c3',
-        to: ['vendor@example.com'],
-        forwardText: MARKER,
-        attachments: mail.attachments,
-      }),
-    ).toBe('forward, messageId 18c3, to vendor@example.com');
-    expect(
-      callSummary('gmail', 'apply_sensitive_thread_label', { threadId: '18c2', labelOption: 'CONFIDENTIAL' }),
-    ).toBe('apply_sensitive_thread_label, threadId 18c2, labelOption CONFIDENTIAL');
-    for (const tool of ['send_message', 'reply', 'forward']) {
-      expect(callSummary('gmail', tool, { messageId: 'm', forwardText: MARKER, ...mail }), tool).not.toContain(MARKER);
-    }
-  });
-
-  it('shows the thread, message or draft by id, a search by its query, capped and redacted', () => {
-    expect(callSummary('gmail', 'get_thread', { threadId: '18c2f0a9b1d4e5f6', messageFormat: 'FULL' })).toBe(
-      'get_thread, threadId 18c2f0a9b1d4e5f6',
-    );
-    expect(callSummary('gmail', 'trash_message', { messageId: '18c2f0a9' })).toBe('trash_message, messageId 18c2f0a9');
-    expect(callSummary('gmail', 'get_draft', { draftId: 'r-4417' })).toBe('get_draft, draftId r-4417');
-    expect(
-      callSummary('gmail', 'search_threads', { query: 'from:alerts@example.com newer_than:1d', pageSize: 20 }),
-    ).toBe('search_threads, "from:alerts@example.com newer_than:1d"');
-    const long = callSummary('gmail', 'search_threads', { query: 'x'.repeat(5000) });
-    expect(long.length).toBeLessThan(200);
-    expect(long).toContain('…');
-    expect(callSummary('gmail', 'search_threads', { query: 'password=hunter2' })).not.toContain('hunter2');
-    expect(callSummary('gmail', 'list_labels', {})).toBe('list_labels');
-  });
-
-  it('shows the labels a call adds or removes, a new label by name, and a filter by its criteria and labels', () => {
-    expect(callSummary('gmail', 'label_thread', { threadId: '18c2', labelIds: ['Label_7', 'STARRED'] })).toBe(
-      'label_thread, threadId 18c2, labelIds Label_7, STARRED',
-    );
-    expect(
-      callSummary('gmail', 'update_message_labels', {
-        messageId: '18c3',
-        addLabelIds: ['Label_7'],
-        removeLabelIds: ['INBOX', 'UNREAD'],
-      }),
-    ).toBe('update_message_labels, messageId 18c3, addLabelIds Label_7, removeLabelIds INBOX, UNREAD');
-    expect(callSummary('gmail', 'create_label', { displayName: 'Outages', colorPreset: 'red' })).toBe(
-      'create_label, "Outages"',
-    );
-    expect(
-      callSummary('gmail', 'create_filter', {
-        criteria: { from: 'alerts@example.com', to: 'ops@example.com', subject: 'Down', query: 'has:attachment' },
-        action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] },
-      }),
-    ).toBe('create_filter, addLabelIds Label_7, removeLabelIds INBOX, "has:attachment", "Down", to ops@example.com');
-  });
-
-  it("logs a call to Google's Gmail server under another name the same way, in any case", () => {
-    for (const server of [
-      'gmail',
-      'Gmail',
-      'GMAIL',
-      'gmail-work',
-      'google-gmail',
-      'claude_ai_Gmail',
-      'plugin_gmail_gmail',
-    ]) {
-      expect(callSummary(server, 'create_draft', mail), server).toBe(
-        'create_draft, "Checkout outage update", to ops@example.com, lead@example.com, audit@example.com',
+  it('logs Outlook and Teams under their own names, and under the names they may be added with by hand', () => {
+    for (const server of ['outlook', 'Outlook', 'outlook-mcp', 'softeria-outlook', 'plugin_ms365_outlook']) {
+      expect(callSummary(server, 'send-mail', mail), server).toBe(
+        'send-mail, "Checkout outage update", to ops@example.com, lead@example.com',
       );
-      expect(isClassedTool(`mcp__${server}__create_draft`), server).toBe(true);
     }
-    for (const server of ['gmailer', 'my-gmail', 'google-docs', 'mail']) {
-      expect(isClassedTool(`mcp__${server}__create_draft`), server).toBe(false);
+    for (const server of ['teams', 'Teams', 'ms-teams', 'microsoft-teams', 'teams-mcp', 'plugin_ms365_teams']) {
+      expect(callSummary(server, 'send-chat-message', { chatId: '19:chat-1', body: MARKER }), server).toBe(
+        'send-chat-message, chatId 19:chat-1',
+      );
     }
-    expect(toolNote('gmail')).toBeNull();
+    expect(toolNote('outlook')).toBeNull();
+    expect(toolNote('teams')).toBeNull();
   });
 });
 

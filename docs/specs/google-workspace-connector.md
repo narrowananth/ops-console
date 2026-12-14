@@ -51,7 +51,7 @@ The operator keeps notes, runbooks and figures in Google Docs, Sheets and Drive,
 - **Workspace admin approval**: a Google Workspace may block third-party apps until its admin allows the client id. The sign-in then ends `auth` with Google's reason.
 - **Google verification**: the app runs unverified (Settled). A later step may put the client through Google's review to drop the warning and the cap. `drive.readonly` is a restricted scope, so that review is a security assessment.
 - **More tools**: Docs formatting, tables and comments, Sheets formatting and charts, and Drive writes (uploads, moves, sharing). Each is a later change.
-- **Calendar and Gmail**: each would be its own Connector on the same bridge.
+- **Calendar**: it would be its own Connector on the same bridge, as Gmail is ([gmail-connector](gmail-connector.md)).
 - **Google tools in Jobs**: Monitor, Verify and Fix use Datadog, GitHub and the rest, not Google.
 
 ## Safety
@@ -105,6 +105,6 @@ In Integrations the three are cards under Docs & design, each with its name, `vi
 
 ## Out of scope
 
-- Calendar, Gmail and other Workspace products.
+- Calendar and other Workspace products. Gmail has its own spec ([gmail-connector](gmail-connector.md)).
 - Google tools in Jobs.
 - Google's app verification.

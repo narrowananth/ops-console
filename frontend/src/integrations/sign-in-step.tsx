@@ -6,6 +6,17 @@ import { SignInHandoff } from './sign-in-handoff';
 /** Shopify's Dev MCP has docs only: Connect registers it with no sign-in. */
 const NO_SIGN_IN: ConnectorId[] = [ConnectorId.Shopify];
 
+/** Outlook's and Teams's: Softeria's server shows Microsoft's device code. Each Connector signs in on its own. */
+const MICROSOFT_HANDOFF = {
+  label: 'Microsoft',
+  copy: 'Enter this code at Microsoft',
+  valid: 'Code valid for about 15 minutes',
+  idle: 'Shows a code to enter at Microsoft. Every Claude account uses the one sign-in.',
+  waiting: "Open Microsoft's page, enter the code and sign in. This updates on its own.",
+  waitingTitle: 'Enter the code at Microsoft to finish signing in',
+  waitingTip: 'Waiting for you to enter the code at Microsoft.',
+};
+
 /** How a device code sign-in names its page, for a Connector whose CLI does not copy the code itself. */
 const HANDOFF: Partial<
   Record<
@@ -22,15 +33,8 @@ const HANDOFF: Partial<
     }
   >
 > = {
-  [ConnectorId.Microsoft365]: {
-    label: 'Microsoft',
-    copy: 'Enter this code at Microsoft',
-    valid: 'Code valid for about 15 minutes',
-    idle: 'Shows a code to enter at Microsoft. Every Claude account uses the one sign-in.',
-    waiting: "Open Microsoft's page, enter the code and sign in. This updates on its own.",
-    waitingTitle: 'Enter the code at Microsoft to finish signing in',
-    waitingTip: 'Waiting for you to enter the code at Microsoft.',
-  },
+  [ConnectorId.Outlook]: MICROSOFT_HANDOFF,
+  [ConnectorId.Teams]: MICROSOFT_HANDOFF,
 };
 
 /** What the row's status says while a Connector's sign-in waits on the operator. */
@@ -83,8 +87,6 @@ export function SignInStep(props: {
   detail?: string;
   /** Why Connect cannot be pressed yet. */
   blocked?: string;
-  /** Whose sign-in page opens, when it is not the Connector's own: Google's for Gmail. */
-  provider?: string;
 }) {
   const { connector } = props;
   const signIn = connector.sign_in;
@@ -107,7 +109,7 @@ export function SignInStep(props: {
               ? 'Adds its MCP server. No sign-in needed.'
               : viaGoogle
                 ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
-                : `Opens ${props.provider ?? connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
+                : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
   return (
     <section
       aria-label={props.label ?? 'Sign in'}
@@ -155,12 +157,7 @@ export function SignInStep(props: {
           </Button>
         )}
       </div>
-      {signIn && (
-        <SignInHandoff
-          signIn={signIn}
-          {...(handoff ?? { label: props.provider ?? (viaGoogle ? 'Google' : connector.name) })}
-        />
-      )}
+      {signIn && <SignInHandoff signIn={signIn} {...(handoff ?? { label: viaGoogle ? 'Google' : connector.name })} />}
     </section>
   );
 }
