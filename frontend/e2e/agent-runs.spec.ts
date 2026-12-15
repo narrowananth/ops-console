@@ -240,7 +240,10 @@ test('the page says which runs to look at and why, and the sidebar counts those 
   await routeRuns(page);
   await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
 
-  await expect(page.getByRole('heading', { name: 'Agent runs', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: /^Runs/ }),
+  ).toHaveAttribute('aria-current', 'page');
   const overview = page.getByRole('region', { name: 'Overview' });
   await expect(overview.getByTitle(/Going as usual/)).toContainText('1');
   await expect(overview.getByTitle(/much longer than the same step/)).toContainText('1');
@@ -258,7 +261,7 @@ test('the page says which runs to look at and why, and the sidebar counts those 
   await expect(cards.nth(1)).toContainText('1 subagent (1 working)');
   await expect(cards.nth(2)).toContainText('Session · task bad');
 
-  await expect(page.getByRole('link', { name: /Agent runs/ })).toContainText('1');
+  await expect(page.getByRole('link', { name: /^Settings, 1 agent runs wait on you/ })).toContainText('1');
 
   await page.getByRole('tab', { name: /Slow/ }).click();
   await expect(cards).toHaveCount(1);
@@ -303,6 +306,7 @@ test('a failed run says what happened, why and what to do, and Retry carries on'
 
   await page
     .locator('section', { hasText: 'Why this run ended' })
+    .last()
     .getByRole('button', { name: 'Retry', exact: true })
     .click();
   await expect.poll(() => calledPaths(calls, 'POST')).toEqual(['/api/sessions/bad/resume']);
@@ -352,7 +356,7 @@ test('with nothing running the page says so, and the tray links to it', async ({
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
   await page.getByRole('button', { name: 'Running agents' }).click();
   await page.getByRole('link', { name: 'Open Agent runs' }).click();
-  await expect(page).toHaveURL(/\/agent-runs$/);
+  await expect(page).toHaveURL(/\/settings\?tab=runs$/);
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Nothing running');
   await expect(page.getByRole('dialog', { name: 'Agent runs' })).toHaveCount(0);
 });
@@ -366,7 +370,7 @@ test('the tray closes after its link to the page already open, and on a click ou
   await button.click();
   await expect(tray).toBeVisible();
   await tray.getByRole('link', { name: 'Open Agent runs' }).click();
-  await expect(page).toHaveURL(/\/agent-runs$/);
+  await expect(page).toHaveURL(/\/settings\?tab=runs$/);
   await expect(tray).toHaveCount(0);
 
   await button.click();
@@ -404,7 +408,7 @@ test('the tray header holds Dismiss all ended and an Open Agent runs icon, with 
   const open = tray.getByRole('link', { name: 'Open Agent runs' });
   expect(Math.abs((await middle(dismiss)) - (await middle(open)))).toBeLessThan(4);
   expect(Math.abs((await middle(tray.getByText('5 agent runs'))) - (await middle(open)))).toBeLessThan(4);
-  await expect(open).toHaveAttribute('href', '/agent-runs');
+  await expect(open).toHaveAttribute('href', '/settings?tab=runs');
   await expect(open).toHaveAttribute('title', /health, time, errors/);
 
   // Wider and taller than before, and never taller than 70% of the window.
@@ -1055,7 +1059,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
   expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
 
   // Every class that is not a limit, a sign-in or a restart is an error.
-  await page.getByRole('button', { name: /Insights/ }).click();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: /^Runs/ }).click();
   await parts.getByRole('button', { name: 'Error 1' }).click();
   await expect(filterButton(page, 'Class')).toHaveText('Any error');
   expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
@@ -1410,10 +1414,11 @@ test('Insights adds up the range, every mark filters every panel, and a failed c
   await page.getByRole('button', { name: 'Subagent: Explore, remove this filter' }).click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('agent_type')).toBeNull();
   await page.keyboard.press('Escape');
-  await expect.poll(() => insights.at(-1)?.searchParams.get('tool')).toBeNull();
+  await expect(page).not.toHaveURL(/tool=/);
+  await expect(page.getByRole('button', { name: 'Clear all' })).toHaveCount(0);
 
   // A day filters, and a new range drops it.
-  await page.getByRole('button', { name: /^Wed 9: 12 runs/ }).click();
+  await page.getByRole('button', { name: /^Wed 9 · today: 12,/ }).click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('day')).toBe('2026-12-09');
   await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('range')).toBe('30d');
@@ -1449,12 +1454,14 @@ test('Insights reads whole on a phone: two figures a row, cards for the tables, 
   await routeAccounts(page);
   await page.route(/\/api\/agent-runs\/insights\?/, (route) => route.fulfill({ json: { data: INSIGHTS } }));
   await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await page.getByRole('button', { name: 'Collapse the side panel' }).click();
   const runs = page.getByRole('region', { name: 'Runs', exact: true });
   const rate = page.getByRole('region', { name: 'Success rate', exact: true });
   await expect(runs).toBeVisible();
   const [one, two] = [await runs.boundingBox(), await rate.boundingBox()];
   expect(one && two && Math.abs(one.y - two.y) < 2).toBe(true);
-  await expect(page.getByRole('button', { name: /^Wed 9: 12 runs/ })).toContainText('Today');
+  await expect(page.getByRole('button', { name: /^Wed 9 · today: 12,/ })).toContainText('today');
   // The page itself never scrolls sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.getByText('Scroll sideways for every agent →')).toBeVisible();
@@ -1473,7 +1480,7 @@ test('Insights and Failures say so when nothing is in the range, and when the re
   await page.route(/\/api\/agent-runs\/failures\?/, (route) =>
     route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the failures could not be read' } } }),
   );
-  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=insights#token=${daemon.token}`);
   await expect(page.getByText('No agent runs ended in the last 7 days.')).toBeVisible();
 
   await page.goto(`${daemon.url}/agent-runs?view=failures#token=${daemon.token}`);
@@ -1486,6 +1493,7 @@ async function openLimitTimeline(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await routeLimitRun(page);
   await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Collapse the side panel' }).click();
   const timeline = page.getByTestId('timeline');
   await expect(timeline.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
   await expect(timeline.locator('[data-lane="main"] [data-phase]').first()).toBeVisible();
@@ -1689,6 +1697,7 @@ test('the timeline zooms with Fit, 1m, 5m, the buttons and a trackpad pinch, and
     node.scrollLeft = 0;
   });
   // The axis is no button, so a drag there pans the lanes.
+  await timeline.getByTestId('timeline-axis').scrollIntoViewIfNeeded();
   const axis = await timeline.getByTestId('timeline-axis').boundingBox();
   const row = (axis?.y ?? 0) + (axis?.height ?? 0) - 4;
   await page.mouse.move((axis?.x ?? 0) + 500, row);

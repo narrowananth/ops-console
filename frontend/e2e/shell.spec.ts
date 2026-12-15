@@ -34,12 +34,12 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
     'Sessions',
     'Pull requests',
     'Monitor',
-    'Integrations',
     'Repos',
-    'Accounts & Privacy',
-    'Agent runs',
+    'Integrations',
     'Skills',
   ]);
+  // Settings sits at the foot, apart from the pages.
+  await expect(page.getByRole('group', { name: 'Settings' }).getByRole('link', { name: /^Settings/ })).toBeVisible();
 
   await nav.getByRole('link', { name: 'Repos' }).click();
   // Exact: the page also has an "Imported repos" heading, and a name matches as a substring.
@@ -54,7 +54,8 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   await expect(page).toHaveURL(/\/integrations$/);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await expect(nav.getByRole('link', { name: 'Monitor' })).toHaveAttribute('title', 'Monitor');
+  await nav.getByRole('link', { name: 'Monitor' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Monitor');
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
 });
 
@@ -428,16 +429,16 @@ test('a control explains itself on hover and on keyboard focus, then keeps its t
   const tip = page.getByRole('tooltip');
 
   await collapse.hover();
-  await expect(tip).toHaveText('Collapse sidebar');
-  await expect(collapse).toHaveAccessibleDescription('Collapse sidebar');
+  await expect(tip).toHaveText('Collapse sidebar [');
+  await expect(collapse).toHaveAccessibleDescription('Collapse sidebar [');
   await page.mouse.move(600, 400);
   await expect(tip).toHaveCount(0);
-  await expect(collapse).toHaveAttribute('title', 'Collapse sidebar');
+  await expect(collapse).toHaveAttribute('title', 'Collapse sidebar  [');
 
   await collapse.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(tip).toHaveText('Collapse sidebar');
+  await expect(tip).toHaveText('Collapse sidebar [');
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
 });

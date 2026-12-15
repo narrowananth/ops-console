@@ -73,7 +73,10 @@ async function accounts(page: Page) {
 test('Add by sign-in link shows the link and signs in with the pasted code', async ({ page }) => {
   const sent = await accounts(page);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page.getByRole('navigation').getByRole('link', { name: 'Accounts & Privacy' }).click();
+  await page
+    .getByRole('group', { name: 'Settings' })
+    .getByRole('link', { name: /^Settings/ })
+    .click();
 
   await expect(page.getByRole('button', { name: '+ Add in this browser' })).toBeVisible();
   await page.getByRole('button', { name: '+ Add by sign-in link' }).click();
@@ -161,7 +164,10 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   // Not installed or not started: the toggle stays off until CLIProxy answers.
   await expect(toggle).toBeDisabled();
   await expect(page.getByText(/Turns on once CLIProxy answers: install it/)).toBeVisible();
-  await page.getByRole('button', { name: 'Check' }).click();
+  await page
+    .getByRole('button', { name: 'Check' })
+    .and(page.getByTitle('Ask CLIProxy again with the saved key'))
+    .click();
   await expect(page.getByText('Connected')).toBeVisible();
   await expect(toggle).toBeEnabled();
 
@@ -179,8 +185,8 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Claude accounts' })).toContainText('CLIProxy');
-  await expect(page.getByRole('button', { name: 'Claude accounts' })).toContainText('connected');
+  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('CLIProxy');
+  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('connected');
 
   await page.getByLabel('CLIProxy address').fill('https://proxy.example.com');
   await expect(page.getByRole('button', { name: 'Save' }).first()).toBeDisabled();

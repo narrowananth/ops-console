@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { consoleRect, consoleWindow } from '../app/ui-store';
 import { item, menu } from '../components/ui/item';
@@ -33,7 +33,17 @@ export function MenuButton({
 }) {
   const [place, setPlace] = useState<CSSProperties | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  /** The place above the button, taken when a menu opening down does not fit under it. */
+  const above = useRef<CSSProperties | null>(null);
   const open = place !== null;
+
+  useLayoutEffect(() => {
+    const room = place?.top === undefined ? undefined : Number(place.maxHeight);
+    const up = above.current;
+    if (room === undefined || !sheet.current || !up) return;
+    if (sheet.current.scrollHeight > room && Number(up.maxHeight) > room) setPlace(up);
+  }, [place]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,11 +72,10 @@ export function MenuButton({
     const box = consoleRect(read);
     const view = consoleWindow();
     const right = Math.max(8, view.width - box.right);
-    setPlace(
-      opens === 'up'
-        ? { bottom: view.height - box.top + 4, right, maxHeight: box.top - 16 }
-        : { top: box.bottom + 4, right, maxHeight: view.height - box.bottom - 16 },
-    );
+    const up = { bottom: view.height - box.top + 4, right, maxHeight: box.top - 16 };
+    // A menu opening down that runs past the foot of the window opens up instead, once drawn and measured.
+    above.current = up;
+    setPlace(opens === 'up' ? up : { top: box.bottom + 4, right, maxHeight: view.height - box.bottom - 16 });
   };
 
   return (
@@ -101,6 +110,7 @@ export function MenuButton({
             <div
               role="menu"
               aria-label={label}
+              ref={sheet}
               data-menu-button
               style={place}
               className={`fixed z-51 max-w-[calc(100vw-16px)] overflow-auto ${menu} ${width}`}

@@ -94,31 +94,41 @@ async function open(page: Page, report: unknown = REPORT) {
     state.compacts.push(route.request().postDataJSON());
     return route.fulfill({ json: { data: { alerts: 4642, freed_bytes: 43 * MB } } });
   });
-  await page.goto(`${daemon.url}/agents?tab=privacy#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=privacy#token=${daemon.token}`);
   return state;
 }
 
-const panel = (page: Page) => page.getByRole('tabpanel');
+const panel = (page: Page) => page.getByRole('region', { name: 'Privacy', exact: true });
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
 test('Privacy is the third tab after Accounts and Usage, reached by the arrow keys, and shows what the Mac keeps', async ({
   page,
 }) => {
   await open(page);
-  await expect(page.getByRole('tab', { name: 'Privacy' })).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=privacy/);
-  // The arrow keys move from the selected tab: Accounts, Usage, Privacy, and round to Accounts again.
-  const accounts = page.getByRole('tab', { name: /Accounts/ });
+  // The arrow keys move from the open tab: Accounts, Usage, Privacy; Home and End go to the first and last.
+  const accounts = tab(page, 'Accounts');
   await accounts.click();
-  // The keys move from the selected tab, so wait until the click has selected this one.
-  await expect(accounts).toHaveAttribute('aria-selected', 'true');
-  await accounts.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: 'Usage' }).press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Privacy' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: 'Privacy' }).press('ArrowRight');
-  await expect(accounts).toHaveAttribute('aria-selected', 'true');
-  await accounts.press('End');
-  await expect(page.getByRole('tab', { name: 'Privacy' })).toHaveAttribute('aria-selected', 'true');
+  // The keys move from the open tab, so wait until the click has opened this one.
+  await expect(accounts).toHaveAttribute('aria-current', 'page');
+  await accounts.press('ArrowDown');
+  await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Usage').press('ArrowDown');
+  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Privacy').press('Home');
+  await expect(accounts).toHaveAttribute('aria-current', 'page');
+  await accounts.press('ArrowUp');
+  await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Failures').press('End');
+  await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Failures').press('Home');
+  await expect(accounts).toHaveAttribute('aria-current', 'page');
+  await accounts.press('ArrowDown');
+  await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Usage').press('ArrowDown');
+  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=privacy/);
 
   const list = panel(page).getByRole('list', { name: 'What the console keeps' });

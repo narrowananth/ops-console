@@ -125,13 +125,13 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   // One header row: the title, Refresh all and the link out sit on the same line, with the status line under it.
   const title = await popover.getByText('Claude accounts', { exact: true }).boundingBox();
   const refreshAll = await popover.getByRole('button', { name: 'Refresh all' }).boundingBox();
-  const out = popover.getByRole('link', { name: 'Open Accounts & Privacy' });
+  const out = popover.getByRole('link', { name: 'Open Settings' });
   const outBox = await out.boundingBox();
   const middle = (box: typeof title) => (box?.y ?? 0) + (box?.height ?? 0) / 2;
   expect(Math.abs(middle(title) - middle(refreshAll))).toBeLessThan(4);
   expect(Math.abs(middle(refreshAll) - middle(outBox))).toBeLessThan(4);
-  await expect(out).toHaveAttribute('title', 'Open Accounts & Privacy');
-  await expect(out).toHaveAttribute('href', '/agents');
+  await expect(out).toHaveAttribute('title', 'Open Settings');
+  await expect(out).toHaveAttribute('href', '/settings');
   await expect(popover.getByRole('status').first()).toContainText('Usage seen just now');
   const items = popover.getByRole('listitem');
   expect(await items.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual([
@@ -157,9 +157,9 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   await expect(popover.getByRole('listitem', { name: 'team@example.com' })).toContainText('Not signed in.');
   await expect(popover.getByRole('listitem', { name: 'team@example.com' }).getByRole('switch')).toBeDisabled();
 
-  // Sign in for a signed-out account is the way to Accounts & Privacy.
+  // Sign in for a signed-out account is the way to Settings.
   await popover.getByRole('link', { name: 'Sign in' }).click();
-  await expect(page).toHaveURL(/\/agents/);
+  await expect(page).toHaveURL(/\/settings/);
   await expect(popover).toHaveCount(0);
 });
 
@@ -246,14 +246,14 @@ test('Use and the Enable switch work from the popover, and disabling the active 
 
 test('the popover closes after its link to the page already open', async ({ page }) => {
   await listAccounts(page, four(), 'a2');
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
-  const pill = page.getByRole('button', { name: 'Claude accounts' });
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  const pill = page.getByRole('button', { name: 'Claude accounts', exact: true });
   const popover = page.getByRole('dialog', { name: 'Claude accounts' });
 
   await pill.click();
   await expect(popover).toBeVisible();
-  await popover.getByRole('link', { name: 'Open Accounts & Privacy' }).click();
-  await expect(page).toHaveURL(/\/agents$/);
+  await popover.getByRole('link', { name: 'Open Settings' }).click();
+  await expect(page).toHaveURL(/\/settings$/);
   await expect(popover).toHaveCount(0);
   await expect(pill).toHaveAttribute('aria-expanded', 'false');
 

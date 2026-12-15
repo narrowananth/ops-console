@@ -316,7 +316,7 @@ test('while the Session works all three buttons wait; idle, or after a submit, t
   detail.current = pullRequest({ action_sessions: [actionSession('sr1', 'review', 'working')] });
   await page.reload();
   await expect(page.getByRole('button', { name: 'Agent reviewing…' })).toBeDisabled();
-  await expect(page.getByText('Agent reviewing', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Agent review: Agent reviewing' })).toBeVisible();
   await expect(address).toBeDisabled();
 
   // Idle with a Round never submitted: a new press replaces it.

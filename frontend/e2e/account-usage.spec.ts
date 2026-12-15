@@ -237,6 +237,9 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
   return asked;
 }
 
+const settingsTab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
+
 const open = (page: Page, query = '') => page.goto(`${daemon.url}/agents?tab=usage${query}#token=${daemon.token}`);
 
 test('Usage shows all accounts: the figures, the daily cost and each account, and links to Insights', async ({
@@ -254,7 +257,7 @@ test('Usage shows all accounts: the figures, the daily cost and each account, an
   await expect(figures('Subagents')).toContainText('153');
   await expect(figures('Subagents')).toContainText('2.0 per run');
 
-  await expect(page.getByRole('img', { name: 'Cost per day' })).toContainText('Fri 6 · today');
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toContainText('Fri 6 · today');
   const table = page.getByRole('region', { name: 'By account' }).getByRole('table');
   await expect(table.getByRole('row', { name: /ops@example.com ACTIVE/ })).toContainText('$312');
   await expect(table.getByRole('row', { name: /dev@example.com DISABLED/ })).toContainText('$31.10');
@@ -267,7 +270,7 @@ test('Usage shows all accounts: the figures, the daily cost and each account, an
   }
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/agent-runs?view=insights',
+    '/settings?tab=insights',
   );
 });
 
@@ -287,7 +290,7 @@ test('one account shows its own bars, its state and a trend by work, and links t
   await expect(page.getByRole('region', { name: 'By account' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/agent-runs?view=insights&account=a3',
+    '/settings?tab=insights&account=a3',
   );
   await expect(page.getByRole('button', { name: 'dev@example.com' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -342,18 +345,18 @@ test('with every account disabled both tabs say so, and Open Accounts goes back 
   await expect(banner).toBeVisible();
   await banner.getByRole('button', { name: 'Open Accounts' }).click();
   await expect(page).not.toHaveURL(/tab=usage/);
-  await expect(page.getByRole('tab', { name: 'Accounts' })).toHaveAttribute('aria-selected', 'true');
+  await expect(settingsTab(page, 'Accounts')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('alert').filter({ hasText: 'Every Claude account is disabled.' })).toBeVisible();
 });
 
 test('the tabs switch between Accounts and Usage', async ({ page }) => {
   await mock(page, () => ({ json: { data: REPORT } }));
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
-  await expect(page.getByRole('tab', { name: 'Accounts' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: 'Usage' }).click();
+  await expect(settingsTab(page, 'Accounts')).toHaveAttribute('aria-current', 'page');
+  await settingsTab(page, 'Usage').click();
   await expect(page).toHaveURL(/tab=usage/);
   await expect(page.getByText('Estimated cost')).toBeVisible();
-  await page.getByRole('tab', { name: 'Accounts' }).click();
+  await settingsTab(page, 'Accounts').click();
   await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toBeVisible();
 });
 
@@ -401,7 +404,7 @@ test('All time shows the Usage history, says since when, and links to 90 days of
   }
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/agent-runs?view=insights&range=90d',
+    '/settings?tab=insights&range=90d',
   );
   await page.getByRole('button', { name: '90 days' }).click();
   await expect(page).toHaveURL(/range=90d/);
@@ -479,6 +482,15 @@ test('a removed account shows by its email with a Removed chip, and one removed 
       removed('lost', 'Unknown account', 3),
       REPORT.accounts[3],
     ],
+    // The legend names only accounts with a bar, so their cost lands on the last day.
+    days: REPORT.days.map((one, index) =>
+      index === REPORT.days.length - 1
+        ? {
+            ...one,
+            by_account: [...one.by_account, { account_id: 'gone', cost_usd: 12 }, { account_id: 'lost', cost_usd: 3 }],
+          }
+        : one,
+    ),
   };
   await mock(page, () => ({ json: { data: report } }));
   await open(page);

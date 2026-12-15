@@ -187,7 +187,7 @@ function AccountItem({
                 <>
                   <strong>Sign-in expired.</strong> Re-login in{' '}
                   <NavLink to="/settings" className="font-semibold underline">
-                    Accounts & Privacy
+                    Settings
                   </NavLink>
                 </>
               ) : (
@@ -216,7 +216,7 @@ function AccountItem({
 
 /**
  * The popover: one header row like the agent runs one, with the title and count, what the last read did, Refresh all and
- * a link out to Accounts & Privacy; and every account in a scrolling list.
+ * a link out to Settings; and every account in a scrolling list.
  */
 function AccountsPopover({
   accounts,
@@ -251,8 +251,8 @@ function AccountsPopover({
         title="Claude accounts"
         count={accounts.length}
         to="/settings"
-        openLabel="Open Accounts & Privacy"
-        openTitle="Open Accounts & Privacy"
+        openLabel="Open Settings"
+        openTitle="Open Settings"
         bordered
       >
         <span
