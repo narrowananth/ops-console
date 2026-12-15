@@ -71,6 +71,7 @@ const prSchema = z.object({
   id: z.number().int(),
   title: z.string(),
   description: z.string().nullish(),
+  summary: z.object({ html: z.string().nullish() }).nullish(),
   state: z.string(),
   author: z.object({ display_name: z.string().nullish(), nickname: z.string().nullish() }).nullish(),
   source: z.object({
@@ -97,7 +98,7 @@ const commentSchema = z.object({
   id: z.number().int(),
   parent: z.object({ id: z.number().int() }).nullish(),
   user: z.object({ display_name: z.string().nullish(), nickname: z.string().nullish() }).nullish(),
-  content: z.object({ raw: z.string() }),
+  content: z.object({ raw: z.string(), html: z.string().nullish() }),
   inline: z
     .object({
       path: z.string(),
@@ -138,6 +139,36 @@ const rawName = (raw: string | null | undefined) => raw?.replace(/\s*<[^>]*>\s*$
 
 type BitbucketPr = z.infer<typeof prSchema>;
 
+const MENTION_HTML = /<span\b[^>]*\bdata-atlassian-id="([^"]+)"[^>]*>@?([^<]+)<\/span>/g;
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** `&amp;`, `&#39;` and `&#x27;` as the characters they stand for; an entity it does not know stays as it is. */
+const decodeEntities = (text: string) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
+    if (name.startsWith('#')) {
+      const code = name[1] === 'x' || name[1] === 'X' ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    return ENTITIES[name.toLowerCase()] ?? entity;
+  });
+
+/**
+ * The raw text with each `@{account-id}` written as `@Name`. Bitbucket keeps a mention as the account id in the raw
+ * text and puts the name only in the HTML it draws from it, so the names come from there. An id the HTML does not
+ * name stays as it is.
+ */
+export function withMentionNames(raw: string, html: string | null | undefined): string {
+  if (!html || !raw.includes('@{')) return raw;
+  const names = new Map<string, string>();
+  for (const [, id = '', name = ''] of html.matchAll(MENTION_HTML)) {
+    names.set(id, decodeEntities(name).trim());
+  }
+  return raw.replace(/@\{([^}\s]+)\}/g, (mention, id: string) => {
+    const name = names.get(id);
+    return name ? `@${name}` : mention;
+  });
+}
+
 const who = (user: { display_name?: string | null; nickname?: string | null } | null | undefined) =>
   user?.nickname ?? user?.display_name ?? 'unknown';
 
@@ -163,7 +194,7 @@ function toPullRequest(pr: BitbucketPr): HostPullRequest {
     checks: PrChecks.None,
     additions: 0,
     deletions: 0,
-    body: pr.description ?? '',
+    body: withMentionNames(pr.description ?? '', pr.summary?.html),
     opened_at: pr.created_on,
     merged_at: pr.state === 'MERGED' ? (pr.updated_on ?? null) : null,
     comment_count: pr.comment_count ?? 0,
@@ -176,7 +207,7 @@ export function toComment(comment: z.infer<typeof commentSchema>): HostComment {
     id: String(comment.id),
     parent_id: comment.parent ? String(comment.parent.id) : null,
     author: who(comment.user),
-    body: comment.content.raw,
+    body: withMentionNames(comment.content.raw, comment.content.html),
     file_path: comment.inline?.path ?? null,
     line: comment.inline?.to ?? comment.inline?.from ?? null,
     resolved: comment.resolution != null,

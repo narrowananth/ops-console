@@ -9,7 +9,7 @@ Claude Code transcript, pull requests on the Git host, MCP servers in the `claud
 There is no offline pull request list, and no message history apart from Claude Code's. Only the
 daemon opens `state.db`. Small records sit beside it as files: `runtime.json` (what the CLI reads to reach the
 daemon, with the session token), `update.json`, `keychain-owner.json`, `keychain-manifest.json` (the names of the
-Keychain items, never their values), and `daemon.lock` while a daemon runs.
+Keychain items, never their values), `keychain-handover.pending` while a start takes the Keychain items over, and `daemon.lock` while a daemon runs.
 
 The run detail (each run's steps, subagents, cost and outcome) is kept 90 days, and a prune that frees 5% of the file or
 20 MB rebuilds it once no run is going. The Usage history, a few rows per day, is kept as long as the console runs on the

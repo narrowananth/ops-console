@@ -1215,8 +1215,22 @@ export const runInsightsSchema = z.object({
       stopped: z.number().int(),
       /** Runs counted before outcomes were kept. */
       other: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
     }),
   ),
+  /** The same totals for the range of equal length just before this one, to show which way each one moved. */
+  previous: z.object({
+    from: z.string(),
+    to: z.string(),
+    runs: z.number().int(),
+    done: z.number().int(),
+    failed: z.number().int(),
+    success_rate: z.number().nullable(),
+    tokens: z.number(),
+    cost_usd: z.number(),
+    median_ms: z.number().nullable(),
+  }),
   by_account: z.array(
     z.object({
       account_id: accountOrNone,

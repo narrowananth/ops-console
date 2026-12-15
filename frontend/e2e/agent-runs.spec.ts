@@ -353,7 +353,7 @@ test('with nothing running the page says so, and the tray links to it', async ({
   await page.getByRole('button', { name: 'Running agents' }).click();
   await page.getByRole('link', { name: 'Open Agent runs' }).click();
   await expect(page).toHaveURL(/\/agent-runs$/);
-  await expect(page.getByText(/^No agent runs\./)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Nothing running');
   await expect(page.getByRole('dialog', { name: 'Agent runs' })).toHaveCount(0);
 });
 
@@ -1055,7 +1055,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
   expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
 
   // Every class that is not a limit, a sign-in or a restart is an error.
-  await page.getByRole('tab', { name: 'Runs' }).click();
+  await page.getByRole('button', { name: /Insights/ }).click();
   await parts.getByRole('button', { name: 'Error 1' }).click();
   await expect(filterButton(page, 'Class')).toHaveText('Any error');
   expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
@@ -1178,7 +1178,20 @@ const INSIGHTS = {
     failed: index % 3,
     stopped: index === 2 ? 2 : 0,
     other: 0,
+    tokens: 400_000 + index * 10_000,
+    cost_usd: 1.5 + index * 0.2,
   })),
+  previous: {
+    from: '2026-11-26',
+    to: '2026-12-02',
+    runs: 40,
+    done: 30,
+    failed: 10,
+    success_rate: 0.75,
+    tokens: 3_400_000,
+    cost_usd: 10,
+    median_ms: 200_000,
+  },
   by_account: [
     { account_id: 'acc2', runs: 17, failed: 4, tokens: 1_100_000, cost_usd: 5.1 },
     { account_id: 'acc1', runs: 31, failed: 2, tokens: 2_100_000, cost_usd: 8.4 },
@@ -1223,10 +1236,23 @@ test('Insights adds up the range, breaks it down five ways, and a failed count o
   await expect(figure('Success rate')).toContainText('88%');
   await expect(figure('Failures')).toContainText('6');
   await expect(figure('Median run')).toContainText('2m 41s');
-  await expect(figure('Slowest 10%')).toContainText('11m 05s');
+  await expect(figure('Median run')).toContainText('slowest 10% over 11m 05s');
   await expect(figure('Cost')).toContainText('$14.20');
   await expect(figure('Tokens')).toContainText('3.4M');
   await expect(page.getByRole('img', { name: 'Runs per day' })).toBeVisible();
+
+  // Each figure against the range before: success up 13 points, failures down 40%, cost up 42%, tokens the same.
+  await expect(figure('Success rate')).toContainText('↑13 pts');
+  await expect(figure('Failures')).toContainText('↓40%');
+  await expect(figure('Cost')).toContainText('↑42%');
+  await expect(figure('Tokens')).toContainText('→same');
+  await expect(figure('Runs').getByRole('img')).toHaveAttribute('aria-label', /^Per day: Thu 3 6 runs/);
+
+  // The panels: cost by model, the busiest Repos, the tools and the latest failures.
+  await expect(figure('Cost by model')).toContainText('claude-sonnet-5-5');
+  await expect(figure('Busiest Repos')).toContainText('apis');
+  await expect(figure('Tools')).toContainText('Bash');
+  await expect(figure('Latest failures').getByRole('link', { name: 'Fix cart' })).toBeVisible();
 
   // By account lists the accounts A→Z, a removed one by its kept email, then the runs no account can be named for.
   const table = page.locator('table');
@@ -1269,10 +1295,10 @@ test('Insights and Failures say so when nothing is in the range, and when the re
   await page.route(/\/api\/agent-runs\/failures\?/, (route) =>
     route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the failures could not be read' } } }),
   );
-  await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
   await expect(page.getByText('No agent runs ended in the last 7 days.')).toBeVisible();
 
-  await page.getByRole('tab', { name: 'Failures' }).click();
+  await page.goto(`${daemon.url}/agent-runs?view=failures#token=${daemon.token}`);
   await expect(page.getByRole('alert')).toContainText('the failures could not be read');
 });
 

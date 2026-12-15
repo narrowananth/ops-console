@@ -31,7 +31,7 @@ The operator hosts sites on Vercel, runs DNS, Workers and other infrastructure o
 
 ## Settled
 
-- **Group**: all three go in Run & ship, after Terraform. The group's subtitle adds payments.
+- **Group**: all three go in Run & ship, after Terraform, Jenkins and AWS. The group's subtitle adds payments.
 - **Cloudflare in Code Mode**: the API server's default address, with two tools, search and execute, over the whole API. One tool per endpoint (`?codemode=false`) would put thousands of tools in every run's context.
 - **One Cloudflare server**: only the API server. Its per-product servers (Observability, Workers Bindings, Builds, DNS Analytics and the rest) are deprecated in favour of it. The Docs, Containers, Browser Run, DEX and CASB servers are not registered.
 - **Stripe signs in with OAuth only**: no key field. Stripe refuses secret keys from 2027-01-11, and its local `@stripe/mcp` package is deprecated.
@@ -68,7 +68,7 @@ Migration of existing rows: none.
 
 ### `GET /connectors`
 
-Returns the three in the fixed order after Terraform: Vercel, Cloudflare, Stripe. Their `via` reads "Vercel MCP", "Cloudflare MCP" and "Stripe MCP". Each config is an empty object, and a `PATCH` with any field answers `validation_failed`.
+Returns the three in the fixed order, after Terraform and before Jenkins: Vercel, Cloudflare, Stripe. Their `via` reads "Vercel MCP", "Cloudflare MCP" and "Stripe MCP". Each config is an empty object, and a `PATCH` with any field answers `validation_failed`.
 
 ### `POST /connectors/{vercel|cloudflare|stripe}/connect`, `DELETE …/sign-in`, `DELETE …/credentials`
 

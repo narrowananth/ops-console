@@ -16,8 +16,8 @@ Most operators do not know a log source's URL, account ID, API key, label names 
 5. Disconnect on any of the three removes the Connector's sign-in the way Jira's does: the MCP server leaves Claude Code's config, and for Loki on the Grafana Cloud route the console's own token leaves the Keychain. The Region choice and the picked account or data source stay for the next Connect.
 6. New Relic's sign-in belongs to Claude Code. The daemon does not sign in to New Relic itself. Before Connect opens the browser the pane says macOS may ask for the Mac's login password once, so the console can read the sign-in Claude Code stored (Settled). The pane also says what to do when New Relic's page reports that the administrator disabled access: a New Relic administrator turns on New Relic MCP Server in Feature Control Manager, which the console cannot change.
 7. A New Relic read that fails because the token expired asks Claude Code to reconnect that one server with no model turn, then reads again. When that fails too, the row reads needs auth, and the pane offers Reconnect.
-8. CloudWatch logs has two choices above Connect. The Profile is a picker of the AWS profiles on this Mac, with `default` first. When no profile exists, the picker is empty and Connect creates `default` through the sign-in. The Region is a picker of AWS regions, defaulting to the profile's region when it has one.
-9. CloudWatch's Connect runs the AWS CLI's browser sign-in for the picked profile, `aws login` when the profile has no SSO session, and `aws sso login` when it has one. Scans keep reading with the `aws` CLI. The agent keeps the CloudWatch MCP server. After sign-in the pane shows the log group picker ([cloudwatch-log-source](cloudwatch-log-source.md) 1).
+8. CloudWatch logs has two choices above Connect. The Profile is a picker of the AWS profiles on this Mac, with `default` first. When no profile exists, the picker is empty and Connect creates `default` through the sign-in. The Region is a picker of AWS regions, defaulting to the profile's region when it has one. Below them, "Add an IAM Identity Center profile…" opens a form for the access portal's values (start URL, SSO region, account ID, role name, profile name and region), which appends an `sso-session` and a profile to the AWS config and picks the new profile, as the AWS Connector's pane does ([aws-connector](aws-connector.md)).
+9. CloudWatch's Connect runs the AWS CLI's browser sign-in for the picked profile, `aws login` when the profile has no SSO session, and `aws sso login` when it is an IAM Identity Center profile. Scans keep reading with the `aws` CLI. CloudWatch logs registers no MCP server: a CloudWatch Alert's Verification and Fix get the AWS Connector's server when it is connected, and the `aws` CLI with the Connector's profile and region either way. Connect removes the `cloudwatch` server earlier releases registered. After sign-in the pane shows the log group picker ([cloudwatch-log-source](cloudwatch-log-source.md) 1).
 10. An AWS CLI too old to have `aws login` stops Connect and the pane names the version and the command that updates it. The console updates nothing.
 11. OpenTelemetry logs has a Choose folder button that opens the macOS folder dialog. The chosen path is shown, and Start reading connects it. A folder with no JSON log files connects and its Scan says no files were found.
 12. Connect while a sign-in waits shows the code and link as Jira's does, with Cancel. A second Connect for the same Connector during that wait changes nothing.
@@ -25,7 +25,7 @@ Most operators do not know a log source's URL, account ID, API key, label names 
 14. A Scan of Loki or New Relic runs on the Connector's own schedule with no model turn. The daemon calls the hosted server's query tools itself: Grafana's with the console's own token, New Relic's with the sign-in read from Claude Code (6). On New Relic's key route it calls New Relic's API (24), and a Loki setup at an address is read over HTTP ([log-setups-local-and-prod](log-setups-local-and-prod.md) 10).
 15. A Scan keeps its steps: list the Services, count failing events per 10-minute bucket by status, method and route, read the newest failing events as Samples, at most 5,000 per Service, and say so when the cap is hit. Severity, Fingerprint, thresholds and redaction are those of every log source.
 16. A tool answer the console cannot read, a result cut by the server's own row limit, and an error the server returns fail that source with `upstream_failed` and the server's words. A rate limit fails it with `rate_limited` when the answer names one. Another source's Scan still runs.
-17. The agent reaches Loki on the Grafana Cloud route and New Relic logs through the MCP server Connect registered with Claude Code, as it reaches Jira. `run_integration` runs only `pup`, `gh`, `glab`, `bkt` and `slashdocs`, so the console runs no `logcli`, `newrelic` or `aws` for the agent. The agent's brief for a Loki or New Relic Alert names the MCP server and tells it to read only. Nothing refuses the servers' other tools: the agent may call any of them, and the Grafana or New Relic sign-in decides what they reach.
+17. The agent reaches Loki on the Grafana Cloud route and New Relic logs through the MCP server Connect registered with Claude Code, as it reaches Jira. `run_integration` runs only `pup`, `gh`, `glab`, `bkt` and `slashdocs`, so the console runs no `logcli` or `newrelic` for the agent. The agent's brief for a Loki or New Relic Alert names the MCP server and tells it to read only. Nothing refuses the servers' other tools: the agent may call any of them, and the Grafana or New Relic sign-in decides what they reach.
 18. Five sources at once, a reload mid-sign-in, two Sessions at once and an agent that fails mid-run behave as they do for any Connector.
 19. The console writes nothing to Loki, New Relic or CloudWatch.
 20. Docs: the Connectors page has the sign-in steps, the one Region choice for New Relic, the profile and region pickers for CloudWatch and the Choose folder button. The data-flow page says the daemon holds a Grafana token in the Keychain, reads New Relic's sign-in from Claude Code's, and calls the hosted servers' tools. Both pages also say the key route calls New Relic's API with a key in the Keychain, and that the agent reaches New Relic through the console's own tool then (21 to 25).
@@ -37,7 +37,7 @@ Most operators do not know a log source's URL, account ID, API key, label names 
 
 ## Settled
 
-- **Connector ids**: `loki_logs`, `new_relic_logs`, `cloudwatch_logs`, `otel_logs`. Names and `via` strings: "Loki logs" via Grafana Cloud MCP, "New Relic logs" via New Relic MCP (New Relic API with a key), "CloudWatch logs" via aws CLI + CloudWatch MCP, "OpenTelemetry logs" via a local folder.
+- **Connector ids**: `loki_logs`, `new_relic_logs`, `cloudwatch_logs`, `otel_logs`. Names and `via` strings: "Loki logs" via Grafana Cloud MCP, "New Relic logs" via New Relic MCP (New Relic API with a key), "CloudWatch logs" via aws CLI, "OpenTelemetry logs" via a local folder.
 - **Grafana sign-in**: the daemon signs in itself with the MCP SDK's OAuth client, which registers on the fly. The browser comes back to a loopback callback on the daemon, so [ADR 0003](../adr/0003-local-only-server.md) holds. The tokens live in the Keychain under `connection:loki_logs_oauth`, per [ADR 0004](../adr/0004-secrets-in-keychain.md). Connect also registers Grafana's server with Claude Code for the agent, which can open one more browser sign-in, usually one click.
 - **New Relic sign-in**: Claude Code's MCP sign-in only. New Relic's server uses a client registered for known MCP hosts, so the console cannot sign in itself. The daemon reads the access token Claude Code stored for that server, and never refreshes it (7), so two refreshers cannot invalidate each other.
 - **Why not a model turn for Scans**: each Scan would spend tokens and read the logs differently each time.
@@ -114,7 +114,7 @@ A connected row reads needs auth with its detail and no account label, so Reconn
 | ------ | ---------- | ---- |
 | 409 | `invalid_state` | the AWS CLI is too old for `aws login` |
 | 409 | `pick_required` | several accounts or data sources and none picked |
-| 422 | `tool_missing` | `aws` or `uvx` is not installed for CloudWatch |
+| 422 | `tool_missing` | `aws` is not installed for CloudWatch |
 | 422 | `validation_failed` | a field is not in the allowed set for that Connector, or New Relic refused the key |
 | 429 | `rate_limited` | New Relic throttled the key check |
 | 502 | `upstream_failed` | New Relic did not answer, or answered with an error |
@@ -131,6 +131,10 @@ Opens the macOS folder dialog and returns `{ "data": { "path": "/Users/you/otel-
 
 The AWS profiles on this Mac, `{ "data": [{ "name": "...", "region": "us-east-1" | null }], "meta": { "next_cursor": null } }`.
 
+### `POST /connectors/cloudwatch_logs/profiles`
+
+Adds an IAM Identity Center profile to the AWS config, for the CloudWatch and AWS pickers. Body `{ "profile", "start_url", "sso_region", "account_id", "role_name", "region" }`; answers the new profile as `{ "data": { "name": "...", "region": "..." } }`. 409 `duplicate` for a profile the AWS CLI already has, 422 `tool_missing` with no `aws`, 422 `validation_failed` for a field of the wrong shape.
+
 ## UI
 
 - **Integrations**: the Loki, New Relic, CloudWatch and OpenTelemetry panes follow the Jira pane: one step, Connect, Reconnect, Disconnect, Cancel while waiting, and the sign-in code and link. Choices above Connect sit in a card above the button. Pickers after sign-in sit under the step. States: not connected, signing in, needs auth with the reason, connected with the account, data source or log groups shown, down with the reason, checking. The panes hold no field beyond those in the Behavior and, for Loki and OpenTelemetry, the Local and Prod setups of [log-setups-local-and-prod](log-setups-local-and-prod.md). It departs from the design's Jira pane by the region, profile and folder choices.
@@ -145,7 +149,7 @@ The AWS profiles on this Mac, `{ "data": [{ "name": "...", "region": "us-east-1"
 - **Keep the typed form behind an Advanced link**: you chose one way to connect.
 - **No New Relic API key**: an organization whose administrator turned off the MCP server cannot connect at all, and only that administrator can change it. The key route is a second way to connect, quiet under the one-click Connect, so every other operator still connects with no typed field.
 - **Keep `logcli` and the `newrelic` CLI for Scans**: needs an install and a key, which is the setup this change removes.
-- **The AWS MCP Server for CloudWatch**: the daemon cannot read its sign-in without the model, and the `aws` CLI sign-in already works.
+- **The AWS MCP Server for CloudWatch Scans**: the daemon cannot read its sign-in without the model, and the `aws` CLI sign-in already works. The agent reaches it through the AWS Connector instead.
 
 ## Glossary
 

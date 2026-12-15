@@ -37,8 +37,8 @@ text.
 10. `run_integration` runs any command of `pup`, `gh`, `glab`, `bkt` or `slashdocs`, with no read and write lists and
     no refusals: sign-in, tokens, config, extensions, aliases, a merge and a flag such as `--token` run.
 11. The MCP tools of Notion, Shortcut, Render and Terraform, and the commands of `docker`, `kubectl`, `helm`,
-    `terraform` and `tofu`, neither ask nor are refused on the console's account. No Figma, Grafana, New Relic or
-    CloudWatch tool is refused for being off a read list.
+    `terraform` and `tofu`, neither ask nor are refused on the console's account. No Figma, Grafana, New Relic or AWS
+    tool is refused for being off a read list.
 12. Nothing refuses `--no-verify`, `git commit -n`, `HUSKY=0`, `SKIP=`, `LEFTHOOK=0` or a `core.hooksPath` pointed at
     nothing. Commit hooks run, and the system prompt tells the agent never to skip them.
 13. No Approval offers "Don't ask again this Session".

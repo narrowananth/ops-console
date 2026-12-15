@@ -27,7 +27,7 @@ Sessions, Verifications and Fixes run inside a local git repository, and Monitor
 - **Live, not stored**: branch, dirty state and the branch list. A branch and dirty read is kept 10 seconds.
 - **Git without programs**: the console runs `git` with `core.hooksPath=/dev/null` and `core.fsmonitor=false`, because it runs `git` in folders an agent run wrote in ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 - **Groups**: not in this spec. Repos are one flat list.
-- **Project servers**: a name a user or local server already holds wins over the same name in a `.mcp.json`. A removed project server keeps no Repo, so Authenticate on its row is refused with `validation_failed`; it is added again from the form.
+- **Project servers**: a name a user or local server already holds wins over the same name in a `.mcp.json`. A removed project server keeps no Repo, so Authenticate on its row is refused with `validation_failed`; it is added again through `POST /mcp-servers`.
 
 ## Not required
 

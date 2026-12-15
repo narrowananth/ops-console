@@ -6,7 +6,7 @@ import {
   PrState,
   type PullRequestDetail,
 } from '@ops-console/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
@@ -18,7 +18,7 @@ import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAc
 import { useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
 import { AgentReviewDialog } from './agent-review-dialog';
-import { sessionPath } from './links';
+import { pullRequestRefs, sessionPath } from './links';
 import { PrActivity } from './pr-activity';
 import { useViewed } from './pr-file';
 import { PrFiles } from './pr-files';
@@ -73,6 +73,7 @@ function Loaded(props: {
   const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'files', 'commits']), 'overview');
   const [descriptionFolded, toggleDescription] = useFold('description');
   const viewed = useViewed(pr);
+  const refs = useMemo(() => pullRequestRefs(pr), [pr]);
   // One Session serves the three buttons: while its turn runs, all of them wait.
   const working = sessionWorking(pr);
   const reviewing = roundWorking(pr, PrAction.Review);
@@ -209,7 +210,7 @@ function Loaded(props: {
           {pr.body.trim() === '' ? (
             <p className="m-0 text-[13px] text-neutral-700">No description.</p>
           ) : (
-            <Markdown source={pr.body} />
+            <Markdown source={pr.body} refs={refs} />
           )}
         </div>
       </section>

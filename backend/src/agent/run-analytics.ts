@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { type RunInsightsQuery, type RunInsightsReport, RunOutcome } from '@ops-console/shared';
-import { and, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { repos, runDaily, runOutcomes, runSteps, sessions, usageDaily } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { rangeDays } from './account-usage';
@@ -16,6 +16,13 @@ const FAILED = new Set<string>([
   RunOutcome.Interrupted,
 ]);
 const STOPPED = new Set<string>([RunOutcome.Stopped, RunOutcome.Paused]);
+
+/** The local day `days` before `day`. */
+function daysBefore(day: string, days: number): string {
+  const at = midnightOf(day);
+  at.setDate(at.getDate() - days);
+  return localDay(at);
+}
 
 function eachDay(from: string, to: string): string[] {
   const days: string[] = [];
@@ -89,7 +96,27 @@ export class RunAnalytics {
       .groupBy(usageDaily.accountId, usageDaily.model, usageDaily.agentType)
       .all();
 
-    const days = new Map(eachDay(from, to).map((date) => [date, { date, done: 0, failed: 0, stopped: 0, other: 0 }]));
+    const days = new Map(
+      eachDay(from, to).map((date) => [
+        date,
+        { date, done: 0, failed: 0, stopped: 0, other: 0, tokens: 0, cost_usd: 0 },
+      ]),
+    );
+    for (const row of db
+      .select({
+        day: usageDaily.day,
+        tokens: sql<number>`sum(${usageDaily.tokens})`,
+        cost: sql<number>`sum(${usageDaily.costUsd})`,
+      })
+      .from(usageDaily)
+      .where(inDays(usageDaily.day))
+      .groupBy(usageDaily.day)
+      .all()) {
+      const day = days.get(row.day);
+      if (!day) continue;
+      day.tokens = Number(row.tokens);
+      day.cost_usd = Number(row.cost);
+    }
     const totals = { runs: 0, done: 0, failed: 0, stopped: 0 };
     const byAccount = new Map<string, Tally>();
     for (const row of runRows) {
@@ -177,6 +204,7 @@ export class RunAnalytics {
         p90_ms: p90,
       },
       days: [...days.values()],
+      previous: this.previous(from, to, since),
       by_account: [...byAccount].map(([account, one]) => ({
         account_id: account === '' ? null : account,
         runs: one.runs,
@@ -218,6 +246,50 @@ export class RunAnalytics {
         avg_ms: one.timed === 0 ? null : Math.round(one.ms / one.timed),
         cost_usd: one.cost,
       })),
+    };
+  }
+
+  /**
+   * The totals of the range as long as `from`..`to` that ends the day before `from`. Its run time comes from the run
+   * detail, so a range that starts more than 90 days back counts only the runs still kept.
+   */
+  private previous(from: string, to: string, until: string): RunInsightsReport['previous'] {
+    const length = eachDay(from, to).length;
+    const before = { from: daysBefore(from, length), to: daysBefore(from, 1) };
+    const db = this.store.db;
+    const totals = { runs: 0, done: 0, failed: 0 };
+    for (const row of db
+      .select({ outcome: runDaily.outcome, runs: sql<number>`sum(${runDaily.runs})` })
+      .from(runDaily)
+      .where(and(gte(runDaily.day, before.from), lte(runDaily.day, before.to)))
+      .groupBy(runDaily.outcome)
+      .all()) {
+      const runs = Number(row.runs);
+      totals.runs += runs;
+      if (row.outcome === RunOutcome.Done) totals.done += runs;
+      else if (FAILED.has(row.outcome)) totals.failed += runs;
+    }
+    const usage = db
+      .select({ tokens: sql<number>`sum(${usageDaily.tokens})`, cost: sql<number>`sum(${usageDaily.costUsd})` })
+      .from(usageDaily)
+      .where(and(gte(usageDaily.day, before.from), lte(usageDaily.day, before.to)))
+      .get();
+    const took = db
+      .select({ started: runOutcomes.runStartedAt, ended: runOutcomes.endedAt, outcome: runOutcomes.outcome })
+      .from(runOutcomes)
+      .where(and(gte(runOutcomes.endedAt, midnightOf(before.from).toISOString()), lt(runOutcomes.endedAt, until)))
+      .all()
+      .filter((row) => row.outcome !== RunOutcome.Interrupted)
+      .map((row) => Date.parse(row.ended) - Date.parse(row.started))
+      .filter((ms) => Number.isFinite(ms) && ms >= 0)
+      .sort((a, b) => a - b);
+    return {
+      ...before,
+      ...totals,
+      success_rate: totals.done + totals.failed === 0 ? null : totals.done / (totals.done + totals.failed),
+      tokens: Number(usage?.tokens ?? 0),
+      cost_usd: Number(usage?.cost ?? 0),
+      median_ms: spread(took).median,
     };
   }
 

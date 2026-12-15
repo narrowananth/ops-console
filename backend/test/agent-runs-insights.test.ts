@@ -1,8 +1,17 @@
 import { AccessMode, FailureClass } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runDaily, usageDaily } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 
 const running: AgentDaemon[] = [];
+
+/** The local `YYYY-MM-DD` before `day`. */
+function dayBefore(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  const at = new Date(year ?? 1970, (month ?? 1) - 1, (date ?? 1) - 1);
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+}
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
@@ -165,7 +174,13 @@ describe('GET /agent-runs/insights', () => {
     expect(body.totals.cost_usd).toBeGreaterThan(0);
     expect(body.totals.median_ms).toBeGreaterThanOrEqual(0);
     expect(body.totals.p90_ms).toBeGreaterThanOrEqual(body.totals.median_ms);
-    expect(body.days).toEqual([{ date: body.to, done: 3, failed: 2, stopped: 0, other: 0 }]);
+    expect(body.days).toEqual([
+      { date: body.to, done: 3, failed: 2, stopped: 0, other: 0, tokens: 3150, cost_usd: body.totals.cost_usd },
+    ]);
+    // Today's previous range is yesterday, which ran nothing.
+    expect(body.previous).toMatchObject({ runs: 0, done: 0, failed: 0, success_rate: null, tokens: 0, cost_usd: 0 });
+    expect(body.previous.from).toBe(body.previous.to);
+    expect(body.previous.to < body.from).toBe(true);
 
     expect(body.by_account).toEqual([expect.objectContaining({ runs: 5, failed: 2, tokens: 3150 })]);
     expect(body.by_model.map((one: { model: string; tokens: number }) => [one.model, one.tokens]).sort()).toEqual([
@@ -181,6 +196,32 @@ describe('GET /agent-runs/insights', () => {
     expect(body.by_subagent_type).toEqual([
       expect.objectContaining({ type: 'Explore', agents: 2, failed: 1, cost_usd: expect.any(Number) }),
     ]);
+  });
+
+  it("reads the totals of the range just before, out of that range's days only", async () => {
+    const daemon = await start();
+    const week = (await api(daemon).get('/agent-runs/insights?range=7d')).body.data;
+    const store = daemon.app.get<Store>(STORE);
+    const row = { accountId: 'a', purpose: '', sessionKind: 'chat' };
+    store.write((tx) => {
+      for (const [day, outcome, runs] of [
+        [week.previous.from, 'done', 3],
+        [week.previous.to, 'failed', 1],
+        // The day before the previous range starts, so outside it.
+        [dayBefore(week.previous.from), 'done', 50],
+      ] as const) {
+        tx.insert(runDaily)
+          .values({ ...row, day, outcome, runs })
+          .run();
+      }
+      tx.insert(usageDaily)
+        .values({ ...row, day: week.previous.to, model: 'm', agentType: '', priceVersion: 1, tokens: 900, costUsd: 2 })
+        .run();
+    });
+    const body = (await api(daemon).get('/agent-runs/insights?range=7d')).body.data;
+    expect(body.days).toHaveLength(7);
+    expect(body.previous).toMatchObject({ runs: 4, done: 3, failed: 1, success_rate: 0.75, tokens: 900, cost_usd: 2 });
+    expect(body.totals.runs).toBe(0);
   });
 
   it('leaves a run a restart cut off out of the run time, and its open tool call out of the failed calls', async () => {

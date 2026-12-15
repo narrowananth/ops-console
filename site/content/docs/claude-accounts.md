@@ -6,10 +6,10 @@ The agent runs on a Claude account. The console keeps several, moves work betwee
 
 A Claude account is one Claude subscription signed in on this Mac, named by its email, with its own 5-hour and weekly usage windows. Add each account once, on the Accounts tab of Accounts & Privacy, in one of two ways:
 
-- **In this browser.** The console opens Anthropic's sign-in.
-- **By link.** For a Mac with no browser tab to spare: the console shows Anthropic's sign-in link, anyone opens it in any browser, and the one-time code Anthropic shows goes back to the console.
+- **Add in this browser.** The console opens Anthropic's sign-in.
+- **Add by sign-in link.** The console shows Anthropic's sign-in link, you or someone else opens it in any browser, and the one-time code Anthropic shows goes back to the console.
 
-The agent runs under the active account. The Usage tab of Accounts & Privacy shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by kind of run and by subagent type.
+The agent runs under the active account. The Usage tab of Accounts & Privacy shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by account, by kind of run and by subagent type, with the top spenders.
 
 ## In the sidebar
 
@@ -19,7 +19,7 @@ The Claude accounts card at the foot of the sidebar names the active account, sa
 
 - **Auto-switch** moves the active account when its 5-hour usage reaches the threshold, and carries each Session's conversation over. A run cut off by a limit moves on to the next account with room.
 - **Smart usage** ranks accounts by the weekly quota left per day until the weekly reset, so quota that would go unused is used first. While it is on, the console moves to the top pick on its own.
-- **The threshold** is the share of the 5-hour window, from 50 to 100%, at which both move away from an account. Once every account is past it, they spend each account to 100% before a run stops.
+- **The threshold** is the share of the 5-hour window, from 1 to 100% (95 at first), at which both move away from an account. Once every account is past it, they spend each account to 100% before a run stops.
 - **Use** on an account that is not the Smart pick holds it until it is used up or a run on it hits a limit.
 - **Disabled accounts** are skipped by Use, Smart usage, Auto-switch and the retry after a limit. A disabled account stays signed in, and a run already going on it finishes.
 

@@ -51,6 +51,8 @@ const BOT_COMMENT = [
 const DESCRIPTION = [
   'Guards empty carts.',
   '',
+  'Follows #6 and 9c1e4b7d00, as @me and @octocat asked. `9c1e4b7d00` stays code.',
+  '',
   '<details>',
   '<summary>Checklist</summary>',
   '',
@@ -150,6 +152,8 @@ test('a bot comment’s HTML draws as a table, links and an image, the way GitHu
   await expect(body.locator('strong, b').filter({ hasText: 'Workers Builds' })).toBeVisible();
   await expect(body.locator('hr')).toHaveCount(1);
   await expect(body.locator('br')).toHaveCount(1);
+  // A hash inside raw `<code>` stays code.
+  await expect(body.getByRole('cell', { name: '9c1e4b7' }).getByRole('link')).toHaveCount(0);
   // A `>` inside a quoted attribute does not end the tag.
   await expect(body.getByRole('img', { name: 'CI > 90%' })).toBeVisible();
   await expect(body).toContainText('Coverage holds.');
@@ -189,6 +193,25 @@ test('a long unbroken token wraps inside the comment and does not widen the page
   expect(await token.evaluate(fits)).toBe(true);
   expect(await body.evaluate(fits)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('a description links commits and pull requests on the host and draws mentions as chips', async ({ page }) => {
+  await openPullRequest(page);
+  const description = page.getByRole('region', { name: 'Description' });
+  await expect(description.getByRole('link', { name: '#6' })).toHaveAttribute(
+    'href',
+    'https://github.com/example/checkout-api/pull/6',
+  );
+  const commit = description.getByRole('link', { name: '9c1e4b7', exact: true });
+  await expect(commit).toHaveAttribute('href', 'https://github.com/example/checkout-api/commit/9c1e4b7d00');
+  await expect(commit.locator('tt')).toHaveText('9c1e4b7');
+  await expect(description.locator('code').filter({ hasText: '9c1e4b7d00' })).toBeVisible();
+  await expect(description.getByRole('link')).toHaveCount(2);
+  for (const name of ['@me', '@octocat']) {
+    const chip = description.getByText(name, { exact: true });
+    await expect(chip).toBeVisible();
+    expect(await chip.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  }
 });
 
 test('a description’s details fold shows its summary and opens on click', async ({ page }) => {

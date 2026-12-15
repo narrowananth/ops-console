@@ -18,8 +18,9 @@ The operator runs infrastructure on AWS and wants a Session to look at it: list 
 4. Connect takes `{ profile, server_region, region, allow_writes }` and keeps them in the Connector's config. The console stores no AWS key; the credentials stay where the AWS CLI keeps them.
 5. Connect needs `aws` and `uvx` on the login PATH. When either is missing, Connect stops with `tool_missing`, and the pane names the missing tool and the command that installs it (`brew install awscli`, `brew install uv`).
 6. Connect signs the profile in as CloudWatch logs does: a profile `aws sts get-caller-identity` accepts connects at once; any other runs `aws sso login` for an Identity Center profile and `aws login` for the rest (AWS CLI 2.32.0 or later). While the sign-in waits the pane offers Cancel. An older CLI stops Connect, and the pane names its version and the update command.
+6a. Below the profile picker, "Add an IAM Identity Center profile…" opens a form for an operator whose browser signs in to AWS through an access portal, which `aws login` answers with Bad Request. It asks for the access portal URL, the portal region, a profile name (`sso` at first), the account ID, the role and the profile's default region. Add profile appends an `sso-session` and a profile of that name to the AWS config (`AWS_CONFIG_FILE`, else `~/.aws/config`) and changes nothing else there; the picker then chooses the new profile, and Connect signs it in with `aws sso login`. A profile or sso-session of that name already there stops it with `duplicate`. The CloudWatch logs pane has the same form.
 7. Connect registers the `aws` MCP Server in the Claude Code home and every Claude account: a stdio command `uvx mcp-proxy-for-aws-cli@latest https://aws-mcp.<server_region>.api.aws/mcp --profile <profile> --metadata AWS_REGION=<region>`, with `--read-only` while writes are off. A Reconnect with a changed profile, region or switch registers it again. An MCP server the operator registered as `aws` with another command is left as it is, and Connect stops with `duplicate`.
-8. The Health check runs `aws sts get-caller-identity` for the profile. An answer reads connected and shows the account and the role or user. A non-zero exit reads `auth`, "The AWS profile <name> is signed out", and Reconnect signs in again. A missing `aws` reads `fail` with the reason. The server itself starting is not what the check reads: a profile signed out between checks shows in the run as the proxy's error.
+8. The Health check runs `aws sts get-caller-identity` for the profile. An answer reads connected and shows the account and the role or user; an Identity Center role (`AWSReservedSSO_<permission set>_<hash>`) is named by its permission set. A non-zero exit reads `auth`, "The AWS profile <name> is signed out", and Reconnect signs in again. A missing `aws` reads `fail` with the reason. The server itself starting is not what the check reads: a profile signed out between checks shows in the run as the proxy's error.
 9. A server turned off in Integrations reads `fail`, "aws is turned off in MCP servers", and Connect turns it back on. A server removed from MCP servers reads `fail`, "aws is not registered", and Connect registers it again.
 10. Disconnect removes the server and the config, and leaves the AWS profile, its sign-in and the CloudWatch logs Connector untouched.
 11. Every Session's runs, a PR Session's Rounds included, can call every tool of the `aws` server the proxy offers. A Verification and a Fix of a CloudWatch Alert start it too, since CloudWatch logs has no MCP server of its own and this one covers CloudWatch Logs and Metrics. A Verification or Fix of another source's Alert, or with no Alert, and a Reply in thread do not start it. With AWS not connected, a CloudWatch Alert's run reads logs with the `aws` CLI in its shell ([cloudwatch-log-source](cloudwatch-log-source.md)).
@@ -99,13 +100,27 @@ Answers 202.
 
 Serves AWS's pane too, unchanged.
 
+### `POST /connectors/cloudwatch_logs/profiles`
+
+Adds an IAM Identity Center profile to the AWS config, for the AWS and CloudWatch logs pickers. Answers the new profile as `{ "name", "region" }`.
+
+```json
+{ "profile": "sso", "start_url": "https://example.awsapps.com/start", "sso_region": "us-east-1", "account_id": "123456789012", "role_name": "ReadOnlyAccess", "region": "eu-west-1" }
+```
+
+| Status | Error code          | When                                                                 |
+| ------ | ------------------- | -------------------------------------------------------------------- |
+| 400    | `validation_failed` | A field missing or malformed                                         |
+| 422    | `tool_missing`      | No `aws` on the PATH                                                 |
+| 409    | `duplicate`         | The AWS CLI already lists the profile, or the config has an sso-session of its name |
+
 ### `DELETE /connectors/aws/sign-in`, `DELETE /connectors/aws/credentials`
 
 Cancel and Disconnect, as for every Connector. Cancel stops a waiting `aws login`. Disconnect signs nothing out of AWS.
 
 ## UI
 
-- **Connector pane**: the AWS brand icon, the profile picker, the two region pickers, the switch "Let Sessions change AWS" (on), and Connect. A note: "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools." Connected, the pane shows the account and the role or user from the Health check, then Reconnect and Disconnect. A line says the CloudWatch logs Connector is separate.
+- **Connector pane**: the AWS brand icon, the profile picker, the two region pickers, the switch "Let Sessions change AWS" (on), and Connect. A note: "Sessions can read and change your AWS account through AWS's MCP server, as far as this profile's IAM rights allow. Turn the switch off to hide the server's write tools." Below the profile picker, the Identity Center profile form (6a). Connected, the pane shows the role or user from the Health check, the account on a line of its own, then Reconnect and Disconnect. A line says the CloudWatch logs Connector is separate.
 - **States**: off, signing in with Cancel, connected, `auth` with Reconnect (profile signed out), `fail` with the reason (`aws` or `uvx` missing, an old CLI, the server turned off).
 
 ## Rejected
@@ -130,7 +145,8 @@ Cancel and Disconnect, as for every Connector. Cancel stops a waiting `aws login
 - **Registered command** (unit): the server region's address, the metadata region and `--read-only` for 3 and 7.
 - **Run reach and calls** (backend + SQLite, fake agent runtime): 11, 13, 14.
 - **Connect, sign-in, Health check and Disconnect** (backend + SQLite, over HTTP, a scripted fake `aws` and `uvx`): 1 to 10, 12, 17.
-- **Pane** (frontend e2e, API mocked): 2, 3, 5, 16, UI states.
+- **Pane** (frontend e2e, API mocked): 2, 3, 5, 6a, 16, UI states.
+- **Identity Center profile text** (unit): 6a.
 - **A real AWS account** (by hand, a read-only role and a role that can write): 7, 15, 16, and what `--read-only` hides.
 
 ## Out of scope

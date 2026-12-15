@@ -1,5 +1,5 @@
 import { PrAction, type PrComment, type PullRequestDetail } from '@ops-console/shared';
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button, Spinner } from '../components/ui/button';
@@ -8,6 +8,7 @@ import { Markdown } from '../components/ui/markdown';
 import { useDeleteComment, usePostComment, useResolveComment } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ago } from '../monitor/scan-scope';
+import { pullRequestRefs } from './links';
 import { Avatar } from './pr-meta';
 import { canCheck, hunkRows, isOutdated } from './pr-threads';
 
@@ -174,6 +175,7 @@ export function Thread({
   const resolve = useResolveComment(repoId, number);
   const remove = useDeleteComment(repoId, number);
   const actions = useContext(ThreadActionsContext);
+  const refs = useMemo(() => pullRequestRefs(pr), [pr]);
   const [replying, setReplying] = useStored(`workspace.replying.${repoId}#${number}.${root.id}`, z.boolean(), false);
   const [open, setOpen] = useStored(
     `workspace.thread-open.${repoId}#${number}.${root.id}`,
@@ -250,7 +252,7 @@ export function Thread({
                     />
                   )}
                 </div>
-                <Markdown source={comment.body} className="mt-1" />
+                <Markdown source={comment.body} refs={refs} className="mt-1" />
               </div>
             </div>
           ))}

@@ -516,13 +516,15 @@ _Avoid_: notification panel, running tasks
 
 **Agent runs page**:
 The sidebar page for every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Three views sit
-under its summary: Runs, the default, then Insights and Failures.
+is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Its
+summary of the runs going shrinks to one line when nothing runs. Under it come the Runs list, when there are any, and
+Insights. A Failed part, a failure count or See all swaps Insights for the Failures table.
 _Avoid_: dashboard, monitor
 
 **Insights**:
 The Agent runs page's view of what the runs that ended in a range add up to: how many, how they ended, how long they
-took, tokens and cost, and the same split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
+took, tokens and cost, each against the range of equal length before it and drawn day by day; cost by model, the
+busiest Repos, the tools by calls, the latest failures, and every split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
 from the Usage history; run time, Repo and tool from the run detail, kept 90 days.
 
 **Failures table**:
@@ -629,10 +631,19 @@ stops before the model runs.
 An outside service the operator signs in to, a Log folder, an AWS profile, a Loki data source or a New Relic account it reads logs with, or an AWS profile Sessions reach AWS with: Datadog, Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Google Sheets, Google Drive, OpenTelemetry logs, CloudWatch logs, Loki logs, New Relic logs, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook, Teams, Gmail. It holds the sign-in, folder, profile, data source or account and registers the service's MCP Server when it has one. Each service is reached through a CLI or an MCP Server, and the daemon reads a Log folder. CloudWatch logs is read by the daemon with the AWS CLI and has no MCP Server; Sessions reach CloudWatch through the AWS Connector's. Loki logs and New Relic logs are read by the daemon through the hosted MCP Servers of Grafana Cloud and New Relic, or, for New Relic logs when the operator gives a User API key, through New Relic's own API. All are connected, checked and disconnected in Integrations, the one place a source is connected.
 
 **Delete (Connector)**:
-Removes everything the console keeps for a Connector, so the next Connect starts fresh: its MCP Server from every Claude Code folder, with Claude Code's sign-in to it there, every Keychain item the console holds for it, its settings back to their defaults, and its status and check history. Disconnect only stops the console using it and keeps the settings. Delete revokes nothing at the service and leaves the operator's own CLIs signed in. _Avoid_: Remove, which on an MCP Server keeps it listed to sign in again.
+Removes everything the console keeps for a Connector, so the next Connect starts fresh: its MCP Server from every Claude Code folder, with Claude Code's sign-in to it there, every Keychain item the console holds for it, its settings back to their defaults, and its status and check history. Disconnect stops the console using it and keeps most of its settings and stored keys. Delete revokes nothing at the service and leaves the operator's own CLIs signed in. _Avoid_: Remove, which on an MCP Server keeps it listed to sign in again.
 
 **Slack app**:
 The Slack app the Slack Connector signs in through: Claude's app, the one Claude Code's Slack plugin uses, or the operator's own, named by its client ID and signed in with PKCE. Connect or Reconnect registers the `slack` MCP Server with the app chosen; the server's name and tools stay the same.
+
+**Microsoft account kind**:
+Which kind of Microsoft account the Outlook Connector signs in with: work or school, or personal (outlook.com, hotmail.com,
+live.com, or one made on another address). The pane calls it Microsoft account. The operator picks it before Connect, and it stays once the sign-in lands. Teams signs in with a work or
+school account only.
+
+**IAM Identity Center profile**:
+An AWS profile that signs in through AWS's access portal. The operator can add one from the AWS or CloudWatch logs pane;
+the console writes it into the AWS CLI's config, and Connect signs it in with `aws sso login`.
 
 **Google bridge**:
 The stdio MCP Server the console registers for a Google Connector. It keeps nothing on disk: the launcher hands it the Connector's refresh token from the Keychain, and it mints access tokens and answers each tool call from the product's REST API. One Google sign-in serves every Claude account and CLIProxy.

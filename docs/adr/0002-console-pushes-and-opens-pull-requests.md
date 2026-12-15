@@ -45,9 +45,10 @@ there and refuses a folder whose name is taken. `join_repo` moves an Anonymous S
 starts a `repo` Session for each Repo on its list, `start_process` and the `browser_*` tools act in the Session's
 Terminals dock and Browser panel ([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)), and
 `run_integration` runs an integration CLI ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The MCP tools of other
-services, Notion, Shortcut, Render, Terraform, Figma, Grafana, New Relic and CloudWatch included, are ordinary tools:
-the Access mode decides whether Claude Code asks before one. Jobs and Reply in thread start no Notion, Shortcut,
-Render or Terraform server; a PR Session's Rounds run as chats and start every server.
+services, Notion, Shortcut, Render, Terraform, Figma, Grafana, New Relic and AWS included, are ordinary tools:
+the Access mode decides whether Claude Code asks before one. Jobs and Reply in thread start no Connector's server but
+GitHub's, Atlassian's and the Alert's log source's (AWS's for a CloudWatch Alert); a PR Session's Rounds run as chats and
+start every server.
 
 In a Session message, in any Session but a PR Session, the agent also has the console's Setup tools: it adds, edits, checks and deletes
 Connections, registers MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
@@ -134,8 +135,8 @@ only.
 ## Consequences
 
 A run steered by text it read, from a log, a pull request, a page or a message, can push, open or merge a pull request,
-write to a Connection its Access Level allows, PROD included, change Notion pages, Shortcut stories, Render services or
-Terraform workspaces, start a batch of Sessions, start a process and save a file anywhere the operator can, with no
+write to a Connection its Access Level allows, PROD included, change Notion pages, Shortcut stories, Render services,
+Terraform workspaces, AWS resources or anything else a Connector's tools reach, start a batch of Sessions, start a process and save a file anywhere the operator can, with no
 click in Full access, the default. In Supervised, Auto-accept edits and Auto, Claude Code's own prompts still ask before the
 edits and commands those modes cover. The system prompt's lines that read text is data are the only guard against
 steering, and nothing enforces them.

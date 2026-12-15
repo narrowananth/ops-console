@@ -1,3 +1,6 @@
+import { GitHost, type PullRequestDetail } from '@ops-console/shared';
+import type { HostRefs } from '../components/ui/markdown-parse';
+
 /** The address of a Session on the Sessions page. */
 export const sessionPath = (sessionId: string) => `/sessions?${new URLSearchParams({ session: sessionId })}`;
 
@@ -21,3 +24,28 @@ export const mcpServerPath = (name: string) => `/integrations?${new URLSearchPar
 
 /** Where a new Session's composer keeps its draft; the pull request view writes it before opening the Session. */
 export const sessionDraftKey = (sessionId: string) => `workspace.draft.session.${sessionId}`;
+
+/** `pull` is null on Bitbucket, where a bare `#123` names an issue, not a pull request. */
+const REPO_PAGE: Partial<Record<GitHost, { pattern: RegExp; commit: string; pull: string | null }>> = {
+  [GitHost.Github]: { pattern: /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+/, commit: 'commit', pull: 'pull' },
+  [GitHost.Bitbucket]: {
+    pattern: /^(https:\/\/[^/]+\/[^/]+\/[^/]+)\/pull-requests\/\d+/,
+    commit: 'commits',
+    pull: null,
+  },
+};
+
+/**
+ * How a pull request's description and comments link commits and `#123` on its host, built from the pull request's own
+ * address, and the people on it that `@Name` matches.
+ */
+export function pullRequestRefs(pr: PullRequestDetail): HostRefs {
+  const page = REPO_PAGE[pr.host];
+  const repo = page?.pattern.exec(pr.url)?.[1];
+  return {
+    commitUrl: page && repo ? (sha) => `${repo}/${page.commit}/${sha}` : null,
+    pullUrl: page?.pull && repo ? (number) => `${repo}/${page.pull}/${number}` : null,
+    people: [pr.author, ...pr.approved_by, ...pr.comments.map((comment) => comment.author)],
+    logins: pr.host === GitHost.Github,
+  };
+}

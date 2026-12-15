@@ -97,7 +97,3 @@ one with + New." or "No Session in this view." for a filter with no match.
   `session-links`, `shell`) cover 8 to 14; `pr-thread-actions` covers the tabs, Commits, the conflict box, More actions and the Merge confirmation.
 - **Backend** (`backend/test/workspace.test.ts`): 15 against a real origin with one conflicting and one clean branch,
   and the commits the host lists.
-
-## Out of scope
-
-- A file tree beside the diff on Files changed (design P2).

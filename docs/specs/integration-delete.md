@@ -34,7 +34,9 @@ account has nothing that clears them, so the next Connect starts from the old ac
    that fails answers `upstream_failed`: the server lists as registered again, as after a failed Remove, and the
    Connector reads off with its settings kept.
 9. The pane shows Delete… under Disconnect… whenever there is something to delete: the Connector is not off, a sign-in
-   waits, a secret is held, its MCP Server is listed as removed, or its config differs from the defaults. So a connected
+   waits, a secret is held, its MCP Server is listed as removed, or its config differs from the defaults. The daemon
+   answers that last one as the Connector's `customized`, read before masking, since a stored secret that is an
+   ordinary word such as `localhost` would mask a default value in `config`. So a connected
    Connector offers both, and the operator moves to another account in one step. The row shows Delete… beside its
    action in the same case when the Connector is off, failed or needs auth, never when connected; it opens the pane
    with the confirm showing.
@@ -73,6 +75,9 @@ No response, event or log carries a secret: Delete reads none, and its answer is
 ```
 
 ## API
+
+`Connector` gains `customized`: whether its config differs from `DEFAULT_CONNECTOR_CONFIG`, read before masking.
+
 
 | Method and path | Body | Returns |
 | --------------- | ---- | ------- |

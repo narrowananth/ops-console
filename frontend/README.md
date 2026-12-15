@@ -11,7 +11,7 @@ src/
 ├── workspace/ monitor/ integrations/ repos/ agents/ agent-runs/ skills/   # the pages; workspace holds Sessions and Pull requests
 ├── browser/          # a Session's Browser panel, Inspector and Terminals dock
 ├── privacy/ health/ devtools/ triggers/ mcp/   # parts pages share: Privacy tab, health checks, Results tables, a job's skill, MCP status
-├── components/ui/    # shared controls: Tip, fold, side panel, resize handle, pathway, Viewer
+├── components/ui/    # shared controls: Tip, fold, side panel, resize handle, pathway, Markdown, Viewer
 ├── lib/              # api client, session token, queries, live events, Remembered view, chime
 └── styles/           # theme tokens ported from the design
 e2e/                  # Playwright against the built daemon

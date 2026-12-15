@@ -51,7 +51,7 @@ The agent gains Terraform's tools in Session runs, and none in a Verification, a
 INSERT INTO connectors (id, status, config) VALUES ('terraform', 'off', '{}') ON CONFLICT DO NOTHING;
 ```
 
-One migration, as `0057_connector_render`. Migration of existing rows: none.
+One migration, `0058_connector_terraform`. Migration of existing rows: none.
 
 ## API
 

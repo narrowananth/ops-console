@@ -1,17 +1,30 @@
 <section class="hero">
   <div class="wrap hero-copy">
-    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Open source · macOS · MIT License</p>
+    <a class="eyebrow" href="/releases/"><span class="eyebrow-dot" aria-hidden="true"></span>Version {{version}} · open source · macOS</a>
     <h1>A local console on top of <span class="accent">Claude Code</span>.</h1>
     <p class="lead">Ops Console runs on your Mac and watches your services' logs. When a route fails, the agent reproduces it in a scratch copy of your code and writes a Report. Only after you confirm does it fix the code and open a pull request.</p>
-    <div class="terminal">
+    <div class="terminal" data-tabs>
       <div class="terminal-bar">
         <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+        <div class="terminal-tabs" role="tablist" aria-label="How to install" hidden>
+          <button type="button" role="tab" id="install-tab-script" aria-controls="install-script" aria-selected="true">Installer</button>
+          <button type="button" role="tab" id="install-tab-brew" aria-controls="install-brew" aria-selected="false" tabindex="-1">Homebrew</button>
+        </div>
         <span class="terminal-title">Install on macOS</span>
-        <button class="copy" type="button" aria-live="polite" data-copy="curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh">Copy<span class="sr-only"> the install command</span></button>
+        <button class="copy" type="button" data-copy-from="tabs">Copy<span class="sr-only"> the install commands</span></button>
       </div>
-      <pre class="terminal-body"><code><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh
+      <div class="terminal-panel" role="tabpanel" id="install-script" aria-labelledby="install-tab-script" data-copy-text="curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh&#10;ops-console start&#10;ops-console open">
+        <pre class="terminal-body"><code><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh
 <span class="prompt" aria-hidden="true">$ </span>ops-console start
 <span class="prompt" aria-hidden="true">$ </span>ops-console open</code></pre>
+      </div>
+      <div class="terminal-panel" role="tabpanel" id="install-brew" aria-labelledby="install-tab-brew" hidden data-copy-text="brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console&#10;brew trust narrowananth/ops-console&#10;brew install ops-console&#10;ops-console start&#10;ops-console open">
+        <pre class="terminal-body"><code><span class="prompt" aria-hidden="true">$ </span>brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console
+<span class="prompt" aria-hidden="true">$ </span>brew trust narrowananth/ops-console
+<span class="prompt" aria-hidden="true">$ </span>brew install ops-console
+<span class="prompt" aria-hidden="true">$ </span>ops-console start
+<span class="prompt" aria-hidden="true">$ </span>ops-console open</code></pre>
+      </div>
     </div>
     <div class="actions">
       <a class="button primary" href="/docs/quick-start/">Quick start</a>
@@ -19,66 +32,138 @@
       <a class="button secondary" href="https://github.com/narrowananth/ops-console">View on GitHub</a>
     </div>
     <p class="note">macOS 13.5 or later, on Apple silicon or Intel, with no sudo. Homebrew works too: see <a href="/docs/install/#with-homebrew">Install and update</a>.</p>
-  </div>
-
-  <div class="wrap">
-    <div class="shot" aria-hidden="true">
-      <div class="shot-bar">
-        <span class="dots"><span></span><span></span><span></span></span>
-        <span class="shot-url">127.0.0.1:4545/monitor</span>
-      </div>
-      <div class="shot-app">
-        <div class="shot-side">
-          <div class="shot-brand"><svg class="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect class="logo-tile" width="32" height="32" rx="7"/><path class="logo-chevron" d="M8 9.5l7 6.5-7 6.5"/><rect class="logo-mark" x="17" y="20" width="8" height="3.2"/><rect class="logo-mark" x="25" y="4" width="3" height="3"/></svg><b>Ops Console</b></div>
-          <p class="shot-group">Operate</p>
-          <span class="shot-item">Sessions<em class="soft">3</em></span>
-          <span class="shot-item">Pull requests<em>5</em></span>
-          <span class="shot-item on">Monitor<em class="hot">2</em></span>
-          <p class="shot-group">Connect</p>
-          <span class="shot-item">Integrations</span>
-          <span class="shot-item">Repos</span>
-          <p class="shot-group">Claude</p>
-          <span class="shot-item">Accounts &amp; Privacy</span>
-          <span class="shot-item">Agent runs</span>
-          <span class="shot-item">Skills</span>
-          <span class="shot-usage"><span class="shot-level"></span><b>work</b><span>5h 41%</span></span>
-        </div>
-        <div class="shot-main">
-          <div class="shot-head">
-            <b>Monitor</b>
-            <span class="shot-tabs"><span class="on">All sources</span><span>Datadog</span><span>Loki logs</span><span>CloudWatch logs</span></span>
-          </div>
-          <div class="shot-alerts">
-            <div class="shot-row"><span class="sev high">High</span><code>POST /checkout</code><span class="shot-status">502</span><span class="svc">checkout-api · prod</span><span class="state ok">Verified</span></div>
-            <div class="shot-row"><span class="sev medium">Medium</span><code>GET /orders/:id</code><span class="shot-status">500</span><span class="svc">orders · prod</span><span class="state live">Verifying</span></div>
-            <div class="shot-row"><span class="sev low">Low</span><code>POST /fb/webhook</code><span class="shot-status">422</span><span class="svc">webhooks · staging</span><span class="state">Open</span></div>
-            <div class="shot-row"><span class="sev low">Low</span><code>GET /wp-login.php</code><span class="shot-status">404</span><span class="svc">(no service) · prod</span><span class="state flag">Suspicious</span></div>
-          </div>
-          <div class="shot-report">
-            <p class="shot-label">Report · POST /checkout · 502</p>
-            <p><b>Root cause.</b> The payment client gives up after 5 seconds, and the handler turns the timeout into a 502.</p>
-            <p><b>Proposed fix.</b> Return 504 on a timeout and raise the limit to match the provider.</p>
-            <div class="shot-actions"><span class="shot-button">Dismiss</span><span class="shot-button primary">Confirm as bug</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <dl class="facts">
+      <div><dt><span data-count="{{connector-count}}">{{connector-count}}</span></dt><dd>Connectors, each signed in once</dd></div>
+      <div><dt><span data-count="5">5</span></dt><dd>log sources Monitor reads</dd></div>
+      <div><dt><span data-count="9">9</span></dt><dd>programs on your Mac it finds</dd></div>
+      <div><dt>127.0.0.1</dt><dd>where the server listens</dd></div>
+    </dl>
   </div>
 </section>
 
-<section class="section" id="how-it-works" aria-labelledby="how-it-works-title">
+<section class="section demo-section" id="how-it-works" aria-labelledby="how-it-works-title">
   <div class="wrap">
     <div class="section-head">
       <p class="kicker">How it works</p>
-      <h2 id="how-it-works-title">From a failing route to a pull request</h2>
-      <p class="sub">The agent does the legwork. You decide at each step that changes something.</p>
+      <h2 id="how-it-works-title">From a failing log line to a pull request</h2>
+      <p class="sub">The agent does the legwork, and you decide at each step that changes something. Press a step, or the buttons in the window, to walk through it.</p>
     </div>
-    <ol class="steps">
-      <li><h3>Watch</h3><p>Monitor scans each Service's logs in Datadog, an OpenTelemetry Log folder, CloudWatch, Loki or New Relic and raises an Alert for every kind of failure it finds.</p></li>
-      <li><h3>Verify</h3><p>You start a Verification. The agent follows the log through the code, replays the request and tests with mock data. It works in a scratch copy of your code, so your own checkout stays as it is.</p></li>
-      <li><h3>Review</h3><p>You read the Report: the steps, the replayed request, the root cause and the proposed fix. Confirm it or dismiss it.</p></li>
-      <li><h3>Fix</h3><p>After you confirm, the agent changes the code on a branch and runs the tests. The console pushes the branch and opens the pull request, and you merge it.</p></li>
-    </ol>
+    <div class="demo" data-demo>
+      <div class="demo-rail">
+        <div class="demo-steps" role="tablist" aria-label="Steps" aria-orientation="vertical">
+          <button type="button" role="tab" id="demo-tab-1" aria-controls="demo-pane-1" aria-selected="true"><span class="demo-num" aria-hidden="true">1</span><span class="demo-text"><b>Scan</b><span class="demo-line">Monitor reads each Service's failing logs and raises an Alert for each kind of failure, with a severity and a route.</span></span><span class="demo-bar" aria-hidden="true"></span></button>
+          <button type="button" role="tab" id="demo-tab-2" aria-controls="demo-pane-2" aria-selected="false" tabindex="-1"><span class="demo-num" aria-hidden="true">2</span><span class="demo-text"><b>Verify</b><span class="demo-line">The agent follows the log through the code, replays the request and tests with mock data. It works in a scratch copy, so your checkout stays as it is.</span></span><span class="demo-bar" aria-hidden="true"></span></button>
+          <button type="button" role="tab" id="demo-tab-3" aria-controls="demo-pane-3" aria-selected="false" tabindex="-1"><span class="demo-num" aria-hidden="true">3</span><span class="demo-text"><b>Review</b><span class="demo-line">You read the Report: the evidence, the replayed request and its result, the root cause and the proposed fix. Confirm it or dismiss it.</span></span><span class="demo-bar" aria-hidden="true"></span></button>
+          <button type="button" role="tab" id="demo-tab-4" aria-controls="demo-pane-4" aria-selected="false" tabindex="-1"><span class="demo-num" aria-hidden="true">4</span><span class="demo-text"><b>Fix</b><span class="demo-line">On a <code>fix/</code> branch the agent changes the code, writes mocked tests, runs the full suite and reviews the diff.</span></span><span class="demo-bar" aria-hidden="true"></span></button>
+          <button type="button" role="tab" id="demo-tab-5" aria-controls="demo-pane-5" aria-selected="false" tabindex="-1"><span class="demo-num" aria-hidden="true">5</span><span class="demo-text"><b>Pull request</b><span class="demo-line">The console pushes the branch and opens the pull request. You merge it, and the merge resolves the Alert.</span></span><span class="demo-bar" aria-hidden="true"></span></button>
+        </div>
+        <button class="demo-play" type="button" data-demo-play hidden aria-pressed="false"><span class="demo-play-icon" aria-hidden="true"></span><span class="demo-play-label">Play</span></button>
+      </div>
+
+      <div class="shot demo-window">
+        <div class="shot-bar">
+          <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span class="shot-url" data-demo-url>127.0.0.1:4545/monitor</span>
+        </div>
+        <div class="shot-app">
+          <div class="shot-side" aria-hidden="true">
+            <div class="shot-brand"><svg class="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect class="logo-tile" width="32" height="32" rx="7"/><path class="logo-chevron" d="M8 9.5l7 6.5-7 6.5"/><rect class="logo-mark" x="17" y="20" width="8" height="3.2"/><rect class="logo-mark" x="25" y="4" width="3" height="3"/></svg><b>Ops Console</b></div>
+            <p class="shot-group">Operate</p>
+            <span class="shot-item" data-nav="sessions">Sessions<em class="soft">3</em></span>
+            <span class="shot-item" data-nav="prs">Pull requests<em data-demo-prs>4</em></span>
+            <span class="shot-item on" data-nav="monitor">Monitor<em class="hot">2</em></span>
+            <p class="shot-group">Connect</p>
+            <span class="shot-item">Integrations</span>
+            <span class="shot-item">Repos</span>
+            <p class="shot-group">Claude</p>
+            <span class="shot-item">Accounts &amp; Privacy</span>
+            <span class="shot-item">Agent runs</span>
+            <span class="shot-item">Skills</span>
+            <span class="shot-usage"><span class="shot-level"></span><b>work</b><span>5h 41%</span></span>
+          </div>
+
+          <div class="shot-main demo-pane" role="tabpanel" id="demo-pane-1" aria-labelledby="demo-tab-1" data-url="127.0.0.1:4545/monitor" data-nav="monitor">
+            <div class="shot-head">
+              <b>Monitor</b>
+              <span class="shot-tabs"><span class="on">All sources</span><span>Datadog</span><span>Loki logs</span><span>CloudWatch logs</span></span>
+            </div>
+            <div class="shot-alerts">
+              <div class="shot-row pick"><span class="sev high">High</span><code>POST /checkout</code><span class="shot-status">502</span><span class="svc">checkout-api · prod</span><button type="button" class="shot-button primary" data-demo-go="2">Verify</button></div>
+              <div class="shot-row"><span class="sev medium">Medium</span><code>GET /orders/:id</code><span class="shot-status">500</span><span class="svc">orders · prod</span><span class="state">Open</span></div>
+              <div class="shot-row"><span class="sev low">Low</span><code>POST /fb/webhook</code><span class="shot-status">422</span><span class="svc">webhooks · staging</span><span class="state">Open</span></div>
+              <div class="shot-row"><span class="sev low">Low</span><code>GET /wp-login.php</code><span class="shot-status">404</span><span class="svc">(no service) · prod</span><span class="state flag">Suspicious</span></div>
+            </div>
+            <p class="shot-foot">A Scan reads every failing log of the sources in view: a status of 400 or more, or an error level.</p>
+          </div>
+
+          <div class="shot-main demo-pane" role="tabpanel" id="demo-pane-2" aria-labelledby="demo-tab-2" data-url="127.0.0.1:4545/monitor/alerts/checkout-502" data-nav="monitor" hidden>
+            <div class="shot-head">
+              <b><code>POST /checkout</code> · 502</b>
+              <span class="state live">Verifying</span>
+            </div>
+            <p class="shot-label">Verification · scratch copy of checkout-api at origin/main</p>
+            <ol class="shot-log">
+              <li><span class="tick" aria-hidden="true"></span>Read the Samples: the payment call times out, then the handler answers 502</li>
+              <li><span class="tick" aria-hidden="true"></span>Followed the log to <code>checkout.controller.ts</code> and <code>payment.client.ts</code></li>
+              <li><span class="tick" aria-hidden="true"></span>Replayed <code>POST /checkout</code> with a slow mocked provider: 502</li>
+              <li><span class="tick" aria-hidden="true"></span>Cross-checked the orders Connection: no order row written</li>
+              <li class="working"><span class="tick" aria-hidden="true"></span>Writing the Report</li>
+            </ol>
+          </div>
+
+          <div class="shot-main demo-pane" role="tabpanel" id="demo-pane-3" aria-labelledby="demo-tab-3" data-url="127.0.0.1:4545/monitor/alerts/checkout-502" data-nav="monitor" hidden>
+            <div class="shot-head">
+              <b><code>POST /checkout</code> · 502</b>
+              <span class="state ok">Verified</span>
+            </div>
+            <div class="shot-report">
+              <p class="shot-label">Report</p>
+              <p><b>Replayed request.</b> <code>POST /checkout</code> with a payment provider that answers after 6 seconds returns 502.</p>
+              <p><b>Root cause.</b> The payment client gives up after 5 seconds, and the handler turns the timeout into a 502.</p>
+              <p><b>Proposed fix.</b> Return 504 on a timeout and raise the limit to match the provider.</p>
+              <div class="shot-actions"><button type="button" class="shot-button" data-demo-go="1">Dismiss</button><button type="button" class="shot-button primary" data-demo-go="4">Confirm as bug</button></div>
+            </div>
+          </div>
+
+          <div class="shot-main demo-pane" role="tabpanel" id="demo-pane-4" aria-labelledby="demo-tab-4" data-url="127.0.0.1:4545/monitor/alerts/checkout-502" data-nav="monitor" hidden>
+            <div class="shot-head">
+              <b>Fix · <code>fix/checkout-timeout</code></b>
+              <span class="state live">Fixing</span>
+            </div>
+            <ol class="shot-stages" aria-label="Fix stages">
+              <li class="done">Branch</li>
+              <li class="done">Skill</li>
+              <li class="now">PR</li>
+            </ol>
+            <pre class="shot-diff"><code><span class="hunk">@@ payment.client.ts @@</span>
+<span class="del">-  timeoutMs: 5_000,</span>
+<span class="add">+  timeoutMs: 15_000,</span>
+<span class="hunk">@@ checkout.controller.ts @@</span>
+<span class="del">-    throw new BadGatewayException();</span>
+<span class="add">+    throw new GatewayTimeoutException();</span></code></pre>
+            <ul class="shot-checks">
+              <li><span class="tick" aria-hidden="true"></span>Mocked tests for the timeout</li>
+              <li><span class="tick" aria-hidden="true"></span>Full test suite</li>
+              <li><span class="tick" aria-hidden="true"></span>Diff review</li>
+            </ul>
+          </div>
+
+          <div class="shot-main demo-pane" role="tabpanel" id="demo-pane-5" aria-labelledby="demo-tab-5" data-url="127.0.0.1:4545/pull-requests" data-nav="prs" hidden>
+            <div class="shot-head">
+              <b>Pull requests</b>
+              <span class="shot-tabs"><span class="on">checkout-api</span></span>
+            </div>
+            <div class="shot-pr" data-demo-pr>
+              <p class="shot-label"><span class="dot ok" aria-hidden="true"></span><span data-demo-pr-group>Ready to merge</span></p>
+              <p class="shot-pr-title">Return 504 on a payment timeout</p>
+              <p class="shot-pr-meta"><code>fix/checkout-timeout</code> → <code>main</code> · Checks passed · Approved</p>
+              <p class="shot-pr-body">Fixes the <code>POST /checkout</code> 502 Alert. The console pushed the branch and opened this pull request.</p>
+              <div class="shot-actions"><span class="shot-note" data-demo-merged hidden>Merged. The Alert is resolved.</span><button type="button" class="shot-button primary" data-demo-merge>Merge</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -89,21 +174,163 @@
       <h2 id="features-title">One local app for the agent, your services and your pull requests</h2>
       <p class="sub">Sessions, Monitor and pull requests share one sidebar with the integrations and Repos the agent may use.</p>
     </div>
+    <div class="tour" data-tabs>
+      <div class="tour-tabs" role="tablist" aria-label="Parts of the console" hidden>
+        <button type="button" role="tab" id="tour-tab-sessions" aria-controls="tour-sessions" aria-selected="true">Sessions</button>
+        <button type="button" role="tab" id="tour-tab-monitor" aria-controls="tour-monitor" aria-selected="false" tabindex="-1">Monitor</button>
+        <button type="button" role="tab" id="tour-tab-integrations" aria-controls="tour-integrations" aria-selected="false" tabindex="-1">Integrations</button>
+        <button type="button" role="tab" id="tour-tab-prs" aria-controls="tour-prs" aria-selected="false" tabindex="-1">Pull requests</button>
+        <button type="button" role="tab" id="tour-tab-accounts" aria-controls="tour-accounts" aria-selected="false" tabindex="-1">Claude accounts</button>
+      </div>
+
+      <article class="tour-panel" role="tabpanel" id="tour-sessions" aria-labelledby="tour-tab-sessions">
+        <div class="tour-copy">
+          <h3>Sessions</h3>
+          <p>A Session is one conversation between you and the agent. Each works in its own git worktree, so your checkout never switches, and the Sessions page lists them as Needs you, Running and Idle.</p>
+          <ul class="ticks">
+            <li>A Browser panel you and the agent both drive, with Chrome's DevTools and element pick.</li>
+            <li>A Terminals dock for dev servers, shells and other long-running processes.</li>
+            <li>Type <code>$</code>, <code>@</code> or <code>&amp;</code> to bring in a skill, a file or another Repo.</li>
+            <li>Access modes: Full, the default, asks nothing. Supervised, Accept edits and Auto pass Claude Code's own prompts to you.</li>
+          </ul>
+          <p class="more"><a href="/docs/sessions/">Sessions and Access modes</a></p>
+        </div>
+        <div class="tour-visual" aria-hidden="true">
+          <div class="mock">
+            <p class="mock-group">Needs you</p>
+            <div class="mock-row"><span class="dot hot"></span><b>Add a retry to the orders sync</b><small>orders · Waiting on you</small></div>
+            <p class="mock-group">Running</p>
+            <div class="mock-row"><span class="dot live"></span><b>Why is GET /orders/:id slow?</b><small>orders · Running</small></div>
+            <div class="mock-row"><span class="dot live"></span><b>Bump the Node image</b><small>checkout-api · Running</small></div>
+            <p class="mock-group">Idle</p>
+            <div class="mock-row"><span class="dot"></span><b>Compare prices in staging and prod</b><small>No Repo · Idle</small></div>
+            <div class="mock-composer"><span class="tag">$review</span><span class="tag">@src/orders.ts</span><span class="tag">&amp;webhooks</span><span class="caret"></span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="tour-panel" role="tabpanel" id="tour-monitor" aria-labelledby="tour-tab-monitor">
+        <div class="tour-copy">
+          <h3>Monitor</h3>
+          <p>Failing requests from Datadog, an OpenTelemetry Log folder, CloudWatch logs, Loki and New Relic, one tab per source. Each kind of failure becomes an Alert with a severity and a Route.</p>
+          <ul class="ticks">
+            <li>A Suspicious badge on Alerts that look like attack probes, such as a request for <code>/wp-login.php</code>. It changes nothing else.</li>
+            <li>Verify an Alert in a scratch copy of your code and read the Report.</li>
+            <li>Confirm it to start a Fix that ends in a pull request. A merged pull request resolves the Alert.</li>
+          </ul>
+          <p class="more"><a href="/docs/monitor/">Monitor and Triggers</a></p>
+        </div>
+        <div class="tour-visual" aria-hidden="true">
+          <div class="mock">
+            <div class="mock-tabs"><span class="on">All sources</span><span>Datadog</span><span>OpenTelemetry logs</span><span>CloudWatch logs</span><span>Loki logs</span><span>New Relic logs</span></div>
+            <div class="mock-alert"><span class="sev high">High</span><code>POST /checkout</code><span class="state ok">Verified</span></div>
+            <div class="mock-alert"><span class="sev medium">Medium</span><code>GET /orders/:id</code><span class="state live">Verifying</span></div>
+            <div class="mock-alert"><span class="sev low">Low</span><code>POST /fb/webhook</code><span class="state">Open</span></div>
+            <div class="mock-alert"><span class="sev low">Low</span><code>GET /.env</code><span class="state flag">Suspicious</span></div>
+            <div class="mock-flow"><span>Open</span><span>Verifying</span><span>Verified</span><span>Fixing</span><span>PR open</span><span>Resolved</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="tour-panel" role="tabpanel" id="tour-integrations" aria-labelledby="tour-tab-integrations">
+        <div class="tour-copy">
+          <h3>Integrations</h3>
+          <p>{{connector-count}} Connectors sign in once, for every Claude account, and keep their tokens in the macOS Keychain. Each one has a real signed-in check.</p>
+          <ul class="ticks">
+            <li>Docker, kubectl, Helm and the other programs already on your Mac show up beside them, with no sign-in.</li>
+            <li>Connections are the databases the agent may use, each with an Access Level.</li>
+            <li>Scheduled health checks say when any of them breaks, and a Session that used a failing Connection says so.</li>
+          </ul>
+          <p class="more"><a href="#integrations">Browse the Connectors</a></p>
+        </div>
+        <div class="tour-visual" aria-hidden="true">
+          <div class="mock mock-tiles">
+            <span class="mock-tile"><i>DA</i>Datadog<em class="ok">Connected</em></span>
+            <span class="mock-tile"><i>GI</i>GitHub<em class="ok">Connected</em></span>
+            <span class="mock-tile"><i>JI</i>Jira<em class="ok">Connected</em></span>
+            <span class="mock-tile"><i>SL</i>Slack<em class="ok">Connected</em></span>
+            <span class="mock-tile"><i>SE</i>Sentry<em class="warn">Sign in again</em></span>
+            <span class="mock-tile"><i>GD</i>Google Docs<em class="ok">Connected</em></span>
+            <span class="mock-tile"><i>DO</i>Docker<em>On this Mac</em></span>
+            <span class="mock-tile"><i>KU</i>kubectl<em>On this Mac</em></span>
+          </div>
+        </div>
+      </article>
+
+      <article class="tour-panel" role="tabpanel" id="tour-prs" aria-labelledby="tour-tab-prs">
+        <div class="tour-copy">
+          <h3>Pull requests</h3>
+          <p>The Pull requests page lists pull requests from GitHub, GitLab and Bitbucket, grouped by what you do next, with checks, threads, a conflict check and merge checks.</p>
+          <ul class="ticks">
+            <li>Agent Review, Check replies and Address comments run as Rounds in one PR Session, so the agent keeps what it learned.</li>
+            <li>The console posts the findings and replies, and pushes without force.</li>
+            <li>Merge stays your button.</li>
+          </ul>
+          <p class="more"><a href="/docs/sessions/#pull-request-review">Pull request review</a></p>
+        </div>
+        <div class="tour-visual" aria-hidden="true">
+          <div class="mock">
+            <p class="mock-group"><span class="dot hot"></span>Changes requested</p>
+            <div class="mock-row"><b>Cache the price lookups</b><small>pricing · 3 threads</small></div>
+            <p class="mock-group"><span class="dot warn"></span>To review</p>
+            <div class="mock-row"><b>Move webhooks to the queue</b><small>webhooks · Agent Review</small></div>
+            <p class="mock-group"><span class="dot"></span>Waiting on review</p>
+            <div class="mock-row"><b>Split the orders module</b><small>orders · Checks passed</small></div>
+            <p class="mock-group"><span class="dot ok"></span>Ready to merge</p>
+            <div class="mock-row"><b>Return 504 on a payment timeout</b><small>checkout-api · Approved</small></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="tour-panel" role="tabpanel" id="tour-accounts" aria-labelledby="tour-tab-accounts">
+        <div class="tour-copy">
+          <h3>Claude accounts</h3>
+          <p>Add several Claude accounts and see each one's 5-hour and weekly usage, tokens and estimated cost.</p>
+          <ul class="ticks">
+            <li>Auto-switch moves work off an account at the threshold you set.</li>
+            <li>Smart usage ranks accounts by the weekly quota left per day, so quota that would go unused goes first.</li>
+            <li>Runs reach Anthropic through the Console relay on <code>127.0.0.1</code>, which picks the account for each request.</li>
+          </ul>
+          <p class="more"><a href="/docs/claude-accounts/">Claude accounts</a></p>
+        </div>
+        <div class="tour-visual" aria-hidden="true">
+          <div class="mock">
+            <div class="usage">
+              <div class="usage-row"><b>work</b><span class="usage-bar"><span class="u76"></span></span><span>76%</span></div>
+              <div class="usage-row"><b>personal</b><span class="usage-bar"><span class="u41"></span></span><span>41%</span></div>
+              <div class="usage-row"><b>team</b><span class="usage-bar"><span class="u12"></span></span><span>12%</span></div>
+            </div>
+            <div class="mock-switch"><span class="toggle on"></span>Auto-switch at 90%</div>
+            <div class="mock-switch"><span class="toggle"></span>Smart usage</div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="accounts" aria-labelledby="accounts-title">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="kicker">Runs and setup</p>
+      <h2 id="accounts-title">Runs that carry on, and setup you ask for</h2>
+      <p class="sub">The console spreads work across your Claude accounts, picks a cut-off run back up by itself, and sets up integrations from a Session.</p>
+    </div>
     <div class="features">
       <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg></span>
-        <h3>Sessions</h3>
-        <p>Each Session works in its own git worktree, so your checkout never switches. Beside the conversation sit a Browser panel with Chrome's DevTools and element pick, and a Terminals dock for dev servers and shells. Type <code>$</code>, <code>@</code> or <code>&amp;</code> to bring in a skill, a file or another Repo.</p>
+        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7.5h14l-3.5-3.5M20 16.5H6l3.5 3.5"/></svg></span>
+        <h3>The Console relay</h3>
+        <p>By default every run reaches a relay inside the console, on <code>127.0.0.1</code>, with a key that stops working when the run ends. It sends each request on the account the switching rules pick and moves a request a usage limit refused to the next account with room. CLIProxy or per-account folders work instead.</p>
       </article>
       <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5"/></svg></span>
-        <h3>Pull request review</h3>
-        <p>The Pull requests page lists pull requests from GitHub, GitLab and Bitbucket with checks, threads, a conflict check and merge checks. Agent Review, Check replies and Address comments run as Rounds in one PR Session, so the agent keeps what it learned. The console posts the replies, and Merge is your button.</p>
+        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 3.5v5.1h-5.1"/></svg></span>
+        <h3>Runs that recover</h3>
+        <p>A run cut off by an overloaded API, a broken connection or a Claude Code process that died carries on the same conversation after 5 seconds, 30 seconds, then 2 minutes. With Auto-switch or Smart usage on, runs a console restart stopped carry on by themselves.</p>
       </article>
       <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>
-        <h3>Monitor</h3>
-        <p>Failing requests from five log sources, grouped into Alerts with a severity and a Route, and a Suspicious badge on the ones that look like attack probes. Verify an Alert, review the Report, and confirm it to start a Fix that ends in a pull request.</p>
+        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg></span>
+        <h3>Agent runs, Insights and Failures</h3>
+        <p>See each run's health, where its time went and every call it made. Insights adds up the runs in a range, each figure against the range before, and splits them by account, model, Repo, tool and subagent type. Failures lists 90 days of failed runs, each with its failure class and exact error.</p>
       </article>
       <article class="feature">
         <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7.5h6M9 11h4"/></svg></span>
@@ -113,69 +340,34 @@
       <article class="feature">
         <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg></span>
         <h3>Connections</h3>
-        <p>The databases the agent may use, each with an Access Level the console applies when its server launches. Ask the agent in a Session to add, change or remove one. Ask a question in plain words and get Results, or a Comparison across Connections.</p>
+        <p>Ask a question in plain words and the agent queries your databases, with Results and a Comparison across Connections. To add, change or remove a Connection, ask the agent: it checks the login before it saves and asks for a password in a masked field it never sees.</p>
       </article>
       <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg></span>
-        <h3>Integrations</h3>
-        <p>Thirty Connectors sign in once, from Datadog and GitHub to Figma and Terraform. Docker, kubectl, Helm and other tools already on your Mac show up beside them. Scheduled health checks tell you when any of them breaks.</p>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section class="section band" id="accounts" aria-labelledby="accounts-title">
-  <div class="wrap">
-    <div class="section-head">
-      <p class="kicker">Accounts and runs</p>
-      <h2 id="accounts-title">Several Claude accounts, and runs that carry on</h2>
-      <p class="sub">The console spreads work across your Claude accounts and picks a cut-off run back up by itself.</p>
-    </div>
-    <div class="features two">
-      <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg></span>
-        <h3>Claude accounts and usage</h3>
-        <p>Add several Claude accounts and see each one's 5-hour and weekly usage, tokens and estimated cost. Auto-switch moves work off an account at the threshold you set. Smart usage ranks accounts by the weekly quota left per day, so quota that would go unused goes first.</p>
-        <div class="usage" aria-hidden="true">
-          <div class="usage-row"><b>work</b><span class="usage-bar"><span class="u76"></span></span><span>76%</span></div>
-          <div class="usage-row"><b>personal</b><span class="usage-bar"><span class="u41"></span></span><span>41%</span></div>
-          <div class="usage-row"><b>team</b><span class="usage-bar"><span class="u12"></span></span><span>12%</span></div>
-        </div>
-      </article>
-      <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7.5h14l-3.5-3.5M20 16.5H6l3.5 3.5"/></svg></span>
-        <h3>The Console relay</h3>
-        <p>By default every run reaches a relay inside the console, on <code>127.0.0.1</code>, with a key that stops working when the run ends. The relay sends each request on the account the switching rules pick and moves a request a usage limit refused to the next account with room. Runs share one Claude Code home, so an integration you sign in to once serves every account. CLIProxy or per-account folders work instead.</p>
-      </article>
-      <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg></span>
-        <h3>Agent runs, Insights and Failures</h3>
-        <p>See each run's health, from on track to failed, with where its time went and every call it made. Insights adds up the runs in a range by account, model, Repo, tool and subagent type. The Failures table lists 90 days of failed runs and subagents, each with its failure class and exact error.</p>
-      </article>
-      <article class="feature">
-        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 3.5v5.1h-5.1"/></svg></span>
-        <h3>Runs that recover</h3>
-        <p>A run cut off by an overloaded API, a broken connection or a Claude Code process that died carries on the same conversation after 5 seconds, 30 seconds, then 2 minutes. So does a turn that heard nothing for 10 minutes. With Auto-switch or Smart usage on, runs a console restart stopped carry on by themselves, and a run that found every account used up starts again a minute after the first one resets.</p>
+        <span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg></span>
+        <h3>Set up from a Session</h3>
+        <p>Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from what it finds in your files, other apps' Keychain items and the databases running on your Mac.</p>
       </article>
     </div>
   </div>
 </section>
 
 <section class="section" id="integrations" aria-labelledby="integrations-title">
-  <div class="wrap split">
-    <div>
+  <div class="wrap">
+    <div class="section-head">
       <p class="kicker">Integrations</p>
       <h2 id="integrations-title">Connect once, sign in in your browser</h2>
-      <p class="sub">Each Connector signs in on its own, or takes a key you paste, and keeps its token in the macOS Keychain.</p>
-      <p class="sub">Sign in to Google once and every Claude account can read your Docs and Sheets and search your Drive, with or without CLIProxy. Docs and Sheets can be edited, and Drive is read-only. Ops Console touches a file only when the agent calls a Google tool, and your Google data is never sent to the project. See the <a href="/privacy/">privacy policy</a> and the <a href="/docs/google/">Google guide</a>.</p>
-      <p class="more"><a href="/docs/connectors/">How Connectors work</a></p>
+      <p class="sub">Each Connector signs in on its own, or takes a key you paste, and keeps its token in the macOS Keychain. The line under each name says how the console reaches it.</p>
     </div>
-    <div class="connector-groups">
-      <div><h3>Code &amp; tickets</h3><ul class="chips"><li>GitHub</li><li>GitLab</li><li>Bitbucket</li><li>Azure DevOps</li><li>Jira</li><li>Shortcut</li></ul></div>
-      <div><h3>Logs &amp; monitoring</h3><ul class="chips"><li>Datadog</li><li>Sentry</li><li>New Relic logs</li><li>Loki logs</li><li>CloudWatch logs</li><li>OpenTelemetry logs</li></ul></div>
-      <div><h3>Docs &amp; design</h3><ul class="chips"><li>Figma</li><li>Notion</li><li>slashdocs</li><li>Google Docs</li><li>Google Sheets</li><li>Google Drive</li></ul></div>
-      <div><h3>Run &amp; ship, and chat</h3><ul class="chips"><li>Render</li><li>Terraform</li><li>Jenkins</li><li>AWS</li><li>Vercel</li><li>Cloudflare</li><li>Stripe</li><li>Shopify</li><li>Slack</li><li>Teams</li><li>Outlook</li><li>Gmail</li></ul></div>
-      <div><h3>On this Mac, no sign-in</h3><ul class="chips quiet"><li>Docker</li><li>kubectl</li><li>Helm</li><li>Terraform</li><li>OpenTofu</li><li>AWS</li><li>gcloud</li><li>az</li><li>nginx</li></ul></div>
+    <!-- connectors -->
+    <div class="split local">
+      <div>
+        <h3>Google Docs, Sheets, Drive and Gmail</h3>
+        <p>Sign in to Google once and every Claude account can read your Docs and Sheets and search your Drive, with or without CLIProxy. Docs and Sheets can be edited, and Drive and Gmail are read-only. Ops Console touches a file only when the agent calls a Google tool, and your Google data is never sent to the project. See the <a href="/privacy/">privacy policy</a> and the <a href="/docs/google/">Google guide</a>.</p>
+        <p class="more"><a href="/docs/connectors/">How Connectors work</a></p>
+      </div>
+      <div class="connector-groups">
+        <div><h3>On this Mac, no sign-in</h3><ul class="chips quiet"><li>Docker</li><li>kubectl</li><li>Helm</li><li>Terraform</li><li>OpenTofu</li><li>AWS</li><li>gcloud</li><li>az</li><li>nginx</li></ul></div>
+      </div>
     </div>
   </div>
 </section>
