@@ -4,6 +4,7 @@ import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
 import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
+import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { Page } from './page';
@@ -18,9 +19,6 @@ function load<M, K extends keyof M>(importer: () => Promise<M>, named: K) {
   return lazy(async () => ({ default: (await importer())[named] as ComponentType }));
 }
 
-const AgentRunsActions = load(() => import('../agent-runs/agent-runs-view'), 'AgentRunsActions');
-const AgentRunsView = load(() => import('../agent-runs/agent-runs-view'), 'AgentRunsView');
-const AgentsTab = load(() => import('../agents/agents-tab'), 'AgentsTab');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
@@ -28,6 +26,7 @@ const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButt
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
+const SettingsPage = load(() => import('../settings/settings-page'), 'SettingsPage');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -88,21 +87,17 @@ export function Shell() {
               }
             />
             <Route path="/workspace" element={<OldWorkspaceAddress />} />
+            <Route path="/agent-runs" element={<OldAgentRunsAddress />} />
             <Route
-              path="/agent-runs"
+              path="/settings"
               element={
                 <Page
-                  title="Agent runs"
-                  sub="Every agent run: how it goes, why it is slow, why it failed"
-                  width="xwide"
-                  actions={
-                    <Suspense fallback={null}>
-                      <AgentRunsActions />
-                    </Suspense>
-                  }
+                  title="Settings"
+                  sub="Claude accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+                  width="full"
                 >
                   <Loading>
-                    <AgentRunsView />
+                    <SettingsPage />
                   </Loading>
                 </Page>
               }
@@ -134,21 +129,7 @@ export function Shell() {
             />
             <Route path="/setup" element={<Navigate to="/sessions" replace />} />
             <Route path="/permissions" element={<Navigate to="/sessions" replace />} />
-            <Route
-              path="/agents"
-              element={
-                <Page
-                  title="Accounts & Privacy"
-                  sub="Claude accounts, what they spent, notifications, what this Mac keeps and defaults for every session"
-                >
-                  <div className="w-full min-w-0 self-start px-8 py-7">
-                    <Loading>
-                      <AgentsTab />
-                    </Loading>
-                  </div>
-                </Page>
-              }
-            />
+            <Route path="/agents" element={<OldAccountsAddress />} />
             <Route
               path="/skills"
               element={

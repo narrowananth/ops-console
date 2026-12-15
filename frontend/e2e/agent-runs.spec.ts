@@ -1156,6 +1156,18 @@ test('the Usage page can open the table for one subagent type', async ({ page })
   expect(requests.at(-1)?.searchParams.get('agent_type')).toBeNull();
 });
 
+const SUBAGENT = (id: string, type: string, status: string, started: string, finished: string, cost: number) => ({
+  agent_id: id,
+  parent_id: null,
+  type,
+  description: `${type} work`,
+  status,
+  started_at: `2026-12-09T10:${started}:00.000Z`,
+  finished_at: `2026-12-09T10:${finished}:00.000Z`,
+  tokens: 100_000,
+  cost_usd: cost,
+});
+
 const INSIGHTS = {
   range: '7d',
   from: '2026-12-03',
@@ -1171,7 +1183,9 @@ const INSIGHTS = {
     timed_runs: 49,
     median_ms: 161_000,
     p90_ms: 665_000,
+    subagents: 81,
   },
+  from_detail: false,
   days: ['03', '04', '05', '06', '07', '08', '09'].map((day, index) => ({
     date: `2026-12-${day}`,
     done: 6 + index,
@@ -1180,6 +1194,7 @@ const INSIGHTS = {
     other: 0,
     tokens: 400_000 + index * 10_000,
     cost_usd: 1.5 + index * 0.2,
+    median_ms: 150_000 + index * 1000,
   })),
   previous: {
     from: '2026-11-26',
@@ -1192,13 +1207,6 @@ const INSIGHTS = {
     cost_usd: 10,
     median_ms: 200_000,
   },
-  by_account: [
-    { account_id: 'acc2', runs: 17, failed: 4, tokens: 1_100_000, cost_usd: 5.1 },
-    { account_id: 'acc1', runs: 31, failed: 2, tokens: 2_100_000, cost_usd: 8.4 },
-    { account_id: null, runs: 3, failed: 0, tokens: 200_000, cost_usd: 0.7 },
-    { account_id: 'gone', runs: 2, failed: 1, tokens: 50_000, cost_usd: 0.4 },
-    { account_id: 'lost', runs: 1, failed: 0, tokens: 10_000, cost_usd: 0.1 },
-  ],
   by_model: [
     { model: 'claude-sonnet-5-5', tokens: 2_100_000, cost_usd: 8.1 },
     { model: 'claude-haiku-5-5', tokens: 1_000_000, cost_usd: 0.9 },
@@ -1207,19 +1215,145 @@ const INSIGHTS = {
     { repo_id: 'r1', repo_name: 'apis', session_exists: true, runs: 36, failed: 5, tokens: 2_600_000, cost_usd: 11.2 },
     { repo_id: null, repo_name: null, session_exists: false, runs: 1, failed: 0, tokens: 90_000, cost_usd: 0.3 },
   ],
-  by_tool: [
-    { tool: 'Read', calls: 1204, failed: 0, total_ms: 510_000, waited_calls: 0, avg_wait_ms: null },
-    { tool: 'Bash', calls: 412, failed: 19, total_ms: 4_320_000, waited_calls: 12, avg_wait_ms: 48_000 },
+  by_work: [
+    { work: 'chat', runs: 40, failed: 5, tokens: 2_800_000, cost_usd: 11.4, subagents: 70 },
+    { work: 'agent_review', runs: 11, failed: 1, tokens: 600_000, cost_usd: 2.8, subagents: 11 },
   ],
-  by_subagent_type: [
-    { type: 'general-purpose', agents: 37, failed: 5, avg_ms: 72_000, cost_usd: 3.6 },
-    { type: 'Explore', agents: 44, failed: 3, avg_ms: 38_000, cost_usd: 1.1 },
+  agents: [
+    {
+      type: null,
+      agents: 51,
+      failed: 0,
+      avg_ms: null,
+      tokens: 2_500_000,
+      cost_usd: 9.5,
+      days: [],
+      previous_agents: 40,
+      previous_failed: 0,
+    },
+    {
+      type: 'general-purpose',
+      agents: 37,
+      failed: 5,
+      avg_ms: 72_000,
+      tokens: 600_000,
+      cost_usd: 3.6,
+      days: [{ date: '2026-12-09', agents: 37, failed: 5 }],
+      previous_agents: 30,
+      previous_failed: 2,
+    },
+    {
+      type: 'Explore',
+      agents: 44,
+      failed: 3,
+      avg_ms: 38_000,
+      tokens: 300_000,
+      cost_usd: 1.1,
+      days: [{ date: '2026-12-09', agents: 44, failed: 3 }],
+      previous_agents: 20,
+      previous_failed: 1,
+    },
+    {
+      type: 'fork',
+      agents: 4,
+      failed: 2,
+      avg_ms: 30_000,
+      tokens: 20_000,
+      cost_usd: 0.4,
+      days: [],
+      previous_agents: 0,
+      previous_failed: 0,
+    },
+  ],
+  tool_agents: [
+    {
+      tool: 'Read',
+      agent_type: null,
+      calls: 1204,
+      failed: 0,
+      total_ms: 510_000,
+      waited_calls: 0,
+      avg_wait_ms: null,
+    },
+    {
+      tool: 'Bash',
+      agent_type: null,
+      calls: 400,
+      failed: 12,
+      total_ms: 4_000_000,
+      waited_calls: 12,
+      avg_wait_ms: 48_000,
+    },
+    { tool: 'Bash', agent_type: 'fork', calls: 12, failed: 7, total_ms: 320_000, waited_calls: 0, avg_wait_ms: null },
+  ],
+  run_costs: {
+    runs: [
+      {
+        session_id: 's-cart',
+        run_started_at: '2026-12-09T10:00:00.000Z',
+        title: 'Fix cart',
+        outcome: 'failed',
+        cost_usd: 4.2,
+        took_ms: 600_000,
+        subagents: 2,
+        work: 'chat',
+        repo_name: 'apis',
+      },
+      {
+        session_id: 's-review',
+        run_started_at: '2026-12-08T10:00:00.000Z',
+        title: 'Review PR 412',
+        outcome: 'done',
+        cost_usd: 0.8,
+        took_ms: 120_000,
+        subagents: 0,
+        work: 'agent_review',
+        repo_name: 'apis',
+      },
+    ],
+    left_out: 0,
+  },
+  latest_failures: [
+    {
+      session_id: 's-cart',
+      session_title: 'Fix cart',
+      session_exists: true,
+      at: '2026-12-09T10:10:00.000Z',
+      failure_class: 'tool_error',
+      message: 'exit 1',
+      failed_tool: 'Bash',
+      agent_type: 'fork',
+      agent_id: 'abcdef123456',
+      repo_name: 'apis',
+    },
+  ],
+  top_runs: [
+    {
+      session_id: 's-cart',
+      run_started_at: '2026-12-09T10:00:00.000Z',
+      title: 'Fix cart',
+      session_exists: true,
+      work: 'chat',
+      repo_name: 'apis',
+      model: 'claude-sonnet-5-5',
+      outcome: 'failed',
+      finished_at: '2026-12-09T10:10:00.000Z',
+      took_ms: 600_000,
+      tokens: 900_000,
+      cost_usd: 4.2,
+      agents: [
+        { ...SUBAGENT('main', 'x', 'done', '00', '10', 2.1), agent_id: null, type: null, status: null },
+        SUBAGENT('abcdef123456', 'fork', 'failed', '01', '04', 0.9),
+        SUBAGENT('ffff00001111', 'Explore', 'done', '02', '06', 1.2),
+      ],
+    },
   ],
 };
 
-test('Insights adds up the range, breaks it down five ways, and a failed count opens its failures', async ({
+test('Insights adds up the range, every mark filters every panel, and a failed count opens its failures', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await routeRuns(page, []);
   await routeAccounts(page);
   const failures = await routeFailures(page);
@@ -1231,50 +1365,75 @@ test('Insights adds up the range, breaks it down five ways, and a failed count o
   await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
 
   await expect.poll(() => insights[0]?.searchParams.get('range')).toBe('7d');
-  const figure = (name: string) => page.getByRole('region', { name, exact: true });
-  await expect(figure('Runs')).toContainText('51');
-  await expect(figure('Success rate')).toContainText('88%');
-  await expect(figure('Failures')).toContainText('6');
-  await expect(figure('Median run')).toContainText('2m 41s');
-  await expect(figure('Median run')).toContainText('slowest 10% over 11m 05s');
-  await expect(figure('Cost')).toContainText('$14.20');
-  await expect(figure('Tokens')).toContainText('3.4M');
-  await expect(page.getByRole('img', { name: 'Runs per day' })).toBeVisible();
+  const region = (name: string) => page.getByRole('region', { name, exact: true });
+  await expect(region('Runs')).toContainText('51');
+  await expect(region('Success rate')).toContainText('88%');
+  await expect(region('Failures')).toContainText('6');
+  await expect(region('Median run')).toContainText('2m 41s');
+  await expect(region('Median run')).toContainText('slowest 10% over 11m 05s');
+  await expect(region('Cost')).toContainText('$14.20');
+  await expect(region('Cost')).toContainText('3.4M tokens');
+  // The figure comes first; the panel of dots shares its name.
+  await expect(region('Cost per run').first()).toContainText('1.6 subagents per run');
 
-  // Each figure against the range before: success up 13 points, failures down 40%, cost up 42%, tokens the same.
-  await expect(figure('Success rate')).toContainText('↑13 pts');
-  await expect(figure('Failures')).toContainText('↓40%');
-  await expect(figure('Cost')).toContainText('↑42%');
-  await expect(figure('Tokens')).toContainText('→same');
-  await expect(figure('Runs').getByRole('img')).toHaveAttribute('aria-label', /^Per day: Thu 3 6 runs/);
+  // Each figure against the range before: success up 13 points, failures down 40%, cost up 42%.
+  await expect(region('Success rate')).toContainText('↑13 pts');
+  await expect(region('Failures')).toContainText('↓40%');
+  await expect(region('Cost')).toContainText('↑42%');
+  await expect(region('Runs').getByRole('img')).toHaveAttribute('aria-label', /^Per day: Thu 3 6 runs/);
 
-  // The panels: cost by model, the busiest Repos, the tools and the latest failures.
-  await expect(figure('Cost by model')).toContainText('claude-sonnet-5-5');
-  await expect(figure('Busiest Repos')).toContainText('apis');
-  await expect(figure('Tools')).toContainText('Bash');
-  await expect(figure('Latest failures').getByRole('link', { name: 'Fix cart' })).toBeVisible();
+  // The agent panels.
+  await expect(region('Who did the work')).toContainText('Main 65%');
+  const scorecard = page.getByTestId('scorecard-row');
+  await expect(scorecard.first()).toContainText('fork');
+  await expect(scorecard.first()).toContainText('fails often');
+  await expect(
+    region('Where tool calls fail').getByRole('button', { name: /^Bash in fork: 7 of 12 calls failed/ }),
+  ).toHaveText('58');
+  await expect(region('By work')).toContainText('Your messages (chat)');
+  await expect(region('Latest failures')).toContainText('in fork abcdef1');
+  await expect(region('Repos')).toContainText('Deleted Sessions');
+  await expect(region('Models')).toContainText('claude-sonnet-5-5');
+  await expect(region('Every split')).toHaveCount(0);
 
-  // By account lists the accounts A→Z, a removed one by its kept email, then the runs no account can be named for.
-  const table = page.locator('table');
-  await expect(table.locator('tbody tr')).toHaveText([
-    /dev@example\.com.*31.*2.*2\.1M.*\$8\.40/,
-    /left@example\.com\s*Removed.*2.*1.*50k.*\$0\.40/,
-    /other@example\.com.*17.*4.*1\.1M.*\$5\.10/,
-    /Unknown account\s*Removed.*1.*0.*10k.*\$0\.10/,
-    /Not attributed.*3.*0.*200k.*\$0\.70/,
-  ]);
-  await page.getByRole('tab', { name: 'By model' }).click();
-  await expect(table.locator('tbody tr').first()).toContainText('claude-haiku-5-5');
-  await page.getByRole('tab', { name: 'By Repo' }).click();
-  await expect(table.locator('tbody tr')).toHaveText([/apis.*36.*5/, /Deleted Sessions.*1.*0/]);
-  await page.getByRole('tab', { name: 'By tool' }).click();
-  await expect(table.locator('tbody tr')).toHaveText([/Bash.*412.*19.*1h 12m.*48s/, /Read.*1,204.*0/]);
-  await page.getByRole('tab', { name: 'By subagent type' }).click();
-  await expect(table.locator('tbody tr').first()).toContainText('Explore');
-  await expect(table.locator('tbody tr').first()).toContainText('7%');
+  // A subagent row filters every panel; its chip removes it, and Esc clears them all.
+  await scorecard.filter({ hasText: 'Explore' }).click();
+  await expect.poll(() => insights.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
+  await expect(page).toHaveURL(/agent=Explore/);
+  await region('Where tool calls fail')
+    .getByRole('button', { name: /^Bash in fork/ })
+    .click();
+  await expect.poll(() => insights.at(-1)?.searchParams.get('tool_agent')).toBe('fork');
+  expect(insights.at(-1)?.searchParams.get('tool')).toBe('Bash');
+  await expect(page.getByRole('button', { name: 'Tool: Bash in fork, remove this filter' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear all' })).toBeVisible();
+  await page.getByRole('button', { name: 'Subagent: Explore, remove this filter' }).click();
+  await expect.poll(() => insights.at(-1)?.searchParams.get('agent_type')).toBeNull();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => insights.at(-1)?.searchParams.get('tool')).toBeNull();
 
+  // A day filters, and a new range drops it.
+  await page.getByRole('button', { name: /^Wed 9: 12 runs/ }).click();
+  await expect.poll(() => insights.at(-1)?.searchParams.get('day')).toBe('2026-12-09');
   await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '30 days' }).click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('range')).toBe('30d');
+  expect(insights.at(-1)?.searchParams.get('day')).toBeNull();
+
+  // A chart reads as a table too.
+  await region('Runs per day').getByRole('button', { name: 'Table' }).click();
+  await expect(region('Runs per day').getByRole('table')).toContainText('Wed 9');
+
+  // A dot opens its run in Top spenders, on one time axis with each agent.
+  await region('Cost per run')
+    .last()
+    .getByRole('button', { name: /^Fix cart: \$4\.20/ })
+    .click();
+  const top = page.getByTestId('top-run').filter({ hasText: 'Fix cart' });
+  await expect(top.getByRole('button', { name: /Hide the agents of Fix cart/ })).toBeVisible();
+  await expect(top).toContainText('Main agent');
+  await expect(top).toContainText('fork · abcdef1');
+  await expect(top).toContainText('Failed');
+  await expect(top.getByRole('link', { name: 'Open the run' })).toBeVisible();
 
   // A subagent type's failed count opens the failures of that type, in the range being read.
   await page.getByRole('button', { name: '3 failed' }).click();
@@ -1282,6 +1441,25 @@ test('Insights adds up the range, breaks it down five ways, and a failed count o
   await expect(page.getByRole('button', { name: /Subagent type Explore, remove this filter/ })).toBeVisible();
   expect(failures.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
   expect(failures.at(-1)?.searchParams.get('range')).toBe('30d');
+});
+
+test('Insights reads whole on a phone: two figures a row, cards for the tables, the grid scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await routeRuns(page, []);
+  await routeAccounts(page);
+  await page.route(/\/api\/agent-runs\/insights\?/, (route) => route.fulfill({ json: { data: INSIGHTS } }));
+  await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
+  const runs = page.getByRole('region', { name: 'Runs', exact: true });
+  const rate = page.getByRole('region', { name: 'Success rate', exact: true });
+  await expect(runs).toBeVisible();
+  const [one, two] = [await runs.boundingBox(), await rate.boundingBox()];
+  expect(one && two && Math.abs(one.y - two.y) < 2).toBe(true);
+  await expect(page.getByRole('button', { name: /^Wed 9: 12 runs/ })).toContainText('Today');
+  // The page itself never scrolls sideways.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByText('Scroll sideways for every agent →')).toBeVisible();
+  const cost = page.getByTestId('top-run').first().getByText('$4.20');
+  await expect(cost).toBeVisible();
 });
 
 test('Insights and Failures say so when nothing is in the range, and when the read fails', async ({ page }) => {

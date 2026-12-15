@@ -110,7 +110,7 @@ export function FailureBox({ failure, run }: { failure: Failure; run: AgentRun }
             Retry
           </Pill>
         )}
-        {needsAccount && <PillLink to="/agents">Open Account &amp; Usage</PillLink>}
+        {needsAccount && <PillLink to="/settings">Open Accounts in Settings</PillLink>}
       </div>
       {error && (
         <p role="alert" className="m-0 mt-2 text-[11px] text-accent-700">

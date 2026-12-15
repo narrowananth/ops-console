@@ -1,9 +1,7 @@
 import {
-  type AccountHubSetting,
   type AgentAccountsSetting,
   ApprovalStatus,
   type AwsSsoProfile,
-  accountHubSettingSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -258,7 +256,6 @@ const agentSettingsSchema = z.object({
       agent_accounts: agentAccountsSettingSchema,
       /** Optional so a daemon that does not send it yet still parses. */
       health_checks: healthChecksSettingSchema.optional(),
-      account_hub: accountHubSettingSchema.optional(),
     })
     .loose(),
 });
@@ -283,7 +280,6 @@ export function usePatchSettings() {
       session_defaults?: SessionDefaults;
       agent_accounts?: AgentAccountsSetting;
       cliproxy?: CliProxySetting;
-      account_hub?: AccountHubSetting;
       health_checks?: HealthChecksSetting;
       repos?: ReposSetting;
       privacy?: PrivacySetting;
@@ -306,7 +302,7 @@ export function usePatchSettings() {
     // Turning CLIProxy on or off, or moving it, changes what `/cliproxy` answers.
     onSettled: (_settings, _error, patch) => {
       if (patch.cliproxy) void client.invalidateQueries({ queryKey: queryKeys.cliProxy });
-      if (patch.cliproxy || patch.account_hub) void client.invalidateQueries({ queryKey: queryKeys.relay });
+      if (patch.cliproxy) void client.invalidateQueries({ queryKey: queryKeys.relay });
     },
   });
 }
@@ -1076,15 +1072,15 @@ export function useRunFailures(filters: FailureFilters) {
 }
 
 /** What the runs that ended in a range add up to, and the same split by account, model, Repo, tool and subagent type. */
-export function useRunInsights(range: string) {
+export function useRunInsights(range: string, filters: Record<string, string> = {}) {
+  const query = new URLSearchParams({ range, ...filters });
   return useQuery({
-    queryKey: [...queryKeys.runInsights, range],
-    queryFn: () =>
-      apiGet(`/agent-runs/insights?${new URLSearchParams({ range })}`, z.object({ data: runInsightsSchema })).then(
-        (b) => b.data,
-      ),
+    queryKey: [...queryKeys.runInsights, query.toString()],
+    queryFn: () => apiGet(`/agent-runs/insights?${query}`, z.object({ data: runInsightsSchema })).then((b) => b.data),
     retry: false,
     refetchInterval: 30_000,
+    // A new range or filter keeps the panels drawn until the new numbers arrive.
+    placeholderData: keepPreviousData,
   });
 }
 

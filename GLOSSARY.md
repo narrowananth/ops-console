@@ -26,13 +26,12 @@ A Claude account the console never starts or moves a run onto: Use, Smart usage,
 retry after a limit all skip it. It stays signed in, and a run already going on it finishes.
 
 **Account usage**:
-The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day,
-run kind and subagent type. Runs through CLIProxy count as CLIProxy. Runs with no account the
+The tokens, estimated cost, runs and subagents the console recorded for each Claude account, by day
+and work. Runs through CLIProxy count as CLIProxy. Runs with no account the
 console can name (from before it was recorded) count as Not attributed. A removed account's runs count under the email
 kept when it was removed, marked Removed. The four figures, cost per
-day and the By account table come from the Usage history and go back to the first day it holds. By
-work, By subagent type and Top spenders come from the run detail, kept 90 days, and All time does not show
-them.
+day and the By account table come from the Usage history and go back to the first day it holds. What the agents did
+in those runs is in Insights, which the Usage page links to for the account picked.
 
 **Usage history**:
 The tokens, estimated cost, runs and subagents of ended runs, added up per day, account, work,
@@ -69,10 +68,9 @@ console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
-What signs the agent in to Claude: the Console relay (the default), CLIProxy, or Per-account folders. With CLIProxy,
-runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
-tracks the quota; Auto-switch and Smart usage pause. With Per-account folders each run works in its Claude account's own
-folder and every integration signs in per account.
+What signs the agent in to Claude: the Console relay, or CLIProxy while Use CLIProxy is on. No setting picks between
+them. With CLIProxy, runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
+tracks the quota; Auto-switch and Smart usage pause.
 _Avoid_: proxy mode, account manager
 
 **Console relay**:
@@ -82,13 +80,14 @@ moves a request a usage limit refused to the next account with room. Every run t
 integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
 Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
 hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account
-refused do runs work in their accounts' own folders.
+refused, or the relay unable to start, do runs work in their accounts' own folders: a fallback, never a choice.
 _Avoid_: built-in proxy, gateway
 
 **Claude Code home**:
 The one Claude Code folder every run shares through the Console relay: its MCP servers, their sign-ins and the
-transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage. Under any hub the home and every
-account's folder hold the same MCP servers, so a change of hub finds each one registered; their sign-ins stay per folder.
+transcripts. Each Claude account keeps its own folder for its Claude sign-in and usage. The home and every account's
+folder hold the same MCP servers, so turning CLIProxy on or off finds each one registered; their sign-ins stay per
+folder.
 
 **Auto-switch**:
 With Smart usage off, moving the active Claude account once it is used up (its 5-hour usage at the
@@ -298,7 +297,7 @@ _Avoid_: log provider, backend
 One Loki in a Grafana stack that the Loki logs Connector reads. The operator picks it when the stack has several.
 
 **Daemon sign-in**:
-A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud, the Google Connectors and every hosted MCP Server that lets the console register use one, so every Claude account and CLIProxy share it. Every other MCP sign-in belongs to Claude Code: it is kept once in the Claude Code home through the Console relay, and per Claude account with Per-account folders.
+A sign-in the console performs itself, with its own client, and keeps in the Keychain. Grafana Cloud, the Google Connectors and every hosted MCP Server that lets the console register use one, so every Claude account and CLIProxy share it. Every other MCP sign-in belongs to Claude Code: it is kept once in the Claude Code home through the Console relay, and per Claude account only in the own-folder fallback.
 _Avoid_: console sign-in
 
 **Hosted bridge**:
@@ -514,18 +513,41 @@ to pause, stop, play or retry it, a Resume on each interrupted subagent, and for
 starts, with Resume now and Don't resume. It opens in place to its facts.
 _Avoid_: notification panel, running tasks
 
+**Settings**:
+The page pinned at the foot of the sidebar. Its list column, the same as on Sessions and Pull requests, holds its tabs in two groups: Claude accounts (Accounts, Usage,
+Privacy) and Agents (Runs, Insights, Failures). Its badge counts the agent runs waiting on the operator. In the collapsed
+sidebar, hovering it opens a menu of every tab. The old Accounts & Privacy and Agent runs addresses open the matching tab.
+_Avoid_: preferences, admin
+
+**Sidebar**:
+The left bar: Work (Sessions, Pull requests, Monitor), Set up (Repos, Integrations, Skills), then the running and
+account cards, Settings, and the theme and collapse buttons. Collapsed (the button or `[`), it shows icons only: a short
+rule between the groups, a count on the corner of an icon, and each name beside its icon on hover or focus.
+
 **Agent runs page**:
-The sidebar page for every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Its
-summary of the runs going shrinks to one line when nothing runs. Under it come the Runs list, when there are any, and
-Insights. A Failed part, a failure count or See all swaps Insights for the Failures table.
+The Runs, Insights and Failures tabs of Settings, together. Runs is every agent run: whether to look at it (its health), what it does, where its time went, and why it
+is slow or ended. The three tabs have the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. The
+summary of the runs going shrinks to one line when nothing runs. A Failed part, a failure count or See all opens the
+Failures tab.
 _Avoid_: dashboard, monitor
 
 **Insights**:
-The Agent runs page's view of what the runs that ended in a range add up to: how many, how they ended, how long they
-took, tokens and cost, each against the range of equal length before it and drawn day by day; cost by model, the
-busiest Repos, the tools by calls, the latest failures, and every split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
-from the Usage history; run time, Repo and tool from the run detail, kept 90 days.
+The Agent runs page's view of what the agents did in the runs that ended in a range, narrowed by any Insights filters:
+how many runs, how they ended, how long they took and what they cost, each against the range of equal length before it
+and drawn day by day; who did the work, the Subagent scorecard, where tool calls fail, by work, cost per run, the latest
+failures, Repos, models, and the top spenders with their agents. Counts, tokens and cost come from the Usage history
+when nothing but an account is filtered, otherwise from the run detail, kept 90 days. Run time, Repo and tool always
+come from the run detail.
+
+**Insights filter**:
+One value of one dimension (day, account, work, Repo, model, subagent type, tool, or a tool in one agent) that narrows
+every panel of Insights to the runs that match it. Clicking a mark sets it and clicking it again clears it; it shows as a
+chip and stays in the address. A panel ignores its own dimension's filter, so it still shows what was picked against
+the rest.
+
+**Subagent scorecard**:
+Insights' list of each subagent type, worst failure rate first: agents, failure rate and its trend by day, average
+time, cost per agent and cost. A type that fails a quarter of the time or more is marked as failing often.
 
 **Failures table**:
 The Agent runs page's view of every failed run and failed subagent from the last 90 days, newest first. Each row links to

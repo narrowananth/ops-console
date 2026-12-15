@@ -2,6 +2,7 @@ import type { PrFile, PullRequestDetail } from '@ops-console/shared';
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { DiffStat } from '../components/ui/diff';
+import { item } from '../components/ui/item';
 import { useStored } from '../lib/remember';
 import { ago } from '../monitor/scan-scope';
 import { PrFileView, type useViewed } from './pr-file';
@@ -178,12 +179,14 @@ function FileTree({
   pr,
   sort,
   active,
+  isViewed,
   onPick,
   onFold,
 }: {
   pr: PullRequestDetail;
   sort: FileSort;
   active: string | null;
+  isViewed: (file: PrFile) => boolean;
   onPick: (file: PrFile) => void;
   onFold: () => void;
 }) {
@@ -207,7 +210,10 @@ function FileTree({
     return [...folded].some((path) => own.startsWith(`${path}/`));
   };
   return (
-    <nav aria-label="Files in this pull request" className="flex w-68 flex-none flex-col border-r border-line">
+    <nav
+      aria-label="Files in this pull request"
+      className="flex w-68 flex-none flex-col overflow-hidden rounded-xl border border-line bg-card shadow-sm"
+    >
       <div className="flex items-center px-2.5 pt-2 pb-1 text-[11px] tracking-wider text-neutral-600 uppercase">
         Files
         <button
@@ -258,9 +264,13 @@ function FileTree({
                   aria-current={active === entry.file.name}
                   onClick={() => onPick(entry.file)}
                   style={{ marginLeft: entry.depth * 14 }}
-                  className={`my-0.5 flex cursor-pointer items-center gap-1.5 rounded-md border-0 py-0.5 pr-2 pl-2 text-left text-[12.5px] text-text ${active === entry.file.name ? 'bg-card font-semibold shadow-sm' : 'bg-transparent hover:bg-neutral-200'}`}
+                  className={`my-0.5 flex items-center gap-1.5 py-0.5 pr-2 pl-2 text-[12.5px] ${item(active === entry.file.name)} ${active === entry.file.name ? 'font-semibold' : ''}`}
                 >
-                  <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                  <span
+                    className={`min-w-0 flex-1 truncate ${isViewed(entry.file) ? 'text-neutral-600 line-through' : ''}`}
+                  >
+                    {entry.name}
+                  </span>
                   {unresolved(entry.file.name) > 0 && (
                     <span
                       title={`${unresolved(entry.file.name)} unresolved ${unresolved(entry.file.name) === 1 ? 'thread' : 'threads'}`}
@@ -316,7 +326,7 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
   const files = sortedFiles(pr, sort);
   return (
     <div role="tabpanel" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-6 py-2 text-xs text-neutral-700">
+      <div className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-6 py-2.5 text-xs text-neutral-700">
         <CommentsMenu
           pr={pr}
           threads={threads}
@@ -378,16 +388,16 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
             <span className={viewed.count === pr.files.length ? 'font-semibold text-ok' : ''}>
               {viewed.count} / {pr.files.length} viewed
             </span>
-            <span aria-hidden className="h-1.5 w-20 overflow-hidden rounded-full bg-neutral-300">
+            <span aria-hidden className="h-1.5 w-28 overflow-hidden rounded-full bg-neutral-200">
               <span
-                className="block h-full rounded-full bg-ok transition-[width]"
+                className="block h-full rounded-full bg-ok motion-safe:transition-[width] motion-safe:duration-500"
                 style={{ width: `${(viewed.count / pr.files.length) * 100}%` }}
               />
             </span>
           </span>
         )}
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 gap-3.5 py-4 pl-5">
         {pr.files.length > 0 &&
           (treeFolded ? (
             <button
@@ -395,7 +405,7 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
               aria-label="Open the file tree"
               title="Open the file tree"
               onClick={() => setTreeFolded(false)}
-              className="w-7 flex-none cursor-pointer border-0 border-r border-line bg-transparent text-sm text-neutral-700 hover:bg-neutral-200"
+              className="w-7 flex-none cursor-pointer rounded-lg border border-line bg-card text-sm text-neutral-700 shadow-sm hover:bg-neutral-200"
             >
               ›
             </button>
@@ -404,6 +414,7 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
               pr={pr}
               sort={sort}
               active={active}
+              isViewed={viewed.isViewed}
               onFold={() => setTreeFolded(true)}
               onPick={(file) => {
                 setActive(file.name);
@@ -413,7 +424,7 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
           ))}
         <section
           aria-label="Files"
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto px-5 py-4 [&>*]:shrink-0"
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-5 [&>*]:shrink-0"
         >
           {pr.files.length === 0 && <p className="m-0 text-[13px] text-neutral-700">No files changed.</p>}
           {files.map((file) => (

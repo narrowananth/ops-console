@@ -22,18 +22,15 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import { type AccountHubSetting, accountHubSettingSchema, type ConsoleRelayView } from '@ops-console/shared';
+import type { ConsoleRelayView } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
-import { SettingsRegistry } from '../settings/settings.registry';
-import { SettingsService } from '../settings/settings.service';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
 import { USAGE_SOURCE, type UsageSource } from './usage-source';
 
-const ACCOUNT_HUB = 'account_hub';
 export const RELAY_CONFIG = Symbol('RELAY_CONFIG');
 
 /** Where the Console relay sends requests and how it reads each account's sign-in. Left out, it is off. */
@@ -125,15 +122,12 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
-    @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(USAGE_SOURCE) private readonly usage: UsageSource,
     @Inject(DATA_DIR) dataDir: string,
-    @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Optional() @Inject(RELAY_CONFIG) private readonly config?: RelayConfig,
   ) {
     this.home = path.join(dataDir, 'claude-home');
-    registry.register({ key: ACCOUNT_HUB, schema: accountHubSettingSchema, default: { mode: 'relay' } });
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -166,11 +160,13 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     await new Promise((resolve) => server.close(resolve));
   }
 
-  /** The hub runs sign in through now. CLIProxy wins while it is on; the relay needs its configuration. */
+  /**
+   * The hub runs sign in through now: CLIProxy while it is on, else the Console relay. No setting picks it; each
+   * account's own folder only while the relay cannot run.
+   */
   mode(): HubMode {
     if (this.cliProxy.enabled()) return 'cliproxy';
-    const { mode } = this.settings.get<AccountHubSetting>(ACCOUNT_HUB, accountHubSettingSchema);
-    return mode === 'relay' && this.available() ? 'relay' : 'folders';
+    return this.available() ? 'relay' : 'folders';
   }
 
   /**

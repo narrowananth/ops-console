@@ -1,50 +1,81 @@
 import { PrMergeState, type PullRequestDetail } from '@ops-console/shared';
+import { useEffect, useState } from 'react';
 import { ago } from '../monitor/scan-scope';
 import { Avatar } from './pr-meta';
 
-/** The branch's commits, newest first, each linking to its page on the host. */
+/** A commit that brought the base into the branch, as Git and the hosts word it. */
+const fromBase = (message: string, base: string) =>
+  /^merged? (remote-tracking )?(branch )?/i.test(message) && message.includes(base);
+
+/** The branch's commits, newest first, on a timeline: a hash copies, its arrow opens it on the host. */
 export function PrCommits({ pr }: { pr: PullRequestDetail }) {
   const newest = [...pr.commits].reverse();
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 1400);
+    return () => clearTimeout(timer);
+  }, [copied]);
   if (newest.length === 0) return <p className="m-0 text-[13px] text-neutral-700">The Git host lists no commits.</p>;
+  const copy = (sha: string) => {
+    void navigator.clipboard?.writeText(sha).then(() => setCopied(sha));
+  };
   return (
-    <section aria-label="Commits" className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">
-      <div className="border-b border-divider bg-surface px-4 py-2 text-xs text-neutral-700">
-        {newest.length} {newest.length === 1 ? 'commit' : 'commits'} on {pr.branch} that {pr.base_branch} lacks
+    <section aria-label="Commits" className="flex flex-col gap-2">
+      <div className="flex items-baseline gap-2 px-0.5">
+        <h3 className="m-0 text-[15px]">Commits</h3>
+        <span className="text-xs text-neutral-700">
+          {newest.length} on {pr.branch} that {pr.base_branch} lacks
+        </span>
       </div>
-      <ul className="m-0 list-none p-0">
-        {newest.map((commit) => (
-          <li
-            key={commit.sha}
-            className="flex items-center gap-3 border-t border-divider px-4 py-2.5 first:border-t-0 hover:bg-neutral-100"
-          >
-            <Avatar name={commit.author} size="sm" />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[13px] font-medium" title={commit.message}>
-                {commit.message}
+      <ol className="relative m-0 flex list-none flex-col gap-2 p-0 pl-6.5 before:absolute before:top-2 before:bottom-2 before:left-2.75 before:w-0.5 before:rounded-full before:bg-line">
+        {newest.map((commit) => {
+          const merge = fromBase(commit.message, pr.base_branch);
+          return (
+            <li
+              key={commit.sha}
+              className={`relative flex items-center gap-3 rounded-xl border border-line bg-card px-3.5 py-2.5 shadow-sm before:absolute before:top-1/2 before:-left-5.25 before:size-2.5 before:-translate-y-1/2 before:rounded-full before:border-2 before:bg-card hover:shadow-md motion-safe:transition-[box-shadow,transform] motion-safe:hover:translate-x-0.5 ${
+                merge ? 'opacity-70 before:border-dashed before:border-neutral-500' : 'before:border-neutral-600'
+              }`}
+            >
+              <Avatar name={commit.author} size="sm" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] font-semibold" title={commit.message}>
+                  {commit.message}
+                </span>
+                <span className="text-xs text-neutral-700">
+                  {commit.author} ·{' '}
+                  <span title={new Date(commit.created_at).toLocaleString()}>{ago(commit.created_at)}</span>
+                  {merge && ` · merge from ${pr.base_branch}`}
+                </span>
               </span>
-              <span className="text-xs text-neutral-700">
-                {commit.author} ·{' '}
-                <span title={new Date(commit.created_at).toLocaleString()}>{ago(commit.created_at)}</span>
-              </span>
-            </span>
-            {commit.url ? (
-              <a
-                href={commit.url}
-                target="_blank"
-                rel="noreferrer"
-                title={`Open ${commit.sha} on ${pr.host}`}
-                className="flex-none rounded-sm bg-neutral-200 px-1.5 py-0.5 font-mono text-xs text-text no-underline hover:bg-neutral-300"
+              <button
+                type="button"
+                title={`Copy ${commit.sha}`}
+                onClick={() => copy(commit.sha)}
+                className="flex-none cursor-pointer rounded-md border border-divider bg-neutral-100 px-2 py-0.5 font-mono text-xs text-text hover:bg-neutral-200"
               >
-                {commit.sha.slice(0, 7)}
-              </a>
-            ) : (
-              <span className="flex-none rounded-sm bg-neutral-200 px-1.5 py-0.5 font-mono text-xs">
-                {commit.sha.slice(0, 7)}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+                {copied === commit.sha ? 'Copied' : commit.sha.slice(0, 7)}
+              </button>
+              {commit.url && (
+                <a
+                  href={commit.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Open ${commit.sha.slice(0, 7)} on ${pr.host}`}
+                  title={`Open ${commit.sha} on ${pr.host}`}
+                  className="flex-none rounded-md px-1 text-xs text-neutral-700 no-underline hover:bg-neutral-200 hover:text-text"
+                >
+                  ↗
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <output aria-live="polite" className="sr-only">
+        {copied ? `Copied ${copied.slice(0, 7)}` : ''}
+      </output>
     </section>
   );
 }
@@ -57,7 +88,8 @@ export function ConflictBanner({ pr, onOpenFile }: { pr: PullRequestDetail; onOp
   return (
     <section
       aria-label="Merge conflicts"
-      className="overflow-hidden rounded-xl border border-accent-200 bg-card shadow-sm"
+      id="pr-conflicts"
+      className="scroll-mt-3 overflow-hidden rounded-xl border border-accent-200 bg-card shadow-sm"
     >
       <div className="flex items-start gap-2.5 bg-accent-100 px-4 py-3">
         <span aria-hidden className="mt-px text-accent-700">

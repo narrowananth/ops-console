@@ -154,7 +154,7 @@ Install the MCP Server plugin on Jenkins, upgrading Jenkins first if it is older
 
 ### An integration reads `no signed-in Claude account`
 
-The Claude Code folder your runs use does not register that MCP Server. Press Reconnect on the Connector, or on the MCP Server, to add it at once. The console also adds every missing server to each folder when it starts and whenever you switch hub. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
+The Claude Code folder your runs use does not register that MCP Server. Press Reconnect on the Connector, or on the MCP Server, to add it at once. The console also adds every missing server to each folder when it starts and whenever CLIProxy turns on or off. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
 
 ## When it is not here
 

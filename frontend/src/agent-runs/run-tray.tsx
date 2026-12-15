@@ -431,7 +431,7 @@ export function RunTray() {
     <>
       <PopoverHeader
         title={`${runs.length} agent ${runs.length === 1 ? 'run' : 'runs'}`}
-        to="/agent-runs"
+        to="/settings?tab=runs"
         openLabel="Open Agent runs"
         openTitle="Open Agent runs: health, time, errors and the steps of every run"
         bordered

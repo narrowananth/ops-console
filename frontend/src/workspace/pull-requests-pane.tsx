@@ -9,7 +9,7 @@ import { usePullRequests, useRefreshPullRequests } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
-import { ListGroup, SearchField, useFolded } from './list-parts';
+import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
 
 type Pull = { repoId: string; number: number };
 
@@ -238,29 +238,6 @@ export function PullRequestsPane({ selected, onSelect }: { selected: Pull | null
             placeholder={mine ? '#, title or your email' : '#, title or author'}
             onChange={setQ}
           />
-          <fieldset
-            aria-label="Whose pull requests"
-            className="m-0 flex h-7.5 flex-none gap-0.5 rounded-md border-0 bg-neutral-200 p-0.5"
-          >
-            {(
-              [
-                ['mine', 'Mine', 'Pull requests you opened, and the ones on a branch a Session worked on'],
-                ['others', 'Others', 'Open pull requests other people opened, to review'],
-                ['all', 'All', 'Every open pull request in the repositories you can read on your connected Git hosts'],
-              ] as const
-            ).map(([value, label, title]) => (
-              <button
-                key={value}
-                type="button"
-                title={title}
-                aria-pressed={whose === value}
-                onClick={() => setWhose(value)}
-                className={`cursor-pointer rounded-sm border-0 px-2.5 text-xs transition-colors ${whose === value ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </fieldset>
           <Button
             icon
             className="size-7.5 flex-none text-neutral-700 hover:text-text"
@@ -292,8 +269,26 @@ export function PullRequestsPane({ selected, onSelect }: { selected: Pull | null
             Asking the Git hosts for #{settled.replace('#', '')}…
           </div>
         )}
-        {everything.length > 0 && (
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1">
+          <FilterTabs
+            label="Whose pull requests"
+            value={whose}
+            onChange={setWhose}
+            filters={[
+              {
+                value: 'mine',
+                label: 'Mine',
+                title: 'Pull requests you opened, and the ones on a branch a Session worked on',
+              },
+              { value: 'others', label: 'Others', title: 'Open pull requests other people opened, to review' },
+              {
+                value: 'all',
+                label: 'All',
+                title: 'Every open pull request in the repositories you can read on your connected Git hosts',
+              },
+            ]}
+          />
+          {everything.length > 0 && (
             <Dropdown
               label="Filter by project"
               caption=""
@@ -311,11 +306,11 @@ export function PullRequestsPane({ selected, onSelect }: { selected: Pull | null
                 })),
               ]}
               onChange={setProject}
-              className="min-w-0"
+              className="ml-auto min-w-0"
               listClassName="w-max min-w-52 max-w-md"
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
       {pulls.isPending ? (
         <Empty>Reading pull requests…</Empty>

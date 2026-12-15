@@ -40,8 +40,8 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   usage is on.
 - **Accounts & Privacy.** Add several Claude accounts, see each one's usage in the sidebar and its tokens and cost, and
   let Auto-switch or Smart usage move work between them, then spend each to 100% and resume at the first reset. Runs
-  reach Anthropic through the Console relay, which picks the account per request; CLIProxy or each account's own folder
-  can sign the agent in instead, and switching keeps every MCP Server registered where runs work. Usage history stays on
+  reach Anthropic through the Console relay, which picks the account per request, or through CLIProxy while it is on;
+  every MCP Server stays registered where runs work. Usage history stays on
   the Mac; run detail is kept 90 days.
 
 ## How the agent runs

@@ -132,7 +132,7 @@ test('a per-account server names the accounts, offers Use for every account and 
   });
   await page.route('**/api/mcp-servers/tracker/share', (route) => route.fulfill({ status: 202 }));
   await page.route('**/api/mcp-servers/tracker/sign-ins', (route) => route.fulfill({ status: 202 }));
-  // Each account keeps its own sign-in only with Per-account folders.
+  // Each account keeps its own sign-in only while runs work in their accounts' own folders, when the relay cannot run.
   await hub(page, 'folders');
   const main = await openIntegrations(page, [], [tracker]);
   const row = main.getByRole('listitem', { name: 'tracker' });

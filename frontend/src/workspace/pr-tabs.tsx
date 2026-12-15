@@ -1,8 +1,11 @@
-import { type KeyboardEvent, type ReactNode, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 export type PrTab = { id: string; label: string; icon: ReactNode; count?: number };
 
-/** Tabs in the segmented look of Accounts and Usage, the pull request's by default; arrow keys, Home and End move between them. */
+/**
+ * Tabs in the console's segmented look, the pull request's by default: the picked tab's highlight slides to it. Arrow
+ * keys, Home and End move between them.
+ */
 export function PrTabs<T extends string>({
   tabs,
   value,
@@ -15,6 +18,13 @@ export function PrTabs<T extends string>({
   onChange: (id: T) => void;
 }) {
   const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
+  // The highlight sits under the picked tab, measured after each layout so a count or a font change follows.
+  const [under, setUnder] = useState<{ left: number; width: number } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the counts change a tab's width, so they move the highlight too
+  useLayoutEffect(() => {
+    const picked = buttons.current[value];
+    if (picked) setUnder({ left: picked.offsetLeft, width: picked.offsetWidth });
+  }, [value, tabs.map((tab) => `${tab.label}${tab.count ?? ''}`).join()]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = tabs.findIndex((tab) => tab.id === value);
     const to =
@@ -38,8 +48,15 @@ export function PrTabs<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={onKeyDown}
-      className="flex w-max gap-1 rounded-xl bg-neutral-200 p-1"
+      className="relative flex w-max gap-1 rounded-xl bg-neutral-200 p-1"
     >
+      {under && (
+        <span
+          aria-hidden
+          className="absolute top-1 bottom-1 rounded-lg bg-card shadow-md motion-safe:transition-[left,width] motion-safe:duration-300 motion-safe:ease-out"
+          style={{ left: under.left, width: under.width }}
+        />
+      )}
       {tabs.map((tab) => {
         const on = tab.id === value;
         return (
@@ -53,11 +70,9 @@ export function PrTabs<T extends string>({
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(tab.id)}
-            className={`flex cursor-pointer items-center gap-2 rounded-lg border-0 px-4 py-1.5 text-[13px] transition-colors ${
-              on
-                ? 'bg-card font-bold text-text shadow-md'
-                : 'bg-transparent font-semibold text-neutral-700 hover:bg-card/60 hover:text-text'
-            }`}
+            className={`relative z-[1] flex cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-4 py-1.5 text-[13px] transition-colors ${
+              on ? 'font-bold text-text' : 'font-semibold text-neutral-700 hover:text-text'
+            } ${on && !under ? 'bg-card shadow-md' : ''}`}
           >
             <span className={on ? 'text-accent' : ''}>{tab.icon}</span>
             {tab.label}

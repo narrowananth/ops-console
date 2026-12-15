@@ -54,7 +54,7 @@ export const DOCS = [
     slug: 'claude-accounts',
     title: 'Claude accounts',
     group: 'Use the console',
-    blurb: 'Several accounts and their usage, Auto-switch and Smart usage, and the Console relay or CLIProxy.',
+    blurb: 'Several accounts and their usage, Auto-switch and Smart usage, the Console relay, and CLIProxy.',
   },
   {
     slug: 'data-flow',

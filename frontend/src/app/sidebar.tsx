@@ -1,7 +1,9 @@
 import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { item } from '../components/ui/item';
 import {
+  useAgentAccounts,
   useAgentRuns,
   useAlertSummary,
   useConnectors,
@@ -11,6 +13,7 @@ import {
   useRepos,
 } from '../lib/queries';
 import { accountsToSignIn } from '../mcp/sign-in-section';
+import { settingsTabPath, TABS } from '../settings/tabs';
 import { lastAddress } from './last-address';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
@@ -42,7 +45,13 @@ const icon = (path: ReactNode) => (
 );
 
 const ICONS = {
-  monitor: icon(<path d="M3 12h4l3-8 4 16 3-8h4" />),
+  monitor: icon(
+    <>
+      <path d="M12 3a9 9 0 1 0 9 9" />
+      <path d="M12 7a5 5 0 1 0 5 5" />
+      <path d="M12 12l7-7" />
+    </>,
+  ),
   sessions: icon(<path d="M4 5h16v11h-9l-4 3.5V16H4z" strokeLinejoin="round" />),
   pullRequests: icon(
     <>
@@ -53,40 +62,39 @@ const ICONS = {
     </>,
   ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
-  repos: icon(
+  repos: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
+  settings: icon(
     <>
-      <circle cx="6" cy="6" r="2" />
-      <circle cx="6" cy="18" r="2" />
-      <circle cx="18" cy="8" r="2" />
-      <path d="M6 8v8M18 10c0 4-6 3-10 7" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
     </>,
   ),
-  agents: icon(
-    <>
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
-    </>,
-  ),
-  runs: icon(<path d="M3 12h4l3-8 4 16 3-8h4" />),
   skills: icon(<path d="M12 3l2.4 5.6L20 10l-4.2 3.8L17 20l-5-3-5 3 1.2-6.2L4 10l5.6-1.4z" />),
 };
 
 /** Where every view lives, in sidebar order. */
 const PAGES = [
-  { group: 'Operate', path: '/sessions', label: 'Sessions', icon: ICONS.sessions },
-  { group: 'Operate', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
-  { group: 'Operate', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
-  { group: 'Connect', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
-  { group: 'Connect', path: '/repos', label: 'Repos', icon: ICONS.repos },
-  { group: 'Claude', path: '/agents', label: 'Accounts & Privacy', icon: ICONS.agents },
-  { group: 'Claude', path: '/agent-runs', label: 'Agent runs', icon: ICONS.runs },
-  { group: 'Claude', path: '/skills', label: 'Skills', icon: ICONS.skills },
+  { group: 'Work', path: '/sessions', label: 'Sessions', icon: ICONS.sessions },
+  { group: 'Work', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
+  { group: 'Work', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
+  { group: 'Set up', path: '/repos', label: 'Repos', icon: ICONS.repos },
+  { group: 'Set up', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
+  { group: 'Set up', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
+
+/** Settings, pinned at the foot of the sidebar; its quick menu lists every tab. */
+const SETTINGS = { path: '/settings', label: 'Settings', icon: ICONS.settings } as const;
+
+/** A count short enough for the corner of an icon: 7914 reads 7.9k. */
+const short = (text: string) => {
+  const n = Number(text);
+  return Number.isFinite(n) && n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : text;
+};
 
 const NEEDS_ATTENTION: HealthStatus[] = [HealthStatus.Auth, HealthStatus.Fail];
 
 /** The badge after a sidebar item: what is waiting there. */
-function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' | 'attention' | 'count' } | undefined> {
+function useBadges(): Record<string, Badge | undefined> {
   const connectors = useConnectors().data?.data ?? [];
   const servers = useMcpServers().data?.data ?? [];
   const repos = useRepos().data?.data;
@@ -123,8 +131,8 @@ function useBadges(): Record<string, { text: string; tip: string; tone: 'alert' 
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
           : undefined,
-    '/agent-runs':
-      waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'attention' } : undefined,
+    '/settings':
+      waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'alert' } : undefined,
     '/repos': repos?.length
       ? { text: String(repos.length), tip: `${repos.length} imported Repos`, tone: 'count' }
       : undefined,
@@ -137,13 +145,205 @@ const BADGE = {
   count: 'text-neutral-700',
 };
 
-/** The left sidebar: every view, the Claude accounts' usage, the theme and collapse buttons. */
+type Badge = { text: string; tip: string; tone: 'alert' | 'attention' | 'count' };
+
+/** A sidebar entry: its icon, and its name and badge, or a corner count on the icon when the bar is collapsed. */
+function NavItem({
+  to,
+  label,
+  icon: glyph,
+  badge,
+  collapsed,
+  onTip,
+}: {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  badge: Badge | undefined;
+  collapsed: boolean;
+  onTip: (tip: Tip | null) => void;
+}) {
+  const show = (event: { currentTarget: HTMLElement }) => {
+    if (!collapsed) return;
+    const at = event.currentTarget.getBoundingClientRect();
+    onTip({ label, count: badge?.text ?? null, top: at.top + at.height / 2, left: at.right + 10 });
+  };
+  return (
+    <NavLink
+      to={to}
+      aria-label={badge ? `${label}, ${badge.tip}` : label}
+      onMouseEnter={show}
+      onFocus={show}
+      onMouseLeave={() => onTip(null)}
+      onBlur={() => onTip(null)}
+      className={({ isActive }) =>
+        `group relative my-1.5 flex items-center gap-2.75 rounded-md py-2.25 text-sm text-text no-underline transition-[background-color,box-shadow] duration-150 hover:text-text ${
+          collapsed ? 'justify-center px-0' : 'px-3'
+        } ${isActive ? 'bg-card font-extrabold shadow-sm' : 'hover:bg-text/6'}`
+      }
+    >
+      {({ isActive }) => (
+        <>
+          <span className={isActive ? 'text-accent' : 'opacity-70'}>{glyph}</span>
+          {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+          {!collapsed && badge && (
+            <span
+              title={badge.tip}
+              className={`min-w-5 text-center font-mono text-[11px] font-semibold ${BADGE[badge.tone]}`}
+            >
+              {badge.text}
+            </span>
+          )}
+          {collapsed && badge && badge.tone !== 'count' && (
+            <span
+              aria-hidden
+              className={`absolute top-0.5 left-[calc(50%+1px)] h-4 min-w-4 rounded-full px-0.75 text-center font-mono text-[9.5px] leading-4 font-bold shadow-[0_0_0_2px_var(--color-surface)] ${
+                badge.tone === 'alert' ? 'bg-accent text-on-fill' : 'bg-accent-100 text-accent-700'
+              }`}
+            >
+              {short(badge.text)}
+            </span>
+          )}
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+type Tip = { label: string; count: string | null; top: number; left: number };
+
+/** The name of a collapsed entry, beside it, on hover or focus. */
+function SideTip({ tip }: { tip: Tip | null }) {
+  if (!tip) return null;
+  return (
+    <div
+      role="tooltip"
+      style={{ top: tip.top, left: tip.left }}
+      className="pointer-events-none fixed z-50 flex -translate-y-1/2 items-center gap-2 rounded-lg bg-neutral-900 px-2.5 py-1.5 text-[12.5px] font-semibold whitespace-nowrap text-neutral-100 shadow-lg"
+    >
+      {tip.label}
+      {tip.count && <small className="font-mono text-[11px] opacity-70">{tip.count}</small>}
+    </div>
+  );
+}
+
+/** Settings at the foot of the sidebar. Collapsed, hovering it opens a menu of every tab. */
+function SettingsItem({
+  badge,
+  collapsed,
+  onTip,
+}: {
+  badge: Badge | undefined;
+  collapsed: boolean;
+  onTip: (tip: Tip | null) => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const here =
+    pathname === SETTINGS.path
+      ? params.get('view') === 'failures'
+        ? 'failures'
+        : (params.get('tab') ?? 'accounts')
+      : null;
+  const accounts = useAgentAccounts().data?.data.length;
+  const hide = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const open = () => {
+    if (!collapsed) return;
+    clearTimeout(hide.current);
+    setMenu(true);
+  };
+  const close = () => {
+    hide.current = setTimeout(() => setMenu(false), 160);
+  };
+  return (
+    <fieldset
+      aria-label="Settings"
+      className="relative m-0 min-w-0 border-0 p-0"
+      onMouseEnter={open}
+      onMouseLeave={close}
+      onFocus={open}
+      onBlur={close}
+    >
+      <NavItem
+        to={lastAddress(SETTINGS.path)}
+        label={SETTINGS.label}
+        icon={SETTINGS.icon}
+        badge={badge}
+        collapsed={collapsed}
+        onTip={(tip) => onTip(collapsed ? null : tip)}
+      />
+      {menu && (
+        <div
+          role="menu"
+          aria-label="Settings"
+          // Placed as the runs and accounts popovers are: past the sidebar's edge by 8px, its foot on the button's.
+          className="absolute bottom-0 left-full z-50 ml-5 w-66 rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
+        >
+          <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 pt-1 pb-2">
+            <span className="text-accent-700">{SETTINGS.icon}</span>
+            <span className="text-[13px] font-bold">Settings</span>
+          </div>
+          {[...new Set(TABS.map((one) => one.group))].map((group) => (
+            <div key={group}>
+              <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
+                {group}
+              </div>
+              {TABS.filter((one) => one.group === group).map((one) => {
+                const on = here === one.id;
+                const count =
+                  one.id === 'runs' && badge ? (
+                    <span className="flex-none rounded-full bg-accent px-1.5 font-mono text-[10.5px] leading-4 font-semibold text-on-fill">
+                      {badge.text}
+                    </span>
+                  ) : one.id === 'accounts' && accounts !== undefined ? (
+                    <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
+                  ) : null;
+                return (
+                  <NavLink
+                    key={one.id}
+                    role="menuitem"
+                    to={settingsTabPath(one.id)}
+                    aria-current={on ? 'page' : undefined}
+                    title={one.sub}
+                    onClick={() => setMenu(false)}
+                    className={`flex items-center gap-2.5 px-2.5 py-1.75 text-[13px] no-underline ${item(on)}`}
+                  >
+                    <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
+                    <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
+                    {count}
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+/** The left sidebar: every view, Settings, the Claude accounts' usage, the theme and collapse buttons. */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed, toggleCollapsed } = useUi();
   const badges = useBadges();
+  const [tip, setTip] = useState<Tip | null>(null);
   const groups = [...new Set(PAGES.map((page) => page.group))];
   // Each link goes back to its page's last address; moving re-reads them.
   useLocation();
+  // `[` collapses or expands the sidebar, outside a text field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.key !== '[' || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (target?.closest('.xterm')) return;
+      toggleCollapsed();
+      setTip(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleCollapsed]);
   return (
     <aside
       className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
@@ -154,47 +354,27 @@ export function Sidebar() {
         <Logo />
         {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
       </div>
-      <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+      <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (
           <div key={group}>
-            <div
-              className={`px-2.5 pt-4.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-neutral-700 uppercase ${
-                collapsed ? 'text-center' : ''
-              }`}
-            >
-              {collapsed ? '·' : group}
-            </div>
-            {PAGES.filter((page) => page.group === group).map((page) => {
-              const badge = badges[page.path];
-              return (
-                <NavLink
-                  key={page.path}
-                  to={lastAddress(page.path)}
-                  title={collapsed ? page.label : undefined}
-                  aria-label={page.label}
-                  className={({ isActive }) =>
-                    `group my-1.5 flex items-center gap-2.75 rounded-md py-2.25 text-sm text-text no-underline transition-[background-color,box-shadow] duration-150 hover:text-text ${
-                      collapsed ? 'justify-center px-0' : 'px-3'
-                    } ${isActive ? 'bg-card font-extrabold shadow-sm' : 'hover:bg-text/6'}`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <span className={isActive ? 'text-accent' : 'opacity-70'}>{page.icon}</span>
-                      {!collapsed && <span className="min-w-0 flex-1 truncate">{page.label}</span>}
-                      {!collapsed && badge && (
-                        <span
-                          title={badge.tip}
-                          className={`min-w-5 text-center font-mono text-[11px] font-semibold ${BADGE[badge.tone]}`}
-                        >
-                          {badge.text}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              );
-            })}
+            {collapsed ? (
+              <div aria-hidden className="mx-auto mt-4 mb-2 h-0.5 w-5.5 rounded bg-neutral-300" />
+            ) : (
+              <div className="px-2.5 pt-4.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-neutral-700 uppercase">
+                {group}
+              </div>
+            )}
+            {PAGES.filter((page) => page.group === group).map((page) => (
+              <NavItem
+                key={page.path}
+                to={lastAddress(page.path)}
+                label={page.label}
+                icon={page.icon}
+                badge={badges[page.path]}
+                collapsed={collapsed}
+                onTip={setTip}
+              />
+            ))}
           </div>
         ))}
       </nav>
@@ -202,6 +382,9 @@ export function Sidebar() {
         <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateCard />}
         <SidebarUsage collapsed={collapsed} />
+        <div className="-mx-0.5 border-t border-line pt-1.5">
+          <SettingsItem badge={badges[SETTINGS.path]} collapsed={collapsed} onTip={setTip} />
+        </div>
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button
             type="button"
@@ -232,9 +415,13 @@ export function Sidebar() {
           </button>
           <button
             type="button"
-            onClick={toggleCollapsed}
+            onClick={() => {
+              toggleCollapsed();
+              setTip(null);
+            }}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-keyshortcuts="["
+            title={collapsed ? 'Expand sidebar  [' : 'Collapse sidebar  ['}
             className={footButton}
           >
             {collapsed ? '⟩' : '⟨ Collapse'}
@@ -242,6 +429,7 @@ export function Sidebar() {
         </div>
         <VersionLine collapsed={collapsed} />
       </div>
+      <SideTip tip={tip} />
     </aside>
   );
 }

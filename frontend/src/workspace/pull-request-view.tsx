@@ -6,12 +6,11 @@ import {
   PrState,
   type PullRequestDetail,
 } from '@ops-console/shared';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
-import { FoldTitle, useFold } from '../components/ui/fold';
 import { item, menu } from '../components/ui/item';
 import { Markdown } from '../components/ui/markdown';
 import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
@@ -33,9 +32,10 @@ import {
   roundWorking,
   sessionWorking,
 } from './pr-jobs';
-import { PrMeta, ToneMark } from './pr-meta';
+import { Avatar, PrMeta, ToneMark } from './pr-meta';
+import { ReadinessStrip, type ReadinessTarget } from './pr-readiness';
 import { PrSessions } from './pr-sessions';
-import { ChecksSection, MergeChecksSection, PeopleSection, RailSection } from './pr-sidebar';
+import { ChecksCard, PeopleCard, SideCard } from './pr-sidebar';
 import { CommitsIcon, FilesIcon, OverviewIcon, PrTabs } from './pr-tabs';
 import { type ThreadActions, ThreadActionsContext } from './pr-thread';
 
@@ -71,7 +71,28 @@ function Loaded(props: {
   const [noting, setNoting] = useState(false);
   const [more, setMore] = useState(false);
   const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'files', 'commits']), 'overview');
-  const [descriptionFolded, toggleDescription] = useFold('description');
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
+  // The section a Ready to merge? card sent the operator to, ringed for a moment.
+  const [flash, setFlash] = useState<ReadinessTarget | null>(null);
+  useEffect(() => {
+    if (flash === null) return;
+    const timer = setTimeout(() => setFlash(null), 1400);
+    return () => clearTimeout(timer);
+  }, [flash]);
+  // Conflicts are told by the banner when the branch conflicts, else by the checks card.
+  const jump = (target: ReadinessTarget) => {
+    setTab('overview');
+    const id =
+      target === 'conflicts'
+        ? pr.conflicts?.state === PrMergeState.Conflict
+          ? 'pr-conflicts'
+          : 'pr-checks'
+        : `pr-${target}`;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })),
+    );
+    setFlash(target === 'conflicts' && pr.conflicts?.state !== PrMergeState.Conflict ? 'checks' : target);
+  };
   const viewed = useViewed(pr);
   const refs = useMemo(() => pullRequestRefs(pr), [pr]);
   // One Session serves the three buttons: while its turn runs, all of them wait.
@@ -138,21 +159,37 @@ function Loaded(props: {
           Approve
         </Button>
       )}
-      <Button
-        variant="primary"
-        className={BTN}
-        disabled={!approved || conflicted || confirmMerge}
-        title={
-          conflicted
-            ? `Merge waits until the conflicts with ${pr.base_branch} are resolved on ${pr.branch}`
-            : approved
-              ? 'Merge this pull request on the Git host. You confirm first.'
-              : 'Merge needs an approved review. Approve it here or on the Git host first.'
-        }
-        onClick={() => setConfirmMerge(true)}
-      >
-        Merge
-      </Button>
+      <span className="group relative">
+        <Button
+          variant="primary"
+          className={BTN}
+          disabled={!approved || conflicted || confirmMerge}
+          title={
+            conflicted
+              ? `Merge waits until the conflicts with ${pr.base_branch} are resolved on ${pr.branch}`
+              : approved
+                ? 'Merge this pull request on the Git host. You confirm first.'
+                : 'Merge needs an approved review. Approve it here or on the Git host first.'
+          }
+          onClick={() => setConfirmMerge(true)}
+        >
+          Merge
+        </Button>
+        {(!approved || conflicted) && (
+          <span
+            aria-hidden
+            className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-lg bg-neutral-900 px-3 py-2 text-xs text-neutral-100 opacity-0 shadow-lg group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 motion-safe:transition-opacity"
+          >
+            <strong className="block">Merge waits on</strong>
+            {!approved && <span className="block">an approved review, here or on the Git host</span>}
+            {conflicted && (
+              <span className="block">
+                the conflicts with {pr.base_branch}, resolved on {pr.branch}
+              </span>
+            )}
+          </span>
+        )}
+      </span>
       {!pr.is_mine && (
         <div className="relative">
           <Button
@@ -200,37 +237,54 @@ function Loaded(props: {
     <>
       <ConflictBanner pr={pr} onOpenFile={openFile} />
 
-      <section aria-label="Description" className="flex flex-col gap-1.5">
-        <h3 className="m-0 text-sm">
-          <FoldTitle label="Description" folded={descriptionFolded} onToggle={toggleDescription}>
-            <strong>Description</strong>
-          </FoldTitle>
-        </h3>
-        <div hidden={descriptionFolded} className="pl-5">
+      <section aria-label="Description" className="flex flex-col gap-2">
+        <h3 className="m-0 px-0.5 text-[15px]">Description</h3>
+        <div className="rounded-xl border border-line bg-card px-4.5 py-3.5 shadow-sm">
           {pr.body.trim() === '' ? (
             <p className="m-0 text-[13px] text-neutral-700">No description.</p>
           ) : (
-            <Markdown source={pr.body} refs={refs} />
+            <div
+              className={`relative overflow-hidden motion-safe:transition-[max-height] motion-safe:duration-500 ${
+                descriptionOpen
+                  ? 'max-h-[400rem]'
+                  : 'max-h-40 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-14 after:bg-linear-to-b after:from-transparent after:to-card'
+              }`}
+            >
+              <Markdown source={pr.body} refs={refs} />
+            </div>
           )}
         </div>
+        {pr.body.trim() !== '' && (
+          <button
+            type="button"
+            aria-expanded={descriptionOpen}
+            onClick={() => setDescriptionOpen(!descriptionOpen)}
+            className="w-max cursor-pointer border-0 bg-transparent px-0.5 text-xs font-semibold text-accent-700 hover:underline"
+          >
+            {descriptionOpen ? 'Show less' : 'Show all'}
+          </button>
+        )}
       </section>
 
-      <PrActivity pr={pr} />
+      <div
+        id="pr-threads"
+        className={`scroll-mt-3 rounded-xl motion-safe:transition-shadow motion-safe:duration-500 ${flash === 'threads' ? 'shadow-[0_0_0_3px_var(--color-accent-300)]' : ''}`}
+      >
+        <PrActivity pr={pr} />
+      </div>
     </>
   );
 
   const openCount = openThreads(pr).length;
   const sidebar = (
-    <aside aria-label="Decision" className="flex min-h-0 w-76 flex-none flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2 pr-5 pl-1">
-        <ChecksSection pr={pr} />
-        <MergeChecksSection pr={pr} />
-        <PeopleSection pr={pr} />
-        <RailSection
-          id="threads"
-          label="Threads"
-          summary={`${openCount} ${openCount === 1 ? 'thread' : 'threads'} open · ${pr.resolved_count} resolved`}
+    <aside aria-label="Decision" className="flex min-h-0 w-75 flex-none flex-col @max-[760px]:w-full">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-4 pr-6 pl-1 @max-[760px]:overflow-visible @max-[760px]:px-6 [&>*]:shrink-0">
+        <SideCard
+          id="pr-agent"
+          label="Next steps"
+          title={`${openCount} ${openCount === 1 ? 'thread' : 'threads'} open · ${pr.resolved_count} resolved`}
           mark={<ToneMark tone={openCount > 0 ? 'bad' : 'ok'} />}
+          flash={flash === 'agent'}
         >
           <div className="flex flex-col gap-1.5">
             {!canAddress && replied === 0 && !checking && (
@@ -238,6 +292,7 @@ function Loaded(props: {
             )}
             {canAddress && (
               <Button
+                variant="primary"
                 className="justify-center px-3 py-1.5 text-xs"
                 disabled={start.isPending || working}
                 title={working ? BUSY_TITLE : ADDRESS_TIP}
@@ -260,22 +315,27 @@ function Loaded(props: {
               </Button>
             )}
           </div>
-        </RailSection>
-        <RailSection id="sessions" label="Sessions" summary="Sessions on this pull request">
+        </SideCard>
+        <ChecksCard pr={pr} flash={flash === 'checks'} />
+        <PeopleCard pr={pr} flash={flash === 'people'} />
+        <SideCard id="pr-sessions" label="Sessions" title="Sessions">
           <PrSessions pr={pr} />
-        </RailSection>
+        </SideCard>
       </div>
     </aside>
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex max-h-[60%] flex-none flex-col gap-3 overflow-y-auto border-b border-line px-6 pt-5">
-        <h2 className="m-0 text-xl leading-snug font-semibold">
-          <span className="font-normal text-neutral-600">#{pr.number}</span> {pr.title}
-        </h2>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <PrMeta pr={pr} />
+    <div className="@container flex h-full min-h-0 flex-col">
+      <header className="flex max-h-[65%] flex-none flex-col gap-3.5 overflow-y-auto border-b border-line px-6 pt-5">
+        <div className="flex flex-wrap items-start gap-3">
+          <Avatar name={pr.author} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <h2 className="m-0 text-xl leading-snug font-bold tracking-[-0.01em]">
+              <span className="font-medium text-neutral-600">#{pr.number}</span> {pr.title}
+            </h2>
+            <PrMeta pr={pr} />
+          </div>
           {actions}
         </div>
         {confirmMerge && (
@@ -366,11 +426,12 @@ function Loaded(props: {
           // The rail is tied to the tab: the diff takes its width, and Overview and Commits bring it back.
           <PrFiles pr={pr} viewed={viewed} />
         ) : (
-          <div className="flex min-h-0 flex-1 gap-6">
+          <div className="flex min-h-0 flex-1 gap-4 @max-[760px]:flex-col @max-[760px]:overflow-y-auto">
             <div
               role="tabpanel"
-              className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable] [&>*]:shrink-0"
+              className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable] @max-[760px]:flex-none @max-[760px]:overflow-visible [&>*]:shrink-0"
             >
+              {open && <ReadinessStrip pr={pr} onJump={jump} />}
               {tab === 'overview' ? overview : <PrCommits pr={pr} />}
             </div>
             {sidebar}

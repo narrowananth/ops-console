@@ -8,7 +8,7 @@ export function AlertsPill() {
   const status = useAlertsStatus();
   return (
     <Link
-      to="/agents#notifications"
+      to="/settings#notifications"
       title={
         status === 'blocked'
           ? 'The browser blocks alerts for this site. Allow notifications in the browser, then set them in Accounts & Privacy › Notifications.'
