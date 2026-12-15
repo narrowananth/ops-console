@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
 import { TextLink } from '../../agents/inline-text';
 import { FencedBlock } from './fenced-block';
-import { type Block, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
+import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
 
 /**
  * The HTML GitHub lets through in a comment, minus what styles or scripts the page. Anything else is dropped and its
@@ -67,6 +67,7 @@ const ALLOWED_ATTR = [
   'alt',
   'colspan',
   'data-lang',
+  'data-person',
   'data-task',
   'height',
   'href',
@@ -91,6 +92,8 @@ function inlineHtml(nodes: Inline[]): string {
       if (node.t === 'code') return `<code>${escapeHtml(node.text)}</code>`;
       if (node.t === 'link') return `<a href="${escapeHtml(node.href)}">${inlineHtml(node.children)}</a>`;
       if (node.t === 'image') return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
+      if (node.t === 'commit') return `<a href="${escapeHtml(node.href)}"><tt>${escapeHtml(node.sha)}</tt></a>`;
+      if (node.t === 'person') return `<span data-person="">@${escapeHtml(node.name)}</span>`;
       return `<${node.t}>${inlineHtml(node.children)}</${node.t}>`;
     })
     .join('');
@@ -127,8 +130,8 @@ function blockHtml(blocks: Block[], tight = false): string {
  * The source as sanitised nodes. DOMPurify parses in a document of its own with no window, so nothing in it runs or
  * loads before it is drawn.
  */
-function sanitized(source: string): Node[] {
-  const fragment = DOMPurify.sanitize(blockHtml(parseMarkdown(source)), {
+function sanitized(source: string, refs: HostRefs | null): Node[] {
+  const fragment = DOMPurify.sanitize(blockHtml(parseMarkdown(source, refs)), {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOW_DATA_ATTR: false,
@@ -147,6 +150,8 @@ const HEADING_CLASS = [
   'text-xs font-semibold',
 ];
 const CODE = 'rounded bg-neutral-200 px-1 font-mono text-xs';
+/** A person mentioned, drawn as Bitbucket and GitHub draw one. */
+const PERSON = 'rounded-full bg-neutral-200 px-1.5 py-px font-medium text-text';
 const CELL = 'border border-line px-2.5 py-1.5 align-top';
 const ALIGN: Record<string, string> = { left: 'text-left', center: 'text-center', right: 'text-right' };
 
@@ -341,6 +346,13 @@ function draw(node: Node, key: number): ReactNode {
       </details>
     );
   }
+  if (tag === 'span' && node.hasAttribute('data-person')) {
+    return (
+      <span key={key} className={PERSON}>
+        {kids()}
+      </span>
+    );
+  }
   if (tag === 'br' || tag === 'hr') return createElement(tag, { key, className: PLAIN[tag] || undefined });
   if (tag in PLAIN) return createElement(tag, { key, className: PLAIN[tag] || undefined }, kids());
   return <Fragment key={key}>{kids()}</Fragment>;
@@ -349,10 +361,18 @@ function draw(node: Node, key: number): ReactNode {
 /**
  * Markdown drawn the way GitHub draws it, with the HTML GitHub allows in a comment: tables, links, images, folds. No
  * script runs, no style applies, and only http and https images load. Parsed once per text, drawn again only when it
- * changes.
+ * or `refs` changes; `refs` turns on a pull request's commit, `#123` and mention links.
  */
-export const Markdown = memo(function Markdown({ source, className = '' }: { source: string; className?: string }) {
-  const nodes = useMemo(() => sanitized(source), [source]);
+export const Markdown = memo(function Markdown({
+  source,
+  className = '',
+  refs = null,
+}: {
+  source: string;
+  className?: string;
+  refs?: HostRefs | null;
+}) {
+  const nodes = useMemo(() => sanitized(source, refs), [source, refs]);
   return (
     <div className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere ${className}`}>
       {nodes.map((node, index) => draw(node, index))}

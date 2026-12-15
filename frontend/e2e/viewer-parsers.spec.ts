@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { type Block, parseMarkdown, safeHref } from '../src/components/ui/markdown-parse';
+import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref } from '../src/components/ui/markdown-parse';
 import { parseDelimited, sortRows } from '../src/components/ui/viewer/csv';
 import { asOpsResult, parseJson } from '../src/components/ui/viewer/json';
 import { blockFile, viewKind } from '../src/components/ui/viewer/kinds';
@@ -147,6 +147,90 @@ test.describe('Markdown', () => {
   });
 });
 
+test.describe('Markdown on a pull request', () => {
+  const REPO = 'https://bitbucket.org/example/checkout-api';
+  const refs: HostRefs = {
+    commitUrl: (sha) => `${REPO}/commits/${sha}`,
+    pullUrl: (number) => `${REPO}/pull-requests/${number}`,
+    people: ['Ananth', 'Ananth Samuel'],
+    logins: false,
+  };
+  const SHA = '9c1e4b7d2f0a6e3b8c5d1f4a7e0b3c6d9f2a5e8b';
+  const inline = (source: string, readWith = refs): Inline[] => {
+    const block = parseMarkdown(source, readWith)[0];
+    return block?.t === 'paragraph' ? block.children : [];
+  };
+
+  test('a commit hash links to the commit on the host and reads as its first 7 characters', () => {
+    expect(inline(`Fixed in ${SHA}.`)).toEqual([
+      { t: 'text', text: 'Fixed in ' },
+      { t: 'commit', sha: '9c1e4b7', href: `${REPO}/commits/${SHA}` },
+      { t: 'text', text: '.' },
+    ]);
+    expect(inline('See 9c1e4b7 here')[1]).toEqual({ t: 'commit', sha: '9c1e4b7', href: `${REPO}/commits/9c1e4b7` });
+  });
+
+  test('a word of only letters or only digits, a short one or part of a longer word is no commit', () => {
+    for (const text of [
+      'deadbeef',
+      '12345678',
+      'abc12',
+      'x9c1e4b7',
+      '9c1e4b7z',
+      'id 3f2a1b4c-9d8e-4f7a',
+      'see example.com/builds/a1b2c3d4',
+    ])
+      expect(inline(text).some((node) => node.t === 'commit')).toBe(false);
+  });
+
+  test('#123 links to that pull request', () => {
+    expect(inline('Follows #12, not a#3.')).toEqual([
+      { t: 'text', text: 'Follows ' },
+      { t: 'link', href: `${REPO}/pull-requests/12`, children: [{ t: 'text', text: '#12' }] },
+      { t: 'text', text: ', not a#3.' },
+    ]);
+  });
+
+  test('code spans, fences, raw code tags and links keep hashes and numbers as text', () => {
+    const blocks = parseMarkdown(
+      `\`${SHA}\` <code>9c1e4b7</code> [#12 and 9c1e4b7](https://example.com) <a href="https://example.com">#4</a>\n\n\`\`\`\n#12 ${SHA}\n\`\`\``,
+      refs,
+    );
+    const nodes = JSON.stringify(blocks);
+    expect(nodes).not.toContain('"t":"commit"');
+    expect(nodes).not.toContain('pull-requests');
+    expect(blocks[1]).toEqual({ t: 'code', lang: '', text: `#12 ${SHA}` });
+  });
+
+  test('a package scope is no mention', () => {
+    expect(inline('bumps @types/node', { ...refs, logins: true }).some((node) => node.t === 'person')).toBe(false);
+  });
+
+  test('@Name of a person on the pull request reads as a mention, the longest name first', () => {
+    expect(inline('Thanks @Ananth Samuel and @Ananth, cc me@example.com')).toEqual([
+      { t: 'text', text: 'Thanks ' },
+      { t: 'person', name: 'Ananth Samuel' },
+      { t: 'text', text: ' and ' },
+      { t: 'person', name: 'Ananth' },
+      { t: 'text', text: ', cc me@example.com' },
+    ]);
+  });
+
+  test('a GitHub @login reads as a mention only where logins are on', () => {
+    expect(inline('ask @octo-cat')).toEqual([{ t: 'text', text: 'ask @octo-cat' }]);
+    expect(inline('ask @octo-cat', { ...refs, logins: true })).toEqual([
+      { t: 'text', text: 'ask ' },
+      { t: 'person', name: 'octo-cat' },
+    ]);
+  });
+
+  test('with no refs, hashes, numbers and mentions stay text', () => {
+    expect(parseMarkdown(`Fixed in ${SHA} for #12, thanks @Ananth`)).toEqual([
+      { t: 'paragraph', children: [{ t: 'text', text: `Fixed in ${SHA} for #12, thanks @Ananth` }] },
+    ]);
+  });
+});
+
 test.describe('Markdown limits', () => {
   const SIZE = 2 * 1024 * 1024;
   const backtickRuns = (() => {
@@ -181,6 +265,25 @@ test.describe('Markdown limits', () => {
     test(`${name} parses in under a second`, () => {
       const started = performance.now();
       parseMarkdown(source);
+      expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+  const pullRequest: HostRefs = {
+    commitUrl: (sha) => `https://github.com/example/app/commit/${sha}`,
+    pullUrl: (number) => `https://github.com/example/app/pull/${number}`,
+    people: ['Ananth', 'Ananth Samuel'],
+    logins: true,
+  };
+  const onPullRequest: Record<string, string> = {
+    'one long run of hex': 'a1'.repeat(SIZE / 2),
+    'hex words': 'a1b2c3d4 '.repeat(SIZE / 9),
+    'mentions with no name': '@ '.repeat(SIZE / 2),
+    'pull numbers': '#1 '.repeat(SIZE / 3),
+  };
+  for (const [name, source] of Object.entries(onPullRequest))
+    test(`${name} on a pull request parses in under a second`, () => {
+      const started = performance.now();
+      parseMarkdown(source, pullRequest);
       expect(performance.now() - started).toBeLessThan(1000);
     });
 

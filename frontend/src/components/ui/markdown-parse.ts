@@ -11,7 +11,22 @@ export type Inline =
   | { t: 'del'; children: Inline[] }
   | { t: 'link'; href: string; children: Inline[] }
   | { t: 'image'; alt: string; src: string }
-  | { t: 'html'; html: string };
+  | { t: 'html'; html: string }
+  | { t: 'commit'; sha: string; href: string }
+  | { t: 'person'; name: string };
+
+/**
+ * What a pull request's text links and marks, the way its Git host draws it: commit hashes and `#123` link to the host,
+ * and `@Name` for a person on the pull request, or any `@login` where `logins` is on, reads as a chip.
+ */
+export type HostRefs = {
+  commitUrl: ((sha: string) => string) | null;
+  pullUrl: ((number: number) => string) | null;
+  /** Names `@Name` may match. */
+  people: readonly string[];
+  /** GitHub's `@login`: on GitHub any `@word` is a mention; on Bitbucket a name has spaces and comes from `people`. */
+  logins: boolean;
+};
 
 type ListItem = { checked: boolean | null; children: Block[] };
 export type Block =
@@ -92,6 +107,9 @@ type Scan = {
   addressSkip: number;
   /** The next `-->` found, or -1 when no more follow. */
   commentEnd: number | null;
+  refs: HostRefs | null;
+  /** How many raw `<a>`, `<code>` and like tags are open: text inside them links nothing. */
+  rawOpen: number;
 };
 
 /** The span that opens at `at`, searched to its closer once per kind until a search finds none. */
@@ -143,6 +161,9 @@ function codeAt(text: string, at: number, scan: Scan): [Inline[], number] {
   return [[{ t: 'code', text: text.slice(end, close).trim() }], close + size - at];
 }
 
+/** Raw tags whose text links nothing: a hash in `<code>` stays code. */
+const RAW_LINKLESS = new Set(['a', 'code', 'kbd', 'pre', 'samp', 'tt']);
+
 /** Inline HTML at `at`: a comment, an autolink `<https://…>` or one open or closing tag. */
 function htmlAt(text: string, at: number, scan: Scan): [Inline[], number] | null {
   if (text.startsWith('<!--', at)) {
@@ -160,7 +181,42 @@ function htmlAt(text: string, at: number, scan: Scan): [Inline[], number] | null
   }
   const tag = sticky(TAG, text, at);
   if (!tag || !isHtmlName(tag[1] ?? tag[2] ?? '')) return null;
+  if (RAW_LINKLESS.has((tag[1] ?? '').toLowerCase()) && !tag[0].endsWith('/>')) scan.rawOpen++;
+  if (RAW_LINKLESS.has((tag[2] ?? '').toLowerCase())) scan.rawOpen = Math.max(0, scan.rawOpen - 1);
   return [[{ t: 'html', html: tag[0] }], tag[0].length];
+}
+
+const SHA = /[0-9a-f]{7,40}(?![\w-])/y;
+const PULL = /#(\d+)(?!\w)/y;
+// A `/` after it is a package scope (`@types/node`), not a person.
+const LOGIN = /@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})(?![\w/-])/y;
+const isWord = (char: string | undefined) => char !== undefined && /[\w-]/.test(char);
+/** A hash after `/` or `.` is part of a path or an address with no scheme (`example.com/builds/a1b2c3d`). */
+const inPath = (char: string | undefined) => char === '/' || char === '.';
+
+/** A commit hash, `#123` or `@mention` at `at`, read only outside links and code. */
+function refAt(text: string, at: number, scan: Scan, refs: HostRefs): [Inline[], number] | null {
+  const char = text[at] ?? '';
+  if (scan.rawOpen > 0 || at < scan.addressSkip || isWord(text[at - 1])) return null;
+  if (refs.commitUrl && /[0-9a-f]/.test(char) && !inPath(text[at - 1])) {
+    const sha = sticky(SHA, text, at)?.[0];
+    if (sha && /[a-f]/.test(sha) && /\d/.test(sha)) {
+      const href = safeHref(refs.commitUrl(sha));
+      if (href) return [[{ t: 'commit', sha: sha.slice(0, 7), href }], sha.length];
+    }
+  }
+  if (refs.pullUrl && char === '#') {
+    const pull = sticky(PULL, text, at);
+    const href = pull ? safeHref(refs.pullUrl(Number(pull[1]))) : null;
+    if (pull && href) return [[{ t: 'link', href, children: [{ t: 'text', text: pull[0] }] }], pull[0].length];
+  }
+  if (char === '@') {
+    const name = refs.people.find((person) => text.startsWith(person, at + 1) && !isWord(text[at + 1 + person.length]));
+    if (name !== undefined) return [[{ t: 'person', name }], name.length + 1];
+    const login = refs.logins ? sticky(LOGIN, text, at) : null;
+    if (login) return [[{ t: 'person', name: login[1] ?? '' }], login[0].length];
+  }
+  return null;
 }
 
 /** One inline element read at `at`: the node and the length it took, or null when none starts there. */
@@ -176,21 +232,21 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
     const link = linkAt(LINK, text, at, scan);
     if (!link) return null;
     const href = safeHref(link[2] ?? '');
-    const children = parseInline(link[1] ?? '');
+    const children = parseInline(link[1] ?? '', null);
     return [href ? [{ t: 'link', href, children }] : children, link[0].length];
   }
   if ((char === '*' || char === '_') && text[at + 1] === char && solid(text[at + 2])) {
     const strong = span(scan, char + char, STRONG, text, at);
-    if (strong) return [[{ t: 'strong', children: parseInline(strong[2] ?? '') }], strong[0].length];
+    if (strong) return [[{ t: 'strong', children: parseInline(strong[2] ?? '', spanRefs(scan)) }], strong[0].length];
   }
   if (char === '~' && text[at + 1] === '~' && solid(text[at + 2])) {
     const del = span(scan, '~~', DEL, text, at);
-    if (del) return [[{ t: 'del', children: parseInline(del[1] ?? '') }], del[0].length];
+    if (del) return [[{ t: 'del', children: parseInline(del[1] ?? '', spanRefs(scan)) }], del[0].length];
   }
   if (char === '*' || (char === '_' && !/[A-Za-z0-9]/.test(text[at - 1] ?? ''))) {
     if (solid(text[at + 1], char)) {
       const em = span(scan, char, char === '*' ? EM_STAR : EM_UNDERSCORE, text, at);
-      if (em) return [[{ t: 'em', children: parseInline(em[1] ?? '') }], em[0].length];
+      if (em) return [[{ t: 'em', children: parseInline(em[1] ?? '', spanRefs(scan)) }], em[0].length];
     }
   }
   if (char === 'h' && at >= scan.addressSkip) {
@@ -204,16 +260,27 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
       scan.addressSkip = at + found.length;
     }
   }
-  return null;
+  return scan.refs ? refAt(text, at, scan, scan.refs) : null;
 }
+
+/** The refs a span's text reads with: none inside a raw link or code tag. */
+const spanRefs = (scan: Scan) => (scan.rawOpen > 0 ? null : scan.refs);
 
 /**
  * Text with `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, images, bare addresses and inline HTML read out
  * of it.
  */
-function parseInline(text: string): Inline[] {
+function parseInline(text: string, refs: HostRefs | null): Inline[] {
   const out: Inline[] = [];
-  const scan: Scan = { failed: new Map(), runs: null, middle: null, addressSkip: 0, commentEnd: null };
+  const scan: Scan = {
+    failed: new Map(),
+    runs: null,
+    middle: null,
+    addressSkip: 0,
+    commentEnd: null,
+    refs,
+    rawOpen: 0,
+  };
   const push = (node: Inline) => {
     const last = out.at(-1);
     if (node.t === 'text' && last?.t === 'text') last.text += node.text;
@@ -302,13 +369,13 @@ function headingText(raw: string): string {
   return end > 0 && end < text.length && /\s/.test(text[end - 1] ?? '') ? text.slice(0, end).trimEnd() : text;
 }
 
-const cells = (line: string) =>
+const cells = (line: string, refs: HostRefs | null) =>
   line
     .trim()
     .replace(/^\|/, '')
     .replace(/(?<!\\)\|$/, '')
     .split(/(?<!\\)\|/)
-    .map((cell) => parseInline(cell.trim().replace(/\\\|/g, '|')));
+    .map((cell) => parseInline(cell.trim().replace(/\\\|/g, '|'), refs));
 
 const opensBlock = (line: string, next: string) =>
   HEADING.test(line) ||
@@ -328,7 +395,7 @@ function nextFilled(lines: string[], from: number): number {
 }
 
 /** Reads the list that starts at `lines[from]`; returns it and the index after it. */
-function readList(lines: string[], from: number, depth: number): [Block, number] {
+function readList(lines: string[], from: number, depth: number, refs: HostRefs | null): [Block, number] {
   const first = ITEM.exec(lines[from] ?? '');
   const base = first?.[1]?.length ?? 0;
   const ordered = /\d/.test(first?.[2] ?? '');
@@ -356,7 +423,7 @@ function readList(lines: string[], from: number, depth: number): [Block, number]
     }
     const task = TASK.exec(body[0] ?? '');
     if (task) body[0] = task[2] ?? '';
-    items.push({ checked: task ? task[1] !== ' ' : null, children: parseLines(body, depth + 1) });
+    items.push({ checked: task ? task[1] !== ' ' : null, children: parseLines(body, refs, depth + 1) });
     // A blank line between items does not end the list while the next line is an item of it.
     const next = nextFilled(lines, at);
     if (next > at && ITEM.test(lines[next] ?? '') && indentOf(lines[next] ?? '') === base) at = next;
@@ -364,7 +431,7 @@ function readList(lines: string[], from: number, depth: number): [Block, number]
   return [{ t: 'list', ordered, start: ordered ? Number.parseInt(first?.[2] ?? '1', 10) : 1, items }, at];
 }
 
-function parseLines(lines: string[], depth = 0): Block[] {
+function parseLines(lines: string[], refs: HostRefs | null, depth = 0): Block[] {
   const nests = depth < MAX_NESTING;
   const out: Block[] = [];
   let at = 0;
@@ -394,7 +461,11 @@ function parseLines(lines: string[], depth = 0): Block[] {
     }
     const heading = HEADING.exec(line);
     if (heading) {
-      out.push({ t: 'heading', level: heading[1]?.length ?? 1, children: parseInline(headingText(heading[2] ?? '')) });
+      out.push({
+        t: 'heading',
+        level: heading[1]?.length ?? 1,
+        children: parseInline(headingText(heading[2] ?? ''), refs),
+      });
       at++;
       continue;
     }
@@ -406,21 +477,21 @@ function parseLines(lines: string[], depth = 0): Block[] {
     if (nests && QUOTE.test(line)) {
       const inner: string[] = [];
       while (at < lines.length && QUOTE.test(lines[at] ?? '')) inner.push(QUOTE.exec(lines[at++] ?? '')?.[1] ?? '');
-      out.push({ t: 'quote', children: parseLines(inner, depth + 1) });
+      out.push({ t: 'quote', children: parseLines(inner, refs, depth + 1) });
       continue;
     }
     if (nests && ITEM.test(line)) {
-      const [list, next] = readList(lines, at, depth);
+      const [list, next] = readList(lines, at, depth, refs);
       out.push(list);
       at = next;
       continue;
     }
     if (line.includes('|') && tableRule(lines[at + 1] ?? '') && (lines[at + 1] ?? '').includes('-')) {
-      const head = cells(line);
+      const head = cells(line, refs);
       const rows: Inline[][][] = [];
       at += 2;
       while (at < lines.length && (lines[at] ?? '').trim() !== '' && (lines[at] ?? '').includes('|'))
-        rows.push(cells(lines[at++] ?? ''));
+        rows.push(cells(lines[at++] ?? '', refs));
       out.push({ t: 'table', head, rows });
       continue;
     }
@@ -428,12 +499,19 @@ function parseLines(lines: string[], depth = 0): Block[] {
     at++;
     while (at < lines.length && (lines[at] ?? '').trim() !== '' && !opensBlock(lines[at] ?? '', lines[at + 1] ?? ''))
       text.push((lines[at++] ?? '').trim());
-    out.push({ t: 'paragraph', children: parseInline(text.join('\n')) });
+    out.push({ t: 'paragraph', children: parseInline(text.join('\n'), refs) });
   }
   return out;
 }
 
-/** Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code, rules and HTML. */
-export function parseMarkdown(source: string): Block[] {
-  return parseLines(source.replace(/\r\n?/g, '\n').split('\n'));
+/**
+ * Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code, rules and HTML. With
+ * `refs`, commit hashes, `#123` and mentions in its text read as the Git host draws them.
+ */
+export function parseMarkdown(source: string, refs: HostRefs | null = null): Block[] {
+  // Longest name first, so `@Ananth Samuel` is not read as `@Ananth`.
+  const people = refs
+    ? [...new Set(refs.people)].filter((name) => name !== '').sort((a, b) => b.length - a.length)
+    : [];
+  return parseLines(source.replace(/\r\n?/g, '\n').split('\n'), refs && { ...refs, people });
 }

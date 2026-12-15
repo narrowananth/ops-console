@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PrChecks, PrReviewState, PrState } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
-import { BitbucketHost, diffFiles } from '../src/workspace/bitbucket-host';
+import { BitbucketHost, diffFiles, withMentionNames } from '../src/workspace/bitbucket-host';
 
 const bkt = path.join(import.meta.dirname, 'fakes', 'bkt.mjs');
 
@@ -115,5 +115,15 @@ describe('Bitbucket through bkt', () => {
         ],
       },
     ]);
+  });
+
+  it('writes a mention as the name the HTML gives it, and keeps an id it does not name', () => {
+    const raw = '@{712020:aa-1} and @{557058:bb-2} review at a7a42b0';
+    const html =
+      '<p><span class="ap-mention" data-atlassian-id="712020:aa-1">@Ada &amp; Co</span> and @{557058:bb-2} review</p>';
+    expect(withMentionNames(raw, html)).toBe('@Ada & Co and @{557058:bb-2} review at a7a42b0');
+    expect(withMentionNames(raw, null)).toBe(raw);
+    const apostrophe = '<span data-atlassian-id="712020:aa-1">@Ann O&#x27;Brien</span>';
+    expect(withMentionNames('@{712020:aa-1} hi', apostrophe)).toBe("@Ann O'Brien hi");
   });
 });
