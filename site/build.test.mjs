@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { build, DOCS, markdown, siteHref } from './build.mjs';
+import { build, connectorGroups, DOCS, markdown, sections, siteHref } from './build.mjs';
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist');
 
@@ -430,7 +430,7 @@ test('the docs home lists every page under its sidebar group, and each page mark
   }
 });
 
-test('the docs name the Console relay as the default hub, run recovery, Full as the default Access mode, and masked secrets', async () => {
+test('the docs name the Console relay as the default hub, run recovery, Full access as the default Access mode, and masked secrets', async () => {
   await build();
   const accounts = await readFile(path.join(dist, 'docs', 'claude-accounts', 'index.html'), 'utf8');
   assert.match(
@@ -441,7 +441,11 @@ test('the docs name the Console relay as the default hub, run recovery, Full as 
   const sessions = await readFile(path.join(dist, 'docs', 'sessions', 'index.html'), 'utf8');
   assert.match(sessions, /<h2 id="when-a-run-is-cut-off">/);
   assert.match(sessions, /5 seconds, 30 seconds, then 2 minutes/);
-  assert.match(sessions, /<td>Full<\/td><td>bypassPermissions<\/td><td>The default\./, 'Full is the default mode');
+  assert.match(
+    sessions,
+    /<td>Full access<\/td><td>bypassPermissions<\/td><td>The default\./,
+    'Full access is the default mode',
+  );
   const safety = await readFile(path.join(dist, 'docs', 'safety', 'index.html'), 'utf8');
   const [secrets] = safety.match(/<h2 id="secrets">[\s\S]*?(?=<h2 )/) ?? [];
   assert.ok(secrets, 'Safety has a Secrets section');
@@ -451,4 +455,92 @@ test('the docs name the Console relay as the default hub, run recovery, Full as 
   const monitor = await readFile(path.join(dist, 'docs', 'monitor', 'index.html'), 'utf8');
   assert.match(monitor, /<strong>Insights<\/strong>/);
   assert.match(monitor, /<strong>Failures<\/strong>/);
+});
+
+test('search.json indexes every docs page by section, with anchors that exist on the page', async () => {
+  await build();
+  const index = JSON.parse(await readFile(path.join(dist, 'search.json'), 'utf8'));
+  assert.deepEqual(
+    index.map(({ url }) => url),
+    DOCS.map(({ slug }) => `/docs/${slug}/`),
+  );
+  for (const { url, title, group, sections: parts } of index) {
+    assert.ok(title && group, `${url} has a title and a group`);
+    const page = await readFile(path.join(dist, url, 'index.html'), 'utf8');
+    for (const { id, text } of parts) {
+      if (id) assert.match(page, new RegExp(`id="${id}"`), `${url}#${id} is on the page`);
+      assert.doesNotMatch(text, /<a href=|<\/[a-z]+>|&[a-z]+;/, `${url}#${id} holds text, not markup`);
+    }
+  }
+  const sessions = index.find(({ url }) => url === '/docs/sessions/');
+  const modes = sessions.sections.find(({ id }) => id === 'access-modes');
+  assert.match(modes.text, /bypassPermissions/, 'a section holds the text of its tables');
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  assert.match(home, /data-search="\/search\.json"/, 'the header search reads the index');
+});
+
+test('sections cuts a page at its h2 and h3 headings and keeps the text before the first', () => {
+  const { html } = markdown(
+    ['# Page', '', 'Intro.', '', '## One', '', 'First.', '', '### Sub', '', 'Deeper `x`.'].join('\n'),
+  );
+  assert.deepEqual(sections(html, 'Page'), [
+    { heading: 'Page', id: '', text: 'Intro.' },
+    { heading: 'One', id: 'one', text: 'First.' },
+    { heading: 'Sub', id: 'sub', text: 'Deeper x .' },
+  ]);
+});
+
+test('each docs page lists its sections on this page, each h3 under its h2, with an edit link', async () => {
+  await build();
+  const page = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
+  const [toc] = page.match(/<nav class="docs-toc"[\s\S]*?<\/nav>/) ?? [];
+  assert.ok(toc, 'the Connectors page has an On this page list');
+  const h2s = [...page.matchAll(/<h2 id="([^"]+)">/g)].map(([, id]) => id);
+  assert.deepEqual(
+    [...toc.matchAll(/class="toc-h2" href="#([^"]+)"/g)].map(([, id]) => id),
+    h2s,
+  );
+  assert.match(
+    toc,
+    /class="toc-h2" href="#cloudwatch-logs">CloudWatch logs<\/a><div class="toc-subs"><a class="toc-h3" href="#what-a-scan-reads">/,
+    'an h3 sits under its own h2',
+  );
+  assert.match(
+    toc,
+    /href="https:\/\/github\.com\/narrowananth\/ops-console\/edit\/main\/site\/content\/docs\/connectors\.md"/,
+  );
+});
+
+test('the home page Connectors explorer lists every Connector the app has, in its Integrations groups', async () => {
+  await build();
+  const source = await readFile(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared', 'src', 'connectors.ts'),
+    'utf8',
+  );
+  const block = source.slice(source.indexOf('export const CONNECTOR_NAMES'));
+  const names = [...block.slice(0, block.indexOf('};')).matchAll(/\]:\s*'([^']+)'/g)].map(([, name]) => name);
+  assert.equal(names.length, 30);
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  const listed = [...home.matchAll(/<li class="cx-card"[^>]*>[\s\S]*?<b>([^<]+)<\/b>/g)].map(([, name]) => name);
+  assert.deepEqual(listed.toSorted(), names.toSorted());
+  const groups = [
+    ...home.matchAll(
+      /<section class="cx-group" data-group="[^"]+"[^>]*><div class="cx-group-head"><h3[^>]*>([^<]+)<\/h3>/g,
+    ),
+  ].map(([, title]) => title);
+  assert.deepEqual(groups, [
+    'Code &amp; tickets',
+    'Logs &amp; monitoring',
+    'Docs &amp; design',
+    'Run &amp; ship',
+    'Chat',
+  ]);
+  const [code] = home.match(/data-group="code-tickets"[\s\S]*?<\/section>/) ?? [];
+  assert.match(code, /<b>GitHub<\/b><small>gh CLI \+ GitHub MCP<\/small>/, 'each card says how the console reaches it');
+  assert.match(home, /data-filter="all" aria-pressed="true">All <span class="filter-n">30<\/span>/);
+  assert.deepEqual(
+    (await connectorGroups()).map(({ connectors }) => connectors.length),
+    [6, 6, 6, 8, 4],
+  );
+  assert.doesNotMatch(home, /\{\{|<!-- connectors -->/, 'no placeholder is left');
 });

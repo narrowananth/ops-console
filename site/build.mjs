@@ -41,13 +41,14 @@ export const DOCS = [
     slug: 'connectors',
     title: 'Connectors',
     group: 'Use the console',
-    blurb: 'The twenty-one Connectors, the programs on your Mac, and how each log source is read.',
+    blurb: 'The thirty Connectors, the programs on your Mac, and how each log source is read.',
   },
   {
     slug: 'google',
-    title: 'Google Docs, Sheets and Drive',
+    title: 'Google Docs, Sheets, Drive and Gmail',
     group: 'Use the console',
-    blurb: 'One Google sign-in for every Claude account, what the agent may do with your files, and how to revoke it.',
+    blurb:
+      'One Google sign-in for every Claude account, what the agent may do with your files and mail, and how to revoke it.',
   },
   {
     slug: 'claude-accounts',
@@ -235,6 +236,112 @@ function summary(source) {
   return { title, description };
 }
 
+/** The text between `start` and the next `end` in `source`, or an error naming what the build could not find. */
+function block(source, start, end, file) {
+  const from = source.indexOf(start);
+  if (from === -1) throw new Error(`site build: ${file} has no ${start}`);
+  return source.slice(from, source.indexOf(end, from));
+}
+
+/**
+ * The Connectors in the groups of the Integrations page, read from the app's own source so the home page lists what
+ * the app does: names and routes from `shared/src/connectors.ts`, groups from `frontend/src/integrations/groups.ts`.
+ * A Connector no group names goes in the last group, as in the app.
+ */
+export async function connectorGroups() {
+  const connectorsFile = 'shared/src/connectors.ts';
+  const groupsFile = 'frontend/src/integrations/groups.ts';
+  const source = await read(path.join(root, connectorsFile));
+  const groupsSource = await read(path.join(root, groupsFile));
+  const pairs = (text) =>
+    new Map([...text.matchAll(/\[ConnectorId\.(\w+)\]:\s*'([^']+)'/g)].map(([, id, v]) => [id, v]));
+  const names = pairs(block(source, 'export const CONNECTOR_NAMES', '};', connectorsFile));
+  const via = pairs(block(source, 'export const CONNECTOR_VIA', '};', connectorsFile));
+  const groups = [
+    ...block(groupsSource, 'export const SERVICE_GROUPS', '];', groupsFile).matchAll(
+      /\{\s*id:\s*ServiceGroup\.(\w+),\s*title:\s*'([^']+)',\s*sub:\s*'([^']+)'\s*\}/g,
+    ),
+  ].map(([, key, title, sub]) => ({ key, id: slugify(title), title, sub, connectors: [] }));
+  const members = block(groupsSource, 'const MEMBERS', '};', groupsFile);
+  const placed = new Set();
+  for (const [, key, list] of members.matchAll(/\[ServiceGroup\.(\w+)\]:\s*\[([^\]]*)\]/g)) {
+    const group = groups.find((item) => item.key === key);
+    for (const [, id] of list.matchAll(/ConnectorId\.(\w+)/g)) {
+      group?.connectors.push({ name: names.get(id), via: via.get(id) });
+      placed.add(id);
+    }
+  }
+  for (const [id, name] of names) {
+    if (!placed.has(id)) groups.at(-1)?.connectors.push({ name, via: via.get(id) });
+  }
+  if (names.size === 0 || groups.length === 0) throw new Error('site build: found no Connectors or no groups');
+  return groups.filter((group) => group.connectors.length > 0);
+}
+
+/** Two letters for a Connector's tile: its initials, or its first two letters for a one-word name. */
+const monogram = (name) => {
+  const words = name.split(/\s+/);
+  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+};
+
+/** The Connectors explorer on the home page: every group with its Connectors, which site.js filters. */
+function connectorExplorer(groups) {
+  const total = groups.reduce((sum, group) => sum + group.connectors.length, 0);
+  const filters = [
+    `<button type="button" class="filter" data-filter="all" aria-pressed="true">All <span class="filter-n">${total}</span></button>`,
+    ...groups.map(
+      ({ id, title, connectors }) =>
+        `<button type="button" class="filter" data-filter="${id}" aria-pressed="false">${escapeHtml(title)} <span class="filter-n">${connectors.length}</span></button>`,
+    ),
+  ].join('');
+  const sections = groups
+    .map(
+      ({ id, title, sub, connectors }) =>
+        `<section class="cx-group" data-group="${id}" aria-labelledby="cx-${id}"><div class="cx-group-head"><h3 id="cx-${id}">${escapeHtml(title)}</h3><p>${escapeHtml(sub)}</p></div><ul class="cx-grid">${connectors
+          .map(
+            ({ name, via }) =>
+              `<li class="cx-card" data-name="${escapeHtml(`${name} ${via ?? ''}`.toLowerCase())}"><span class="cx-tile" aria-hidden="true">${escapeHtml(monogram(name))}</span><span class="cx-text"><b>${escapeHtml(name)}</b><small>${escapeHtml(via ?? '')}</small></span></li>`,
+          )
+          .join('')}</ul></section>`,
+    )
+    .join('');
+  return `<div class="cx" data-connectors>
+  <div class="cx-bar" hidden>
+    <div class="cx-filters" role="group" aria-label="Show a group">${filters}</div>
+    <label class="cx-search"><span class="sr-only">Find a Connector</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Find a Connector" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <p class="cx-count" aria-live="polite"></p>
+  ${sections}
+  <p class="cx-empty" hidden>No Connector matches. The <a href="/docs/connectors/">Connectors page</a> lists every one.</p>
+</div>`;
+}
+
+/** Tags stripped and whitespace folded: the text a search matches. */
+const plain = (html) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** A docs page cut at its h2 and h3 headings, for the search index: each part's heading, anchor and text. */
+export function sections(html, title) {
+  const parts = html.split(/(?=<h[23] id=")/);
+  return parts
+    .map((part, index) => {
+      const heading = /^<h[23] id="([^"]+)">([\s\S]*?)<\/h[23]>/.exec(part);
+      return {
+        heading: heading ? plain(heading[2]) : index === 0 ? title : '',
+        id: heading?.[1] ?? '',
+        text: plain(heading ? part.slice(heading[0].length) : part.replace(/<h1[^>]*>[\s\S]*?<\/h1>/, '')),
+      };
+    })
+    .filter((part) => part.text !== '' || part.id !== '');
+}
+
 /** Sends a link in the repo's own Markdown to its place on the site or on GitHub. */
 export function siteHref(target) {
   const known = {
@@ -339,11 +446,21 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
     <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
     <nav class="nav" aria-label="Main">${nav}</nav>
     <div class="top-actions">
+      <button class="search-open" type="button" data-search-open hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">Search docs</span><kbd aria-hidden="true">/</kbd></button>
       <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">${SUN}${MOON}</button>
       <a class="button primary small" href="/docs/install/">Install</a>
     </div>
   </div>
 </header>
+<dialog class="search" aria-label="Search the docs" data-search="/search.json">
+  <div class="search-box">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="text" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" aria-label="Search the docs" placeholder="Search the docs" autocomplete="off" spellcheck="false">
+    <button type="button" class="search-close" data-search-close><kbd>Esc</kbd><span class="sr-only">Close search</span></button>
+  </div>
+  <ul class="search-results" id="search-results" role="listbox" aria-label="Results"></ul>
+  <p class="search-status" aria-live="polite">Type to search every docs page.</p>
+</dialog>
 <main id="main">
 ${body}
 </main>
@@ -387,20 +504,34 @@ function docsSide(slug) {
   return `<nav class="docs-side" aria-label="Docs">${groups}</nav>`;
 }
 
-/** The docs grid: sidebar, `article`, and the page's own sections when it has more than one. */
-function docsBody(slug, article, headings) {
-  const sections = headings.filter((heading) => heading.level === 2);
-  const toc =
-    sections.length > 1
-      ? `<nav class="docs-toc" aria-label="On this page"><h2>On this page</h2>${sections
-          .map((heading) => `<a href="#${heading.id}">${escapeHtml(heading.text)}</a>`)
-          .join('')}</nav>`
+/**
+ * The docs grid: sidebar, `article`, and the page's own sections when it has more than one, each h2 with its h3s
+ * under it. `source` names the Markdown file the "Edit this page" link opens on GitHub.
+ */
+function docsBody(slug, article, headings, source) {
+  const toc = [];
+  for (const heading of headings) {
+    if (heading.level === 2) toc.push({ ...heading, subs: [] });
+    else if (heading.level === 3 && toc.length > 0) toc.at(-1).subs.push(heading);
+  }
+  const link = (heading, className) => `<a class="${className}" href="#${heading.id}">${escapeHtml(heading.text)}</a>`;
+  const nav =
+    toc.length > 1
+      ? `<nav class="docs-toc" aria-label="On this page"><h2>On this page</h2>${toc
+          .map(
+            (heading) =>
+              `${link(heading, 'toc-h2')}${heading.subs.length > 0 ? `<div class="toc-subs">${heading.subs.map((sub) => link(sub, 'toc-h3')).join('')}</div>` : ''}`,
+          )
+          .join(
+            '',
+          )}${source ? `<a class="toc-edit" href="${REPO}/edit/main/${source}">Edit this page on GitHub</a>` : ''}<a class="toc-top" href="#main">Back to top</a></nav>`
       : '';
-  return `<div class="wrap docs">
+  return `<div class="progress" aria-hidden="true"></div>
+<div class="wrap docs">
   ${docsSide(slug)}
   <article class="prose">${article}
   </article>
-  ${toc}
+  ${nav}
 </div>`;
 }
 
@@ -425,7 +556,13 @@ export async function build() {
   }
   const pages = [];
 
-  const home = await read(path.join(here, 'content', 'index.html'));
+  const { version } = JSON.parse(await read(path.join(root, 'package.json')));
+  const groups = await connectorGroups();
+  const connectorCount = groups.reduce((sum, group) => sum + group.connectors.length, 0);
+  const home = (await read(path.join(here, 'content', 'index.html')))
+    .replaceAll('{{version}}', escapeHtml(version))
+    .replaceAll('{{connector-count}}', String(connectorCount))
+    .replace('<!-- connectors -->', connectorExplorer(groups));
   await write(
     'index.html',
     layout({
@@ -457,29 +594,40 @@ export async function build() {
       title: 'Docs',
       description: indexSummary.description,
       url: '/docs/',
-      body: docsBody('', `${rendered.html}${cards}`, [
-        ...rendered.headings,
-        ...GROUPS.map(({ group, id }) => ({ level: 2, id, text: group })),
-      ]),
+      body: docsBody(
+        '',
+        `${rendered.html}${cards}`,
+        [...rendered.headings, ...GROUPS.map(({ group, id }) => ({ level: 2, id, text: group }))],
+        'site/content/docs/index.md',
+      ),
     }),
   );
   pages.push('/docs/');
 
+  const search = [];
   for (const { slug, group } of DOCS) {
     const source = await read(path.join(here, 'content', 'docs', `${slug}.md`));
     const { html, headings } = markdown(source, siteHref);
     const { title, description } = summary(source);
+    search.push({ title, url: `/docs/${slug}/`, group, sections: sections(html, title) });
     await write(
       `docs/${slug}/index.html`,
       layout({
         title,
         description,
         url: `/docs/${slug}/`,
-        body: docsBody(slug, `<p class="kicker">${escapeHtml(group)}</p>${html}${pager(slug)}`, headings),
+        body: docsBody(
+          slug,
+          `<p class="kicker">${escapeHtml(group)}</p>${html}${pager(slug)}`,
+          headings,
+          `site/content/docs/${slug}.md`,
+        ),
       }),
     );
     pages.push(`/docs/${slug}/`);
   }
+
+  await write('search.json', JSON.stringify(search));
 
   for (const [file, slug] of [
     ['PRIVACY.md', 'privacy'],
