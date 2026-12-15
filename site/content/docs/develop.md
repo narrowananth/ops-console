@@ -20,7 +20,7 @@ The Browser panel's Inspect button opens Chrome's DevTools. Run `pnpm devtools-f
 
 ## Google sign-in in development
 
-A release build ships a Google OAuth client. A build from source does not, so the Google Connectors say "Google sign-in is not set up in this build". To connect them while developing, create a Desktop app OAuth client in your own Google Cloud project, enable the Docs, Sheets and Drive APIs, and set:
+A release build ships a Google OAuth client. A build from source does not, so the Google Connectors say "Google sign-in is not set up in this build". To connect them while developing, create a Desktop app OAuth client in your own Google Cloud project, enable the Docs, Sheets, Drive and Gmail APIs, and set:
 
 ```
 export OPS_CONSOLE_GOOGLE_CLIENT_ID='<your client id>'

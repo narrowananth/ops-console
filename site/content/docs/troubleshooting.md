@@ -122,7 +122,7 @@ On Accounts & Privacy, under On this machine, choose Open System Settings. Drag 
 
 `<tool> is not installed: install <how>, then Connect again`
 
-Connect needs a program that is not on your login PATH, such as `aws` or `uvx`. Install it with the command the message gives, then press Connect again. Integrations lists the programs Connectors use under Used by Connectors, with Not installed on each missing one.
+Connect needs a program that is not on your login PATH, such as `aws`, `uvx` or `npx`. Install it with the command the message gives, then press Connect again. `bkt` and `slashdocs` name where to get them instead. Integrations lists the programs Connectors use under Used by Connectors, with Not installed on each missing one.
 
 `<tool> is not installed and Homebrew is missing: install Homebrew from brew.sh, then Connect again`
 
@@ -136,7 +136,21 @@ The Install button runs Homebrew, and Homebrew is not installed. Install it from
 
 `install failed: <reason>`
 
-Homebrew's first error line shows on the row until you try again or press Sync. Run the `brew install` command in a terminal to see the whole message. `pup`, `bkt`, `slashdocs`, `npx` and `brew` have no Install button. The row says where to get them.
+Homebrew's last `Error:` line shows on the row until you try again or press Sync. Run the `brew install` command in a terminal to see the whole message. `pup`, `bkt`, `slashdocs`, `npx` and `brew` have no Install button. The row says where to get them.
+
+### CloudWatch logs says the AWS CLI is too old
+
+```
+AWS CLI <version> is too old for `aws login`: it needs 2.32.0. Update it with `brew upgrade awscli`, then Connect again.
+```
+
+`aws login` arrived in AWS CLI 2.32.0. Run `brew upgrade awscli`, or update the CLI the way you installed it, then press Connect again. If you sign in through IAM Identity Center, add an Identity Center profile instead; see [CloudWatch logs](/docs/connectors/#cloudwatch-logs).
+
+### Jenkins says it has no MCP Server plugin
+
+`This Jenkins has no MCP Server plugin. Install it from Manage Jenkins › Plugins; it needs Jenkins 2.541.3 or later.`
+
+Install the MCP Server plugin on Jenkins, upgrading Jenkins first if it is older, then press Connect again.
 
 ### An integration reads `no signed-in Claude account`
 

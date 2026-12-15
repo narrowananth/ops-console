@@ -32,13 +32,13 @@ ops-console open
 
 Current Homebrew refuses a formula from a tap you have not trusted. If `brew trust` is not found, your Homebrew does not ask for it: skip that line.
 
-Homebrew installs only the `ops-console` command. The first command you run installs the app into `~/.ops-console`, from the release Homebrew already downloaded and checked. After `brew upgrade`, the next command installs the new version when yours is older, and restarts a running console. It never installs an older version over a newer one, so `ops-console update` and the console's own update keep working. Homebrew needs to be the native one for your Mac: on Apple silicon that is the one in `/opt/homebrew`.
+Homebrew installs only the `ops-console` command. The first command you run installs the app into `~/.ops-console`, from the release Homebrew already downloaded and checked. After `brew upgrade`, the next command other than `update` or `uninstall` installs the new version when yours is older, and restarts a running console. It never installs an older version over a newer one, so `ops-console update` and the console's own update keep working. Homebrew needs to be the native one for your Mac: on Apple silicon that is the one in `/opt/homebrew`.
 
 ## Start at login
 
 `ops-console start` registers a launchd job that starts the console at login and again if it stops. macOS lists it as Ops Console under System Settings › General › Login Items & Extensions › App Background Activity. Keep it switched on there, or it won't start at login. `ops-console stop` also turns it off, and it stays off across logins until the next `start`.
 
-The console listens on `127.0.0.1:4545`. Set `OPS_CONSOLE_PORT` when you run `start` to use another port. Several browsers can use the console at once, and `ops-console open "Google Chrome"` signs in a browser other than the default.
+The console listens on `127.0.0.1:4545`. Set `OPS_CONSOLE_PORT` when you run `start` to use another port. Set it again on every later `start` and `update`, and after a Homebrew upgrade, or the console goes back to 4545. Several browsers can use the console at once, and `ops-console open "Google Chrome"` signs in a browser other than the default.
 
 ## Commands
 
@@ -55,7 +55,7 @@ The console listens on `127.0.0.1:4545`. Set `OPS_CONSOLE_PORT` when you run `st
 
 ## Update
 
-Run `ops-console update`. It installs the latest release and restarts a running daemon. It keeps the new version and the previous one. The console can also do it: the version at the foot of the sidebar opens a panel with the release notes, Check now and an Update button, and its Update automatically switch installs new versions when no agent runs. The restart stops the agent runs that are going. What changed in each version is in the [release notes](/releases/).
+Run `ops-console update`. It installs the latest release and restarts a running daemon. It keeps the new version and the previous one. The console can also do it: the version at the foot of the sidebar opens a panel with the release notes, Check now and an Update button. While agent runs are going, the button reads Update to the version when idle and waits for them. The Update automatically switch, on at first, installs new versions when no agent runs. `ops-console update` restarts at once and stops the agent runs that are going. What changed in each version is in the [release notes](/releases/).
 
 ## Where things live
 
