@@ -19,7 +19,7 @@ src/
 ├── secrets/            # stored secrets masked in what leaves the daemon
 ├── claude-cli/         # claude mcp add/remove/list/get/login
 ├── mcp/                # MCP Servers, Probe, the mcp-exec launcher, Daemon sign-ins, the Hosted and Google bridges
-├── connectors/         # the Connectors: sign-in, MCP Server, checks
+├── connectors/         # the Connectors: sign-in, MCP Server, checks, Disconnect and Delete
 ├── connections/        # Connections, Access Levels, checks
 ├── repos/              # Repos, local git reads
 ├── agent/              # Sessions, Agent SDK runs, hooks, transcripts, the console's own tools
