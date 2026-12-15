@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { z } from 'zod';
+import { useNarrow } from '../app/ui-store';
 import { PanelRail, PanelToggle, RAIL_BUTTON } from '../components/ui/side-panel';
 import { readStored, useStored } from '../lib/remember';
 
 /**
  * A page with its list on the left and the picked item on the right. The list folds to a strip, and each page
- * remembers its own fold, falling back to the old shared one.
+ * remembers its own fold, falling back to the old shared one. A narrow window starts with the list folded, and an
+ * opened list lies over the page until a pick moves the address.
  */
 export function ListPage({
   page,
@@ -33,11 +36,23 @@ export function ListPage({
   children: ReactNode;
 }) {
   const [before] = useState(() => readStored('workspace.pane-collapsed', z.boolean(), false));
-  const [collapsed, setCollapsed] = useStored(`${page}.pane-collapsed`, z.boolean(), before);
+  const [stored, setStored] = useStored(`${page}.pane-collapsed`, z.boolean(), before);
+  const narrow = useNarrow();
+  const [shown, setShown] = useState(false);
+  const { pathname, search } = useLocation();
+  // An arrow, Home or End moves through the list, which stays open; a click or Enter picks and folds it.
+  const moving = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a pick moves the address, which folds the list again
+  useEffect(() => {
+    if (moving.current) moving.current = false;
+    else setShown(false);
+  }, [pathname, search, narrow]);
+  const collapsed = narrow ? !shown : stored;
+  const setCollapsed = (fold: boolean) => (narrow ? setShown(!fold) : setStored(fold));
   const label = badge > 0 ? `${title}, ${badge} waiting on you` : title;
   return (
     <>
-      {collapsed ? (
+      {(collapsed || narrow) && (
         <PanelRail label={`${title} list`}>
           <PanelToggle open={false} onToggle={() => setCollapsed(false)} />
           <span aria-hidden className="my-1 h-px w-6 bg-line" />
@@ -90,8 +105,19 @@ export function ListPage({
             </button>
           )}
         </PanelRail>
-      ) : (
-        <aside className="flex w-80 flex-none flex-col border-r border-line">
+      )}
+      {!collapsed && (
+        <aside
+          onKeyDownCapture={(event) => {
+            moving.current = /^(Arrow|Home$|End$)/.test(event.key);
+          }}
+          onPointerDownCapture={() => {
+            moving.current = false;
+          }}
+          className={`flex w-80 flex-none flex-col border-r border-line ${
+            narrow ? 'fixed inset-y-0 left-17 z-40 max-w-[calc(100vw-4.25rem)] bg-surface shadow-xl' : ''
+          }`}
+        >
           <div className="mx-3 mt-3.5 mb-2 flex items-center gap-1.5">
             <h2 title={tip} className="m-0 flex-1 text-[15px]">
               {title}

@@ -3,7 +3,7 @@ import type { KeychainHandover, KeychainWait } from '@ops-console/shared';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from './handover-state';
 import { KEYCHAIN_WAIT, type KeychainWaitTracker } from './keychain-wait';
 
-/** The Keychain's state for the console: the wait banner and a refused handover on Accounts & Privacy. */
+/** The Keychain's state for the console: the wait banner and a refused handover on Settings › Accounts. */
 @Controller('terminals')
 export class KeychainController {
   constructor(

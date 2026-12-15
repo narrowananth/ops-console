@@ -62,7 +62,7 @@ export function DayBars({
   const totalOf = (key: string) =>
     days.reduce((all, day) => all + (day.parts.find((part) => part.key === key)?.value ?? 0), 0);
   return (
-    <div className="rounded-xl border border-line bg-card px-5 pt-4 pb-4 shadow-sm">
+    <div className="@container rounded-xl border border-line bg-card px-5 pt-4 pb-4 shadow-sm">
       <div className="mb-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
         {summary.map((one, index) => (
           <div key={one.label}>
@@ -132,13 +132,22 @@ export function DayBars({
                     isToday ? 'font-bold text-text' : 'text-neutral-700'
                   }`}
                 >
-                  {crowded
-                    ? isToday
-                      ? 'today'
-                      : index % every === 0
-                        ? day.short
-                        : ''
-                    : `${day.label}${isToday ? ' · today' : ''}`}
+                  {/* Under 560px: the weekday, a third as many days of a long range, and Today. */}
+                  {isToday ? (
+                    <>
+                      <span className="@max-[560px]:hidden">{crowded ? 'today' : `${day.label} · today`}</span>
+                      <span className="hidden @max-[560px]:inline">Today</span>
+                    </>
+                  ) : crowded ? (
+                    index % every === 0 && (
+                      <span className={index % (every * 3) === 0 ? '' : '@max-[560px]:hidden'}>{day.short}</span>
+                    )
+                  ) : (
+                    <>
+                      <span className="@max-[560px]:hidden">{day.label}</span>
+                      <span className="hidden @max-[560px]:inline">{day.label.split(' ')[0]}</span>
+                    </>
+                  )}
                 </span>
               </>
             );

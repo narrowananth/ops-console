@@ -4,7 +4,7 @@
 // operator's own setup. `mcp add` and `remove` edit `.claude.json` there, in Claude Code's shape. `mcp login` records
 // the server in `fake-mcp-auth.json`; `mcp-fail-add` in the dir makes `mcp add` fail, `FAKE_MCP_LOGIN=fail` makes login fail, `hang` makes it wait,
 // and login without a terminal fails as the real one does.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -152,7 +152,10 @@ To remove this server, run: claude mcp remove "sentry" -s local
     }
     if (project) writeFileSync(projectFile, JSON.stringify(project, null, 2));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(file, JSON.stringify(config, null, 2));
+    // Renamed into place, as Claude Code writes it: a test polling the file never reads half of it.
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(config, null, 2));
+    renameSync(temp, file);
   }
 } else if (command === 'login' || command === 'logout') {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'fake-mcp-auth.json');

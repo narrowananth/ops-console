@@ -614,7 +614,7 @@ const LIMIT_DETAIL = {
     kind: 'rate_limited',
     what_happened: 'The Claude account hit its usage limit.',
     likely_cause: 'The account used up its usage window. Longer runs and larger models use it fastest.',
-    what_to_do: 'Switch to another account in Accounts & Privacy, or Retry after the limit resets.',
+    what_to_do: 'Switch to another account in Settings › Accounts, or Retry after the limit resets.',
     raw: 'rate_limit_error: usage limit reached for this account',
     blocked_host: null,
     resets_at: RESETS,
@@ -1454,19 +1454,38 @@ test('Insights reads whole on a phone: two figures a row, cards for the tables, 
   await routeAccounts(page);
   await page.route(/\/api\/agent-runs\/insights\?/, (route) => route.fulfill({ json: { data: INSIGHTS } }));
   await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await page.getByRole('button', { name: 'Collapse the side panel' }).click();
+  // The sidebar shows icons only and the Settings list folds to its strip on its own.
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Settings', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Settings list' })).toBeVisible();
   const runs = page.getByRole('region', { name: 'Runs', exact: true });
   const rate = page.getByRole('region', { name: 'Success rate', exact: true });
   await expect(runs).toBeVisible();
   const [one, two] = [await runs.boundingBox(), await rate.boundingBox()];
   expect(one && two && Math.abs(one.y - two.y) < 2).toBe(true);
-  await expect(page.getByRole('button', { name: /^Wed 9 · today: 12,/ })).toContainText('today');
+  // Day labels shorten to the weekday, with Today last.
+  const today = page.getByRole('button', { name: /^Wed 9 · today: 12,/ });
+  await expect(today.getByText('Today', { exact: true })).toBeVisible();
+  await expect(today.getByText('Wed 9 · today')).toBeHidden();
   // The page itself never scrolls sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.getByText('Scroll sideways for every agent →')).toBeVisible();
   const cost = page.getByTestId('top-run').first().getByText('$4.20');
   await expect(cost).toBeVisible();
+
+  // The list opens over the page, which keeps its width, and folds again once a tab is picked.
+  const before = await runs.boundingBox();
+  await page.getByRole('button', { name: 'Open the side panel' }).click();
+  const list = page.getByRole('navigation', { name: 'Settings', exact: true });
+  await expect(list).toBeVisible();
+  expect((await runs.boundingBox())?.width).toBe(before?.width);
+  // The arrow keys move through the tabs and leave the list open; a click picks and folds it.
+  await list.getByRole('button', { name: /^Insights/ }).press('ArrowDown');
+  await expect(page).toHaveURL(/tab=failures/);
+  await expect(list.getByRole('button', { name: /^Failures/ })).toBeFocused();
+  await list.getByRole('button', { name: /^Usage/ }).click();
+  await expect(page).toHaveURL(/tab=usage/);
+  await expect(list).toHaveCount(0);
 });
 
 test('Insights and Failures say so when nothing is in the range, and when the read fails', async ({ page }) => {

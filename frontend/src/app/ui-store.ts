@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 
 export type Theme = 'light' | 'dark';
@@ -51,6 +52,20 @@ export const useUi = create<UiState>((set, get) => ({
     set({ displaySize });
   },
 }));
+
+/** The window width, in px, under which the sidebar shows icons only and a list page's list folds. */
+const NARROW = '(max-width: 899px)';
+
+const onNarrow = (change: () => void) => {
+  const query = window.matchMedia(NARROW);
+  query.addEventListener('change', change);
+  return () => query.removeEventListener('change', change);
+};
+
+/** The window is too narrow for the sidebar, a list and a page side by side, as on a phone. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(onNarrow, () => window.matchMedia(NARROW).matches);
+}
 
 /** Zooms the whole page to the display size. Large leaves no zoom at all. */
 export function applyDisplaySize(size: DisplaySize): void {

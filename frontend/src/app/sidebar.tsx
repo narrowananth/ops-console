@@ -17,7 +17,7 @@ import { settingsTabPath, TABS } from '../settings/tabs';
 import { lastAddress } from './last-address';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
-import { useUi } from './ui-store';
+import { useNarrow, useUi } from './ui-store';
 import { UpdateCard, VersionLine } from './updates';
 
 function Logo({ size = 28 }: { size?: number }) {
@@ -325,7 +325,10 @@ function SettingsItem({
 
 /** The left sidebar: every view, Settings, the Claude accounts' usage, the theme and collapse buttons. */
 export function Sidebar() {
-  const { theme, toggleTheme, collapsed, toggleCollapsed } = useUi();
+  const { theme, toggleTheme, collapsed: chosen, toggleCollapsed } = useUi();
+  // A narrow window has no room for names: icons only, whatever the operator chose.
+  const narrow = useNarrow();
+  const collapsed = chosen || narrow;
   const badges = useBadges();
   const [tip, setTip] = useState<Tip | null>(null);
   const groups = [...new Set(PAGES.map((page) => page.group))];
@@ -337,13 +340,13 @@ export function Sidebar() {
       const target = event.target as HTMLElement | null;
       if (event.key !== '[' || event.metaKey || event.ctrlKey || event.altKey) return;
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      if (target?.closest('.xterm')) return;
+      if (target?.closest('.xterm') || narrow) return;
       toggleCollapsed();
       setTip(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleCollapsed]);
+  }, [toggleCollapsed, narrow]);
   return (
     <aside
       className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
@@ -413,19 +416,21 @@ export function Sidebar() {
             </svg>
             {!collapsed && (theme === 'dark' ? 'Light' : 'Dark')}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              toggleCollapsed();
-              setTip(null);
-            }}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-keyshortcuts="["
-            title={collapsed ? 'Expand sidebar  [' : 'Collapse sidebar  ['}
-            className={footButton}
-          >
-            {collapsed ? '⟩' : '⟨ Collapse'}
-          </button>
+          {!narrow && (
+            <button
+              type="button"
+              onClick={() => {
+                toggleCollapsed();
+                setTip(null);
+              }}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-keyshortcuts="["
+              title={collapsed ? 'Expand sidebar  [' : 'Collapse sidebar  ['}
+              className={footButton}
+            >
+              {collapsed ? '⟩' : '⟨ Collapse'}
+            </button>
+          )}
         </div>
         <VersionLine collapsed={collapsed} />
       </div>

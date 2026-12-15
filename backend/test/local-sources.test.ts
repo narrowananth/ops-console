@@ -45,7 +45,7 @@ describe('the setup read tools', () => {
     writeFileSync(path.join(shut, 'inside.txt'), 'x');
     chmodSync(shut, 0o000);
     try {
-      const refusal = { message: expect.stringContaining('Full Disk Access under Accounts & Privacy') };
+      const refusal = { message: expect.stringContaining('Full Disk Access under Settings › Accounts') };
       await expect(listLocalDir(shut)).rejects.toMatchObject(refusal);
       await expect(readLocalFile(path.join(shut, 'inside.txt'), keep)).rejects.toMatchObject(refusal);
     } finally {
