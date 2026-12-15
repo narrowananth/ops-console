@@ -1,103 +1,72 @@
 import type { PullRequestDetail } from '@ops-console/shared';
 import type { ReactNode } from 'react';
-import { useFold } from '../components/ui/fold';
-import { Avatar, checksItem, ItemRow, mergeChecks, ToneMark } from './pr-meta';
+import { Avatar, checksItem, ToneMark } from './pr-meta';
 
-/** A sidebar section under a header that folds it; the fold holds on every pull request. */
-export function RailSection({
+/**
+ * A card of the Decision column: its title and any mark on top, its content under. `flash` rings it for a moment when a
+ * Ready to merge? card sent the operator here.
+ */
+export function SideCard({
   id,
   label,
-  summary,
+  title,
   mark,
+  flash = false,
   children,
 }: {
-  /** Names the kept fold. */
+  /** The anchor a Ready to merge? card scrolls to. */
   id: string;
   /** The region's name. */
   label: string;
-  /** What the header says, open or folded. */
-  summary: ReactNode;
-  /** A mark at the header's right edge. */
+  title: ReactNode;
   mark?: ReactNode;
+  flash?: boolean;
   children: ReactNode;
 }) {
-  const [folded, toggle] = useFold(`pr-rail.${id}`);
   return (
-    <section aria-label={label} className="border-b border-line py-3 last:border-b-0">
-      <h3 className="m-0">
-        <button
-          type="button"
-          aria-label={`Fold ${label}`}
-          aria-expanded={!folded}
-          title={folded ? 'Open' : 'Fold'}
-          onClick={toggle}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left text-[13px] font-semibold text-text hover:bg-neutral-200"
-        >
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 10 10"
-            aria-hidden
-            className={`flex-none text-neutral-600 transition-transform ${folded ? '-rotate-90' : ''}`}
-          >
-            <path
-              d="M2 3.5 5 6.5 8 3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className="min-w-0 flex-1">{summary}</span>
-          {mark}
-        </button>
+    <section
+      id={id}
+      aria-label={label}
+      className={`scroll-mt-3 rounded-xl border border-line bg-card px-4 py-3.5 shadow-sm motion-safe:transition-shadow motion-safe:duration-500 ${
+        flash ? 'shadow-[0_0_0_3px_var(--color-accent-300)]' : ''
+      }`}
+    >
+      <h3 className="m-0 mb-2 flex items-center gap-2 text-[13px] font-semibold">
+        {mark}
+        <span className="min-w-0 flex-1">{title}</span>
       </h3>
-      {!folded && <div className="pt-2.5 pr-1 pl-5">{children}</div>}
+      {children}
     </section>
   );
 }
 
-export function ChecksSection({ pr }: { pr: PullRequestDetail }) {
+export function ChecksCard({ pr, flash }: { pr: PullRequestDetail; flash: boolean }) {
   const item = checksItem(pr);
   return (
-    <RailSection id="checks" label="Checks" summary={item.title} mark={<ToneMark tone={item.tone} />}>
+    <SideCard id="pr-checks" label="Checks" title={item.title} mark={<ToneMark tone={item.tone} />} flash={flash}>
       <p className="m-0 text-xs text-neutral-700">
         {item.tip}.{' '}
-        <a href={pr.url} target="_blank" rel="noreferrer" className="text-text underline">
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noreferrer"
+          className="font-semibold text-accent-700 no-underline hover:underline"
+        >
           See them on {pr.host} ↗
         </a>
       </p>
-    </RailSection>
+    </SideCard>
   );
 }
 
-export function MergeChecksSection({ pr }: { pr: PullRequestDetail }) {
-  const items = mergeChecks(pr);
-  const passed = items.filter((item) => item.tone === 'ok').length;
-  return (
-    <RailSection
-      id="merge-checks"
-      label="Merge readiness"
-      summary={`${passed} of ${items.length} merge checks passed`}
-      mark={<ToneMark tone={passed === items.length ? 'ok' : items.some((i) => i.tone === 'bad') ? 'bad' : 'wait'} />}
-    >
-      <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-        {items.map((item) => (
-          <ItemRow key={item.title} item={item} />
-        ))}
-      </ul>
-    </RailSection>
-  );
-}
-
-export function PeopleSection({ pr }: { pr: PullRequestDetail }) {
+export function PeopleCard({ pr, flash }: { pr: PullRequestDetail; flash: boolean }) {
   const approvals = pr.approved_by.length;
   return (
-    <RailSection
-      id="people"
+    <SideCard
+      id="pr-people"
       label="People"
-      summary={approvals === 0 ? 'No approval yet' : `${approvals} ${approvals === 1 ? 'approval' : 'approvals'}`}
+      title={approvals === 0 ? 'No approval yet' : `${approvals} ${approvals === 1 ? 'approval' : 'approvals'}`}
+      flash={flash}
     >
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
         <li className="flex items-center gap-2">
@@ -109,11 +78,11 @@ export function PeopleSection({ pr }: { pr: PullRequestDetail }) {
           <li key={name} className="flex items-center gap-2">
             <Avatar name={name} size="sm" />
             <span className="min-w-0 truncate">{name}</span>
-            <span className="ml-auto text-xs text-ok">✓ approved</span>
+            <span className="ml-auto rounded-full bg-ok/15 px-2 py-px text-xs font-semibold text-ok">approved</span>
           </li>
         ))}
         {approvals === 0 && <li className="text-xs text-neutral-700">Merge unlocks once a reviewer approves.</li>}
       </ul>
-    </RailSection>
+    </SideCard>
   );
 }

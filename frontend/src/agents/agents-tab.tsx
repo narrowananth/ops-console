@@ -5,7 +5,7 @@ import {
   SignInVia,
   THRESHOLD_RULE,
 } from '@ops-console/shared';
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   type AlertPermission,
@@ -37,12 +37,10 @@ import {
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
-import { useAddress, useStored } from '../lib/remember';
+import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
-import { PrivacyPane } from '../privacy/privacy-pane';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
-import { AccountUsageView } from './account-usage-view';
 import { CliProxyHub } from './cliproxy-hub';
 import { MachineSection } from './machine-section';
 import { ACCESS_MODES, EFFORTS, MODELS } from './options';
@@ -474,129 +472,8 @@ function Paused({ paused, children }: { paused: boolean; children: ReactNode }) 
   );
 }
 
-const TABS = [
-  { id: 'accounts', label: 'Accounts', icon: <PersonIcon /> },
-  { id: 'usage', label: 'Usage', icon: <BarsIcon /> },
-  { id: 'privacy', label: 'Privacy', icon: <LockIcon /> },
-] as const;
-
-function PersonIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
-    </svg>
-  );
-}
-
-function LockIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-    </svg>
-  );
-}
-
-function BarsIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
-    </svg>
-  );
-}
-
-/** Accounts & Privacy: the Claude accounts with their Enable switch, and what each account's credit was spent on. */
-export function AgentsTab() {
-  const [address, setAddress] = useAddress('tab', 'account', 'range');
-  const accounts = useAgentAccounts(true);
-  const tab = address.tab === 'usage' || address.tab === 'privacy' ? address.tab : 'accounts';
-  const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
-  const { hash } = useLocation();
-  // A link to `#notifications` means the Accounts tab, where that section is.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the address gains the hash, not on every tab change
-  useEffect(() => {
-    if (hash === '#notifications' && address.tab !== null)
-      setAddress({ tab: null, account: null, range: null }, { replace: true });
-  }, [hash]);
-  const pick = (id: (typeof TABS)[number]['id']) =>
-    setAddress({ tab: id === 'accounts' ? null : id, account: null, range: null });
-  // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = TABS.findIndex((one) => one.id === tab);
-    const to =
-      event.key === 'ArrowRight'
-        ? (at + 1) % TABS.length
-        : event.key === 'ArrowLeft'
-          ? (at - 1 + TABS.length) % TABS.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? TABS.length - 1
-              : -1;
-    const next = TABS[to];
-    if (!next) return;
-    event.preventDefault();
-    pick(next.id);
-    buttons.current[next.id]?.focus();
-  };
-  return (
-    <div className="text-sm">
-      <div
-        role="tablist"
-        aria-label="Account and usage"
-        onKeyDown={onKeyDown}
-        className="mb-6 flex w-max gap-1 rounded-xl bg-neutral-200 p-1"
-      >
-        {TABS.map((one) => (
-          <button
-            key={one.id}
-            ref={(node) => {
-              buttons.current[one.id] = node;
-            }}
-            type="button"
-            role="tab"
-            id={`agents-tab-${one.id}`}
-            aria-selected={tab === one.id}
-            aria-controls="agents-panel"
-            tabIndex={tab === one.id ? 0 : -1}
-            onClick={() => pick(one.id)}
-            className={`flex cursor-pointer items-center gap-2 rounded-lg border-0 px-5 py-2 text-[13px] transition-colors ${
-              tab === one.id
-                ? 'bg-card font-bold text-text shadow-md'
-                : 'bg-transparent font-semibold text-neutral-700 hover:text-text'
-            }`}
-          >
-            <span className={tab === one.id ? 'text-accent' : ''}>{one.icon}</span>
-            {one.label}
-            {one.id === 'accounts' && accounts.data && (
-              <span className="rounded-full bg-neutral-300 px-1.75 py-px font-mono text-[10px] font-semibold text-neutral-800">
-                {accounts.data.data.length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" id="agents-panel" aria-labelledby={`agents-tab-${tab}`}>
-        {tab === 'privacy' ? (
-          <PrivacyPane />
-        ) : tab === 'usage' ? (
-          <AccountUsageView
-            account={address.account}
-            range={address.range}
-            onChange={(next) => setAddress(next, { replace: true })}
-            onOpenAccounts={() => setAddress({ tab: null, account: null, range: null })}
-          />
-        ) : (
-          <AccountsPane />
-        )}
-      </div>
-    </div>
-  );
-}
-
 /** The Claude accounts, Auto-switch, Smart usage and the defaults for new Sessions. */
-function AccountsPane() {
+export function AccountsPane() {
   const accounts = useAgentAccounts(true);
   const settings = useAgentSettings();
   const hub = useCliProxy(true);

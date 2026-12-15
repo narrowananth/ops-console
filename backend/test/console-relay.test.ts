@@ -165,6 +165,32 @@ async function start(options: { warmTtlMs?: number } = {}): Promise<Ctx> {
   return { daemon, upstream, credentials, relay: daemon.app.get(ConsoleRelay), probe, second };
 }
 
+const CLIPROXY_TEST_KEY = 'sk-cliproxy-test';
+
+/** A stand-in for CLIProxy: `/v1/models` answers 200 to its key only. */
+async function fakeCliProxy(): Promise<string> {
+  const server = createServer((req, res) => {
+    const ok = req.url === '/v1/models' && req.headers.authorization === `Bearer ${CLIPROXY_TEST_KEY}`;
+    res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(ok ? { data: [{ id: 'claude-opus-5-5' }] } : { error: 'unauthorized' }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  running.push({ stop: () => new Promise<void>((resolve) => server.close(() => resolve())) });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/**
+ * Moves the hub off the relay and back: CLIProxy on, where each run works in its account's own folder, then off again.
+ * No setting picks the relay or the folders; only CLIProxy turned on or off moves runs.
+ */
+async function cliProxyHub(daemon: AgentDaemon): Promise<(on: boolean) => Promise<void>> {
+  const address = await fakeCliProxy();
+  await api(daemon).put('/cliproxy/key', { key: CLIPROXY_TEST_KEY });
+  return async (on) => {
+    await api(daemon).patch('/settings', { cliproxy: { enabled: on, address } });
+  };
+}
+
 /** One request as Claude Code makes it through the relay. */
 async function ask(env: Record<string, string>, route = '/v1/messages?beta=true', key = env.ANTHROPIC_AUTH_TOKEN) {
   return fetch(`${env.ANTHROPIC_BASE_URL}${route}`, {
@@ -297,8 +323,21 @@ describe('the Console relay', () => {
     ] as const) {
       expect((await call(method, route)).status, `${method} ${route}`).toBe(404);
     }
-    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    await (await cliProxyHub(ctx.daemon))(true);
     expect((await ask(env)).status).toBe(401);
+  });
+
+  it('has no setting that picks the hub: runs stay on the relay unless CLIProxy is on', async () => {
+    const ctx = await start();
+    const refused = await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    expect(refused.status).toBe(400);
+    expect(ctx.relay.mode()).toBe('relay');
+    expect((await api(ctx.daemon).get('/settings')).body.data).not.toHaveProperty('account_hub');
+    const cliProxy = await cliProxyHub(ctx.daemon);
+    await cliProxy(true);
+    expect(ctx.relay.mode()).toBe('cliproxy');
+    await cliProxy(false);
+    expect(ctx.relay.mode()).toBe('relay');
   });
 
   it('refuses a key once its run ended, any other key, and any path but the API', async () => {
@@ -417,11 +456,11 @@ describe('the Console relay', () => {
   it('resumes a Session across a change of hub with its newest conversation, both ways', async () => {
     const ctx = await start();
     const id = ctx.daemon.createSession();
-    const hub = (mode: string) => api(ctx.daemon).patch('/settings', { account_hub: { mode } });
+    const cliProxy = await cliProxyHub(ctx.daemon);
     await converse(ctx.daemon, id, 'first, through the relay');
-    await hub('folders');
+    await cliProxy(true);
     expect((await converse(ctx.daemon, id, 'second, in the own folder')).state).toBe('idle');
-    await hub('relay');
+    await cliProxy(false);
     expect((await converse(ctx.daemon, id, 'third, through the relay again')).state).toBe('idle');
 
     const calls = ctx.daemon.sdk.calls;
@@ -472,13 +511,14 @@ describe('the Console relay', () => {
     for (const dir of [ctx.daemon.home, ctx.second]) await hold(dir, 'shopify', SHOPIFY);
     await hold(ctx.relay.home, 'docs', DOCS);
 
-    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    const cliProxy = await cliProxyHub(ctx.daemon);
+    await cliProxy(true);
     for (const dir of [ctx.daemon.home, ctx.second])
       await expect.poll(async () => (await held(dir)).docs, { timeout: 10_000 }).toEqual(DOCS);
     await expect.poll(async () => (await held(ctx.relay.home)).shopify, { timeout: 10_000 }).toEqual(SHOPIFY);
     await expect.poll(async () => (await serverOf(ctx.daemon, 'docs'))?.status, { timeout: 10_000 }).toBe('ok');
 
-    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'relay' } });
+    await cliProxy(false);
     await expect.poll(async () => (await serverOf(ctx.daemon, 'shopify'))?.status, { timeout: 10_000 }).toBe('ok');
     await expect.poll(async () => (await serverOf(ctx.daemon, 'docs'))?.status, { timeout: 10_000 }).toBe('ok');
   });
@@ -519,10 +559,11 @@ describe('the Console relay', () => {
     expect((await held(relay.home)).shopify).toEqual(SHOPIFY);
   });
 
-  it('removes a server from the home too under Per-account folders, so picking the relay again brings none back', async () => {
+  it('removes a server from the home too while CLIProxy is on, so turning it off brings none back', async () => {
     const ctx = await start();
     await ctx.relay.prepareHome();
-    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    const cliProxy = await cliProxyHub(ctx.daemon);
+    await cliProxy(true);
     const target = 'https://mcp.example.com/mcp';
     await api(ctx.daemon).post('/mcp-servers', { name: 'tracker', transport: 'http', target, scope: 'user' });
     expect((await held(ctx.relay.home)).tracker).toMatchObject({ url: target });
@@ -530,7 +571,7 @@ describe('the Console relay', () => {
     await api(ctx.daemon).delete('/mcp-servers/tracker/credentials');
     await ctx.daemon.app.get(McpServersService).settled();
     for (const dir of [ctx.relay.home, ctx.daemon.home, ctx.second]) expect((await held(dir)).tracker).toBeUndefined();
-    await api(ctx.daemon).patch('/settings', { account_hub: { mode: 'relay' } });
+    await cliProxy(false);
     await expect.poll(async () => (await serverOf(ctx.daemon, 'tracker'))?.registered, { timeout: 10_000 }).toBe(false);
     for (const dir of [ctx.relay.home, ctx.daemon.home, ctx.second]) expect((await held(dir)).tracker).toBeUndefined();
   });
@@ -552,7 +593,7 @@ describe('the Console relay', () => {
       args: ['mcp-exec', 'tracker', '--', LAUNCHER, 'hosted-mcp', 'tracker', 'http', url],
       env: {},
     };
-    // Use for every account, pressed under Per-account folders by an older console: the home kept the address.
+    // Use for every account, pressed by an older console while runs worked in the accounts' folders: the home kept the address.
     await keychain.set('mcp-sign-in:tracker', '{}');
     await keychain.set('mcp:tracker', JSON.stringify({ OPS_CONSOLE_BRIDGE_KEY: 'bridge-key' }));
     await hold(daemon.home, 'tracker', bridge);
@@ -569,7 +610,7 @@ describe('the Console relay', () => {
     await hold(daemon.home, 'moved', { type: 'http', url: 'https://new.example.com/mcp' });
     await hold(relay.home, 'moved', moved);
 
-    await api(daemon).patch('/settings', { account_hub: { mode: 'folders' } });
+    await (await cliProxyHub(daemon))(true);
     await expect.poll(async () => (await held(relay.home)).tracker, { timeout: 10_000 }).toEqual(bridge);
     expect((await held(daemon.home)).tracker).toEqual(bridge);
     expect((await held(daemon.home)).moved).toEqual({ type: 'http', url: 'https://new.example.com/mcp' });
@@ -612,14 +653,15 @@ describe('the Console relay', () => {
       modules: [McpServersModule.forRoot({ probe: new FakeProbe(), launcher: LAUNCHER })],
     });
     const before = await startAgentDaemon(options());
-    // Removed by the console under Per-account folders.
-    await api(before).patch('/settings', { account_hub: { mode: 'folders' } });
+    // Removed by the console while CLIProxy was on.
+    const cliProxy = await cliProxyHub(before);
+    await cliProxy(true);
     const old = { name: 'old', transport: 'http', target: 'https://mcp.example.com/old', scope: 'user' };
     await api(before).post('/mcp-servers', old);
     await api(before).delete('/mcp-servers/old/credentials');
     await before.app.get(McpServersService).settled();
     // Back on the relay, where the home's servers are listed.
-    await api(before).patch('/settings', { account_hub: { mode: 'relay' } });
+    await cliProxy(false);
     await before.stop();
     // As an older console left the folders: the home kept the removed server, and each side lacks one the other holds.
     const home = path.join(before.dataDir, 'claude-home');

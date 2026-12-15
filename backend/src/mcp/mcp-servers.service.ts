@@ -99,8 +99,8 @@ const OTHER_PROBE_TTL_MS = 10 * 60_000;
 const SIGNED_IN_TTL_MS = 2 * 60_000;
 /** A Remove or registration still queued this long after a stop is left for the next start. */
 const STOP_WAIT_MS = 5_000;
-/** The settings that pick the hub runs sign in through: the operator's choice, and CLIProxy turned on or off. */
-const HUB_SETTINGS = ['account_hub', 'cliproxy'];
+/** The setting that moves runs between the Console relay and CLIProxy: CLIProxy turned on or off. */
+const HUB_SETTINGS = ['cliproxy'];
 
 type Account = ReturnType<AccountsService['all']>[number];
 /** How a read treats the kept Probes: `fresh` runs a new one and waits, `lazy` runs one in the background when due, `kept` runs none. */

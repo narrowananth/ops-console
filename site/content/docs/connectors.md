@@ -388,7 +388,7 @@ Delete removes everything the console keeps for a Connector, so you can connect 
 
 ## MCP Servers and Connections
 
-Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account you use, whichever hub you pick. They are separate from Connections, which are the databases the agent may query, each with an Access Level. You add and change Connections by asking the agent in a Session. See [Connections](/docs/sessions/#connections).
+Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account you use, with CLIProxy on or off. They are separate from Connections, which are the databases the agent may query, each with an Access Level. You add and change Connections by asking the agent in a Session. See [Connections](/docs/sessions/#connections).
 
 ## Integration commands
 

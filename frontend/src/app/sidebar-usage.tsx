@@ -159,7 +159,7 @@ function AccountItem({
               ? 'Waiting for a sign-in through the link. '
               : 'Finish signing in with Anthropic in your browser. '
             : 'Not signed in. '}
-          <NavLink to="/agents" className="font-semibold text-accent-700 underline">
+          <NavLink to="/settings" className="font-semibold text-accent-700 underline">
             {account.signing_in ? 'Open Accounts' : 'Sign in'}
           </NavLink>
         </div>
@@ -186,7 +186,7 @@ function AccountItem({
               {account.usage_error.reason === 'auth' ? (
                 <>
                   <strong>Sign-in expired.</strong> Re-login in{' '}
-                  <NavLink to="/agents" className="font-semibold underline">
+                  <NavLink to="/settings" className="font-semibold underline">
                     Accounts & Privacy
                   </NavLink>
                 </>
@@ -250,7 +250,7 @@ function AccountsPopover({
       <PopoverHeader
         title="Claude accounts"
         count={accounts.length}
-        to="/agents"
+        to="/settings"
         openLabel="Open Accounts & Privacy"
         openTitle="Open Accounts & Privacy"
         bordered

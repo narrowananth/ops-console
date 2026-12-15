@@ -6,7 +6,6 @@ import { accountUsageOf, rangeDays } from '../src/agent/account-usage';
 import type { UsageLine } from '../src/agent/pricing';
 import { sumTokens } from '../src/agent/pricing';
 import type { AgentRow, UsageRow } from '../src/agent/run-steps';
-import { agentsOf } from '../src/agent/run-usage';
 import { localDay, rollupOf } from '../src/agent/usage-history';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon } from './agent-fixtures';
@@ -92,8 +91,6 @@ describe('what the rows add up to', () => {
   const report = (query: { range?: UsageRange; account?: string } = {}) =>
     accountUsageOf({
       history: historyOf(rows),
-      rows,
-      sessions,
       accounts,
       query: { range: UsageRange.Week, ...query },
       now,
@@ -106,8 +103,6 @@ describe('what the rows add up to', () => {
     const sum = (values: number[]) => values.reduce((total, one) => total + one, 0);
     expect(sum(all.days.map((day) => day.cost_usd))).toBeCloseTo(all.totals.cost_usd, 8);
     expect(sum(all.accounts.map((one) => one.cost_usd))).toBeCloseTo(all.totals.cost_usd, 8);
-    expect(sum(all.work.map((one) => one.cost_usd))).toBeCloseTo(all.totals.cost_usd, 8);
-    expect(sum(all.subagent_types.map((one) => one.cost_usd))).toBeCloseTo(all.totals.cost_usd, 8);
     expect(all.days).toHaveLength(7);
     expect(all.totals.total_tokens).toBe(
       rows
@@ -116,7 +111,7 @@ describe('what the rows add up to', () => {
     );
   });
 
-  it('groups runs by what they were for, and a run from before purposes by its Session’s kind', () => {
+  it('stacks a day by what its runs were for, and a run from before purposes by its Session’s kind', () => {
     const rows = [
       row('s1', 'a1', 6, [line(null, 100), line('t1', 50)], 'fix'),
       row('s1', 'a1', 6, [line(null, 100)], 'chat'),
@@ -125,19 +120,10 @@ describe('what the rows add up to', () => {
     ];
     const work = accountUsageOf({
       history: historyOf(rows),
-      rows,
-      sessions,
       accounts,
       query: { range: UsageRange.Week },
       now,
     });
-    expect(work.work.map((one) => [one.work, one.runs, one.subagents]).sort()).toEqual([
-      ['chat', 1, 0],
-      ['fix', 1, 1],
-      ['kind:pr_review', 1, 0],
-      ['kind:repo', 1, 0],
-    ]);
-    expect(work.runs.find((one) => one.session_id === 's2')?.work).toBe('kind:pr_review');
     expect(
       work.days
         .at(-1)
@@ -165,8 +151,6 @@ describe('what the rows add up to', () => {
     const kept = (id: string, email: string, removed_at: string) => ({ id, email, label: email, removed_at });
     const listed = accountUsageOf({
       history: historyOf(spent),
-      rows: spent,
-      sessions,
       accounts,
       removed: [
         kept('late', 'a@example.com', '2026-11-03T00:00:00.000Z'),
@@ -187,8 +171,6 @@ describe('what the rows add up to', () => {
   it('names a removed account by the email kept when it was removed', () => {
     const kept = accountUsageOf({
       history: historyOf(rows),
-      rows,
-      sessions,
       accounts,
       removed: [
         { id: 'gone', email: 'left@example.com', label: 'left@example.com', removed_at: '2026-11-02T00:00:00.000Z' },
@@ -207,7 +189,6 @@ describe('what the rows add up to', () => {
     const one = report({ account: 'a1' });
     expect(one.accounts.map((entry) => entry.account_id)).toEqual(['a1']);
     expect(one.totals.runs).toBe(1);
-    expect(one.runs.map((entry) => entry.session_id)).toEqual(['s1']);
     const none = report({ account: 'none' });
     expect(none.accounts.map((entry) => entry.label)).toEqual(['Not attributed']);
     expect(none.totals.runs).toBe(1);
@@ -217,8 +198,6 @@ describe('what the rows add up to', () => {
     const both = [row('s1', 'a1', 6, [line(null, 100)]), row('s2', 'cliproxy', 6, [line(null, 100)])];
     const proxied = accountUsageOf({
       history: historyOf(both),
-      rows: both,
-      sessions,
       accounts,
       query: { range: UsageRange.Week },
       now,
@@ -231,8 +210,6 @@ describe('what the rows add up to', () => {
     expect(
       accountUsageOf({
         history: historyOf([row('s2', 'cliproxy', 6, [line(null, 100)])]),
-        rows: [row('s2', 'cliproxy', 6, [line(null, 100)])],
-        sessions,
         accounts,
         query: { range: UsageRange.Week, account: 'cliproxy' },
         now,
@@ -244,82 +221,6 @@ describe('what the rows add up to', () => {
     expect(report({ range: UsageRange.Today }).totals.runs).toBe(2);
     expect(report({ range: UsageRange.Month }).totals.runs).toBe(5);
     expect(report({ range: UsageRange.Today }).days.map((day) => day.date)).toEqual(['2026-11-06']);
-  });
-
-  it('splits agents by type, with main agents and untyped lines on their own', () => {
-    const types = report().subagent_types.map((one) => [one.type, one.main, one.agents]);
-    expect(types).toContainEqual(['Explore', false, 1]);
-    expect(types).toContainEqual([null, true, 4]);
-  });
-
-  it('opens a run to its main agent and subagents, and prices a run kept without raw counts as one main agent', () => {
-    const top = report().runs.find((one) => one.session_id === 's1' && one.account_id === 'a1');
-    expect(top?.agents.map((agent) => [agent.agent_id, agent.type, agent.description])).toEqual([
-      [null, null, null],
-      ['t1', 'Explore', 'Find reducers'],
-    ]);
-    expect(agentsOf(rows[2] as UsageRow)).toEqual([
-      {
-        agent_id: null,
-        parent_id: null,
-        type: null,
-        description: null,
-        status: null,
-        started_at: null,
-        finished_at: null,
-        tokens: 777,
-        cost_usd: 99,
-      },
-    ]);
-  });
-
-  it('counts a subagent that used no tokens, nests it, and says how each ended and how long it took', () => {
-    const task = (id: string, parent: string | null, type: string, status: SubagentStatus, seconds: number | null) => ({
-      id: `r-${id}`,
-      sessionId: 's1',
-      runStartedAt: at(6, 9),
-      taskId: id,
-      parentId: parent,
-      type,
-      description: `Task ${id}`,
-      status,
-      startedAt: at(6, 9),
-      finishedAt: seconds === null ? null : new Date(new Date(at(6, 9)).getTime() + seconds * 1000).toISOString(),
-      error: null,
-      toolUseId: null,
-    });
-    const started = [row('s1', 'a1', 6, [line(null, 100), line('t1', 50)])];
-    const tasks = [
-      task('t1', null, 'Explore', SubagentStatus.Done, 30),
-      task('t2', 't1', 'Explore', SubagentStatus.Failed, 90),
-      task('t3', null, 'general-purpose', SubagentStatus.Stopped, null),
-    ];
-    const withAgents = accountUsageOf({
-      history: historyOf(started, tasks),
-      rows: started,
-      agents: tasks,
-      sessions,
-      accounts,
-      query: { range: UsageRange.Week },
-      now,
-    });
-    expect(withAgents.totals.subagents).toBe(3);
-    const explore = withAgents.subagent_types.find((one) => one.type === 'Explore');
-    expect(explore).toMatchObject({ agents: 2, failed: 1, avg_ms: 60_000 });
-    expect(withAgents.subagent_types.find((one) => one.type === 'general-purpose')).toMatchObject({
-      agents: 1,
-      failed: 0,
-      avg_ms: null,
-    });
-    const agents = withAgents.runs[0]?.agents ?? [];
-    expect(agents.map((agent) => [agent.agent_id, agent.parent_id, agent.status])).toEqual([
-      [null, null, null],
-      ['t1', null, 'done'],
-      ['t2', 't1', 'failed'],
-      ['t3', null, 'stopped'],
-    ]);
-    expect(agents.find((agent) => agent.agent_id === 't1')?.tokens).toBeGreaterThan(0);
-    expect(agents.find((agent) => agent.agent_id === 't2')?.tokens).toBe(0);
   });
 
   it('keeps in the history the subagents that failed with an error, not the ones the run’s end cut off', () => {
@@ -346,8 +247,6 @@ describe('what the rows add up to', () => {
   it('is empty, with every day of the range at zero, when nothing ran', () => {
     const empty = accountUsageOf({
       history: historyOf([]),
-      rows: [],
-      sessions,
       accounts,
       query: { range: UsageRange.Week },
       now,
@@ -388,13 +287,10 @@ describe('account usage from real runs', () => {
     const second = report.accounts.find((one: { label: string }) => one.label === 'personal@example.com');
     expect(first).toMatchObject({ runs: 1, subagents: 1 });
     expect(second).toMatchObject({ runs: 1, subagents: 0 });
-    expect(report.subagent_types.find((one: { type: string | null }) => one.type === 'Explore')).toMatchObject({
-      agents: 1,
-    });
+    expect(Object.keys(report).sort()).toEqual(['account_id', 'accounts', 'days', 'from', 'range', 'to', 'totals']);
     const today = (await api(daemon).get('/agent-runs/usage')).body.data;
     expect(report.totals.cost_usd).toBeCloseTo(today.cost_usd, 8);
     expect(report.totals.total_tokens).toBe(today.tokens);
-    expect(report.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 2]]);
     expect((await api(daemon).get('/agent-accounts/usage?range=year')).status).toBe(400);
   });
 
@@ -428,114 +324,5 @@ describe('account usage from real runs', () => {
       subagents: 2,
       cost_usd: 0.5,
     });
-    expect([all.work, all.subagent_types, all.runs]).toEqual([[], [], []]);
-    expect(quarter.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
-  });
-
-  it('keeps every subagent of a run, nested ones too, with how each ended; one still going when the run ends ends with it', async () => {
-    const daemon = await startAgentDaemon();
-    running.push(daemon);
-    const id = daemon.createSession();
-    daemon.sdk.script(
-      { task: { id: 't1', description: 'Find reducers', type: 'Explore' } },
-      { task: { id: 't2', description: 'Read the store', type: 'Explore', parent: 't1' } },
-      { task: { id: 't3', description: 'Write the test', type: 'general-purpose' } },
-      { usage: { id: 'm1', input: 100, output: 10 } },
-      { usage: { id: 'm2', task: 't1', input: 400, output: 40 } },
-      { taskEnds: { id: 't2', status: 'failed' } },
-      { taskEnds: { id: 't1', status: 'completed' } },
-      { text: 'done' },
-    );
-    await converse(daemon, id, 'go');
-
-    const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
-    expect(report.totals.subagents).toBe(3);
-    const types = Object.fromEntries(
-      report.subagent_types.map((one: { type: string | null; agents: number; failed: number }) => [one.type, one]),
-    );
-    expect(types.Explore).toMatchObject({ agents: 2, failed: 1 });
-    expect(types['general-purpose']).toMatchObject({ agents: 1, failed: 0 });
-    const agents = report.runs[0].agents as {
-      agent_id: string | null;
-      parent_id: string | null;
-      status: string | null;
-      finished_at: string | null;
-      tokens: number;
-    }[];
-    const by = (task: string) => agents.find((one) => one.agent_id === task);
-    expect(by('t2')).toMatchObject({ parent_id: 't1', status: 'failed' });
-    expect(by('t1')).toMatchObject({ status: 'done' });
-    expect(by('t3')).toMatchObject({ status: 'done' });
-    expect(by('t3')?.finished_at).not.toBeNull();
-    expect(by('t1')?.tokens).toBe(440);
-    expect(by('t3')?.tokens).toBe(0);
-  });
-  it("counts a subagent's usage in a later run under the subagent: resumed under a new call, or still going in the background", async () => {
-    const daemon = await startAgentDaemon();
-    running.push(daemon);
-    const id = daemon.createSession();
-    daemon.sdk.script(
-      { task: { id: 't1', description: 'Build the fix', type: 'general-purpose' } },
-      { task: { id: 't2', description: 'Watch the logs', type: 'Explore' } },
-      { usage: { id: 'm1', task: 't1', input: 100, output: 10 } },
-      { taskEnds: { id: 't1', status: 'completed' } },
-      { text: 'started' },
-    );
-    await converse(daemon, id, 'go');
-    // SendMessage resumes t1 under its own call; t1's messages still name the call that started it, and so do t2's.
-    daemon.sdk.script(
-      { task: { id: 't1', description: 'Build the fix', type: 'general-purpose', toolUseId: 'tu-send' } },
-      { usage: { id: 'm2', toolUseId: 'tu-t1', input: 400, output: 40 } },
-      { usage: { id: 'm3', toolUseId: 'tu-t2', input: 200, output: 20 } },
-      { taskEnds: { id: 't1', status: 'completed' } },
-      { text: 'finished' },
-    );
-    await converse(daemon, id, 'carry on');
-
-    const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
-    type Agent = { agent_id: string | null; type: string | null; status: string | null; tokens: number };
-    const later = (report.runs as { agents: Agent[] }[]).find((run) => run.agents.some((one) => one.tokens === 440));
-    expect(later?.agents.find((one) => one.agent_id === 't1')).toMatchObject({ status: 'done', tokens: 440 });
-    expect(later?.agents.find((one) => one.agent_id === 't2')).toMatchObject({ type: 'Explore', tokens: 220 });
-    expect(later?.agents.map((one) => one.agent_id).filter((one) => one?.startsWith('tu-'))).toEqual([]);
-    expect(report.subagent_types.find((one: { type: string | null }) => one.type === 'Explore')).toMatchObject({
-      tokens: 220,
-    });
-  });
-
-  it("shows usage kept under a subagent's call under the subagent, and a call no subagent made as not tracked", async () => {
-    const daemon = await startAgentDaemon();
-    running.push(daemon);
-    const id = daemon.createSession();
-    daemon.sdk.script(
-      { task: { id: 't1', description: 'Review the diff', type: 'reviewer' } },
-      { usage: { id: 'm1', task: 't1', input: 100, output: 10 } },
-      { taskEnds: { id: 't1', status: 'completed' } },
-      { text: 'done' },
-    );
-    await converse(daemon, id, 'go');
-    // A run kept before the call was linked: its lines name the calls.
-    const lines = [
-      { agent_id: 'tu-t1', model: 'claude-sonnet-5-5', input: 300, output: 30, cache_read: 0, cache_write: 0 },
-      { agent_id: 'tu-nobody', model: 'claude-sonnet-5-5', input: 50, output: 5, cache_read: 0, cache_write: 0 },
-    ];
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.run(sql`update run_usage set breakdown = ${JSON.stringify(lines)} where session_id = ${id}`);
-    });
-
-    const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
-    const agents = report.runs[0].agents as {
-      agent_id: string | null;
-      type: string | null;
-      status: string | null;
-      tokens: number;
-    }[];
-    expect(agents.find((one) => one.agent_id === 't1')).toMatchObject({
-      type: 'reviewer',
-      status: 'done',
-      tokens: 330,
-    });
-    expect(agents.find((one) => one.agent_id === 'tu-nobody')).toMatchObject({ status: null, tokens: 55 });
-    expect(agents.some((one) => one.agent_id === 'tu-t1')).toBe(false);
   });
 });

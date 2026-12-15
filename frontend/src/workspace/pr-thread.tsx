@@ -1,4 +1,4 @@
-import { PrAction, type PrComment, type PullRequestDetail } from '@ops-console/shared';
+import { GitHost, PrAction, type PrComment, type PullRequestDetail } from '@ops-console/shared';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
@@ -37,7 +37,7 @@ export function CommentComposer(props: {
     props.onSubmit(body, () => setBody(''));
   };
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-divider bg-card p-2.5 font-body shadow-sm">
+    <div className="flex flex-col gap-2 rounded-xl border border-line bg-card p-2.5 font-body shadow-sm transition-[border-color,box-shadow] focus-within:border-accent-300 focus-within:shadow-[0_0_0_3px_var(--color-accent-100)]">
       <textarea
         aria-label={props.label}
         value={body}
@@ -50,7 +50,7 @@ export function CommentComposer(props: {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit();
           if (event.key === 'Escape' && props.onCancel) cancel();
         }}
-        className="field-sizing-content max-h-[50vh] min-h-24 w-full resize-y overflow-y-auto rounded-md border border-divider bg-bg px-2.5 py-2 font-body text-[13px] leading-relaxed text-text outline-none focus:border-accent-400 focus:shadow-[0_0_0_3px_var(--color-accent-100)]"
+        className="field-sizing-content max-h-[50vh] min-h-14 w-full resize-y overflow-y-auto rounded-md border-0 bg-transparent px-2 py-1.5 font-body text-[13px] leading-relaxed text-text outline-none focus:min-h-24 motion-safe:transition-[min-height] motion-safe:duration-300"
       />
       <div className="flex items-center gap-2">
         <span title="Write in Markdown. ⌘Enter or Ctrl+Enter sends." className="text-xs text-neutral-600">
@@ -187,6 +187,8 @@ export function Thread({
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const comments = [root, ...replies];
   const inline = root.file_path !== null;
+  // Bitbucket resolves any top-level comment; GitHub only a review thread on a line, so its general comments have no Resolve.
+  const resolvable = inline || pr.host === GitHost.Bitbucket;
   const outdated = isOutdated(pr.files, root);
   const [deleting, setDeleting] = useState<PrComment | null>(null);
   const place =
@@ -196,14 +198,14 @@ export function Thread({
   return (
     <div
       data-thread={root.id}
-      className={`overflow-hidden rounded-lg border border-divider bg-card font-body shadow-sm ${root.resolved ? 'opacity-80' : ''}`}
+      className={`overflow-hidden rounded-xl border border-line bg-card font-body shadow-sm ${root.resolved ? 'opacity-80' : ''}`}
     >
       <button
         type="button"
         aria-expanded={open}
         title={open ? 'Fold this thread' : 'Open this thread'}
         onClick={() => setOpen(!open)}
-        className={`flex w-full cursor-pointer items-center gap-2 border-0 bg-surface px-3 py-1.5 text-left text-xs text-text ${open ? 'border-b border-line' : ''}`}
+        className={`flex w-full cursor-pointer items-center gap-2 border-0 bg-neutral-100 px-3.5 py-2 text-left text-xs text-text hover:bg-neutral-200 ${open ? 'border-b border-line' : ''}`}
       >
         <span aria-hidden className={`text-xs text-neutral-600 transition-transform ${open ? 'rotate-90' : ''}`}>
           ▶
@@ -282,7 +284,7 @@ export function Thread({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
-            {inline && (
+            {resolvable && (
               <Button
                 className="px-2.5 py-1 text-xs"
                 disabled={resolve.isPending}

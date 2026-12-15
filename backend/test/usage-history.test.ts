@@ -127,8 +127,10 @@ describe('the Usage history and the run detail are kept apart from everything th
     unchanged('delete ended');
     const after = await allTime(daemon);
     expect([after.totals, after.accounts]).toEqual([before.totals, before.accounts]);
-    const quarter = (await api(daemon).get('/agent-accounts/usage?range=90d')).body.data;
-    expect(new Set(quarter.runs.map((run: { title: string }) => run.title))).toEqual(new Set(['Deleted Session']));
+    const quarter = (await api(daemon).get('/agent-runs/insights?range=90d')).body.data;
+    expect(new Set(quarter.top_runs.map((run: { session_exists: boolean }) => run.session_exists))).toEqual(
+      new Set([false]),
+    );
 
     await finishedRun(daemon);
     const withSixth = snapshot(store);
@@ -198,8 +200,9 @@ describe('every ended run counts', () => {
     const report = (await api(daemon).get('/agent-accounts/usage?range=today')).body.data;
     expect(report.totals).toMatchObject({ runs: 1, total_tokens: 0, cost_usd: 0 });
     expect(report.accounts.find((one: { label: string }) => one.label === 'operator@example.com')?.runs).toBe(1);
-    expect(report.work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
     expect((await api(daemon).get('/agent-runs/usage')).body.data.runs).toBe(1);
+    const insights = (await api(daemon).get('/agent-runs/insights?range=today')).body.data;
+    expect(insights.by_work.map((one: { work: string; runs: number }) => [one.work, one.runs])).toEqual([['chat', 1]]);
   });
 });
 

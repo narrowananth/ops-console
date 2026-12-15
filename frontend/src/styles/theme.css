@@ -7,6 +7,14 @@
 @import "@fontsource/jetbrains-mono/600.css";
 
 @theme {
+  /* A Settings tab coming in. */
+  --animate-rise-in: rise-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
   --color-*: initial;
   --color-bg: #f3f2f2;
   --color-surface: #ebe9e8;

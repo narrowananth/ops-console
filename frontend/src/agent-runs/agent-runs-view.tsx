@@ -1,6 +1,5 @@
 import { type AgentRun, RunHealth, RunOutcome } from '@ops-console/shared';
 import { useState } from 'react';
-import { PageColumn } from '../app/page';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import {
   useAgentRuns,
@@ -14,8 +13,6 @@ import { useAddress } from '../lib/remember';
 import { AlertsPill } from './alerts-pill';
 import { RunCard } from './run-card';
 import { HealthIcon, Pill } from './run-controls';
-import { FailuresView } from './run-failures';
-import { InsightsView } from './run-insights';
 import { canPlay, HEALTH, money, PlayIcon, tokens } from './run-look';
 
 type Tab = 'all' | 'on_track' | 'slow' | 'needs_you' | 'ended';
@@ -36,9 +33,6 @@ const ATTENTION: Record<RunHealth, number> = {
   [RunHealth.OnTrack]: 3,
   [RunHealth.Stopped]: 4,
 };
-
-/** The page shows the dashboard; `failures` in the address swaps it for the table of every failure. */
-const showsFailures = (value: string | null) => value === 'failures';
 
 /** The runs a limit, a sign-in or a restart ended; every other failed run ended on an error of its own. */
 const NOT_ERRORS = new Set<RunOutcome | null>([RunOutcome.RateLimited, RunOutcome.SignedOut, RunOutcome.Interrupted]);
@@ -283,20 +277,13 @@ export function AgentRunsActions() {
  * The Agent runs page: every run in the console, whether to look at it and why, what it does and where its time goes,
  * why it is slow or ended, and the controls to pause, stop, play, retry or dismiss it.
  */
-export function AgentRunsView() {
+/** Settings › Runs: the runs going and just ended, their health, and the Runs list. */
+export function RunsView() {
   const runsQuery = useAgentRuns();
   const usage = useAgentUsage().data;
   const repos = useRepos().data?.data ?? [];
   const [tab, setTab] = useState<Tab>('all');
-  const [{ run: openId, view: viewParam }, setAddress] = useAddress(
-    'run',
-    'view',
-    'class',
-    'account',
-    'type',
-    'source',
-  );
-  const failuresOpen = showsFailures(viewParam);
+  const [{ run: openId }, setAddress] = useAddress('run', 'view', 'class', 'account', 'type', 'source');
   const runs = [...(runsQuery.data ?? [])].sort(
     (a, b) => ATTENTION[a.health] - ATTENTION[b.health] || (b.started_at ?? '').localeCompare(a.started_at ?? ''),
   );
@@ -317,18 +304,18 @@ export function AgentRunsView() {
   };
   const failedRuns = runs.filter((run) => run.health === RunHealth.Failed);
 
-  if (runsQuery.isPending) return <PageColumn xwide>Reading the runs…</PageColumn>;
+  if (runsQuery.isPending) return <div className="min-w-0">Reading the runs…</div>;
   if (runsQuery.isError) {
     return (
-      <PageColumn xwide>
+      <div className="min-w-0">
         <p role="alert" className="text-accent-700">
           {runsQuery.error.message}
         </p>
-      </PageColumn>
+      </div>
     );
   }
   return (
-    <PageColumn xwide>
+    <div className="min-w-0">
       {runs.length === 0 ? (
         <section
           aria-label="Overview"
@@ -412,7 +399,7 @@ export function AgentRunsView() {
         </section>
       )}
 
-      {runs.length > 0 && !failuresOpen && (
+      {runs.length > 0 && (
         <section aria-label="Runs" className="mt-6">
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <h2 className="m-0 text-[15px]">Runs</h2>
@@ -458,29 +445,6 @@ export function AgentRunsView() {
           )}
         </section>
       )}
-
-      <div className="mt-8">
-        {failuresOpen ? (
-          <>
-            <div className="mb-3 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setAddress({ view: null, class: null, account: null, type: null, source: null })}
-                className="cursor-pointer rounded-full border border-line bg-card px-3 py-1 text-xs hover:bg-surface"
-              >
-                <span aria-hidden>←</span> Insights
-              </button>
-              <h2 className="m-0 text-[15px]">Failures</h2>
-              <span className="text-xs text-neutral-700">
-                every failed run and failed subagent, each linked to its Session
-              </span>
-            </div>
-            <FailuresView />
-          </>
-        ) : (
-          <InsightsView />
-        )}
-      </div>
-    </PageColumn>
+    </div>
   );
 }

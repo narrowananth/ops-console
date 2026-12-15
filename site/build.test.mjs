@@ -430,14 +430,11 @@ test('the docs home lists every page under its sidebar group, and each page mark
   }
 });
 
-test('the docs name the Console relay as the default hub, run recovery, Full access as the default Access mode, and masked secrets', async () => {
+test('the docs name the Console relay as how runs sign in, run recovery, Full access as the default Access mode, and masked secrets', async () => {
   await build();
   const accounts = await readFile(path.join(dist, 'docs', 'claude-accounts', 'index.html'), 'utf8');
-  assert.match(
-    accounts,
-    /<h2 id="the-console-relay">The Console relay<\/h2>\s*<p>The Console relay is the default hub\./,
-  );
-  assert.match(accounts, /<h2 id="per-account-folders">/);
+  assert.match(accounts, /<h2 id="the-console-relay">The Console relay<\/h2>\s*<p>Every run reaches the Console relay/);
+  assert.doesNotMatch(accounts, /Per-account folders/i, 'per-account folders is not a choice');
   const sessions = await readFile(path.join(dist, 'docs', 'sessions', 'index.html'), 'utf8');
   assert.match(sessions, /<h2 id="when-a-run-is-cut-off">/);
   assert.match(sessions, /5 seconds, 30 seconds, then 2 minutes/);

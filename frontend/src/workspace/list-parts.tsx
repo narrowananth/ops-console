@@ -41,7 +41,7 @@ export function SearchField({
   );
 }
 
-export type Filter<T extends string> = { value: T; label: string; count?: number; urgent?: boolean };
+export type Filter<T extends string> = { value: T; label: string; count?: number; urgent?: boolean; title?: string };
 
 /** Text tabs, each with its count when above zero; an urgent tab's count is red. */
 export function FilterTabs<T extends string>({
@@ -66,6 +66,7 @@ export function FilterTabs<T extends string>({
             key={filter.value}
             type="button"
             aria-pressed={on}
+            title={filter.title}
             onClick={() => onChange(filter.value)}
             className={`flex flex-none cursor-pointer items-center gap-1 rounded-md border-0 px-2.5 py-1 text-xs whitespace-nowrap transition-colors ${on ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:bg-neutral-200 hover:text-text'}`}
           >

@@ -86,8 +86,8 @@ export function PrActivity({ pr }: { pr: PullRequestDetail }) {
   let day = '';
   return (
     <section aria-label="Activity" className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <h3 className="m-0 text-sm font-semibold">Activity</h3>
+      <div className="flex items-center gap-2 px-0.5">
+        <h3 className="m-0 text-[15px]">Activity</h3>
         <span className="rounded-full bg-accent-100 px-2 py-px text-xs font-semibold text-accent-700">{open} open</span>
         <span className="rounded-full bg-ok/15 px-2 py-px text-xs font-semibold text-ok">
           {threads.length - open} resolved
@@ -133,7 +133,7 @@ export function PrActivity({ pr }: { pr: PullRequestDetail }) {
               className="flex flex-col gap-2.5"
             >
               {divider && (
-                <div className="flex items-center gap-2.5 text-[11px] tracking-wider text-neutral-600 uppercase after:h-px after:flex-1 after:bg-line">
+                <div className="mt-2 flex items-center gap-2.5 px-0.5 text-[11px] font-semibold tracking-wider text-neutral-600 uppercase after:h-px after:flex-1 after:bg-line">
                   {label}
                 </div>
               )}

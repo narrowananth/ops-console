@@ -916,14 +916,10 @@ export const cliProxySettingSchema = z.object({
 export type CliProxySetting = z.infer<typeof cliProxySettingSchema>;
 
 /**
- * How runs sign in to Claude when CLIProxy is off. `relay`: the Console relay, one shared Claude Code home for every run
- * and the account picked per request; `folders`: each Claude account's own folder, as before the relay.
+ * The Console relay as the Accounts page shows it: the hub in use, its self-check, and the accounts it fell back for.
+ * `mode` is `cliproxy` while CLIProxy is on, else `relay`; `folders` only while the relay cannot run, when each run works
+ * in its account's own folder. No setting picks it.
  */
-export const accountHubSettingSchema = z.object({ mode: z.enum(['relay', 'folders']) });
-
-export type AccountHubSetting = z.infer<typeof accountHubSettingSchema>;
-
-/** The Console relay as the Accounts page shows it: the hub in use, its self-check, and the accounts it fell back for. */
 export const consoleRelaySchema = z.object({
   mode: z.enum(['relay', 'cliproxy', 'folders']),
   /** Whether runs go through the relay now: false only when Anthropic refused every account through it. */
@@ -1060,64 +1056,25 @@ export const accountUsageSchema = z.object({
       subagents: z.number().int(),
     }),
   ),
-  /**
-   * What the runs were for. `work` is a `RunPurpose`, or `kind:<session kind>` for a run kept before purposes were
-   * recorded, which knows only its Session's kind.
-   */
-  work: z.array(
-    z.object({
-      work: z.string(),
-      tokens: z.number(),
-      cost_usd: z.number(),
-      runs: z.number().int(),
-      subagents: z.number().int(),
-    }),
-  ),
-  subagent_types: z.array(
-    z.object({
-      type: z.string().nullable(),
-      /** The main agents of every run, which have no type. */
-      main: z.boolean(),
-      tokens: z.number(),
-      cost_usd: z.number(),
-      agents: z.number().int(),
-      /** Subagents of this type that failed; 0 for main agents. */
-      failed: z.number().int(),
-      /** How long the finished ones took, on average; null when none finished or none was timed. */
-      avg_ms: z.number().nullable(),
-    }),
-  ),
-  runs: z.array(
-    z.object({
-      session_id: z.string(),
-      title: z.string(),
-      kind: z.string(),
-      /** As `work` above. */
-      work: z.string(),
-      account_id: accountIdOrNull,
-      finished_at: z.string(),
-      tokens: z.number(),
-      cost_usd: z.number(),
-      subagents: z.number().int(),
-      agents: z.array(
-        z.object({
-          agent_id: z.string().nullable(),
-          /** The subagent that started this one; null for the main agent and for a subagent the main agent started. */
-          parent_id: z.string().nullable(),
-          type: z.string().nullable(),
-          description: z.string().nullable(),
-          status: z.enum(SubagentStatus).nullable(),
-          started_at: z.string().nullable(),
-          finished_at: z.string().nullable(),
-          tokens: z.number(),
-          cost_usd: z.number(),
-        }),
-      ),
-    }),
-  ),
 });
 
 export type AccountUsageReport = z.infer<typeof accountUsageSchema>;
+
+/** One agent of a run: the main agent, or a subagent it or another subagent started. */
+export const runAgentSchema = z.object({
+  agent_id: z.string().nullable(),
+  /** The subagent that started this one; null for the main agent and for a subagent the main agent started. */
+  parent_id: z.string().nullable(),
+  type: z.string().nullable(),
+  description: z.string().nullable(),
+  status: z.enum(SubagentStatus).nullable(),
+  started_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+  tokens: z.number(),
+  cost_usd: z.number(),
+});
+
+export type RunAgent = z.infer<typeof runAgentSchema>;
 
 /**
  * `GET /agent-runs/failures`: failures are kept 90 days, so `all` is refused. `account` is an account id, `cliproxy`, or
@@ -1176,14 +1133,48 @@ export const runFailureSchema = z.object({
 
 export type RunFailure = z.infer<typeof runFailureSchema>;
 
-/** `GET /agent-runs/insights`: the Run outcomes and Usage history of a range of the page; the run detail is kept 90 days. */
-export const runInsightsQuerySchema = z.object({
-  range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
-});
+/** `MAIN_AGENT_FILTER` names the main agent in `tool_agent`, which has no type. */
+export const MAIN_AGENT_FILTER = 'main';
+
+/**
+ * `GET /agent-runs/insights`: the Run outcomes and Usage history of a range of the page; the run detail is kept 90 days.
+ * Each filter keeps the runs that match it; see `InsightsFilters`.
+ */
+export const runInsightsQuerySchema = z
+  .object({
+    range: z.enum([UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter]).default(UsageRange.Week),
+    /** An account id, `cliproxy`, or `none` for runs no account can be named for. */
+    account: z.string().min(1).optional(),
+    /** A local day inside the range: the runs that ended that day. */
+    day: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    /** A `RunPurpose`, or `kind:<session kind>` for a run kept before purposes were recorded. */
+    work: z
+      .string()
+      .refine(
+        (value) => (Object.values(RunPurpose) as string[]).includes(value) || /^kind:[a-z_]+$/.test(value),
+        'Not a kind of work',
+      )
+      .optional(),
+    /** A Repo id, `none` for Sessions with no Repo, `deleted` for Sessions deleted since. */
+    repo: z.string().min(1).optional(),
+    /** A model id: the runs that used it. */
+    model: z.string().min(1).optional(),
+    /** A subagent type: the runs that started at least one. */
+    agent_type: z.string().min(1).optional(),
+    /** A tool: the runs that called it. */
+    tool: z.string().min(1).optional(),
+    /** With `tool`: only calls the main agent (`main`) or a subagent of this type made. */
+    tool_agent: z.string().min(1).optional(),
+  })
+  .refine((query) => query.tool_agent === undefined || query.tool !== undefined, {
+    message: 'tool_agent needs tool',
+    path: ['tool_agent'],
+  });
 
 export type RunInsightsQuery = z.infer<typeof runInsightsQuerySchema>;
-
-const accountOrNone = z.string().nullable();
 
 /** What the runs that ended in a range add up to, and the same split five ways. */
 export const runInsightsSchema = z.object({
@@ -1205,8 +1196,12 @@ export const runInsightsSchema = z.object({
     timed_runs: z.number().int(),
     median_ms: z.number().nullable(),
     p90_ms: z.number().nullable(),
+    /** Subagents the runs started. */
+    subagents: z.number().int(),
   }),
-  /** One entry per local day, oldest first. */
+  /** Whether the figures come from the run detail, because a filter other than the account is set. */
+  from_detail: z.boolean(),
+  /** One entry per local day, oldest first. Ignores the day filter, so every day of the range shows. */
   days: z.array(
     z.object({
       date: z.string(),
@@ -1217,9 +1212,11 @@ export const runInsightsSchema = z.object({
       other: z.number().int(),
       tokens: z.number(),
       cost_usd: z.number(),
+      /** The middle run time of the day's runs; null when none was timed. */
+      median_ms: z.number().nullable(),
     }),
   ),
-  /** The same totals for the range of equal length just before this one, to show which way each one moved. */
+  /** The same totals for the range of equal length just before this one, under the same filters but the day. */
   previous: z.object({
     from: z.string(),
     to: z.string(),
@@ -1231,18 +1228,12 @@ export const runInsightsSchema = z.object({
     cost_usd: z.number(),
     median_ms: z.number().nullable(),
   }),
-  by_account: z.array(
-    z.object({
-      account_id: accountOrNone,
-      runs: z.number().int(),
-      failed: z.number().int(),
-      tokens: z.number(),
-      cost_usd: z.number(),
-    }),
-  ),
-  /** `model` is `''` for the tokens of runs the SDK did not split by model. */
+  /** `model` is `''` for the tokens of runs the SDK did not split by model. Ignores the model filter. */
   by_model: z.array(z.object({ model: z.string(), tokens: z.number(), cost_usd: z.number() })),
-  /** The run detail, so the last 90 days at most. `repo_id` is null for a Session with no Repo; `session_exists` false for a deleted Session. */
+  /**
+   * The run detail, so the last 90 days at most. `repo_id` is null for a Session with no Repo; `session_exists` false
+   * for a deleted Session. Ignores the Repo filter.
+   */
   by_repo: z.array(
     z.object({
       repo_id: z.string().nullable(),
@@ -1254,29 +1245,101 @@ export const runInsightsSchema = z.object({
       cost_usd: z.number(),
     }),
   ),
-  by_tool: z.array(
+  /** What the runs were for, as Usage's `work` names it. Ignores the work filter. */
+  by_work: z.array(
+    z.object({
+      work: z.string(),
+      runs: z.number().int(),
+      failed: z.number().int(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+      subagents: z.number().int(),
+    }),
+  ),
+  /** The main agent (`type` null) and each subagent type (`?` when not kept). Ignores the subagent type filter. */
+  agents: z.array(
+    z.object({
+      type: z.string().nullable(),
+      agents: z.number().int(),
+      failed: z.number().int(),
+      /** How long the finished ones took, on average; null when none was timed. */
+      avg_ms: z.number().nullable(),
+      tokens: z.number(),
+      cost_usd: z.number(),
+      /** Per local day of the range, oldest first. */
+      days: z.array(z.object({ date: z.string(), agents: z.number().int(), failed: z.number().int() })),
+      previous_agents: z.number().int(),
+      previous_failed: z.number().int(),
+    }),
+  ),
+  /** Tool calls by tool and by the agent that made them (`agent_type` null for the main agent). Ignores the tool filter. */
+  tool_agents: z.array(
     z.object({
       tool: z.string(),
+      agent_type: z.string().nullable(),
       calls: z.number().int(),
       failed: z.number().int(),
       /** Time the calls ran, without the time they waited on the operator. */
       total_ms: z.number(),
-      /** Calls that waited on an Approval or an answer, and how long each waited on average; null when none did. */
       waited_calls: z.number().int(),
       avg_wait_ms: z.number().nullable(),
     }),
   ),
-  /** `type` is `?` for subagents whose type was not kept. */
-  by_subagent_type: z.array(
+  /** Every run of the slice, newest first, at most `RUN_COSTS_LIMIT`; `left_out` counts the older ones not listed. */
+  run_costs: z.object({
+    runs: z.array(
+      z.object({
+        session_id: z.string(),
+        run_started_at: z.string(),
+        title: z.string(),
+        outcome: z.enum(RunOutcome).nullable(),
+        cost_usd: z.number(),
+        took_ms: z.number().nullable(),
+        subagents: z.number().int(),
+        work: z.string(),
+        repo_name: z.string().nullable(),
+      }),
+    ),
+    left_out: z.number().int(),
+  }),
+  /** The newest failed runs of the slice, at most five. */
+  latest_failures: z.array(
     z.object({
-      type: z.string(),
-      agents: z.number().int(),
-      failed: z.number().int(),
-      avg_ms: z.number().nullable(),
+      session_id: z.string(),
+      session_title: z.string(),
+      session_exists: z.boolean(),
+      at: z.string(),
+      failure_class: z.enum(FailureClass),
+      message: z.string().nullable(),
+      failed_tool: z.string().nullable(),
+      /** The subagent the failed step ran in; null for the main agent. */
+      agent_type: z.string().nullable(),
+      agent_id: z.string().nullable(),
+      repo_name: z.string().nullable(),
+    }),
+  ),
+  /** The costliest runs of the slice, at most ten, each with its agents. */
+  top_runs: z.array(
+    z.object({
+      session_id: z.string(),
+      run_started_at: z.string(),
+      title: z.string(),
+      session_exists: z.boolean(),
+      work: z.string(),
+      repo_name: z.string().nullable(),
+      model: z.string().nullable(),
+      outcome: z.enum(RunOutcome).nullable(),
+      finished_at: z.string(),
+      took_ms: z.number().nullable(),
+      tokens: z.number(),
       cost_usd: z.number(),
+      agents: z.array(runAgentSchema),
     }),
   ),
 });
+
+/** The most runs `run_costs` lists. */
+export const RUN_COSTS_LIMIT = 5000;
 
 export type RunInsightsReport = z.infer<typeof runInsightsSchema>;
 

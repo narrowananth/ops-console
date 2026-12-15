@@ -4,7 +4,7 @@ import { clock } from '../agent-runs/run-look';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
-import { useAgentSettings, useCliProxyAction, useConsoleRelay, usePatchSettings, useRetryRelay } from '../lib/queries';
+import { useCliProxyAction, useConsoleRelay, usePatchSettings, useRetryRelay } from '../lib/queries';
 
 const STATUS: Record<CliProxyStatus, { label: string; dot: string; text: string }> = {
   [CliProxyStatus.Connected]: { label: 'Connected', dot: 'bg-ok', text: 'text-ok' },
@@ -38,16 +38,11 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   // Turning on waits for CLIProxy to answer with the key; turning off never waits.
   const answered = hub.status === CliProxyStatus.Connected;
   const blocked = !hub.enabled && !answered;
-  const settings = useAgentSettings();
   const relay = useConsoleRelay().data?.data;
   const retry = useRetryRelay();
   const error = patch.error ?? action.error ?? retry.error;
-  const mode = hub.enabled ? 'cliproxy' : (settings.data?.data.account_hub?.mode ?? 'relay');
-  const choose = (next: 'relay' | 'folders') =>
-    patch.mutate({
-      account_hub: { mode: next },
-      ...(hub.enabled ? { cliproxy: { enabled: false, address: hub.address } } : {}),
-    });
+  // Runs sign in through the Console relay, and through CLIProxy while it is on; nothing else picks.
+  const mode = hub.enabled ? 'cliproxy' : 'relay';
 
   return (
     <Section
@@ -58,8 +53,8 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
         {mode === 'relay' && relay && !relay.serving && relay.fallbacks.length > 0 && (
           <div role="alert" className="flex items-center gap-4 bg-accent-100 px-5 py-3">
             <div className="flex-1 text-xs text-accent-900">
-              Anthropic refused every account through the Console relay. Runs use each account's own folder until you
-              try the relay again; integrations there need their own sign-in.
+              Anthropic refused every account through the Console relay. Runs keep going; try the relay again once an
+              account is usable.
             </div>
             <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
               Try relay again
@@ -81,56 +76,10 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
           ))}
         <div className="flex items-center gap-4 px-5 py-4">
           <div className="flex-1">
-            <div className="font-semibold">How runs sign in</div>
-            <div className="text-xs text-neutral-700">
-              {mode === 'relay'
-                ? 'Console relay: every run works in one Claude Code home, so integrations sign in once for every account, and each request goes out on the account the switching below picks.'
-                : mode === 'folders'
-                  ? "Per-account folders: each run works in its account's own folder, and integrations sign in in each account."
-                  : 'CLIProxy: runs go through CLIProxy, which picks the account.'}
-            </div>
-            {mode === 'relay' && relay && relay.check.status !== 'unchecked' && (
-              <div className={`mt-1 text-xs ${relay.check.status === 'working' ? 'text-ok' : 'text-accent-700'}`}>
-                {relay.check.status === 'working'
-                  ? 'Relay: working'
-                  : `Relay: skipping an account (${relay.check.detail ?? 'Anthropic refused the account'})`}
-              </div>
-            )}
-          </div>
-          <div role="radiogroup" aria-label="How runs sign in" className="flex gap-1.5">
-            <Button
-              role="radio"
-              aria-checked={mode === 'relay'}
-              variant={mode === 'relay' ? 'primary' : 'secondary'}
-              onClick={() => choose('relay')}
-            >
-              Console relay
-            </Button>
-            <Button
-              role="radio"
-              aria-checked={mode === 'cliproxy'}
-              variant={mode === 'cliproxy' ? 'primary' : 'secondary'}
-              disabled={blocked}
-              onClick={() => patch.mutate({ cliproxy: { enabled: true, address: hub.address } })}
-            >
-              CLIProxy
-            </Button>
-            <Button
-              role="radio"
-              aria-checked={mode === 'folders'}
-              variant={mode === 'folders' ? 'primary' : 'secondary'}
-              onClick={() => choose('folders')}
-            >
-              Per-account folders
-            </Button>
-          </div>
-        </div>
-        <div className="flex items-center gap-4 px-5 py-4">
-          <div className="flex-1">
             <div className="font-semibold">Use CLIProxy</div>
             <div className="text-xs text-neutral-700">
               Runs go through CLIProxy. It picks the account and tracks the quota; the accounts and switching below
-              pause until you turn this off.
+              pause until you turn this off. Off, runs sign in through the Console relay.
             </div>
             {blocked && (
               <div className="mt-1 text-xs text-accent-700">

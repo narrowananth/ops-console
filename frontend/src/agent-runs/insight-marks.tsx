@@ -44,18 +44,25 @@ export function Delta({
 
 /**
  * One series over the days of a range: a 2px line with the area under it, the last day marked, and a hover target per
- * day that names the day and its value. A day with no value (a rate with no run) leaves a gap.
+ * day that names the day and its value. A day with no value (a rate with no run) leaves a gap. With `onHover`, the day
+ * under the pointer is reported, and `hover` draws a hairline on that day, so several lines can read one day together.
  */
 export function Sparkline({
   values,
   labels,
   format,
   color,
+  hover = null,
+  onHover,
+  className = 'h-8',
 }: {
   values: (number | null)[];
   labels: string[];
   format: (value: number) => string;
   color: string;
+  hover?: number | null;
+  onHover?: (index: number | null) => void;
+  className?: string;
 }) {
   if (values.length < 2) return null;
   const width = 120;
@@ -79,8 +86,9 @@ export function Sparkline({
     <svg
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
-      className="block h-8 w-full overflow-visible"
+      className={`block w-full overflow-visible ${className}`}
       role="img"
+      onPointerLeave={onHover ? () => onHover(null) : undefined}
       aria-label={`Per day: ${values.map((value, index) => `${labels[index]} ${value === null ? 'none' : format(value)}`).join(', ')}`}
     >
       {runs.map((run) => {
@@ -105,6 +113,17 @@ export function Sparkline({
           </g>
         );
       })}
+      {hover !== null && hover >= 0 && hover < values.length && (
+        <line
+          x1={x(hover)}
+          x2={x(hover)}
+          y1={0}
+          y2={height}
+          stroke="var(--color-neutral-500)"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
       {lastValue !== null && lastValue !== undefined && (
         <circle cx={x(lastIndex)} cy={y(lastValue)} r={2.5} fill={color} vectorEffect="non-scaling-stroke" />
       )}
@@ -117,6 +136,7 @@ export function Sparkline({
           width={width / values.length}
           height={height}
           fill="transparent"
+          onPointerEnter={onHover ? () => onHover(index) : undefined}
         >
           <title>{`${labels[index]}: ${value === null ? 'no runs' : format(value)}`}</title>
         </rect>

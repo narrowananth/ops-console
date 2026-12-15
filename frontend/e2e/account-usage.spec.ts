@@ -42,19 +42,6 @@ const day = (date: string, cost: number, byAccount: [string | null, number][], b
   by_work: byWork.map(([work, cost_usd]) => ({ work, cost_usd })),
 });
 
-const agent = (id: string | null, change: Record<string, unknown> = {}) => ({
-  agent_id: id,
-  parent_id: null,
-  type: null,
-  description: null,
-  status: null,
-  started_at: id === null ? null : '2026-11-06T08:40:00.000Z',
-  finished_at: null,
-  tokens: 0,
-  cost_usd: 0,
-  ...change,
-});
-
 const REPORT = {
   range: '7d',
   account_id: null,
@@ -179,62 +166,6 @@ const REPORT = {
       subagents: 12,
     },
   ],
-  work: [
-    { work: 'chat', tokens: 20_000_000, cost_usd: 380.1, runs: 50, subagents: 100 },
-    { work: 'agent_review', tokens: 9_000_000, cost_usd: 101.3, runs: 20, subagents: 40 },
-    { work: 'kind:repo', tokens: 3_700_000, cost_usd: 55.05, runs: 8, subagents: 13 },
-  ],
-  subagent_types: [
-    { type: null, main: true, tokens: 20_000_000, cost_usd: 364.25, agents: 78, failed: 0, avg_ms: null },
-    { type: 'Explore', main: false, tokens: 6_000_000, cost_usd: 88.4, agents: 90, failed: 3, avg_ms: 42_000 },
-    { type: null, main: false, tokens: 2_000_000, cost_usd: 20.1, agents: 11, failed: 0, avg_ms: null },
-  ],
-  runs: [
-    {
-      session_id: 's1',
-      title: 'Fix empty-cart crash',
-      kind: 'repo',
-      work: 'chat',
-      account_id: 'a1',
-      finished_at: '2026-11-06T09:00:00.000Z',
-      tokens: 2_900_000,
-      cost_usd: 41.8,
-      subagents: 2,
-      agents: [
-        agent(null, { tokens: 1_200_000, cost_usd: 18.1 }),
-        agent('t1', {
-          type: 'Explore',
-          description: 'Find cart reducers',
-          status: 'done',
-          finished_at: '2026-11-06T08:42:00.000Z',
-          tokens: 900_000,
-          cost_usd: 9.4,
-        }),
-        agent('t2', {
-          parent_id: 't1',
-          type: 'general-purpose',
-          description: 'Read the tests',
-          status: 'failed',
-          finished_at: '2026-11-06T08:41:30.000Z',
-          tokens: 800_000,
-          cost_usd: 14.3,
-        }),
-        agent('t3', { description: 'Old subagent', tokens: 10, cost_usd: 0.01 }),
-      ],
-    },
-    {
-      session_id: 's2',
-      title: 'Review PR 412',
-      kind: 'pr_review',
-      work: 'agent_review',
-      account_id: null,
-      finished_at: '2026-11-05T09:00:00.000Z',
-      tokens: 1_900_000,
-      cost_usd: 29.9,
-      subagents: 0,
-      agents: [agent(null, { tokens: 1_900_000, cost_usd: 29.9 })],
-    },
-  ],
 };
 
 const ONE = {
@@ -261,11 +192,6 @@ const ONE = {
       : day(one.date, 0, [], []),
   ),
   accounts: [REPORT.accounts[2]],
-  work: [
-    { work: 'chat', tokens: 1_400_000, cost_usd: 18.4, runs: 4, subagents: 6 },
-    { work: 'agent_review', tokens: 800_000, cost_usd: 12.7, runs: 2, subagents: 2 },
-  ],
-  runs: [{ ...REPORT.runs[0], account_id: 'a3' }],
 };
 
 const EMPTY = {
@@ -279,9 +205,6 @@ const EMPTY = {
     subagents: 0,
   },
   days: REPORT.days.map((one) => day(one.date, 0, [], [])),
-  work: [],
-  subagent_types: [],
-  runs: [],
 };
 
 /** The lists the page reads, and every usage request it makes. */
@@ -316,7 +239,7 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
 
 const open = (page: Page, query = '') => page.goto(`${daemon.url}/agents?tab=usage${query}#token=${daemon.token}`);
 
-test('Usage shows all accounts: the figures, the daily cost, each account, the kinds and the costliest runs', async ({
+test('Usage shows all accounts: the figures, the daily cost and each account, and links to Insights', async ({
   page,
 }) => {
   await mock(page, () => ({ json: { data: REPORT } }));
@@ -338,51 +261,17 @@ test('Usage shows all accounts: the figures, the daily cost, each account, the k
   await expect(table.getByRole('row', { name: /Not attributed/ })).toContainText('runs before accounts were tracked');
   await expect(table.getByRole('row', { name: /All accounts/ })).toContainText('$536');
 
-  const work = page.getByRole('region', { name: 'By work' });
-  await expect(work).toContainText('Your messages (chat)');
-  await expect(work).toContainText('Messages you send an agent in a Session');
-  await expect(work).toContainText('71%');
-  await expect(work).toContainText('50 runs · $7.60 per run · 400k tok per run · 2.0 subagents per run');
-  await expect(work).toContainText('Agent Review');
-  await expect(work).toContainText('Repo session (earlier runs)');
-  const types = page.getByRole('region', { name: 'By subagent type' });
-  await expect(types).toContainText('Main agent');
-  await expect(types).toContainText("The run's own work, outside any subagent");
-  await expect(types).not.toContainText('Main agents only');
-  await expect(types).toContainText('Explore');
-  await expect(types).toContainText('Type not kept (earlier runs)');
-  await expect(types.getByText('3 failed')).toHaveClass(/text-accent-700/);
-  await expect(types).toContainText('90 agents · 3 failed · avg 42s · $0.98 per agent');
-  await expect(types).toContainText('78 agents · 0 failed · $4.67 per agent');
-  await expect(types.getByText('0 failed').first()).not.toHaveClass(/text-accent-700/);
-
-  const top = page.getByRole('region', { name: 'Top spenders' });
-  await expect(top).toContainText('Review PR 412');
-  await expect(top.getByRole('row', { name: /Fix empty-cart crash/ })).toContainText('Your messages (chat)');
-  await expect(top.getByRole('row', { name: /Review PR 412/ })).toContainText('Agent Review');
-  await expect(top).toContainText('Not attributed');
-  await expect(top.getByText('Find cart reducers')).toHaveCount(0);
-  await top.getByRole('button', { name: 'Show agents of Fix empty-cart crash' }).click();
-  await expect(top.getByText('Main agent', { exact: true })).toBeVisible();
-  await expect(top.getByText('Explore · Find cart reducers')).toBeVisible();
-  // Each subagent shows its state and how long it lived; a nested one sits deeper than its parent.
-  const parent = top.getByRole('row', { name: /Explore · Find cart reducers/ });
-  const child = top.getByRole('row', { name: /general-purpose · Read the tests/ });
-  await expect(parent).toContainText('done');
-  await expect(parent).toContainText('2m 00s');
-  await expect(child).toContainText('failed');
-  await expect(child).toContainText('1m 30s');
-  await expect(top.getByRole('row', { name: /Old subagent/ })).toContainText('not timed');
-  const indent = (row: typeof parent) =>
-    row
-      .locator('td')
-      .first()
-      .evaluate((cell) => Number.parseFloat(getComputedStyle(cell).paddingLeft));
-  expect(await indent(child)).toBeGreaterThan(await indent(parent));
-  await expect(top.getByRole('row', { name: /^Main agent/ })).not.toContainText('done');
+  // What the agents did lives on Insights now: Usage links there.
+  for (const block of ['By work', 'By subagent type', 'Top spenders']) {
+    await expect(page.getByRole('region', { name: block })).toHaveCount(0);
+  }
+  await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
+    'href',
+    '/agent-runs?view=insights',
+  );
 });
 
-test('one account shows its own bars, its state, a trend by work and its runs', async ({ page }) => {
+test('one account shows its own bars, its state and a trend by work, and links to its Insights', async ({ page }) => {
   const asked = await mock(page, (url) => ({
     json: { data: url.searchParams.get('account') === 'a3' ? ONE : REPORT },
   }));
@@ -396,7 +285,10 @@ test('one account shows its own bars, its state, a trend by work and its runs', 
   await expect(page.getByText('Weekly', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Cost per day').locator('..')).toContainText('stacked by work');
   await expect(page.getByRole('region', { name: 'By account' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Runs on this account' })).toContainText('Fix empty-cart crash');
+  await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
+    'href',
+    '/agent-runs?view=insights&account=a3',
+  );
   await expect(page.getByRole('button', { name: 'dev@example.com' })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -474,7 +366,6 @@ for (const width of [1440, 1024]) {
     await page.screenshot({ path: `/tmp/account-usage-accounts-${width}.png`, fullPage: true });
     await open(page);
     await expect(page.getByText('Estimated cost')).toBeVisible();
-    await page.getByRole('button', { name: 'Show agents of Fix empty-cart crash' }).click();
     await page.screenshot({ path: `/tmp/account-usage-all-${width}.png`, fullPage: true });
     await open(page, '&account=a3');
     await expect(page.getByText('Agents skip it. Enable it on the Accounts tab.')).toBeVisible();
@@ -494,10 +385,8 @@ test('an unknown range in the address falls back to 7 days', async ({ page }) =>
   await expect(page.getByRole('button', { name: '90 days' })).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('All time shows the Usage history only, says since when and why the rest is hidden, and 90 days brings it back', async ({
-  page,
-}) => {
-  const ALL = { ...REPORT, range: 'all', work: [], subagent_types: [], runs: [] };
+test('All time shows the Usage history, says since when, and links to 90 days of Insights', async ({ page }) => {
+  const ALL = { ...REPORT, range: 'all' };
   const asked = await mock(page, (url) => ({
     json: { data: url.searchParams.get('range') === 'all' ? ALL : REPORT },
   }));
@@ -510,17 +399,13 @@ test('All time shows the Usage history only, says since when and why the rest is
   for (const block of ['Cost per day', 'By account']) {
     await expect(page.getByRole('region', { name: block })).toBeVisible();
   }
-  for (const block of ['By work', 'By subagent type', 'Top spenders']) {
-    await expect(page.getByRole('region', { name: block })).toHaveCount(0);
-  }
-  const note = page.getByRole('region', { name: 'Run detail' });
-  await expect(note).toContainText('By work, By subagent type and Top spenders cover the last 90 days.');
-
-  await note.getByRole('button', { name: '90 days' }).click();
+  await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
+    'href',
+    '/agent-runs?view=insights&range=90d',
+  );
+  await page.getByRole('button', { name: '90 days' }).click();
   await expect(page).toHaveURL(/range=90d/);
   await expect.poll(() => asked.at(-1)).toBe('90d|null');
-  await expect(page.getByRole('region', { name: 'By work' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Run detail' })).toHaveCount(0);
   await expect(page.getByText('Usage history is kept on this Mac')).toHaveCount(0);
 });
 

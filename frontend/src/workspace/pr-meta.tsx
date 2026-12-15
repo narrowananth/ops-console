@@ -26,54 +26,49 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md'
   );
 }
 
-const BRANCH = 'max-w-72 truncate rounded-sm bg-neutral-200 px-1.5 py-0.5 font-mono text-xs text-text';
+const BRANCH = 'max-w-72 truncate rounded-md bg-neutral-200 px-1.5 py-0.5 font-mono text-xs text-text';
 
-/** The author's avatar, branch → base, the state when not open, then number, author, age, size and the host link. */
+/** One line under the title: branch → base, the state when not open, author, age, size and the host link. */
 export function PrMeta({ pr }: { pr: PullRequestDetail }) {
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      <Avatar name={pr.author} />
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span title={`Merging brings ${pr.branch} into ${pr.base_branch}`} className={BRANCH}>
-            {pr.branch}
-          </span>
-          <span aria-hidden className="text-neutral-600">
-            →
-          </span>
-          <span className={BRANCH}>{pr.base_branch}</span>
-          {pr.state !== PrState.Open && (
-            <span
-              title={STATE_TIP[pr.state]}
-              className="rounded-sm border border-line px-1.5 py-0.5 text-xs font-medium capitalize"
-            >
-              {pr.state}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-neutral-700">
-          <span className="font-mono">#{pr.number}</span>
-          <span aria-hidden>·</span>
-          <span title="Author">by {pr.author}</span>
-          <span aria-hidden>·</span>
-          <span title={`Opened ${new Date(pr.opened_at).toLocaleString()}`}>opened {ago(pr.opened_at)}</span>
-          <span aria-hidden>·</span>
-          <span title="Lines added and removed across every file" className="font-mono">
-            <span className="font-semibold text-diff-add-text">+{pr.additions}</span>{' '}
-            <span className="font-semibold text-diff-del-text">−{pr.deletions}</span>
-          </span>
-          <span aria-hidden>·</span>
-          <a
-            href={pr.url}
-            target="_blank"
-            rel="noreferrer"
-            title={`Open #${pr.number} on ${pr.host} in a new tab`}
-            className="font-medium text-text underline"
-          >
-            Open on the host ↗
-          </a>
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-neutral-700">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span title={`Merging brings ${pr.branch} into ${pr.base_branch}`} className={BRANCH}>
+          {pr.branch}
+        </span>
+        <span aria-hidden className="text-neutral-600">
+          →
+        </span>
+        <span className={BRANCH}>{pr.base_branch}</span>
+      </span>
+      {pr.state !== PrState.Open && (
+        <span
+          title={STATE_TIP[pr.state]}
+          className="rounded-full border border-line px-2 py-px text-xs font-medium capitalize"
+        >
+          {pr.state}
+        </span>
+      )}
+      <span title="Author">
+        by <strong className="font-semibold text-text">{pr.author}</strong>
+      </span>
+      <span aria-hidden>·</span>
+      <span title={`Opened ${new Date(pr.opened_at).toLocaleString()}`}>opened {ago(pr.opened_at)}</span>
+      <span aria-hidden>·</span>
+      <span title="Lines added and removed across every file" className="font-mono text-xs">
+        <span className="font-semibold text-diff-add-text">+{pr.additions}</span>{' '}
+        <span className="font-semibold text-diff-del-text">−{pr.deletions}</span>
+      </span>
+      <span aria-hidden>·</span>
+      <a
+        href={pr.url}
+        target="_blank"
+        rel="noreferrer"
+        title={`Open #${pr.number} on ${pr.host} in a new tab`}
+        className="font-semibold text-accent-700 no-underline hover:underline"
+      >
+        Open on the host ↗
+      </a>
     </div>
   );
 }
@@ -186,18 +181,23 @@ function conflicts(pr: PullRequestDetail): Item | null {
   return { ...shown[check.state], tip };
 }
 
-/** What stands between this pull request and a merge, one item each. */
-export const mergeChecks = (pr: PullRequestDetail): Item[] =>
-  [approval(pr), checksItem(pr), conflicts(pr), threads(pr), agentReview(pr)].filter((item) => item !== null);
-
-export function ItemRow({ item }: { item: Item }) {
-  return (
-    <li title={item.tip} className="flex items-start gap-2.5">
-      <ToneMark tone={item.tone} />
-      <span className="flex min-w-0 flex-col text-[13px]">
-        <span className="font-medium">{item.title}</span>
-        {item.detail && <span className="text-xs text-neutral-700">{item.detail}</span>}
-      </span>
-    </li>
-  );
+/** The five merge checks as Ready to merge? shows them, in the order a change meets them, each with where it is told. */
+export function readinessChecks(
+  pr: PullRequestDetail,
+): { label: string; target: 'checks' | 'conflicts' | 'threads' | 'agent' | 'people'; item: Item }[] {
+  return [
+    { label: 'CI checks', target: 'checks', item: checksItem(pr) },
+    {
+      label: 'Conflicts',
+      target: 'conflicts',
+      item: conflicts(pr) ?? {
+        tone: 'wait',
+        title: 'Not checked yet',
+        tip: 'The console has not tested whether the branch merges into its base',
+      },
+    },
+    { label: 'Threads', target: 'threads', item: threads(pr) },
+    { label: 'Agent review', target: 'agent', item: agentReview(pr) },
+    { label: 'Approval', target: 'people', item: approval(pr) },
+  ];
 }

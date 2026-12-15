@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ops Console · Pull request, redesigned</title>
+<!--
+  Mockup: the pull request page in the look of Insights and Settings. Same content as today: header, Overview, Files
+  changed, Commits, the merge checks, people, sessions. Sample data, example names only.
+-->
+<style>
+  :root {
+    --bg: #f3f2f2; --surface: #ebe9e8; --card: #fbfafa; --text: #201e1d;
+    --accent: #ec3013; --accent-100: #fff2ef; --accent-200: #ffe0d9; --accent-300: #ffc4b8; --accent-700: #ae1800; --accent-900: #4d170e;
+    --line: color-mix(in srgb, #201e1d 11%, transparent); --divider: color-mix(in srgb, #201e1d 18%, transparent);
+    --n100: #f8f4f4; --n200: #eae7e7; --n300: #d7d3d3; --n400: #bab6b6; --n500: #9b9797; --n600: #7d7979; --n700: #605d5d; --n800: #444141; --n900: #2d2b2b;
+    --ok: #2f7d3b; --warn: #b26b00; --info: #2a5db0;
+    --add: #e7f5ea; --add-strong: #c6e9cf; --add-text: #1d6b30; --del: #fdeceb; --del-strong: #f9cdc7; --del-text: #a3200d; --hunk: #e9f0fb; --hunk-text: #3d5f92;
+    --r: 10px; --r-lg: 14px;
+    --shadow-sm: 0 1px 2px color-mix(in srgb, #2d2b2b 8%, transparent);
+    --shadow-md: 0 4px 14px color-mix(in srgb, #2d2b2b 10%, transparent);
+    --shadow-lg: 0 12px 32px color-mix(in srgb, #2d2b2b 22%, transparent);
+    --mono: "JetBrains Mono", ui-monospace, monospace; --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1d1a18; --surface: #221e1d; --card: #272322; --text: #e9e5e4;
+    --line: oklch(0.925 0.004 48 / 0.08); --divider: oklch(0.925 0.004 48 / 0.12);
+    --n100: #2a2725; --n200: #373331; --n300: #44403e; --n400: #575351; --n500: #736f6d; --n600: #a09c9a; --n700: #b7b3b1; --n800: #cbc8c7; --n900: #dfdcda;
+    --accent: #ea7a5e; --accent-100: #3d2722; --accent-200: #4f2e26; --accent-300: #723c2e; --accent-700: #f29f8a; --accent-900: #f8dad2;
+    --ok: #7cc58c; --warn: #e9b364; --info: #7faee9;
+    --add: #1d2f21; --add-strong: #1f3d26; --add-text: #95d7a2; --del: #3a2321; --del-strong: #502825; --del-text: #f4b0aa; --hunk: #202b39; --hunk-text: #9dc1ee;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  h1, h2, h3 { margin: 0; letter-spacing: -0.01em; line-height: 1.2; }
+  .mono { font-family: var(--mono); } .muted { color: var(--n700); } .s { font-size: 12px; } .xs { font-size: 11px; }
+  .row { display: flex; align-items: center; gap: 8px; } .grow { flex: 1; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-sm); }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--divider); background: var(--card); border-radius: 8px; padding: 6px 13px; font-size: 13px; font-weight: 600; transition: background .15s, border-color .15s, transform .1s; }
+  .btn:hover { border-color: var(--n500); } .btn:active { transform: translateY(1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn[disabled] { opacity: .55; cursor: not-allowed; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font: 600 11px var(--sans); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+  .pill.bad { background: var(--accent-100); color: var(--accent-700); }
+  .pill.wait { background: var(--n200); color: var(--n800); }
+  .chip { font: 12px var(--mono); padding: 2px 8px; border-radius: 6px; background: var(--n200); color: var(--n900); }
+  .av { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; font: 700 10.5px var(--sans); color: #fff; flex: none; }
+  .av.lg { width: 36px; height: 36px; font-size: 13px; }
+
+  /* Page frame: the list column, then the pull request */
+  .app { display: flex; min-height: 100vh; }
+  .rail { width: 64px; flex: none; background: var(--surface); border-right: 1px solid var(--line); }
+  .list { width: 320px; flex: none; border-right: 1px solid var(--line); padding: 14px 12px; }
+  .list h2 { font-size: 15px; margin: 0 0 10px; }
+  .li { padding: 8px 10px; border-radius: 8px; font-size: 13px; margin: 1px 0; }
+  .li.on { background: var(--accent-100); box-shadow: inset 0 0 0 1px var(--accent-200); color: var(--accent-900); }
+  .li small { display: block; font: 11px var(--mono); color: var(--n600); }
+  .main { flex: 1; min-width: 0; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 22px 32px 80px; }
+
+  /* Header */
+  .head { display: flex; gap: 16px; align-items: flex-start; }
+  .head h1 { font-size: 21px; font-weight: 750; }
+  .head h1 .num { color: var(--n600); font-weight: 500; margin-right: 6px; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; color: var(--n700); }
+  .branch { display: inline-flex; align-items: center; gap: 6px; }
+  .diffstat { font: 600 12px var(--mono); } .diffstat .a { color: var(--add-text); } .diffstat .d { color: var(--del-text); }
+  .link { color: var(--accent-700); font-weight: 600; text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+  .merge-wrap { position: relative; }
+  .why { position: absolute; right: 0; top: calc(100% + 8px); width: 280px; z-index: 30; padding: 10px 12px; border-radius: 10px; background: var(--n900); color: var(--n100); font-size: 12px; box-shadow: var(--shadow-lg); opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .15s, transform .15s; }
+  [data-theme="dark"] .why { background: #f3efee; color: #201e1d; }
+  .merge-wrap:hover .why { opacity: 1; transform: none; }
+  .why li { margin: 3px 0; }
+
+  /* Merge readiness: one card per check, a line filling as they pass */
+  .ready { margin-top: 20px; }
+  .ready-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; padding: 0 2px; }
+  .ready-h h2 { font-size: 15px; }
+  .track { height: 6px; border-radius: 999px; background: var(--n200); overflow: hidden; margin: 0 2px 10px; }
+  .track i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--warn))); transition: width .9s var(--ease); }
+  .checks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .check { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow-sm); transition: transform .15s var(--ease), box-shadow .15s, border-color .15s; position: relative; overflow: hidden; }
+  .check:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+  .check .t { font-size: 12px; color: var(--n700); display: flex; align-items: center; gap: 6px; }
+  .check .v { font: 700 16px/1.3 var(--sans); margin-top: 4px; }
+  .check .d { font-size: 11.5px; color: var(--n700); margin-top: 2px; }
+  .check::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+  .check.ok::after { background: var(--ok); } .check.bad::after { background: var(--accent); } .check.wait::after { background: var(--n300); }
+  .mark { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; flex: none; }
+  .mark.ok { background: var(--ok); } .mark.bad { background: var(--accent); } .mark.wait { background: transparent; border: 1.5px dashed var(--n500); color: var(--n600); }
+
+  /* Tabs */
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--n200); border-radius: 10px; margin-top: 22px; position: relative; }
+  .tabs button { position: relative; z-index: 1; border: 0; background: transparent; padding: 6px 14px; border-radius: 8px; font-size: 13px; color: var(--n700); display: inline-flex; align-items: center; gap: 7px; transition: color .2s; }
+  .tabs button.on { color: var(--text); font-weight: 700; }
+  .tabs .count { font: 600 10.5px var(--mono); padding: 0 6px; border-radius: 999px; background: var(--n300); color: var(--n900); }
+  .tabs .slider { position: absolute; top: 3px; bottom: 3px; border-radius: 8px; background: var(--card); box-shadow: var(--shadow-sm); transition: left .3s var(--ease), width .3s var(--ease); }
+  .pane { margin-top: 18px; animation: rise .3s var(--ease); }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* Overview */
+  .ov { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
+  .blk { margin-bottom: 22px; }
+  .blk-h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 0 2px; }
+  .blk-h h2 { font-size: 15px; }
+  .blk-h .note { font-size: 12px; color: var(--n700); }
+  .desc { padding: 16px 18px; font-size: 13.5px; position: relative; max-height: 150px; overflow: hidden; transition: max-height .4s var(--ease); }
+  .desc.open { max-height: 900px; }
+  .desc:not(.open)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: linear-gradient(transparent, var(--card)); }
+  .desc h3 { font-size: 13px; margin: 0 0 6px; }
+  .desc code, .thread code { font: 12px var(--mono); background: var(--n200); padding: 0 4px; border-radius: 4px; }
+  .more { display: block; margin: 6px 2px 0; border: 0; background: none; padding: 0; font-size: 12px; font-weight: 600; color: var(--accent-700); }
+  .seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--n200); border-radius: 9px; }
+  .seg button { border: 0; background: transparent; padding: 3px 10px; font-size: 12px; border-radius: 7px; color: var(--n700); }
+  .seg button.on { background: var(--card); color: var(--text); font-weight: 700; box-shadow: var(--shadow-sm); }
+  .compose { padding: 10px; transition: box-shadow .2s, border-color .2s; }
+  .compose:focus-within { border-color: var(--accent-300); box-shadow: 0 0 0 3px var(--accent-100); }
+  .compose textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; font: inherit; color: inherit; min-height: 38px; transition: min-height .25s var(--ease); padding: 4px 6px; }
+  .compose:focus-within textarea { min-height: 96px; }
+  .day { display: flex; align-items: center; gap: 10px; margin: 18px 2px 10px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--n600); }
+  .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .thread { margin-bottom: 12px; overflow: hidden; transition: box-shadow .2s; }
+  .thread.flash { animation: flash 1.2s var(--ease); }
+  @keyframes flash { 0%, 100% { box-shadow: var(--shadow-sm); } 30% { box-shadow: 0 0 0 3px var(--accent-300); } }
+  .th-h { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--n100); font-size: 12.5px; }
+  .th-h button.fold { border: 0; background: none; padding: 0; color: var(--n600); transition: transform .2s; }
+  .thread.closed .th-h button.fold { transform: rotate(-90deg); }
+  .thread.closed .th-b { display: none; }
+  .msg { display: flex; gap: 10px; padding: 12px 14px; }
+  .msg + .msg { border-top: 1px solid var(--line); }
+  .msg .who { font-size: 13px; font-weight: 700; } .msg .when { font-size: 11.5px; color: var(--n600); margin-left: 6px; font-weight: 400; }
+  .msg p, .msg ol { margin: 4px 0 0; font-size: 13px; } .msg ol { padding-left: 18px; } .msg li { margin: 3px 0; }
+  .th-f { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--n100); }
+  .side .card { padding: 14px 16px; margin-bottom: 12px; }
+  .side h3 { font-size: 13px; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+  .step { display: flex; gap: 10px; align-items: center; padding: 6px 0; font-size: 12.5px; }
+  .act { display: grid; gap: 6px; margin-top: 4px; }
+  .act .btn { justify-content: center; }
+
+  /* Files changed */
+  .ftool { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .bars5 { display: inline-flex; gap: 2px; } .bars5 i { width: 8px; height: 8px; border-radius: 2px; background: var(--n300); } .bars5 i.a { background: var(--ok); } .bars5 i.d { background: var(--accent); }
+  .viewed { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: var(--n700); }
+  .vbar { width: 120px; height: 6px; border-radius: 999px; background: var(--n200); overflow: hidden; } .vbar i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 999px; transition: width .5s var(--ease); }
+  .files { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .tree { padding: 8px; position: sticky; top: 12px; }
+  .tree .dir { font-size: 12px; color: var(--n700); padding: 4px 8px; display: flex; align-items: center; gap: 6px; }
+  .tree .f { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; text-align: left; padding: 5px 8px 5px 20px; border-radius: 7px; font-size: 12.5px; transition: background .15s; }
+  .tree .f:hover { background: var(--n200); }
+  .tree .f.on { background: var(--accent-100); box-shadow: inset 0 0 0 1px var(--accent-200); }
+  .tree .f.done span:first-child { text-decoration: line-through; color: var(--n600); }
+  .tree .f .n { margin-left: auto; font: 11px var(--mono); }
+  .diff { margin-bottom: 12px; overflow: hidden; transition: opacity .3s; }
+  .diff.done { opacity: .6; }
+  .diff-h { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--n100); border-bottom: 1px solid var(--line); font: 12.5px var(--mono); position: sticky; top: 0; }
+  .diff-h label { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--sans); margin-left: auto; border: 1px solid var(--divider); background: var(--card); padding: 3px 9px; border-radius: 7px; cursor: pointer; }
+  .diff.done .diff-b { display: none; }
+  .ln { display: grid; grid-template-columns: 44px 44px 18px minmax(0, 1fr); font: 12px/1.75 var(--mono); }
+  .ln span { padding: 0 6px; } .ln .no { color: var(--n500); text-align: right; user-select: none; }
+  .ln.h { background: var(--hunk); color: var(--hunk-text); } .ln.a { background: var(--add); } .ln.a .no { background: var(--add-strong); color: var(--add-text); }
+  .ln.d { background: var(--del); } .ln.d .no { background: var(--del-strong); color: var(--del-text); }
+  .ln code { white-space: pre-wrap; word-break: break-word; }
+
+  /* Commits */
+  .timeline { position: relative; padding-left: 26px; }
+  .timeline::before { content: ""; position: absolute; left: 12px; top: 6px; bottom: 6px; width: 2px; background: var(--line); }
+  .cm { position: relative; display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 8px; transition: transform .15s var(--ease), box-shadow .15s; }
+  .cm:hover { transform: translateX(2px); box-shadow: var(--shadow-md); }
+  .cm::before { content: ""; position: absolute; left: -19px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--card); border: 2px solid var(--n500); }
+  .cm.merge { opacity: .7; } .cm.merge::before { border-style: dashed; }
+  .cm .msgc { font-size: 13.5px; font-weight: 600; } .cm .by { font-size: 11.5px; color: var(--n700); }
+  .sha { margin-left: auto; font: 12px var(--mono); border: 1px solid var(--divider); background: var(--n100); padding: 3px 9px; border-radius: 7px; transition: background .15s; }
+  .sha:hover { background: var(--n200); }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; background: var(--n900); color: var(--n100); padding: 8px 14px; border-radius: 10px; font-size: 12.5px; box-shadow: var(--shadow-lg); transition: opacity .2s, transform .2s var(--ease); pointer-events: none; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .banner { display: flex; gap: 12px; align-items: center; padding: 8px 14px; margin-bottom: 16px; border-radius: 10px; background: var(--card); border: 1px dashed var(--divider); font-size: 12px; color: var(--n800); }
+
+  @media (max-width: 1100px) { .checks { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ov { grid-template-columns: 1fr; } .files { grid-template-columns: 1fr; } .tree { position: static; } .list { display: none; } }
+  @media (max-width: 640px) { .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wrap { padding: 16px; } .head { flex-direction: column; } .rail { display: none; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="rail"></div>
+  <aside class="list">
+    <h2>Pull requests</h2>
+    <div class="li"><b>chore(blynk): read recorded-video…</b><small>#4638 apis · Sam Rivera</small></div>
+    <div class="li"><b>SF-2692: Campaign: add an option…</b><small>#216 backend · Sam Rivera</small></div>
+    <div class="li on"><b>Campaign: carry Push Analytics on…</b><small>#208 backend · Sam Rivera</small></div>
+    <div class="li"><b>feat(notification): serve the APNs…</b><small>#562 dispatch · Sam Rivera</small></div>
+  </aside>
+
+  <main class="main">
+    <div class="wrap">
+      <div class="banner"><strong>Mockup</strong><span class="grow">The pull request page in the Insights and Settings look. Click a check card, a file, Viewed, a commit hash; focus the comment box; hover Merge.</span><button class="btn sm" id="theme">Dark</button></div>
+
+      <header class="head">
+        <span class="av lg" style="background:#2a5db0">SR</span>
+        <div class="grow">
+          <h1><span class="num">#208</span>Campaign: carry Push Analytics on the default campaign list</h1>
+          <div class="meta">
+            <span class="branch"><span class="chip">campaign-list-analytics</span><span>→</span><span class="chip">main</span></span>
+            <span>by <b style="color:var(--text)">Sam Rivera</b></span><span>·</span><span>opened 28h ago</span><span>·</span>
+            <span class="diffstat"><span class="a">+168</span> <span class="d">−35</span></span><span>·</span>
+            <a class="link" href="#">Open on the host ↗</a>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn">✦ Review PR</button>
+          <div class="merge-wrap">
+            <button class="btn primary" disabled>Merge</button>
+            <div class="why"><b>Merge waits on an approval.</b><div style="margin-top:4px;opacity:.8">A reviewer approves here or on the Git host; conflicts would block it too.</div></div>
+          </div>
+        </div>
+      </header>
+
+      <section class="ready" aria-label="Merge readiness">
+        <div class="ready-h"><h2>Ready to merge?</h2><span class="s muted"><b id="passed">2</b> of 5 checks pass · click one to see where it stands</span></div>
+        <div class="track"><i id="fill"></i></div>
+        <div class="checks">
+          <button class="check ok" data-go="checks"><span class="t"><span class="mark ok">✓</span>CI checks</span><div class="v">Passed</div><div class="d">every check on the newest commit</div></button>
+          <button class="check ok" data-go="checks"><span class="t"><span class="mark ok">✓</span>Conflicts</span><div class="v">None</div><div class="d">merges cleanly into main</div></button>
+          <button class="check bad" data-go="threads"><span class="t"><span class="mark bad">2</span>Threads</span><div class="v">2 open</div><div class="d">0 resolved</div></button>
+          <button class="check wait" data-go="agent"><span class="t"><span class="mark wait">·</span>Agent review</span><div class="v">Not run</div><div class="d">Review PR runs it</div></button>
+          <button class="check wait" data-go="people"><span class="t"><span class="mark wait">·</span>Approval</span><div class="v">None yet</div><div class="d">Merge unlocks once a reviewer approves</div></button>
+        </div>
+      </section>
+
+      <nav class="tabs" role="tablist" aria-label="Pull request">
+        <span class="slider" id="slider"></span>
+        <button role="tab" class="on" data-tab="overview">≡ Overview</button>
+        <button role="tab" data-tab="files">▤ Files changed <span class="count">4</span></button>
+        <button role="tab" data-tab="commits">◦ Commits <span class="count">6</span></button>
+      </nav>
+
+      <!-- Overview -->
+      <section class="pane" id="pane-overview">
+        <div class="ov">
+          <div>
+            <div class="blk">
+              <div class="blk-h"><h2>Description</h2></div>
+              <div class="card desc" id="desc">
+                <h3>Summary</h3>
+                <p>Every campaign on the default list now carries <code>analytics</code> (sent, delivered, clicked, converted, revenue and the three rates), read for the page in one call. A campaign never started reads 0 on every key.</p>
+                <h3>Why</h3>
+                <p>The list showed analytics only with a date filter, so the dashboard asked once per row. One read per page keeps the list under the 6 s budget.</p>
+                <h3>Testing</h3>
+                <p>Route tests for the list with and without dates; a page of never-started campaigns asks nothing.</p>
+              </div>
+              <button class="more" id="more">Show all</button>
+            </div>
+
+            <div class="blk" id="threads">
+              <div class="blk-h"><h2>Activity</h2><span class="pill bad">2 open</span><span class="pill ok">0 resolved</span><span class="grow"></span>
+                <div class="seg"><button class="on">Open</button><button>All</button></div></div>
+              <div class="card compose"><textarea placeholder="Leave a comment…"></textarea>
+                <div class="row" style="padding:4px 6px 2px"><span class="xs muted">Markdown · ⌘↵ to send</span><span class="grow"></span><button class="btn sm primary">Comment</button></div></div>
+              <div class="day">Today</div>
+              <article class="card thread">
+                <div class="th-h"><button class="fold">▾</button><span class="pill bad">open</span><b>General comment</b><span class="grow"></span><span class="xs muted">2 replies</span></div>
+                <div class="th-b">
+                  <div class="msg"><span class="av" style="background:#b26b00">AC</span><div class="grow"><span class="who">Alex Chen<span class="when">15h ago</span></span>
+                    <ol><li>Query down now reads as real zeros: <code>analyticsOf</code> returns an empty map on failure, so a sent campaign shows 0 during an outage. Keep zeros for never-started, but leave <code>analytics</code> null when Query didn't answer.</li><li><code>GET /campaigns/{id}</code> doesn't need Query. Please drop the analytics call there.</li></ol></div></div>
+                  <div class="msg"><span class="av" style="background:#2a5db0">SR</span><div class="grow"><span class="who">Sam Rivera<span class="when">13h ago</span></span><p>Addressed in <a class="link mono" href="#">7ee5bd6</a>: analytics is null when Query does not answer.</p></div></div>
+                </div>
+                <div class="th-f"><button class="btn sm">Reply</button><button class="btn sm">Resolve</button><span class="grow"></span><button class="btn sm">✦ Address with the agent</button></div>
+              </article>
+              <article class="card thread">
+                <div class="th-h"><button class="fold">▾</button><span class="pill bad">open</span><b class="mono" style="font-size:12px">CampaignAnalytics.java:22</b><span class="grow"></span><span class="xs muted">1 comment</span></div>
+                <div class="th-b"><div class="msg"><span class="av" style="background:#b26b00">AC</span><div class="grow"><span class="who">Alex Chen<span class="when">14h ago</span></span><p>Nit: the Javadoc restates the code under it. Drop it.</p></div></div></div>
+                <div class="th-f"><button class="btn sm">Reply</button><button class="btn sm">Resolve</button></div>
+              </article>
+            </div>
+          </div>
+
+          <aside class="side">
+            <div class="card" id="agent"><h3>Next steps</h3>
+              <div class="act"><button class="btn primary">✦ Address comments</button><button class="btn">Check replies · 1</button><button class="btn">✦ Review PR</button></div></div>
+            <div class="card" id="checks"><h3><span class="mark ok">✓</span>CI checks passed</h3><div class="s muted">Every check passed on the newest commit. <a class="link" href="#">See them ↗</a></div></div>
+            <div class="card" id="people"><h3>People</h3>
+              <div class="step"><span class="av" style="background:#2a5db0">SR</span><span class="grow">Sam Rivera</span><span class="xs muted">author</span></div>
+              <div class="step"><span class="av" style="background:#b26b00">AC</span><span class="grow">Alex Chen</span><span class="pill wait">commented</span></div><div class="s muted" style="margin-top:4px">Merge unlocks once a reviewer approves.</div></div>
+            <div class="card"><h3>Sessions</h3><div class="s muted" style="margin-bottom:8px">None on this pull request yet.</div><button class="btn sm">+ New Session</button></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Files changed -->
+      <section class="pane" id="pane-files" hidden>
+        <div class="ftool">
+          <div class="seg"><button class="on">All comments</button><button>Unresolved</button></div>
+          <div class="seg"><button class="on">File tree</button><button>Largest first</button></div>
+          <span class="diffstat"><span class="a">+168</span> <span class="d">−35</span></span><span class="bars5"><i class="a"></i><i class="a"></i><i class="a"></i><i class="a"></i><i class="d"></i></span>
+          <span class="viewed"><span id="vtext">0 / 4 viewed</span><span class="vbar"><i id="vbar"></i></span></span>
+        </div>
+        <div class="files">
+          <nav class="card tree" aria-label="Files" id="tree"></nav>
+          <div id="diffs"></div>
+        </div>
+      </section>
+
+      <!-- Commits -->
+      <section class="pane" id="pane-commits" hidden>
+        <div class="blk-h"><h2>Commits</h2><span class="note">6 on campaign-list-analytics that main lacks</span></div>
+        <div class="timeline" id="commits"></div>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+// Readiness line fills on load.
+requestAnimationFrame(() => setTimeout(() => { $('#fill').style.width = `${(2 / 5) * 100}%`; }, 150));
+// Tabs with a sliding highlight.
+function slide() { const on = document.querySelector('.tabs button.on'); const s = $('#slider'); s.style.left = `${on.offsetLeft}px`; s.style.width = `${on.offsetWidth}px`; }
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  ['overview', 'files', 'commits'].forEach((t) => { $(`#pane-${t}`).hidden = t !== b.dataset.tab; });
+  slide();
+}));
+addEventListener('load', slide); addEventListener('resize', slide); setTimeout(slide, 50);
+// A check card shows where it stands: Overview, scrolled to it, flashed.
+document.querySelectorAll('.check').forEach((c) => c.addEventListener('click', () => {
+  document.querySelector('.tabs button[data-tab="overview"]').click();
+  const target = document.getElementById(c.dataset.go);
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+  const first = target.querySelector('.thread') ?? target; first.classList?.add('flash');
+}));
+// Description folds to a preview.
+$('#more').addEventListener('click', () => { const d = $('#desc'); d.classList.toggle('open'); $('#more').textContent = d.classList.contains('open') ? 'Show less' : 'Show all'; });
+document.querySelectorAll('.thread .fold').forEach((b) => b.addEventListener('click', () => b.closest('.thread').classList.toggle('closed')));
+
+// Files.
+const FILES = [
+  { dir: 'bruno/campaign', name: 'list-campaigns.bru', a: 4, d: 3, lines: [['h', '', '', '@@ -22,8 +22,9 @@ docs {'], ['c', 22, 22, '  Optional `from` and `to`, ISO dates both counted.'], ['d', 25, '', '  either date, each row carries `analytics` from Query;'], ['a', '', 25, '  or without a date, every campaign carries `analytics`,'], ['a', '', 26, '  read for the page in one call.'], ['c', 28, 29, '  The Recent Push Campaigns table sends `from` 29 days back.']] },
+  { dir: 'services/campaign/src/main', name: 'CampaignAnalytics.java', a: 38, d: 6, lines: [['h', '', '', '@@ -5,7 +5,10 @@ import java.math.BigDecimal;'], ['c', 5, 5, 'import io.swagger.v3.oas.annotations.media.Schema;'], ['d', 8, '', '/** One campaign\'s Push Analytics over its whole send so far. */'], ['a', '', 8, '/**'], ['a', '', 9, ' * One campaign\'s Push Analytics. Every field is a number: a rate'], ['a', '', 10, ' * Query leaves null reads 0.'], ['a', '', 11, ' */'], ['c', 9, 12, '@Schema(name = "CampaignAnalytics")']] },
+  { dir: 'services/campaign/src/main', name: 'Campaigns.java', a: 35, d: 15, lines: [['h', '', '', '@@ -40,6 +40,12 @@ class Campaigns {'], ['c', 40, 40, '  List<CampaignView> page(Query query) {'], ['a', '', 41, '    var analytics = analyticsOf(ids);'], ['a', '', 42, '    return rows.map(row -> row.with(analytics.get(row.id())));']] },
+  { dir: 'services/campaign/src/test', name: 'CampaignRoutesTest.java', a: 57, d: 4, lines: [['h', '', '', '@@ -10,3 +10,9 @@'], ['a', '', 11, '  @Test void listCarriesAnalyticsWithoutADate() {'], ['a', '', 12, '    assertThat(list().get(0).analytics()).isNotNull();'], ['a', '', 13, '  }']] },
+];
+const viewed = new Set();
+function drawFiles() {
+  const tree = $('#tree'); tree.replaceChildren(el('div', 'xs muted', 'FILES'));
+  let dir = '';
+  FILES.forEach((f, i) => {
+    if (f.dir !== dir) { dir = f.dir; tree.append(el('div', 'dir', `▾ ${dir}`)); }
+    const b = el('button', `f${viewed.has(i) ? ' done' : ''}`);
+    b.append(el('span', '', f.name)); const n = el('span', 'n'); n.append(el('span', '', `+${f.a} `)); n.firstChild.style.color = 'var(--add-text)'; n.append(el('span', '', `−${f.d}`)); n.lastChild.style.color = 'var(--del-text)'; b.append(n);
+    b.addEventListener('click', () => { tree.querySelectorAll('.f').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById(`file-${i}`).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    tree.append(b);
+  });
+  const diffs = $('#diffs'); diffs.replaceChildren();
+  FILES.forEach((f, i) => {
+    const card = el('article', `card diff${viewed.has(i) ? ' done' : ''}`); card.id = `file-${i}`;
+    const h = el('div', 'diff-h'); h.append(el('span', '', `${f.dir}/${f.name}`));
+    const st = el('span', 'diffstat'); st.append(el('span', 'a', `+${f.a} `), el('span', 'd', `−${f.d}`)); h.append(st);
+    const lab = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = viewed.has(i);
+    cb.addEventListener('change', () => { cb.checked ? viewed.add(i) : viewed.delete(i); drawFiles(); });
+    lab.append(cb, document.createTextNode('Viewed')); h.append(lab); card.append(h);
+    const body = el('div', 'diff-b');
+    for (const [k, o, n, text] of f.lines) { const r = el('div', `ln ${k === 'c' ? '' : k}`); r.append(el('span', 'no', String(o)), el('span', 'no', String(n)), el('span', '', k === 'a' ? '+' : k === 'd' ? '−' : ''), el('code', '', text)); body.append(r); }
+    card.append(body); diffs.append(card);
+  });
+  $('#vtext').textContent = `${viewed.size} / ${FILES.length} viewed`;
+  $('#vbar').style.width = `${(viewed.size / FILES.length) * 100}%`;
+}
+drawFiles();
+
+// Commits: a timeline, merges from main dimmed, a hash copies on click.
+const COMMITS = [['Merged main into campaign-list-analytics', '11h ago', '9a8cf75', true], ['Merged main into campaign-list-analytics', '13h ago', 'bf097d9', true], ['Campaign: leave analytics null when Query is down', '13h ago', '7ee5bd6'], ['Merged main into campaign-list-analytics', '23h ago', 'a7a42b0', true], ['Campaign: answer analytics as zeros, never null, on the list and read', '24h ago', '68ee9fe'], ['Campaign: carry Push Analytics on the default campaign list', '28h ago', '23e8d5c']];
+const list = $('#commits');
+for (const [msg, when, sha, merge] of COMMITS) {
+  const c = el('div', `card cm${merge ? ' merge' : ''}`);
+  const av = el('span', 'av', 'SR'); av.style.background = '#2a5db0';
+  const t = el('div', 'grow'); t.append(el('div', 'msgc', msg), el('div', 'by', `Sam Rivera · ${when}${merge ? ' · merge from main' : ''}`));
+  const b = el('button', 'sha', sha); b.title = 'Copy the hash';
+  b.addEventListener('click', () => { navigator.clipboard?.writeText(sha); const toast = $('#toast'); toast.textContent = `Copied ${sha}`; toast.classList.add('on'); setTimeout(() => toast.classList.remove('on'), 1400); });
+  c.append(av, t, b); list.append(c);
+}
+$('#theme').addEventListener('click', (e) => { const dark = document.documentElement.dataset.theme !== 'dark'; document.documentElement.dataset.theme = dark ? 'dark' : ''; e.currentTarget.textContent = dark ? 'Light' : 'Dark'; });
+</script>
+</body>
+</html>

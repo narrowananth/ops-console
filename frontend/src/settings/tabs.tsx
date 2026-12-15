@@ -1,0 +1,77 @@
+import type { ReactNode } from 'react';
+
+export type SettingsTab = 'accounts' | 'usage' | 'privacy' | 'runs' | 'insights' | 'failures';
+
+const icon = (path: ReactNode) => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden
+  >
+    {path}
+  </svg>
+);
+
+export const TABS: { id: SettingsTab; group: string; label: string; sub: string; icon: ReactNode }[] = [
+  {
+    id: 'accounts',
+    group: 'Claude accounts',
+    label: 'Accounts',
+    sub: 'sign-ins, switching, defaults',
+    icon: icon(
+      <>
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+      </>,
+    ),
+  },
+  {
+    id: 'usage',
+    group: 'Claude accounts',
+    label: 'Usage',
+    sub: 'what each account spent',
+    icon: icon(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />),
+  },
+  {
+    id: 'privacy',
+    group: 'Claude accounts',
+    label: 'Privacy',
+    sub: 'what the console keeps',
+    icon: icon(
+      <>
+        <rect x="5" y="11" width="14" height="9" rx="2" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      </>,
+    ),
+  },
+  {
+    id: 'runs',
+    group: 'Agents',
+    label: 'Runs',
+    sub: 'going now and just ended',
+    icon: icon(<path d="M3 12h4l3-8 4 16 3-8h4" />),
+  },
+  {
+    id: 'insights',
+    group: 'Agents',
+    label: 'Insights',
+    sub: 'what the agents did',
+    icon: icon(<path d="M3 3v18h18M7 15l4-4 3 3 5-6" />),
+  },
+  {
+    id: 'failures',
+    group: 'Agents',
+    label: 'Failures',
+    sub: 'every failed run, with why',
+    icon: icon(<path d="M12 3l10 18H2zM12 10v5M12 18h.01" />),
+  },
+];
+
+/** Where a tab of Settings lives. */
+export const settingsTabPath = (tab: SettingsTab) => `/settings?${new URLSearchParams({ tab })}`;

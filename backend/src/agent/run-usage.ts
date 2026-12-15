@@ -1,4 +1,4 @@
-import type { AccountUsageReport, AgentUsage, RunUsage, SubagentStatus, TokenCounts } from '@ops-console/shared';
+import type { AgentUsage, RunAgent, RunUsage, SubagentStatus, TokenCounts } from '@ops-console/shared';
 import { addTokens, costOf, noTokens, sumTokens, type UsageLine } from './pricing';
 import type { AgentRow, UsageRow } from './run-steps';
 
@@ -65,7 +65,7 @@ export function totalOf(rows: UsageRow[]): { cost_usd: number; tokens: number; r
   return { cost_usd: cost, tokens, runs: rows.length };
 }
 
-type AgentFacts = AccountUsageReport['runs'][number]['agents'][number];
+type AgentFacts = RunAgent;
 
 /**
  * One run's agents: the main agent, and each subagent the run started, from the subagent rows kept for the run and the

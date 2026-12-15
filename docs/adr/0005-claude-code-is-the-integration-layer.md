@@ -34,15 +34,16 @@ the pull request through the Git host's CLI, as the operator ([ADR 0002](0002-co
 A run uses those CLIs in its own shell with the operator's sign-in, or asks the console to run one through its `run_integration` tool, which the daemon runs as the operator and records ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 
 Claude Code keeps an MCP server's OAuth sign-in in the Keychain item of the Claude Code folder it runs with, and each
-Claude account has a folder of its own. So by default every run works in one shared folder, the Claude Code home, and
-signs in to Claude through the Console relay: a daemon endpoint on `127.0.0.1` that runs reach as their Anthropic API
+Claude account has a folder of its own. So every run works in one shared folder, the Claude Code home, and signs in to
+Claude through the Console relay: a daemon endpoint on `127.0.0.1` that runs reach as their Anthropic API
 with a key made per run. The relay sends each request to Anthropic with the OAuth token of the Claude account the
 switching rules pick for it, read from that account's own Claude Code item and never written, and moves a request a usage
 limit refused to the next account with room, as CLIProxy does. An integration signed in once in the home, Slack and New
-Relic included, serves every account, one added later and an account switch mid-run alike. CLIProxy, and each account's
-own folder, stay as choices of the Claude account hub. Whichever is picked, the home and every account's folder hold the
-same MCP servers: the console registers and removes each in all of them, and copies one a folder lacks at start, on a
-change of hub and on Connect or Reconnect, so a change of hub finds every integration registered where runs now work.
+Relic included, serves every account, one added later and an account switch mid-run alike. No setting picks how runs
+sign in: while Use CLIProxy is on, runs go through CLIProxy, and the relay again once it is off. The home and every
+account's folder hold the same MCP servers: the console registers and removes each in all of them, and copies one a
+folder lacks at start, when CLIProxy turns on or off and on Connect or Reconnect, so every integration is registered
+where runs now work.
 Only the sign-ins Claude Code makes stay in the folder they were made in.
 
 ## Consequences
@@ -53,8 +54,9 @@ is refused once the run ends; the accounts' tokens never reach a run. The relay 
 on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
 an account through the relay, or its sign-in cannot be read, the relay skips that account for an hour and sends the
 request on the next account, so the run keeps the home and its integration sign-ins, as with CLIProxy; the Accounts page
-offers Try relay again. Only with every account refused do runs work in their accounts' own folders, where an
-integration Claude Code signs in to needs its own sign-in, and the run says so. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
+offers Try relay again. Only with every account refused, or the relay unable to start, do runs work in their accounts'
+own folders, where an integration Claude Code signs in to needs its own sign-in, and the run says so. That is a fallback
+the console takes on its own, never a choice it offers. The home holds every run's transcripts and MCP sign-ins; its settings load into every run, so a hook found
 there is removed before each run. A run's commands can read and change the home's sign-in and settings files, as
 they can any file of the operator's ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 
@@ -132,6 +134,10 @@ console shows.
 - **MCP servers and CLIs only, with no direct API client**: kept every integration behind Claude Code, and left New Relic
   unreachable for an organization whose administrator turned off its MCP server. The key route is the one exception because
   New Relic's own API is the only way in there.
+- **Each account's own folder as a choice beside the relay and CLIProxy**: the Accounts page once offered Console relay,
+  CLIProxy and Per-account folders. It lost because folders undo what the relay is for: an integration signed in once
+  had to be signed in again in every account, and the choice was one more thing to explain for a mode no one needs once
+  the relay works. The folders stay only as the fallback for an every-account refusal.
 - **CLIProxy as the only way to share one folder**: it works, but it is another program to install and keep running,
   and it hides which account served a run from the console's usage and switching.
 - **Copying `mcpOAuth` between Claude Code's Keychain items**, so each Claude account holds the same MCP sign-ins: the

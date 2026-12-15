@@ -8,7 +8,7 @@ Follow [Install and update](/docs/install/), then run `ops-console open`. The co
 
 ## 2. Add a Claude account
 
-The agent runs on a Claude account. Open Accounts & Privacy and add one: in this browser, or by a sign-in link you open in any browser. Add more if you have them, and the console moves work between them. Runs reach Anthropic through the Console relay unless you pick CLIProxy or Per-account folders. See [Claude accounts](/docs/claude-accounts/).
+The agent runs on a Claude account. Open Accounts & Privacy and add one: in this browser, or by a sign-in link you open in any browser. Add more if you have them, and the console moves work between them. Runs reach Anthropic through the Console relay, or through CLIProxy while you have it on. See [Claude accounts](/docs/claude-accounts/).
 
 ## 3. Import a Repo
 
