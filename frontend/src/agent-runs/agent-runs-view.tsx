@@ -37,15 +37,8 @@ const ATTENTION: Record<RunHealth, number> = {
   [RunHealth.Stopped]: 4,
 };
 
-type View = 'runs' | 'insights' | 'failures';
-
-const VIEWS: { id: View; label: string; tip: string }[] = [
-  { id: 'runs', label: 'Runs', tip: 'The runs going and the ones that ended unfinished, with why' },
-  { id: 'insights', label: 'Insights', tip: 'What the runs of a range add up to, split five ways' },
-  { id: 'failures', label: 'Failures', tip: 'Every failed run and failed subagent, each linked to its Session' },
-];
-
-const viewOf = (value: string | null): View => VIEWS.find((one) => one.id === value)?.id ?? 'runs';
+/** The page shows the dashboard; `failures` in the address swaps it for the table of every failure. */
+const showsFailures = (value: string | null) => value === 'failures';
 
 /** The runs a limit, a sign-in or a restart ended; every other failed run ended on an error of its own. */
 const NOT_ERRORS = new Set<RunOutcome | null>([RunOutcome.RateLimited, RunOutcome.SignedOut, RunOutcome.Interrupted]);
@@ -303,7 +296,7 @@ export function AgentRunsView() {
     'type',
     'source',
   );
-  const view = viewOf(viewParam);
+  const failuresOpen = showsFailures(viewParam);
   const runs = [...(runsQuery.data ?? [])].sort(
     (a, b) => ATTENTION[a.health] - ATTENTION[b.health] || (b.started_at ?? '').localeCompare(a.started_at ?? ''),
   );
@@ -336,114 +329,112 @@ export function AgentRunsView() {
   }
   return (
     <PageColumn xwide>
-      <section aria-label="Overview" className="rounded-2xl border border-line bg-card p-6 shadow-sm">
-        {usage && (
-          <p className="m-0 mb-4 text-xs text-neutral-700">
-            {runs.length} {runs.length === 1 ? 'run' : 'runs'} · {tokens(usage.tokens)} tokens · about{' '}
-            {money(usage.cost_usd)} today (an estimate: a subscription is not billed by the token) · live
-          </p>
-        )}
-        <div className="flex items-center gap-6">
-          <Donut counts={counts} total={runs.length} />
-          <div className="grid flex-1 grid-cols-4 gap-2.5 max-[900px]:grid-cols-2">
-            {counts
-              .filter(([health]) => health !== RunHealth.Stopped)
-              .map(([health, n]) => (
-                <div
-                  key={health}
-                  className={`rounded-xl px-3.5 py-3 ${HEALTH[health].icon}`}
-                  title={HEALTH[health].tip}
-                >
-                  <b className="block text-2xl leading-tight">{n}</b>
-                  <span className="flex items-center gap-1.5 text-[11px]">
-                    <i
-                      className={`size-1.75 rounded-full ${HEALTH[health].dot} ${health === RunHealth.OnTrack && n > 0 ? 'animate-pulse' : ''}`}
-                    />
-                    {HEALTH[health].label === 'failed'
-                      ? 'Failed'
-                      : HEALTH[health].label.replace(/^./, (c) => c.toUpperCase())}
-                  </span>
-                  {health === RunHealth.Failed && (
-                    <div data-testid="failed-parts" className="mt-1.5 flex flex-wrap gap-1">
-                      {FAILED_PARTS.map((part) => {
-                        const n = failedRuns.filter((run) => part.has(run.outcome)).length;
-                        return (
-                          <button
-                            key={part.classId}
-                            type="button"
-                            title={part.tip}
-                            onClick={() =>
-                              setAddress({
-                                view: 'failures',
-                                class: part.classId,
-                                account: null,
-                                type: null,
-                                source: null,
-                              })
-                            }
-                            className={`cursor-pointer rounded-full border border-accent-300 bg-card px-2 py-px text-[10.5px] hover:bg-accent-100 ${
-                              n > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'
-                            }`}
-                          >
-                            {part.label} <b className="font-mono">{n}</b>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
+      {runs.length === 0 ? (
+        <section
+          aria-label="Overview"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-line bg-card px-4 py-2.5 text-xs text-neutral-700 shadow-sm"
+        >
+          <span className="flex items-center gap-2 font-semibold text-text">
+            <i aria-hidden className="size-2 rounded-full bg-neutral-400" />
+            Nothing running
+          </span>
+          {usage && (
+            <span>
+              {tokens(usage.tokens)} tokens · about {money(usage.cost_usd)} today
+              <span className="text-neutral-600"> (an estimate: a subscription is not billed by the token)</span>
+            </span>
+          )}
+          <span className="ml-auto">
+            Runs show here while the agent works; one that stops or fails stays until you dismiss it.
+          </span>
+        </section>
+      ) : (
+        <section aria-label="Overview" className="rounded-2xl border border-line bg-card p-6 shadow-sm">
+          {usage && (
+            <p className="m-0 mb-4 text-xs text-neutral-700">
+              {runs.length} {runs.length === 1 ? 'run' : 'runs'} · {tokens(usage.tokens)} tokens · about{' '}
+              {money(usage.cost_usd)} today (an estimate: a subscription is not billed by the token) · live
+            </p>
+          )}
+          <div className="flex items-center gap-6">
+            <Donut counts={counts} total={runs.length} />
+            <div className="grid flex-1 grid-cols-4 gap-2.5 max-[900px]:grid-cols-2">
+              {counts
+                .filter(([health]) => health !== RunHealth.Stopped)
+                .map(([health, n]) => (
+                  <div
+                    key={health}
+                    className={`rounded-xl px-3.5 py-3 ${HEALTH[health].icon}`}
+                    title={HEALTH[health].tip}
+                  >
+                    <b className="block text-2xl leading-tight">{n}</b>
+                    <span className="flex items-center gap-1.5 text-[11px]">
+                      <i
+                        className={`size-1.75 rounded-full ${HEALTH[health].dot} ${health === RunHealth.OnTrack && n > 0 ? 'animate-pulse' : ''}`}
+                      />
+                      {HEALTH[health].label === 'failed'
+                        ? 'Failed'
+                        : HEALTH[health].label.replace(/^./, (c) => c.toUpperCase())}
+                    </span>
+                    {health === RunHealth.Failed && (
+                      <div data-testid="failed-parts" className="mt-1.5 flex flex-wrap gap-1">
+                        {FAILED_PARTS.map((part) => {
+                          const n = failedRuns.filter((run) => part.has(run.outcome)).length;
+                          return (
+                            <button
+                              key={part.classId}
+                              type="button"
+                              title={part.tip}
+                              onClick={() =>
+                                setAddress({
+                                  view: 'failures',
+                                  class: part.classId,
+                                  account: null,
+                                  type: null,
+                                  source: null,
+                                })
+                              }
+                              className={`cursor-pointer rounded-full border border-accent-300 bg-card px-2 py-px text-[10.5px] hover:bg-accent-100 ${
+                                n > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'
+                              }`}
+                            >
+                              {part.label} <b className="font-mono">{n}</b>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
           </div>
-        </div>
-        <Attention runs={runs} open={open} />
-      </section>
+          <Attention runs={runs} open={open} />
+        </section>
+      )}
 
-      <div
-        role="tablist"
-        aria-label="Agent runs view"
-        className="mt-5 mb-4 flex w-max gap-1 rounded-xl bg-neutral-200 p-1"
-      >
-        {VIEWS.map((one) => (
-          <button
-            key={one.id}
-            type="button"
-            role="tab"
-            title={one.tip}
-            aria-selected={view === one.id}
-            onClick={() => setAddress({ view: one.id === 'runs' ? null : one.id })}
-            className={`cursor-pointer rounded-lg border-0 px-4 py-1.5 text-[13px] ${
-              view === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
-            }`}
-          >
-            {one.label}
-          </button>
-        ))}
-      </div>
-
-      {view === 'insights' && <InsightsView />}
-      {view === 'failures' && <FailuresView />}
-      {view === 'runs' && (
-        <>
-          <div
-            role="tablist"
-            aria-label="Filter runs"
-            className="mb-3 flex w-max gap-1 rounded-full bg-neutral-200 p-1"
-          >
-            {TABS.map((one) => (
-              <button
-                key={one.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === one.id}
-                onClick={() => setTab(one.id)}
-                className={`cursor-pointer rounded-full border-0 px-3.5 py-1 text-xs ${
-                  tab === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
-                }`}
-              >
-                {one.label}
-                <i className="ml-1.5 font-mono text-[10px] not-italic opacity-70">{tabCount(one.id)}</i>
-              </button>
-            ))}
+      {runs.length > 0 && !failuresOpen && (
+        <section aria-label="Runs" className="mt-6">
+          <div className="mb-3 flex flex-wrap items-center gap-3">
+            <h2 className="m-0 text-[15px]">Runs</h2>
+            <span className="text-xs text-neutral-700">open one for its timeline, steps and where its time went</span>
+            <span className="flex-1" />
+            <div role="tablist" aria-label="Filter runs" className="flex w-max gap-1 rounded-full bg-neutral-200 p-1">
+              {TABS.map((one) => (
+                <button
+                  key={one.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === one.id}
+                  onClick={() => setTab(one.id)}
+                  className={`cursor-pointer rounded-full border-0 px-3.5 py-1 text-xs ${
+                    tab === one.id ? 'bg-card font-semibold text-text shadow-sm' : 'bg-transparent text-neutral-700'
+                  }`}
+                >
+                  {one.label}
+                  <i className="ml-1.5 font-mono text-[10px] not-italic opacity-70">{tabCount(one.id)}</i>
+                </button>
+              ))}
+            </div>
           </div>
 
           {shown.length === 0 ? (
@@ -465,8 +456,31 @@ export function AgentRunsView() {
               ))}
             </ul>
           )}
-        </>
+        </section>
       )}
+
+      <div className="mt-8">
+        {failuresOpen ? (
+          <>
+            <div className="mb-3 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setAddress({ view: null, class: null, account: null, type: null, source: null })}
+                className="cursor-pointer rounded-full border border-line bg-card px-3 py-1 text-xs hover:bg-surface"
+              >
+                <span aria-hidden>←</span> Insights
+              </button>
+              <h2 className="m-0 text-[15px]">Failures</h2>
+              <span className="text-xs text-neutral-700">
+                every failed run and failed subagent, each linked to its Session
+              </span>
+            </div>
+            <FailuresView />
+          </>
+        ) : (
+          <InsightsView />
+        )}
+      </div>
     </PageColumn>
   );
 }

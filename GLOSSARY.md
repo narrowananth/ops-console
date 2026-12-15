@@ -516,13 +516,15 @@ _Avoid_: notification panel, running tasks
 
 **Agent runs page**:
 The sidebar page for every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Three views sit
-under its summary: Runs, the default, then Insights and Failures.
+is slow or ended. It has the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. Its
+summary of the runs going shrinks to one line when nothing runs. Under it come the Runs list, when there are any, and
+Insights. A Failed part, a failure count or See all swaps Insights for the Failures table.
 _Avoid_: dashboard, monitor
 
 **Insights**:
 The Agent runs page's view of what the runs that ended in a range add up to: how many, how they ended, how long they
-took, tokens and cost, and the same split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
+took, tokens and cost, each against the range of equal length before it and drawn day by day; cost by model, the
+busiest Repos, the tools by calls, the latest failures, and every split by account, model, Repo, tool and subagent type. Counts, tokens and cost come
 from the Usage history; run time, Repo and tool from the run detail, kept 90 days.
 
 **Failures table**:
