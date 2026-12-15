@@ -21,12 +21,15 @@ An operator deciding whether to install Ops Console wants to know where their da
    - Hosted MCP servers: Loki logs through Grafana Cloud with the console's own sign-in, and New Relic logs with the sign-in Claude Code stored or, on the key route, New Relic's API called with a key in the Keychain and a console tool for the agent.
    - Loki's own address: Loki logs on a self-hosted Grafana or a Direct Loki, read by the daemon with the token in the Keychain.
    - MCP Connectors Claude Code calls: Jira, Slack, Sentry, Shopify, GitHub, Datadog, Figma, Notion, Shortcut and Bitbucket through Atlassian.
+   - AWS's proxy: AWS, started with `uvx` and signing each request with the operator's AWS profile. The console holds no AWS key.
    - MCP servers with a key: Render and Terraform, started through `npx mcp-remote` with the key from the Keychain.
+   - Microsoft's Azure DevOps server: Azure DevOps, with Microsoft's own browser sign-in or a token from the Keychain.
+   - Softeria's Microsoft 365 server: Outlook and Teams, whose sign-in the server keeps itself; the console holds nothing.
    - Programs on the Mac: the Local tools the agent runs as the operator would, and the console's own check of which exist.
    - The Log folder (OpenTelemetry logs): read on the Mac, no service called.
-   - The AWS CLI and CloudWatch MCP server (CloudWatch logs).
-   - The Google bridge: Google Docs, Sheets and Drive. The agent never sees the refresh token.
-9. With CLIProxy as the Claude account hub, the page says prompts go to a CLIProxy server on the Mac and from there to the providers the operator configured. Without it, they go to Anthropic's API under the active Claude account.
+   - The AWS CLI (CloudWatch logs): the daemon calls it for Scans; CloudWatch logs has no MCP server, and the agent reaches CloudWatch through the AWS Connector's proxy or the AWS CLI in its shell.
+   - The Google bridge: Google Docs, Sheets, Drive and Gmail; Gmail's tools only read. The agent never sees the refresh token.
+9. The page says prompts go to Anthropic's API under one of the operator's Claude accounts: with the Console relay, the default, through the relay in the daemon on `127.0.0.1`, which sends each request with the sign-in of the account the switching rules pick; with Per-account folders, from Claude Code itself under the run's account. With CLIProxy as the Claude account hub, they go to a CLIProxy server on the Mac and from there to the providers the operator configured.
 10. The page says Claude Code, which the console runs, has its own traffic to Anthropic and its own settings under Anthropic's terms. The console sets no opt-out for it and makes no promise about it.
 11. The page says rows the agent reads from a Connection to production data are part of what goes to Anthropic's API, and points to Access Level as the control.
 12. The Safety page and the home page each link to the data-flow page once.

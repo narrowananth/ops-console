@@ -66,7 +66,7 @@ credential.
 INSERT INTO connectors (id, status, config) VALUES ('shortcut', 'off', '{}') ON CONFLICT DO NOTHING;
 ```
 
-One migration, as `0055_connector_notion`. Migration of existing rows: none.
+One migration, `0056_connector_shortcut`. Migration of existing rows: none.
 
 ## API
 

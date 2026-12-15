@@ -14,7 +14,8 @@ flat pink box.
 ## Behavior
 
 1. The daemon keeps each list 30 minutes. An older list is served at once and read again behind the answer. Refresh
-   reads at once. A read that failed is tried again after 5 minutes.
+   reads at once. A read that failed is tried again after 5 minutes. After a host answers 429, no list read of it
+   starts for 10 minutes and its kept lists are served as stale.
 2. A search by words filters the kept list and asks no host. Under Mine it matches the number, the title and the
    Connector's `login`. Under All it matches the number, the title and the author. Branch is not searched.
 3. A search of just a number, with or without `#`, asks every known project's host for that number and shows what it

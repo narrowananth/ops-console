@@ -9,7 +9,7 @@ A team whose services log to AWS CloudWatch cannot point Monitor at them through
 
 ## Behavior
 
-1. Integrations lists CloudWatch logs under Logs & monitoring. Its pane has three choices: the AWS profile, the region and the log groups. The profile is a picker of the profiles on this Mac, `default` first, and the region is a picker of AWS regions that takes the profile's own region when it has one. A Find log groups button fills the log group picker from the account, with a filter box, and each picked group takes a Service name and an env.
+1. Integrations lists CloudWatch logs under Logs & monitoring. Its pane has three choices: the AWS profile, the region and the log groups. The profile is a picker of the profiles on this Mac, `default` first, and the region is a picker of AWS regions that takes the profile's own region when it has one. A Find log groups button fills the log group picker from the account, with a filter box, and each picked group takes a Service name and an env. Below the profile picker, the AWS Connector's "Add an IAM Identity Center profile…" form adds a profile to the AWS config for an account whose browser sign-in comes through an access portal ([aws-connector](aws-connector.md)).
 2. The Service name defaults to the last path segment of the log group and the env defaults to `prod`. The operator may edit both. Two picked groups that give the same Service name and env are refused.
 3. The console stores no AWS key. The credentials stay where the AWS CLI keeps them.
 4. Connect needs the `aws` CLI on the PATH. When it is missing, Connect stops and the pane names it and the command that installs it (`brew install awscli`). The console does not install it.
@@ -112,6 +112,10 @@ The log groups of a profile and region, for the picker. The optional query value
 ### `GET /connectors/cloudwatch_logs/profiles`
 
 The AWS profiles on this Mac for the picker, `default` first and the rest A to Z. Each item has `name` and `region` (null when the profile names none). It fails with `tool_missing` when `aws` is not on the PATH.
+
+### `POST /connectors/cloudwatch_logs/profiles`
+
+Adds an IAM Identity Center profile to the AWS config, as [aws-connector](aws-connector.md) describes.
 
 ### Connectors
 
