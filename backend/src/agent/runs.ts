@@ -105,6 +105,11 @@ export type Run = {
   reminders: number;
   /** When the last SDK message arrived (epoch ms), for the silence watchdog. */
   lastMessageAt: number;
+  /**
+   * The live background tasks (shells, Monitors, background subagents) Claude Code's process last reported, ambient
+   * ones left out: while any runs, the agent waits on it and the silence watchdog leaves the turn alone.
+   */
+  background: number;
   /** The silence watchdog cut the turn: it ends as a transport error, for the automatic retry. */
   silent: boolean;
   /** Why the run failed, when the console can say, such as the Keychain did not answer. */

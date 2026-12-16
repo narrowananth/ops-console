@@ -45,6 +45,19 @@ describe('masking stored secrets', () => {
     expect(maskSecrets('npx -y example-server')).toBe('npx -y example-server');
   });
 
+  it("leaves an MCP Server's setting words, such as `disabled`, and masks its other env values", () => {
+    rememberKeychainValue(
+      'mcp:docs-db',
+      JSON.stringify({
+        CONNECTION_STRING: 'mongodb://u:conn-example-pw@h/db',
+        TELEMETRY: 'disabled',
+        MODE: 'Production',
+      }),
+    );
+    expect(maskSecrets('OS disabled + opt-in, Production build')).toBe('OS disabled + opt-in, Production build');
+    expect(maskSecrets('mongodb://u:conn-example-pw@h/db')).toBe('[redacted]');
+  });
+
   it('keeps JSON valid, and hands back the same value when it holds no secret', () => {
     rememberSecret(SECRET);
     const masked = maskJsonText(JSON.stringify({ note: `uses ${SECRET}` }));

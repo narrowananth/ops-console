@@ -129,8 +129,9 @@ that died, or the silence watchdog) carries on the same conversation after 5 s, 
 named. After three it ends failed.
 
 **Silence watchdog**:
-Cuts a turn that heard nothing from Claude Code for 10 minutes while no tool call is open and nothing waits on the
-operator, so Automatic retry can carry it on.
+Cuts a turn that heard nothing from Claude Code for 10 minutes while no tool call is open, no background task runs (a
+shell, Monitor or subagent the agent started in the background and waits on) and nothing waits on the operator, so
+Automatic retry can carry it on.
 
 **Restart carry-on**:
 A run the console's restart cut off carries on by itself once the daemon is up, at most 3 times in 5 minutes per
