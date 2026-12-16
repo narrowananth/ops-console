@@ -24,7 +24,7 @@ export function tabOf(tab: string | null, view: string | null): SettingsTab {
 }
 
 /**
- * Settings: the Claude accounts, what they spent and what the console keeps, then the agents' runs, insights and
+ * Settings: the agent accounts, what they spent and what the console keeps, then the agents' runs, insights and
  * failures. The tabs sit in the same list column as the Sessions and Pull requests pages, and fold to a strip like them.
  */
 export function SettingsPage() {
@@ -73,7 +73,7 @@ export function SettingsPage() {
     <ListPage
       page="settings"
       title="Settings"
-      tip="Claude accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+      tip="Agent accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
       icon={SETTINGS_ICON}
       badge={waiting}
       rail={groups.map((group) =>

@@ -99,7 +99,7 @@ export function SlackStep({ connector, pending, cancelling, onConnect, onCancel 
         onCancel={onCancel}
         detail={
           connector.status !== HealthStatus.Off && changed
-            ? `${verb} moves Slack to ${APP_NAMES[app]} in every Claude account and opens Slack's sign-in.`
+            ? `${verb} moves Slack to ${APP_NAMES[app]} in every agent account and opens Slack's sign-in.`
             : undefined
         }
         blocked={own && !SLACK_CLIENT_ID.test(typed) ? "Enter your Slack app's client ID" : undefined}

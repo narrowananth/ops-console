@@ -21,7 +21,7 @@ const icon = (path: ReactNode) => (
 export const TABS: { id: SettingsTab; group: string; label: string; sub: string; icon: ReactNode }[] = [
   {
     id: 'accounts',
-    group: 'Claude accounts',
+    group: 'Agent accounts',
     label: 'Accounts',
     sub: 'sign-ins, switching, defaults',
     icon: icon(
@@ -33,14 +33,14 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
   },
   {
     id: 'usage',
-    group: 'Claude accounts',
+    group: 'Agent accounts',
     label: 'Usage',
     sub: 'what each account spent',
     icon: icon(<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />),
   },
   {
     id: 'privacy',
-    group: 'Claude accounts',
+    group: 'Agent accounts',
     label: 'Privacy',
     sub: 'what the console keeps',
     icon: icon(

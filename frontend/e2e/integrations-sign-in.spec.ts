@@ -91,9 +91,7 @@ test('opening Integrations checks the sign-ins, and a Daemon sign-in reads signe
 
   await row.getByRole('button', { name: 'Manage', exact: true }).click();
   const section = main.getByRole('complementary', { name: 'Integration' }).getByRole('region', { name: 'Sign-in' });
-  await expect(section).toContainText(
-    'Ops Console signed in once. Every Claude account and CLIProxy use this sign-in.',
-  );
+  await expect(section).toContainText('Ops Console signed in once. Every agent account and CLIProxy use this sign-in.');
   await expect(section.getByRole('button', { name: 'Use for every account' })).toHaveCount(0);
 });
 

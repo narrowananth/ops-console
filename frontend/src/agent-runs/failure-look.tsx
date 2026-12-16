@@ -7,12 +7,12 @@ const CLASS: Record<FailureClass, { label: string; tone: string; tip: string }> 
   [FailureClass.UsageLimit]: {
     label: 'Usage limit',
     tone: 'bg-warn/14 text-warn',
-    tip: 'The Claude account used up its usage window.',
+    tip: 'The agent account used up its usage window.',
   },
   [FailureClass.SignedOut]: {
     label: 'Signed out',
     tone: 'bg-warn/14 text-warn',
-    tip: 'The Claude sign-in stopped working.',
+    tip: "The agent account's sign-in stopped working.",
   },
   [FailureClass.ProviderError]: {
     label: 'Provider error',

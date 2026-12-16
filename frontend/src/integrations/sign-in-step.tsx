@@ -11,7 +11,7 @@ const MICROSOFT_HANDOFF = {
   label: 'Microsoft',
   copy: 'Enter this code at Microsoft',
   valid: 'Code valid for about 15 minutes',
-  idle: 'Shows a code to enter at Microsoft. Every Claude account uses the one sign-in.',
+  idle: 'Shows a code to enter at Microsoft. Every agent account uses the one sign-in.',
   waiting: "Open Microsoft's page, enter the code and sign in. This updates on its own.",
   waitingTitle: 'Enter the code at Microsoft to finish signing in',
   waitingTip: 'Waiting for you to enter the code at Microsoft.',
@@ -111,7 +111,7 @@ export function SignInStep(props: {
             : noSignIn
               ? 'Adds its MCP server. No sign-in needed.'
               : viaGoogle
-                ? 'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.'
+                ? 'Opens Google in your browser. Pick the Google account to use; every agent account uses it.'
                 : `Opens ${connector.name}'s sign-in page in your browser. Nothing to fill in here.`));
   // Signed in with an account beside the login, such as an AWS role and its account: one line each.
   const signedInAs =

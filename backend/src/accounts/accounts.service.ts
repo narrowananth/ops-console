@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
+  Agent,
   type AgentAccountsSetting,
   agentAccountsSettingSchema,
   CLIPROXY_ACCOUNT_ID,
@@ -265,6 +266,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       next_cursor: null;
       active_account_id: string | null;
       smart_pick: SmartPick | null;
+      active_by_agent: Record<Agent, string | null>;
+      smart_pick_by_agent: Record<Agent, SmartPick | null>;
       removed: RemovedClaudeAccount[];
     };
   } {
@@ -290,6 +293,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         next_cursor: null,
         active_account_id: setting.active_account_id,
         smart_pick: smartPick,
+        active_by_agent: { [Agent.Claude]: setting.active_account_id },
+        smart_pick_by_agent: { [Agent.Claude]: smartPick },
         removed: this.removed(),
       },
     };
@@ -1053,6 +1058,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private view(row: AccountRow, now: Date): Omit<ClaudeAccount, 'is_active' | 'smart_note'> {
     return {
       id: row.id,
+      agent: row.agent,
       label: row.label,
       position: row.position,
       signed_in: row.signedIn,

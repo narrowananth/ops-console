@@ -93,7 +93,7 @@ export function Shell() {
               element={
                 <Page
                   title="Settings"
-                  sub="Claude accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+                  sub="Agent accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
                   width="full"
                 >
                   <Loading>
@@ -108,7 +108,7 @@ export function Shell() {
               element={
                 <Page
                   title="Integrations"
-                  sub="Connectors sign in to a service. MCP servers give Claude tools."
+                  sub="Connectors sign in to a service. MCP servers give the agent tools."
                   width="wide"
                 >
                   <Loading>

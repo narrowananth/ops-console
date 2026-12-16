@@ -1,5 +1,8 @@
-import { ConnectionType, ConnectorId, GitHost } from '@ops-console/shared';
+import { Agent, ConnectionType, ConnectorId, GitHost } from '@ops-console/shared';
 import { BRANDS, type Brand, type BrandSlug } from './brands';
+
+/** Each agent's mark, on its group in Settings › Accounts and beside its models. */
+export const AGENT_BRAND: Record<Agent, BrandSlug> = { [Agent.Claude]: 'claude' };
 
 export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {
   [ConnectionType.Postgres]: 'postgresql',

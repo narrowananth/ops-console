@@ -10,6 +10,7 @@ const account = (id: string, email: string, change: Record<string, unknown> = {}
   label: email,
   position: 1,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email,
@@ -226,7 +227,17 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
   );
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: list, meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
+      json: {
+        data: list,
+        meta: {
+          next_cursor: null,
+          active_account_id: 'a1',
+          smart_pick: null,
+          active_by_agent: { claude: 'a1' },
+          smart_pick_by_agent: { claude: null },
+          removed: [],
+        },
+      },
     }),
   );
   await page.route('**/api/agent-accounts/usage**', (route) => {
@@ -341,12 +352,12 @@ test('with every account disabled both tabs say so, and Open Accounts goes back 
   await mock(page, () => ({ json: { data: REPORT } }), off);
   await open(page);
 
-  const banner = page.getByRole('alert').filter({ hasText: 'Every Claude account is disabled.' });
+  const banner = page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' });
   await expect(banner).toBeVisible();
   await banner.getByRole('button', { name: 'Open Accounts' }).click();
   await expect(page).not.toHaveURL(/tab=usage/);
   await expect(settingsTab(page, 'Accounts')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('alert').filter({ hasText: 'Every Claude account is disabled.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' })).toBeVisible();
 });
 
 test('the tabs switch between Accounts and Usage', async ({ page }) => {

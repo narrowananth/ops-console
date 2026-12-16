@@ -65,18 +65,22 @@ export function Section({
   title,
   sub,
   aside,
+  level = 2,
   children,
 }: {
   title: string;
   sub?: ReactNode;
   aside?: ReactNode;
+  /** The heading's level, deeper for a Section inside a group with its own heading. */
+  level?: 2 | 3 | 4;
   children: ReactNode;
 }) {
+  const Heading = (['h2', 'h3', 'h4'] as const)[level - 2] ?? 'h2';
   return (
     <section aria-label={title} className="mb-8 last:mb-0">
       <div className="mb-3 flex items-end gap-4 px-1">
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 text-[15px]">{title}</h2>
+          <Heading className="m-0 text-[15px]">{title}</Heading>
           {sub && <p className="mt-1 mb-0 text-xs text-neutral-700">{sub}</p>}
         </div>
         {aside}

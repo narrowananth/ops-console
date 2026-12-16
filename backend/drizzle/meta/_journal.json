@@ -519,6 +519,13 @@
       "when": 1797269542126,
       "tag": "0073_outlook_teams_gmail_google",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1797441854903,
+      "tag": "0074_agent_platform",
+      "breakpoints": true
     }
   ]
 }

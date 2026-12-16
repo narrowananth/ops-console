@@ -26,6 +26,7 @@ async function agents(page: Page) {
     label: 'ops@example.com',
     position: 1,
     signed_in: true,
+    agent: 'claude',
     signing_in: false,
     enabled: true,
     email: 'ops@example.com',
@@ -42,7 +43,17 @@ async function agents(page: Page) {
   };
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
+      json: {
+        data: [account],
+        meta: {
+          next_cursor: null,
+          active_account_id: 'a1',
+          smart_pick: null,
+          active_by_agent: { claude: 'a1' },
+          smart_pick_by_agent: { claude: null },
+          removed: [],
+        },
+      },
     }),
   );
 }
@@ -281,6 +292,8 @@ const SESSION = {
   model: 'claude-sonnet-5-5',
   effort: 'high',
   access_mode: 'supervised',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: 'r1',
   branch: 'fix/cart',

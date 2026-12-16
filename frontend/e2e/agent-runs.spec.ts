@@ -28,6 +28,8 @@ const session = (id: string, extra: Record<string, unknown> = {}) => ({
   model: 'claude-sonnet-5-5',
   effort: 'high',
   access_mode: 'supervised',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: 'r1',
   branch: `feat/${id}`,
@@ -627,6 +629,7 @@ const ACCOUNT = (id: string, email: string, extra: Record<string, unknown> = {})
   label: email,
   position: 0,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email,
@@ -653,7 +656,14 @@ async function routeLimitRun(page: Page) {
           ACCOUNT('acc1', 'dev@example.com', { is_active: true }),
           ACCOUNT('acc2', 'other@example.com', { five_hour_pct: 5 }),
         ],
-        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null, removed: [] },
+        meta: {
+          next_cursor: null,
+          active_account_id: 'acc1',
+          smart_pick: null,
+          active_by_agent: { claude: 'acc1' },
+          smart_pick_by_agent: { claude: null },
+          removed: [],
+        },
       },
     }),
   );
@@ -816,6 +826,8 @@ const routeAccounts = (page: Page) =>
           next_cursor: null,
           active_account_id: 'acc1',
           smart_pick: null,
+          active_by_agent: { claude: 'acc1' },
+          smart_pick_by_agent: { claude: null },
           removed: [
             {
               id: 'gone',

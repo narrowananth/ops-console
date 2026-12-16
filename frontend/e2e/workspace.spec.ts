@@ -27,6 +27,8 @@ const session = (id: string, repoId: string, title: string, state = 'idle', bran
   model: 'claude-opus-5-5',
   effort: 'medium',
   access_mode: 'auto',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: repoId,
   branch,

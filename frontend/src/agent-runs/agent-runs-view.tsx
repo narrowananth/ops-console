@@ -48,7 +48,7 @@ const FAILED_PARTS: { label: string; classId: string; tip: string; has: (outcome
   {
     label: 'Signed out',
     classId: 'signed_out',
-    tip: 'Runs whose Claude sign-in stopped working. Opens the table of those failures.',
+    tip: 'Runs whose agent sign-in stopped working. Opens the table of those failures.',
     has: (outcome) => outcome === RunOutcome.SignedOut,
   },
   {

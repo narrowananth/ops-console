@@ -33,6 +33,7 @@ const account = {
   label: 'ops@example.com',
   position: 1,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email: 'ops@example.com',
@@ -62,7 +63,17 @@ async function open(page: Page, report: unknown = REPORT) {
   };
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
+      json: {
+        data: [account],
+        meta: {
+          next_cursor: null,
+          active_account_id: 'a1',
+          smart_pick: null,
+          active_by_agent: { claude: 'a1' },
+          smart_pick_by_agent: { claude: null },
+          removed: [],
+        },
+      },
     }),
   );
   await page.route('**/api/settings', (route) => {

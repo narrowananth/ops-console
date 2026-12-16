@@ -257,8 +257,8 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
   useEffect(() => {
     if (gone) onGone();
   }, [gone, onGone]);
-  // Opening a Session that takes messages is a hint one comes soon: the agent can start up meanwhile.
-  const takesMessages = hasBrowser;
+  // Opening a Session that takes messages is a hint one comes soon: an agent with a warm start can start up meanwhile.
+  const takesMessages = hasBrowser && (session?.supports.warm ?? false);
   useEffect(() => {
     if (takesMessages) warmSession(id);
   }, [id, takesMessages]);
@@ -376,7 +376,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                     ) : (
                       <ul className="m-0 list-none px-0 py-2">
                         {messages.data.map((message, index) =>
-                          message.id === lastAsked && editOpen ? (
+                          message.id === lastAsked && editOpen && session.supports.edit ? (
                             <EditPrompt
                               key={message.id}
                               session={session}
@@ -392,7 +392,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                               message={message}
                               sessionId={id}
                               files={outputs.get(message.id) ?? NO_FILES}
-                              editable={message.id === lastAsked && !busy}
+                              editable={session.supports.edit && message.id === lastAsked && !busy}
                               // Long conversations draw only what is near the screen; the last few always show.
                               deferred={index < messages.data.length - KEEP_DRAWN}
                               onEdit={startEdit}

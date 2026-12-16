@@ -1,7 +1,9 @@
-import { AccessMode, type Session } from '@ops-console/shared';
+import { AccessMode, type Agent, agentOf, type Model, type Session } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
-import { ACCESS_MODES, EFFORTS, MODELS } from '../agents/options';
+import { ACCESS_MODES, EFFORTS, MODELS, useModelOptions } from '../agents/options';
+import { AGENT_BRAND } from '../components/ui/brand-icon';
 import { BRANDS } from '../components/ui/brands';
+import { groupRuns } from '../components/ui/dropdown';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
 import { useAgentSettings, useUpdateSession } from '../lib/queries';
@@ -17,10 +19,12 @@ const MODE_ICON: Record<AccessMode, () => ReactElement> = {
 /** A model's name without its maker: `Sonnet 5.5`. */
 const short = (label: string) => label.replace(/^Claude /, '');
 
-function ClaudeMark() {
+/** The mark of the agent a model runs on. */
+function AgentMark({ agent }: { agent: Agent }) {
+  const brand = BRANDS[AGENT_BRAND[agent]];
   return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill={BRANDS.claude.hex} aria-hidden className="flex-none">
-      <path d={BRANDS.claude.path} />
+    <svg viewBox="0 0 24 24" width="16" height="16" fill={brand.hex} aria-hidden className="flex-none">
+      <path d={brand.path} />
     </svg>
   );
 }
@@ -49,7 +53,8 @@ const DefaultTag = () => (
 );
 
 /**
- * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a search over the models, the effort
+ * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a search over the models, grouped by
+ * agent and only the Session's own agent's once it has run, the effort
  * as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
@@ -65,11 +70,12 @@ export function ComposerSettings({ session }: { session: Session }) {
   const reasoning = useRef<HTMLDivElement>(null);
   const modes = useRef<HTMLDivElement>(null);
 
+  const offered = useModelOptions(session.agent);
   const model = MODELS.find((one) => one.value === session.model);
   const effort = EFFORTS.find((one) => one.value === session.effort);
   const mode = ACCESS_MODES.find((one) => one.value === session.access_mode);
   const needle = query.trim().toLowerCase();
-  const matching = needle ? MODELS.filter((one) => one.label.toLowerCase().includes(needle)) : MODELS;
+  const matching = needle ? offered.filter((one) => one.label.toLowerCase().includes(needle)) : offered;
   const ModeIcon = MODE_ICON[session.access_mode];
 
   useEffect(() => {
@@ -83,7 +89,7 @@ export function ComposerSettings({ session }: { session: Session }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const pickModel = (value: (typeof MODELS)[number]['value']) => {
+  const pickModel = (value: Model) => {
     if (value !== session.model) update.mutate({ model: value });
   };
   // Typing from anywhere in the list goes to the search box.
@@ -118,7 +124,7 @@ export function ComposerSettings({ session }: { session: Session }) {
           open ? 'border-divider bg-neutral-200' : 'border-transparent bg-transparent'
         }`}
       >
-        <ClaudeMark />
+        <AgentMark agent={session.agent ?? agentOf(session.model)} />
         <span className="min-w-0 truncate">
           {model ? short(model.label) : session.model} {effort?.label ?? session.effort}
         </span>
@@ -163,29 +169,40 @@ export function ComposerSettings({ session }: { session: Session }) {
                 className="flex flex-col gap-0.5"
               >
                 {matching.length === 0 && <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">No match</p>}
-                {matching.map((one) => {
-                  const selected = one.value === session.model;
-                  return (
-                    <button
-                      key={one.value}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      title={one.description}
-                      onClick={() => pickModel(one.value)}
-                      className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
-                    >
-                      <ClaudeMark />
-                      <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
-                        {short(one.label)}
-                      </span>
-                      {one.value === defaults?.model && <DefaultTag />}
-                      <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
-                        ✓
-                      </span>
-                    </button>
-                  );
-                })}
+                {groupRuns(matching).map((run) => (
+                  // biome-ignore lint/a11y/useSemanticElements: an agent's options inside a listbox, where a fieldset cannot sit
+                  <div key={run.group} role="group" aria-label={run.group} className="flex flex-col gap-0.5">
+                    <div aria-hidden className="px-2.5 pt-1 text-xs font-semibold text-neutral-700">
+                      {run.group}
+                    </div>
+                    {run.options.map((one) => {
+                      const selected = one.value === session.model;
+                      return (
+                        <button
+                          key={one.value}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          title={one.description}
+                          onClick={() => pickModel(one.value)}
+                          className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
+                        >
+                          <AgentMark agent={one.agent} />
+                          <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
+                            {short(one.label)}
+                          </span>
+                          {one.value === defaults?.model && <DefaultTag />}
+                          <span
+                            aria-hidden
+                            className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}
+                          >
+                            ✓
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             </div>
             <div className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1 p-2">

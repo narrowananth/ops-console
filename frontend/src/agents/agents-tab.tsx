@@ -1,8 +1,12 @@
 import {
+  AGENT_NAME,
+  Agent,
   type AgentAccountsSetting,
   type ClaudeAccount,
+  type CliProxy,
   type SessionDefaults,
   SignInVia,
+  type SmartPick,
   THRESHOLD_RULE,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -16,7 +20,8 @@ import {
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { type DisplaySize, useUi } from '../app/ui-store';
-import { BrandIcon } from '../components/ui/brand-icon';
+import { MenuButton, MenuItem } from '../browser/menu-button';
+import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
@@ -43,7 +48,7 @@ import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-a
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import { CliProxyHub } from './cliproxy-hub';
 import { MachineSection } from './machine-section';
-import { ACCESS_MODES, EFFORTS, MODELS } from './options';
+import { ACCESS_MODES, AGENTS, EFFORTS, useModelOptions } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -80,7 +85,7 @@ function AccountRow({
       className={`grid grid-cols-[24px_auto_minmax(0,1fr)_auto] items-center gap-3 px-5 py-4 ${current ? 'bg-ok/5' : ''}`}
     >
       <span className="font-mono text-xs text-neutral-700">{String(number).padStart(2, '0')}</span>
-      <BrandIcon brand="claude" />
+      <BrandIcon brand={AGENT_BRAND[account.agent]} />
       <div className={`flex min-w-0 flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
         <div className="flex flex-wrap items-center gap-2">
           <strong className="font-mono text-[13px]">{account.label}</strong>
@@ -277,41 +282,127 @@ function AccountRow({
   );
 }
 
+/** How each agent's accounts sign in: the methods its card names, and the menu's options in order. */
+const SIGN_IN: Record<Agent, { methods: string; options: { via: SignInVia; label: string; title: string }[] }> = {
+  [Agent.Claude]: {
+    methods: 'Browser sign-in · Sign-in link',
+    options: [
+      {
+        via: SignInVia.Browser,
+        label: 'Sign in in this browser',
+        title: "Open Anthropic's sign-in in a browser tab on this Mac",
+      },
+      {
+        via: SignInVia.Link,
+        label: 'Get a sign-in link',
+        title:
+          "Get a link to sign in from any browser, yours or someone else's, then paste back the code Anthropic shows",
+      },
+    ],
+  },
+};
+
 /**
- * The two ways to add an account; each adds it and starts its sign-in, and the account is labelled with its email once
- * it signs in. In this browser: Anthropic's page opens in a tab on this Mac. By sign-in link: a link to open in any
- * browser, and the code Anthropic shows there pasted back, in `SignInLinkDialog`.
+ * One agent's card in Add an account: its mark, its name and its sign-in methods, or "Awaiting authorization" while one
+ * of its sign-ins waits. Its menu adds an account and starts the picked sign-in; the account is labelled with its email
+ * once it signs in. A sign-in link opens `SignInLinkDialog` through `onLink`.
  */
-function AddAccount({ primary = false, onLink }: { primary?: boolean; onLink: (id: string) => void }) {
+function AddAccountCard({
+  agent,
+  waiting,
+  paused,
+  onLink,
+}: {
+  agent: Agent;
+  waiting: boolean;
+  /** CLIProxy manages the agent's accounts. */
+  paused: boolean;
+  onLink: (id: string) => void;
+}) {
   const add = useAddAccount();
   const login = useStartLogin();
+  const name = AGENT_NAME[agent];
   const start = (via: SignInVia) =>
-    add.mutate(undefined, {
+    add.mutate(agent, {
       onSuccess: ({ data }) =>
         login.mutate(
           { id: data.account.id, via },
           { onSuccess: () => via === SignInVia.Link && onLink(data.account.id) },
         ),
     });
+  const error = add.error ?? login.error;
   return (
-    <div className="flex items-center gap-2">
-      {add.isError && <span className="text-xs text-accent-700">Could not add the account.</span>}
-      <Button
-        disabled={add.isPending}
-        title="Get a link to sign in from any browser, yours or someone else's, then paste back the code Anthropic shows"
-        onClick={() => start(SignInVia.Link)}
+    <li className="flex min-w-0 flex-col gap-1">
+      <MenuButton
+        label={`Add a ${name} account`}
+        title={paused ? 'CLIProxy manages Claude accounts now. Turn off Use CLIProxy to add one here.' : undefined}
+        disabled={paused || add.isPending || login.isPending}
+        className="w-full"
+        width="w-60"
+        face="group flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-card px-4 py-3.5 text-left text-text shadow-sm transition-colors hover:border-divider hover:bg-neutral-100 aria-expanded:border-accent-400 disabled:cursor-not-allowed disabled:opacity-50"
+        menuChildren={(close) =>
+          SIGN_IN[agent].options.map((option) => (
+            <MenuItem
+              key={option.via}
+              title={option.title}
+              onClick={() => {
+                close();
+                start(option.via);
+              }}
+            >
+              {option.label}
+            </MenuItem>
+          ))
+        }
       >
-        + Add by sign-in link
-      </Button>
-      <Button
-        variant={primary ? 'primary' : 'secondary'}
-        disabled={add.isPending}
-        title="Open Anthropic's sign-in in a browser tab on this Mac"
-        onClick={() => start(SignInVia.Browser)}
-      >
-        + Add in this browser
-      </Button>
-    </div>
+        <BrandIcon brand={AGENT_BRAND[agent]} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[13px] font-semibold">{name}</span>
+          <span className={`truncate text-xs ${waiting ? 'text-accent-700' : 'text-neutral-700'}`}>
+            {waiting ? '• Awaiting authorization' : SIGN_IN[agent].methods}
+          </span>
+        </span>
+        <span
+          aria-hidden
+          className="grid size-7 flex-none place-items-center rounded-full border border-divider text-base leading-none text-neutral-700 transition-colors group-hover:border-accent-400 group-hover:text-accent-700"
+        >
+          {add.isPending || login.isPending ? <Spinner /> : '+'}
+        </span>
+      </MenuButton>
+      {error && (
+        <span role="alert" className="px-1 text-xs text-accent-700">
+          {add.error ? 'Could not add the account.' : error.message}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** Add an account: one card per agent the console runs, in `AGENTS` order. */
+function AddAccountGrid({
+  list,
+  proxied,
+  onLink,
+}: {
+  list: ClaudeAccount[];
+  proxied: boolean;
+  onLink: (id: string) => void;
+}) {
+  return (
+    <section aria-label="Add an account" className="mb-8">
+      <h3 className="m-0 mb-3 px-1 text-[15px]">Add an account</h3>
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3 p-0">
+        {AGENTS.map((agent) => (
+          <AddAccountCard
+            key={agent}
+            agent={agent}
+            waiting={list.some((account) => account.agent === agent && account.signing_in)}
+            paused={agent === Agent.Claude && proxied}
+            onLink={onLink}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -443,9 +534,10 @@ const DEFAULTS: {
   key: keyof SessionDefaults;
   label: string;
   description: string;
-  options: typeof MODELS | typeof EFFORTS | typeof ACCESS_MODES;
+  /** Absent for the model: the models endpoint lists those. */
+  options?: typeof EFFORTS | typeof ACCESS_MODES;
 }[] = [
-  { key: 'model', label: 'Default model', description: 'Model new sessions start with.', options: MODELS },
+  { key: 'model', label: 'Default model', description: 'Model new sessions start with.' },
   { key: 'effort', label: 'Default effort', description: 'How much the agent thinks before acting.', options: EFFORTS },
   {
     key: 'access_mode',
@@ -454,6 +546,9 @@ const DEFAULTS: {
     options: ACCESS_MODES,
   },
 ];
+
+/** Each agent's switching setting, the key `PATCH /settings` takes. */
+const SWITCHING: Record<Agent, 'agent_accounts'> = { [Agent.Claude]: 'agent_accounts' };
 
 /** Greyed and out of reach, keyboard included, while CLIProxy manages the accounts. */
 function Paused({ paused, children }: { paused: boolean; children: ReactNode }) {
@@ -472,13 +567,158 @@ function Paused({ paused, children }: { paused: boolean; children: ReactNode }) 
   );
 }
 
-/** The Claude accounts, Auto-switch, Smart usage and the defaults for new Sessions. */
+/**
+ * One agent's group of Settings › Accounts: its accounts, its Add buttons and its own Auto-switch and Smart usage. The
+ * Claude Code group also holds CLIProxy, which serves Claude runs only; while CLIProxy is on, the group's accounts and
+ * switching pause.
+ */
+function AgentGroup({
+  agent,
+  list,
+  pick,
+  setting,
+  hub,
+  onLink,
+}: {
+  agent: Agent;
+  list: ClaudeAccount[];
+  pick: SmartPick | null;
+  setting: AgentAccountsSetting;
+  hub: CliProxy | undefined;
+  onLink: (id: string) => void;
+}) {
+  const patch = usePatchSettings();
+  const activate = useActivateAccount();
+  const name = AGENT_NAME[agent];
+  const shownPick = list.length > 1 ? pick : null;
+  const pickLabel = list.find((account) => account.id === shownPick?.account_id)?.label;
+  const ready = list.some((account) => account.signed_in);
+  // CLIProxy picks the account and tracks the quota, so the accounts and their switching pause.
+  const proxied = agent === Agent.Claude && (hub?.enabled ?? false);
+  return (
+    <section aria-label={name} className="mb-10 last:mb-0">
+      <h3 className="m-0 mb-4 flex items-center gap-2.5 px-1 text-[17px]">
+        <BrandIcon brand={AGENT_BRAND[agent]} />
+        {name}
+      </h3>
+      {agent === Agent.Claude && hub && <CliProxyHub key={hub.address} hub={hub} />}
+      {proxied && (
+        <div
+          role="status"
+          className="mb-3 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
+        >
+          CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.
+        </div>
+      )}
+      <Paused paused={proxied}>
+        <Section
+          title={`${name} accounts`}
+          level={4}
+          sub={`${name} runs under one account at a time.`}
+          aside={ready && <RefreshAll />}
+        >
+          {list.length === 0 ? (
+            <div className="px-5 py-8 text-center text-xs text-neutral-700">
+              No {name} account yet. Add one under Add an account; its usage and switching appear once it is signed in.
+            </div>
+          ) : (
+            <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
+              {ascending(list, (account) => account.label).map((account, index) => (
+                <AccountRow
+                  key={account.id}
+                  number={index + 1}
+                  account={account}
+                  isPick={account.id === shownPick?.account_id}
+                  successor={successorOf(account, list, shownPick?.account_id)}
+                  proxied={proxied}
+                  onUse={() => activate.mutate(account.id)}
+                  onShowLink={() => onLink(account.id)}
+                />
+              ))}
+            </ul>
+          )}
+        </Section>
+      </Paused>
+      {ready && (
+        <Paused paused={proxied}>
+          <Section
+            title="Account switching"
+            level={4}
+            sub={`How the console moves ${name} sessions between its accounts.`}
+          >
+            <Switches setting={setting} onChange={(next) => patch.mutate({ [SWITCHING[agent]]: next })} />
+            {shownPick && (
+              <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
+                <strong className="font-mono">{pickLabel}</strong> is the smart pick: {shownPick.reason}. It is used
+                automatically; turn Smart usage off to stop that.
+              </div>
+            )}
+            {(patch.isError || activate.isError) && (
+              <div role="alert" className="border-t border-line px-5 py-3 text-xs text-accent-700">
+                {(patch.error ?? activate.error)?.message}
+              </div>
+            )}
+          </Section>
+        </Paused>
+      )}
+    </section>
+  );
+}
+
+/** What new Sessions start with: the model, grouped by agent, the effort and the Access mode. */
+function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
+  const patch = usePatchSettings();
+  const models = useModelOptions();
+  return (
+    <Section
+      title="Defaults for new sessions"
+      sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
+    >
+      <div className="divide-y divide-line">
+        {DEFAULTS.map((row) => (
+          <div key={row.key} className="flex items-center gap-4 px-5 py-4">
+            <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                {DEFAULT_ICONS[row.key]}
+              </svg>
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">{row.label}</div>
+              <div className="text-xs text-neutral-700">{row.description}</div>
+            </div>
+            <Dropdown
+              label={row.label}
+              value={defaults[row.key]}
+              options={(row.options ?? models) as { value: string; label: string; description: string }[]}
+              onChange={(value) =>
+                patch.mutate({ session_defaults: { ...defaults, [row.key]: value } as SessionDefaults })
+              }
+              className="w-52"
+            />
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * Agent accounts: one group per agent, in `AGENTS` order, then the defaults for new Sessions, the display, the
+ * notifications and this Mac.
+ */
 export function AccountsPane() {
   const accounts = useAgentAccounts(true);
   const settings = useAgentSettings();
   const hub = useCliProxy(true);
-  const patch = usePatchSettings();
-  const activate = useActivateAccount();
   const [linkFor, setLinkFor] = useState<string | null>(null);
   const { hash } = useLocation();
   const loaded = accounts.isSuccess && settings.isSuccess;
@@ -493,7 +733,7 @@ export function AccountsPane() {
   if (accounts.isError || settings.isError) {
     return (
       <div className="flex items-center gap-3 px-6 py-5 text-[13px]">
-        <span role="alert">Could not load the Claude accounts.</span>
+        <span role="alert">Could not load the agent accounts.</span>
         <Button
           className="px-3 py-1.25 text-xs"
           onClick={() => {
@@ -508,133 +748,45 @@ export function AccountsPane() {
   }
 
   const { data: list, meta } = accounts.data;
-  const setting = settings.data.data.agent_accounts;
-  const defaults = settings.data.data.session_defaults;
-  const pick = list.length > 1 ? meta.smart_pick : null;
-  const pickLabel = list.find((account) => account.id === pick?.account_id)?.label;
-  // Nothing below the account list means anything until one Claude account is signed in.
+  // Nothing below the accounts means anything until one account is signed in.
   const ready = list.some((account) => account.signed_in);
-  // CLIProxy picks the account and tracks the quota, so the accounts and their switching pause.
   const proxied = hub.data?.data.enabled ?? false;
-
-  const accountList = (
-    <ul aria-label="Claude Code accounts" className="m-0 list-none divide-y divide-line p-0">
-      {ascending(list, (account) => account.label).map((account, index) => (
-        <AccountRow
-          key={account.id}
-          number={index + 1}
-          account={account}
-          isPick={account.id === pick?.account_id}
-          successor={successorOf(account, list, pick?.account_id)}
-          proxied={proxied}
-          onUse={() => activate.mutate(account.id)}
-          onShowLink={() => setLinkFor(account.id)}
-        />
-      ))}
-    </ul>
-  );
 
   return (
     <div>
       {allDisabled(list) && !proxied && <AllDisabledBanner />}
-      {hub.data && <CliProxyHub key={hub.data.data.address} hub={hub.data.data} />}
-      {proxied && (
-        <div
-          role="status"
-          className="mb-3 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
-        >
-          CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.
+      {list.length > 0 && !ready && !proxied && (
+        <div className="mb-8 rounded-xl border border-accent-200 bg-accent-100 px-5 py-4 text-accent-900">
+          <div className="font-semibold">Sign in to an agent account</div>
+          <div className="text-xs">
+            The agent runs under one of your accounts. Sign in below; the settings appear once one account is signed in.
+          </div>
         </div>
       )}
-      <Paused paused={proxied}>
-        {list.length > 0 && !ready && !proxied && (
-          <div className="mb-8 rounded-xl border border-accent-200 bg-accent-100 px-5 py-4 text-accent-900">
-            <div className="font-semibold">Sign in to a Claude account</div>
-            <div className="text-xs">
-              The agent runs under a Claude account. Sign in below; the settings appear once one account is signed in.
-            </div>
-          </div>
-        )}
-        <Section
-          title="Claude Code accounts"
-          sub="The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows."
-          aside={
-            <div className="flex items-center gap-4">
-              {ready && <RefreshAll />}
-              <AddAccount primary={!ready} onLink={setLinkFor} />
-            </div>
-          }
-        >
-          {list.length === 0 ? (
-            <div className="px-5 py-8 text-center text-xs text-neutral-700">
-              No Claude account yet. Add one to run agents; the usage and session settings appear once it is signed in.
-            </div>
-          ) : (
-            accountList
-          )}
-        </Section>
-      </Paused>
+      <section aria-label="Agent accounts" className="mb-8">
+        <div className="mb-4 px-1">
+          <h2 className="m-0 text-[15px]">Agent accounts</h2>
+          <p className="mt-1 mb-0 text-xs text-neutral-700">
+            Each agent runs on its own accounts, with its own active account, Auto-switch and Smart usage.
+          </p>
+        </div>
+        <AddAccountGrid list={list} proxied={proxied} onLink={setLinkFor} />
+        {AGENTS.map((agent) => (
+          <AgentGroup
+            key={agent}
+            agent={agent}
+            list={list.filter((account) => account.agent === agent)}
+            pick={meta.smart_pick_by_agent[agent] ?? null}
+            setting={settings.data.data[SWITCHING[agent]]}
+            hub={hub.data?.data}
+            onLink={setLinkFor}
+          />
+        ))}
+      </section>
       {linkFor !== null && (
         <SignInLinkDialog account={list.find((account) => account.id === linkFor)} onClose={() => setLinkFor(null)} />
       )}
-      {ready && (
-        <>
-          <Paused paused={proxied}>
-            <Section title="Account switching" sub="How the console moves sessions between your accounts.">
-              <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
-              {pick && (
-                <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
-                  <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used
-                  automatically; turn Smart usage off to stop that.
-                </div>
-              )}
-              {(patch.isError || activate.isError) && (
-                <div role="alert" className="border-t border-line px-5 py-3 text-xs text-accent-700">
-                  {(patch.error ?? activate.error)?.message}
-                </div>
-              )}
-            </Section>
-          </Paused>
-          <Section
-            title="Defaults for new sessions"
-            sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
-          >
-            <div className="divide-y divide-line">
-              {DEFAULTS.map((row) => (
-                <div key={row.key} className="flex items-center gap-4 px-5 py-4">
-                  <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
-                    <svg
-                      width="17"
-                      height="17"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinejoin="round"
-                      aria-hidden
-                    >
-                      {DEFAULT_ICONS[row.key]}
-                    </svg>
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold">{row.label}</div>
-                    <div className="text-xs text-neutral-700">{row.description}</div>
-                  </div>
-                  <Dropdown
-                    label={row.label}
-                    value={defaults[row.key]}
-                    options={row.options as { value: string; label: string; description: string }[]}
-                    onChange={(value) =>
-                      patch.mutate({ session_defaults: { ...defaults, [row.key]: value } as SessionDefaults })
-                    }
-                    className="w-52"
-                  />
-                </div>
-              ))}
-            </div>
-          </Section>
-        </>
-      )}
+      {ready && <DefaultsSection defaults={settings.data.data.session_defaults} />}
       <DisplaySection />
       <NotificationsSection />
       <MachineSection />

@@ -16,6 +16,10 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
+import { AgentDrivers } from './drivers/agent-drivers';
+import { ClaudeDriver } from './drivers/claude-driver';
+import { ConsoleTools } from './drivers/console-tools';
+import { RunHost } from './drivers/run-host';
 import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
@@ -88,6 +92,10 @@ export class AgentModule {
         RunFailures,
         RunAnalytics,
         ResumeAtReset,
+        ConsoleTools,
+        RunHost,
+        ClaudeDriver,
+        AgentDrivers,
         AgentRuntime,
         TriggersService,
         SkillsService,

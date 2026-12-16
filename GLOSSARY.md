@@ -1,7 +1,7 @@
 # Ops Console
 
-A local console where an operator watches services, reviews what the Claude agent found, and has
-it fix an Alert's code once they confirm the Report.
+A local console where an operator watches services, reviews what the agent found, and has it fix an Alert's
+code once they confirm the Report.
 
 ## Language
 
@@ -12,17 +12,26 @@ The engineer using the console. They confirm a Report before its Fix starts and 
 _Avoid_: user, admin
 
 **Agent**:
-Claude running through the Claude Agent SDK on the operator's machine, with the tools and
-connections the console grants it.
-_Avoid_: bot, AI
+A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
+the console grants it: Claude Code today. A Session's model names its agent, and a Session keeps the agent it first ran
+on.
+_Avoid_: bot, AI, Claude (for the agent in general)
+
+**Agent driver**:
+What runs one agent for the console: it runs each attempt of a run, turns the agent's own events into steps, parts,
+Approvals and usage, and says which of the console's features the agent supports (edit with file rewind, warm start).
+The console offers a feature in a Session only where its agent's driver supports it.
+
+**Agent account**:
+An account an agent runs on, named by its email, with its own 5-hour and weekly usage windows: a Claude account for
+Claude Code. Each agent has its own accounts, active account, Held account, Auto-switch, threshold and Smart usage.
 
 **Claude account**:
-One Claude subscription signed in on this machine, named by its email, with its own 5-hour and
-weekly usage windows. Each is added once. The agent runs under the active one; through the Console relay each request
-goes on the account the switching rules pick at that moment.
+An Agent account on a Claude subscription. Each is added once. Claude Code runs under the active one; through the
+Console relay each request goes on the account the switching rules pick at that moment.
 
 **Disabled account**:
-A Claude account the console never starts or moves a run onto: Use, Smart usage, Auto-switch and the
+An Agent account the console never starts or moves a run onto: Use, Smart usage, Auto-switch and the
 retry after a limit all skip it. It stays signed in, and a run already going on it finishes.
 
 **Account usage**:

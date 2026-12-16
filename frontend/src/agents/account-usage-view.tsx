@@ -368,7 +368,7 @@ function AccountHeader({ account }: { account: ClaudeAccount }) {
   );
 }
 
-/** The Usage tab: what the agents spent on each Claude account, for a range, all accounts or one. */
+/** The Usage tab: what the agents spent on each agent account, for a range, all accounts or one. */
 export function AccountUsageView({
   account,
   range,

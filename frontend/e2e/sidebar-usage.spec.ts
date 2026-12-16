@@ -12,6 +12,7 @@ const account = (id: string, email: string, change: Record<string, unknown> = {}
   label: email,
   position: 1,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email,
@@ -59,6 +60,8 @@ async function listAccounts(
             next_cursor: null,
             active_account_id: list.find((one) => one.is_active)?.id ?? null,
             smart_pick: pick ? { account_id: pick, reason: 'use it first' } : null,
+            active_by_agent: { claude: list.find((one) => one.is_active)?.id ?? null },
+            smart_pick_by_agent: { claude: pick ? { account_id: pick, reason: 'use it first' } : null },
             removed: [],
           },
         },
@@ -90,8 +93,8 @@ const four = () => [
 const open = async (page: Page) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   return {
-    pill: page.getByRole('button', { name: 'Claude accounts' }),
-    popover: page.getByRole('dialog', { name: 'Claude accounts' }),
+    pill: page.getByRole('button', { name: 'Agent accounts' }),
+    popover: page.getByRole('dialog', { name: 'Agent accounts' }),
   };
 };
 
@@ -107,9 +110,9 @@ test('the open sidebar has one card with the active account, its two windows as 
   await expect(pill).toContainText('4 accounts');
   await expect(pill).toHaveAttribute(
     'title',
-    /ops is active\. 5-hour 76%, resets in .*\. Weekly 58%, resets in .*\. 4 accounts\./,
+    /ops is active on Claude Code\. 5-hour 76%, resets in .*\. Weekly 58%, resets in .*\. 4 accounts\./,
   );
-  await expect(page.getByRole('list', { name: 'Claude accounts' })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toHaveCount(0);
   await expect(popover).toHaveCount(0);
 });
 
@@ -120,10 +123,10 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   const { pill, popover } = await open(page);
   await pill.click();
 
-  await expect(popover).toContainText('Claude accounts');
+  await expect(popover).toContainText('Agent accounts');
   await expect(popover).toContainText('4');
   // One header row: the title, Refresh all and the link out sit on the same line, with the status line under it.
-  const title = await popover.getByText('Claude accounts', { exact: true }).boundingBox();
+  const title = await popover.getByText('Agent accounts', { exact: true }).boundingBox();
   const refreshAll = await popover.getByRole('button', { name: 'Refresh all' }).boundingBox();
   const out = popover.getByRole('link', { name: 'Open Settings' });
   const outBox = await out.boundingBox();
@@ -247,8 +250,8 @@ test('Use and the Enable switch work from the popover, and disabling the active 
 test('the popover closes after its link to the page already open', async ({ page }) => {
   await listAccounts(page, four(), 'a2');
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
-  const pill = page.getByRole('button', { name: 'Claude accounts', exact: true });
-  const popover = page.getByRole('dialog', { name: 'Claude accounts' });
+  const pill = page.getByRole('button', { name: 'Agent accounts', exact: true });
+  const popover = page.getByRole('dialog', { name: 'Agent accounts' });
 
   await pill.click();
   await expect(popover).toBeVisible();
@@ -291,7 +294,8 @@ test('twelve accounts scroll inside the popover, and its header stays in view', 
   await pill.click();
 
   await expect(popover.getByRole('listitem')).toHaveCount(12);
-  const list = popover.getByRole('list', { name: 'Claude accounts' });
+  // The agents' groups scroll together, under the header.
+  const list = popover.getByRole('region', { name: 'Claude Code' }).locator('xpath=..');
   expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   const box = await popover.boundingBox();
   expect((box?.y ?? -1) >= 0).toBe(true);
@@ -312,7 +316,7 @@ test('the collapsed rail has one gauge button with the numbers in its tooltip, a
   await expect(pill).toHaveText('');
   await expect(pill).toHaveAttribute(
     'title',
-    /ops is active\. 5-hour 95%, resets in .*\. Weekly 40%, resets in .*\. 4 accounts\./,
+    /ops is active on Claude Code\. 5-hour 95%, resets in .*\. Weekly 40%, resets in .*\. 4 accounts\./,
   );
   // Past the 5-hour mark the dot takes the accent colour of the bars.
   await expect(pill.locator('.bg-accent')).toHaveCount(1);

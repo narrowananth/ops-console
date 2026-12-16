@@ -70,7 +70,7 @@ const SUBAGENT_TONE: Record<SubagentStatus, string> = {
 
 const needsYou = (run: AgentRun) => run.running && run.health === RunHealth.NeedsYou;
 
-/** Claude Code waits to send a failed request again: `Retrying 2/10 in 4s`. */
+/** The agent waits to send a failed request again: `Retrying 2/10 in 4s`. */
 function retryLine(retry: NonNullable<AgentRun['retry']>): string {
   const seconds = Math.max(0, Math.ceil((Date.parse(retry.retry_at) - Date.now()) / 1000));
   return `Retrying ${retry.attempt}/${retry.max_retries} in ${seconds}s`;

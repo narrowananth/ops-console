@@ -1,0 +1,63 @@
+import { AGENT_MODELS, Agent, type AgentModel, type EditedMessage, Effort, type SkillCopy } from '@ops-console/shared';
+import type { AccountRow } from '../../accounts/accounts.service';
+import type { Run } from '../runs';
+import type { SessionRow } from '../sessions.service';
+
+/** How one attempt of a run ended, as the runtime reads it for its retries, account moves and Run outcome. */
+export type AttemptResult =
+  | 'done'
+  | 'stopped'
+  | 'rate_limited'
+  | 'unauthorized'
+  | 'upstream_failed'
+  | 'keychain_timeout';
+
+/** The console features an agent may lack; the console offers each only where the Session's driver supports it. */
+export type DriverSupport = {
+  /** Edit and delete of a sent message, with the agent's file changes since put back. */
+  edit: boolean;
+  /** A spare agent process started ahead of the next message. */
+  warm: boolean;
+};
+
+/**
+ * What runs one agent for the console (ADR 0005). The runtime owns a run's life: its place, retries, account moves,
+ * the watchdog and its outcome. A driver runs each attempt with the agent's own SDK or CLI and turns the agent's events
+ * into the run's parts, steps, Approvals, subagents and usage.
+ */
+export interface AgentDriver {
+  readonly agent: Agent;
+  readonly supports: DriverSupport;
+  /** The models this agent offers. */
+  models(): AgentModel[];
+  /** One attempt of `run` with `prompt` on `account`; resolves when the agent's turn ends or the run is stopped. */
+  attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult>;
+  /**
+   * `supports.warm`: starts a spare agent process for the Session's next message, for the run `draft` makes. Best
+   * effort; the runtime has checked the Session takes messages and has no run going.
+   */
+  warm?(session: SessionRow, draft: (options: { lines: string | null; skills: SkillCopy[] }) => Run): void;
+  /** `supports.warm`: the draft run of the Session's spare process with the process on it, now the caller's. */
+  takeWarm?(sessionId: string): Run | null;
+  /** `supports.warm`: closes the Session's spare process, if it has one. */
+  dropWarm?(sessionId: string): void;
+  /** `supports.edit`: puts back the files the agent changed since `at.messageId`, the Session's last prompt. */
+  rewind?(at: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>>;
+}
+
+/** Where a rewind goes back to: a prompt in the agent's conversation, run in `workingDir` from `configDir`. */
+export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: string; configDir: string };
+
+/** What each agent supports, for code that only needs to know, such as a Session's view. */
+export const SUPPORTS: Record<Agent, DriverSupport> = {
+  [Agent.Claude]: { edit: true, warm: true },
+};
+
+/** The agents the console has a driver for, in the order the pickers list them. */
+export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude];
+
+const EFFORTS = Object.values(Effort);
+
+/** The models of `agent`, from the shared list. */
+export const modelsOf = (agent: Agent): AgentModel[] =>
+  AGENT_MODELS.filter((one) => one.agent === agent).map((one) => ({ ...one, efforts: EFFORTS }));

@@ -4,6 +4,7 @@ import {
   type ActionActor,
   type ActionKind,
   ActionOutcome,
+  Agent,
   type AlertActor,
   type AlertEventKind,
   type AlertSource,
@@ -80,6 +81,8 @@ export const claudeAccounts = sqliteTable(
   'claude_accounts',
   {
     id: text().primaryKey().notNull(),
+    /** The agent the account runs: `claude`, `codex`. */
+    agent: text().$type<Agent>().notNull().default(Agent.Claude),
     label: text().notNull(),
     /** `CLAUDE_CONFIG_DIR`: one folder per account under the data directory. Every row has one. */
     configDir: text('config_dir'),
@@ -100,6 +103,8 @@ export const claudeAccounts = sqliteTable(
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
     check('claude_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
+    check('claude_accounts_agent', sql`${table.agent} IN ('claude', 'codex')`),
+    index('claude_accounts_agent_idx').on(table.agent, table.position),
   ],
 );
 
@@ -109,6 +114,7 @@ export const claudeAccounts = sqliteTable(
  */
 export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
   id: text().primaryKey().notNull(),
+  agent: text().$type<Agent>().notNull().default(Agent.Claude),
   email: text(),
   label: text().notNull(),
   removedAt: text('removed_at').notNull(),
@@ -125,6 +131,8 @@ export const sessions = sqliteTable(
     accessMode: text('access_mode').$type<AccessMode>().notNull(),
     /** Holds the transcript; null before the first run. */
     accountId: text('account_id').references(() => claudeAccounts.id, { onDelete: 'restrict' }),
+    /** The agent the Session runs on, fixed at its first run; null before it. */
+    agent: text().$type<Agent>(),
     sdkSessionId: text('sdk_session_id'),
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),

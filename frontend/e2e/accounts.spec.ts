@@ -11,6 +11,7 @@ const account = (change: Record<string, unknown>) => ({
   label: 'New account',
   position: 1,
   signed_in: false,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email: null,
@@ -38,7 +39,17 @@ async function accounts(page: Page) {
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: null, smart_pick: null, removed: [] } },
+        json: {
+          data: list,
+          meta: {
+            next_cursor: null,
+            active_account_id: null,
+            smart_pick: null,
+            active_by_agent: { claude: null },
+            smart_pick_by_agent: { claude: null },
+            removed: [],
+          },
+        },
       });
     }
     sent.push({ path, body: request.postDataJSON() });
@@ -78,8 +89,8 @@ test('Add by sign-in link shows the link and signs in with the pasted code', asy
     .getByRole('link', { name: /^Settings/ })
     .click();
 
-  await expect(page.getByRole('button', { name: '+ Add in this browser' })).toBeVisible();
-  await page.getByRole('button', { name: '+ Add by sign-in link' }).click();
+  await page.getByRole('button', { name: 'Add a Claude Code account' }).click();
+  await page.getByRole('menuitem', { name: 'Get a sign-in link' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Sign in by link' });
   await expect(dialog).toBeVisible();
@@ -125,7 +136,17 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   const list = [account({ label: 'ops@example.com', email: 'ops@example.com', signed_in: true, is_active: true })];
   await page.route('**/api/agent-accounts**', (route) =>
     route.fulfill({
-      json: { data: list, meta: { next_cursor: null, active_account_id: 'acc-1', smart_pick: null, removed: [] } },
+      json: {
+        data: list,
+        meta: {
+          next_cursor: null,
+          active_account_id: 'acc-1',
+          smart_pick: null,
+          active_by_agent: { claude: 'acc-1' },
+          smart_pick_by_agent: { claude: null },
+          removed: [],
+        },
+      },
     }),
   );
   await page.route('**/api/cliproxy**', (route) => {
@@ -183,10 +204,13 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   );
   // The accounts and their switching are out of reach.
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
-  await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'Claude Code' }).locator('[inert] section[aria-label="Claude Code accounts"]'),
+  ).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('CLIProxy');
-  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('connected');
+  await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('CLIProxy');
+  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('connected');
 
   await page.getByLabel('CLIProxy address').fill('https://proxy.example.com');
   await expect(page.getByRole('button', { name: 'Save' }).first()).toBeDisabled();
@@ -213,7 +237,17 @@ async function listAccounts(page: Page, list: ReturnType<typeof account>[], acti
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: active, smart_pick: null, removed: [] } },
+        json: {
+          data: list,
+          meta: {
+            next_cursor: null,
+            active_account_id: active,
+            smart_pick: null,
+            active_by_agent: { claude: active },
+            smart_pick_by_agent: { claude: null },
+            removed: [],
+          },
+        },
       });
     }
     const body = request.postDataJSON();
@@ -295,12 +329,12 @@ test('disabling the only enabled account says no account will be active, and the
   const sent = await listAccounts(page, list, 'a1');
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
 
-  await expect(page.getByText('Every Claude account is disabled.')).toHaveCount(0);
+  await expect(page.getByText('Every agent account is disabled.')).toHaveCount(0);
   await page.getByRole('switch', { name: 'Enabled ops@example.com' }).click();
   await expect(page.getByRole('alertdialog')).toContainText('No account will be active');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Disable' }).click();
   await expect.poll(() => sent.length).toBe(1);
-  await expect(page.getByRole('alert').filter({ hasText: 'Every Claude account is disabled.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' })).toBeVisible();
 });
 
 test('the switch of a signed-out account and every switch under CLIProxy are dimmed with the reason', async ({

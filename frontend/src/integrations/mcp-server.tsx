@@ -167,7 +167,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">Reconnect</div>
-              <div className="text-xs text-neutral-700">Checks the server again in every Claude account.</div>
+              <div className="text-xs text-neutral-700">Checks the server again in every agent account.</div>
             </div>
             <Button
               variant={server.status === HealthStatus.Fail ? 'primary' : 'secondary'}
@@ -180,9 +180,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">{server.enabled ? 'Disconnect' : 'Enable'}</div>
-              <div className="text-xs text-neutral-700">
-                Stop using it in new Claude sessions. Config and login are kept.
-              </div>
+              <div className="text-xs text-neutral-700">Stop using it in new sessions. Config and login are kept.</div>
             </div>
             <Button
               variant={server.enabled ? 'secondary' : 'primary'}

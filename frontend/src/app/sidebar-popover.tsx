@@ -4,7 +4,7 @@ import { PillLink } from '../agent-runs/run-controls';
 import { consoleRect, consoleWindow } from './ui-store';
 
 /**
- * The state of a popover that opens beside the sidebar from a button in its footer: the agent runs tray and the Claude
+ * The state of a popover that opens beside the sidebar from a button in its footer: the agent runs tray and the agent
  * accounts. It closes on any navigation, whatever its address (a link back to the page already open too), on a click
  * outside and on Escape, which hands focus back to the button; an open confirm dialog inside takes the Escape first.
  * `room` is the height between the button's bottom edge and the top of the window, capped at 70% of it, since the

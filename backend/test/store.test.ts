@@ -34,6 +34,9 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
 }
 
 /** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
+/** The agent platform migration's `agent` for a Session row: Claude Code's once it has run, else none. */
+const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run_started_at != null ? 'claude' : null);
+
 const withoutPrAction = (row: Row): Row =>
   Object.fromEntries(
     Object.entries(row).filter(([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts'),
@@ -169,12 +172,13 @@ describe('migration that drops the connector CHECK', () => {
       'action_log',
     ];
     const rows = Object.fromEntries(tables.map((table) => [table, dump(db, table)]));
-    // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, and another moves
-    // every Session to Full access.
+    // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
+    // every Session to Full access, and the agent platform migration names the agent of a Session that has run.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => ({
         ...rest,
         access_mode: 'full',
+        agent: agentAfterMigration(rest),
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -251,11 +255,12 @@ describe('migration that moves the opened pull request into a list', () => {
     ]);
     const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts'];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
-    // A later migration moves every Session to Full access.
+    // A later migration moves every Session to Full access, and another names the agent of a Session that has run.
     expect(sessionsAfter).toEqual(
       sessionsBefore.map((row) => ({
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
         access_mode: 'full',
+        agent: agentAfterMigration(row),
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);

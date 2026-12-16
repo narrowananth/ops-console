@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
+  AGENT_NAME,
+  agentOf,
   type Effort,
   ErrorCode,
   type Model,
@@ -25,6 +27,7 @@ import { repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { SUPPORTS } from './drivers/agent-driver';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { SessionKinds } from './session-kinds';
@@ -75,6 +78,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     effort: row.effort,
     access_mode: row.accessMode,
     account_id: row.accountId,
+    agent: row.agent,
+    supports: SUPPORTS[row.agent ?? agentOf(row.model)],
     repo_id: row.repoId,
     branch: row.branch,
     pr_number: row.prNumber,
@@ -335,6 +340,14 @@ export class SessionsService {
     // Every field is checked before any is written.
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
+    // A Session keeps the agent it first ran on: its conversation cannot carry to another agent.
+    if (patch.model !== undefined && row.agent !== null && agentOf(patch.model) !== row.agent) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        `this Session runs on ${AGENT_NAME[row.agent]}; start a new Session for another agent's model`,
+      );
+    }
     const values = {
       ...extraRepos,
       ...(patch.title === undefined ? {} : { title: patch.title }),

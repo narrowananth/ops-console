@@ -25,6 +25,25 @@ export enum Model {
   Fable = 'claude-fable-5-1',
 }
 
+/** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
+export enum Agent {
+  Claude = 'claude',
+}
+
+/** What the console calls each agent. */
+export const AGENT_NAME: Record<Agent, string> = { [Agent.Claude]: 'Claude Code' };
+
+/** Each model the console offers, with its agent and the name the pickers show. */
+export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
+  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
+  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
+  { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
+  { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
+];
+
+/** The agent a model runs on; a model the console does not list is Claude's. */
+export const agentOf = (model: string): Agent => AGENT_MODELS.find((one) => one.id === model)?.agent ?? Agent.Claude;
+
 export enum Effort {
   Low = 'low',
   Medium = 'medium',
@@ -288,6 +307,10 @@ export const sessionSchema = z.object({
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
   account_id: z.string().nullable(),
+  /** The agent the Session runs on, fixed at its first run; null before it. */
+  agent: z.enum(Agent).nullable(),
+  /** What the Session's agent supports: edit and delete of a sent message with file rewind, and the warm start. */
+  supports: z.object({ edit: z.boolean(), warm: z.boolean() }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -786,6 +809,8 @@ export type UsageError = z.infer<typeof usageErrorSchema>;
 
 export const claudeAccountSchema = z.object({
   id: z.string(),
+  /** The agent the account runs. */
+  agent: z.enum(Agent),
   label: z.string(),
   position: z.number().int(),
   signed_in: z.boolean(),
@@ -852,6 +877,9 @@ export const accountListSchema = z.object({
     next_cursor: z.null(),
     active_account_id: z.string().nullable(),
     smart_pick: smartPickSchema.nullable(),
+    /** Each agent's active account and Smart pick; `active_account_id` and `smart_pick` are Claude Code's. */
+    active_by_agent: z.record(z.enum(Agent), z.string().nullable()),
+    smart_pick_by_agent: z.record(z.enum(Agent), smartPickSchema.nullable()),
     /** Removed accounts, by email, so the history they spent names them. */
     removed: z.array(removedClaudeAccountSchema),
   }),
@@ -871,6 +899,16 @@ export const usageReadSchema = z.object({
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string() });
+
+/** `GET /agent-accounts/models`: the models a Session may pick now, for agents with a signed-in account. */
+export const agentModelSchema = z.object({
+  id: z.enum(Model),
+  agent: z.enum(Agent),
+  name: z.string(),
+  efforts: z.array(z.enum(Effort)),
+});
+
+export type AgentModel = z.infer<typeof agentModelSchema>;
 
 /** `PATCH /settings` key `session_defaults`. */
 export const sessionDefaultsSchema = z.object({

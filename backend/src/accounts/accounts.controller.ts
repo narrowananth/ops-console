@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
 import {
+  type AgentModel,
   accountPatchSchema,
   type ClaudeAccount,
   signInCodeSchema,
@@ -7,6 +8,7 @@ import {
   type UsageRead,
 } from '@ops-console/shared';
 import { z } from 'zod';
+import { AGENT_DRIVERS_SUPPORTED, modelsOf } from '../agent/drivers/agent-driver';
 import { parseInput } from '../common/errors';
 import { AccountsService } from './accounts.service';
 
@@ -19,6 +21,13 @@ export class AccountsController {
   @Get()
   list() {
     return this.accounts.list();
+  }
+
+  /** The models a Session may pick now: those of each agent with a signed-in account. */
+  @Get('models')
+  models(): { data: AgentModel[] } {
+    const signedIn = new Set(this.accounts.list().data.flatMap((one) => (one.signed_in ? [one.agent] : [])));
+    return { data: AGENT_DRIVERS_SUPPORTED.filter((agent) => signedIn.has(agent)).flatMap(modelsOf) };
   }
 
   @Post()

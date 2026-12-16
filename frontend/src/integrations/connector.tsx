@@ -97,7 +97,7 @@ const DISCONNECT: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.NewRelicLogs]:
     'Stops the console reading New Relic and removes the New Relic MCP Server. New Relic and its logs stay as they are, and the Region and account you picked stay for the next Connect.',
   [ConnectorId.Slack]:
-    'Signs out and stops Claude from using Slack. Monitor and tasks that rely on it pause. The Slack app you picked stays for the next Connect.',
+    'Signs out and stops the agent from using Slack. Monitor and tasks that rely on it pause. The Slack app you picked stays for the next Connect.',
   [ConnectorId.Figma]:
     'Stops Sessions reading Figma and removes the Figma MCP Server. Your Figma account and files stay as they are.',
   [ConnectorId.Notion]:
@@ -308,8 +308,8 @@ export function ConnectorDrawer({
                 : null) ??
                 DISCONNECT[connector.id] ??
                 (isGoogleConnector(connector.id)
-                  ? 'Stops the console using it and takes its access back at Google. Every Claude account loses it.'
-                  : 'Signs out and stops Claude from using it. Monitor and tasks that rely on it pause. Your own terminal stays signed in to the CLI.')}
+                  ? 'Stops the console using it and takes its access back at Google. Every agent account loses it.'
+                  : 'Signs out and stops the agent from using it. Monitor and tasks that rely on it pause. Your own terminal stays signed in to the CLI.')}
             </div>
             <div className="flex gap-2">
               <Button

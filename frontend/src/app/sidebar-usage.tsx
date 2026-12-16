@@ -1,16 +1,22 @@
-import { type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
+import { AGENT_NAME, Agent, agentOf, type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
 import { Pill } from '../agent-runs/run-controls';
 import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
+import { AGENTS } from '../agents/options';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
+import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
-import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage } from '../lib/queries';
+import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage, useRepoSessions } from '../lib/queries';
+import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { OpensBeside } from './running-tasks';
 import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const PROXIED = 'CLIProxy picks the account';
+
+/** One agent's accounts in the popover: the active one first, and its Smart pick. */
+type AgentAccounts = { agent: Agent; accounts: ClaudeAccount[]; pickId: string | null; proxied: boolean };
 
 /** The email's name before the `@`, or the whole email when two accounts share it. */
 function shortName(account: ClaudeAccount, all: ClaudeAccount[]): string {
@@ -216,24 +222,19 @@ function AccountItem({
 
 /**
  * The popover: one header row like the agent runs one, with the title and count, what the last read did, Refresh all and
- * a link out to Settings; and every account in a scrolling list.
+ * a link out to Settings; and each agent that has an account, under its name, in a scrolling list.
  */
-function AccountsPopover({
-  accounts,
-  pickId,
-  proxied,
-}: {
-  accounts: ClaudeAccount[];
-  pickId: string | null;
-  proxied: boolean;
-}) {
+function AccountsPopover({ groups, proxied }: { groups: AgentAccounts[]; proxied: boolean }) {
   const read = useReadUsage();
   const readAt = read.data?.data.read_at;
-  const seen = accounts
+  const all = groups.flatMap((group) => group.accounts);
+  const seen = all
     .map((account) => account.usage_seen_at)
     .filter((at) => at !== null)
     .sort()
     .at(-1);
+  // CLIProxy serves Claude runs only: Refresh all pauses with it while Claude Code is the only agent with accounts.
+  const paused = proxied && groups.every((group) => group.proxied);
   const status = proxied
     ? 'CLIProxy picks the account and tracks the quota. Use, Refresh and the switches are paused.'
     : read.isPending
@@ -248,8 +249,8 @@ function AccountsPopover({
   return (
     <>
       <PopoverHeader
-        title="Claude accounts"
-        count={accounts.length}
+        title="Agent accounts"
+        count={all.length}
         to="/settings"
         openLabel="Open Settings"
         openTitle="Open Settings"
@@ -264,26 +265,40 @@ function AccountsPopover({
           {status}
         </span>
         <Pill
-          disabled={read.isPending || proxied}
-          title={proxied ? PROXIED : "Read every signed-in account's usage from Anthropic now"}
+          disabled={read.isPending || paused}
+          title={paused ? PROXIED : "Read every signed-in account's usage now"}
           onClick={() => read.mutate(undefined)}
         >
           {read.isPending ? <Spinner /> : <RefreshIcon />}
           Refresh all
         </Pill>
       </PopoverHeader>
-      <ul aria-label="Claude accounts" className="m-0 min-h-0 flex-1 list-none divide-y divide-line overflow-auto p-0">
-        {accounts.map((account) => (
-          <AccountItem
-            key={account.id}
-            account={account}
-            list={accounts}
-            isPick={account.id === pickId}
-            pickId={pickId}
-            proxied={proxied}
-          />
+      <div className="min-h-0 flex-1 overflow-auto">
+        {groups.map((group) => (
+          <section
+            key={group.agent}
+            aria-label={AGENT_NAME[group.agent]}
+            className="border-b border-line last:border-b-0"
+          >
+            <h3 className="m-0 flex items-center gap-2 border-b border-line bg-neutral-100 px-4 py-1.5 text-xs font-semibold text-neutral-700">
+              <BrandIcon brand={AGENT_BRAND[group.agent]} size="xs" />
+              {AGENT_NAME[group.agent]}
+            </h3>
+            <ul aria-label={`${AGENT_NAME[group.agent]} accounts`} className="m-0 list-none divide-y divide-line p-0">
+              {group.accounts.map((account) => (
+                <AccountItem
+                  key={account.id}
+                  account={account}
+                  list={group.accounts}
+                  isPick={account.id === group.pickId}
+                  pickId={group.pickId}
+                  proxied={group.proxied}
+                />
+              ))}
+            </ul>
+          </section>
         ))}
-      </ul>
+      </div>
     </>
   );
 }
@@ -309,23 +324,34 @@ function GaugeIcon() {
 }
 
 /**
- * The sidebar's Claude accounts: one card in the footer, like the agent runs tray, that opens a popover beside the
- * sidebar with every account's usage and its actions (`AccountsPopover`). Open, the card shows the active account's
- * initial and name, counts the accounts, and draws its 5-hour and weekly windows as labelled bars; the initial and a
+ * The sidebar's Agent accounts: one card in the footer, like the agent runs tray, that opens a popover beside the
+ * sidebar with each agent's accounts, their usage and their actions (`AccountsPopover`). Open, the card shows the
+ * initial and name of the active account of the open Session's agent (Claude Code's with no Session open), counts the
+ * accounts, and draws its 5-hour and weekly windows as labelled bars; the initial and a
  * bar take the accent once a window is past its mark. Collapsed, it is a gauge whose dot takes that colour. With
  * CLIProxy on, its status stands in for the bars and the actions pause.
  */
 export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const list = useAgentAccounts().data;
   const hub = useCliProxy().data?.data;
+  const [{ session: sessionId }] = useAddress('session');
+  const openSession = useRepoSessions().data?.find((one) => one.id === sessionId);
   const { open, setOpen, box, trigger, room } = useSidebarPopover();
-  const proxied = hub?.enabled ?? false;
-  const signedIn = (list?.data ?? []).filter((account) => account.signed_in);
-  const pickId = signedIn.length > 1 ? (list?.meta.smart_pick?.account_id ?? null) : null;
-  const accounts = ordered(list?.data ?? [], pickId);
-  if (accounts.length === 0 && !proxied) return null;
+  const hubOn = hub?.enabled ?? false;
+  const groups: AgentAccounts[] = AGENTS.map((agent) => {
+    const mine = (list?.data ?? []).filter((account) => account.agent === agent);
+    const pick = list?.meta.smart_pick_by_agent[agent]?.account_id ?? null;
+    const pickId = mine.filter((account) => account.signed_in).length > 1 ? pick : null;
+    return { agent, accounts: ordered(mine, pickId), pickId, proxied: agent === Agent.Claude && hubOn };
+  }).filter((group) => group.accounts.length > 0);
+  const accounts = groups.flatMap((group) => group.accounts);
+  if (accounts.length === 0 && !hubOn) return null;
 
-  const active = signedIn.find((account) => account.is_active);
+  // The card follows the open Session's agent, the one its next run goes on.
+  const agent = openSession ? (openSession.agent ?? agentOf(openSession.model)) : Agent.Claude;
+  const mine = groups.find((group) => group.agent === agent)?.accounts ?? [];
+  const proxied = agent === Agent.Claude && hubOn;
+  const active = mine.find((account) => account.is_active && account.signed_in);
   const connected = hub?.status === CliProxyStatus.Connected;
   // The dot takes the bars' colours: dark, and the accent once either window is past its mark.
   const hot =
@@ -343,16 +369,16 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const title = proxied
     ? `CLIProxy ${connected ? 'connected' : (hub?.status ?? '').replace('_', ' ')}. ${count}.`
     : active
-      ? `${shortName(active, accounts)} is active. ${windowText('5-hour', active.five_hour_pct, active.five_hour_resets_at)}. ${windowText('Weekly', active.weekly_pct, active.weekly_resets_at)}. ${count}.`
+      ? `${shortName(active, mine)} is active on ${AGENT_NAME[agent]}. ${windowText('5-hour', active.five_hour_pct, active.five_hour_resets_at)}. ${windowText('Weekly', active.weekly_pct, active.weekly_resets_at)}. ${count}.`
       : `${count}. None is active.`;
-  const name = proxied ? 'CLIProxy' : active ? shortName(active, accounts) : 'No active account';
+  const name = proxied ? 'CLIProxy' : active ? shortName(active, mine) : 'No active account';
   const status = connected ? 'connected' : (hub?.status ?? '').replace('_', ' ');
   return (
     <div ref={box} className="relative">
       <button
         ref={trigger}
         type="button"
-        aria-label="Claude accounts"
+        aria-label="Agent accounts"
         aria-expanded={open}
         aria-haspopup="dialog"
         title={title}
@@ -405,8 +431,8 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
       {open && (
-        <SidebarPopover label="Claude accounts" room={room} width="w-128 max-w-[calc(100vw-20rem)]">
-          <AccountsPopover accounts={accounts} pickId={pickId} proxied={proxied} />
+        <SidebarPopover label="Agent accounts" room={room} width="w-128 max-w-[calc(100vw-20rem)]">
+          <AccountsPopover groups={groups} proxied={hubOn} />
         </SidebarPopover>
       )}
     </div>
