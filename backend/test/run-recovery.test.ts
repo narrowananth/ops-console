@@ -109,6 +109,38 @@ describe('the silence watchdog', () => {
     await stateOf(daemon, asking, 'idle');
     expect(daemon.sdk.calls).toHaveLength(2);
   });
+
+  it('leaves a turn that waits on a background task alone, and counts silence again once it ends', async () => {
+    const daemon = await start({ silenceMs: 200, retryDelaysMs: [10] });
+    const benchmark = gate();
+    const id = daemon.createSession();
+    daemon.sdk.script(
+      { background: [{ id: 'b1' }] },
+      { text: 'The benchmark runs in the background; I will report when it ends.' },
+      { wait: benchmark.promise },
+      { background: [] },
+      { wait: gate().promise },
+    );
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'benchmark it' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(daemon.sdk.calls).toHaveLength(1);
+    benchmark.open();
+    await until(
+      async () => daemon.sdk.calls.length,
+      (calls) => calls === 2,
+      'the retry after the task ended',
+    );
+    expect(daemon.sdk.calls[1]?.prompt).toMatch(RETRY);
+  });
+
+  it('cuts a silent turn whose only background tasks are ambient', async () => {
+    const daemon = await start({ silenceMs: 200, retryDelaysMs: [10] });
+    const id = daemon.createSession();
+    daemon.sdk.script({ background: [{ id: 'w1', type: 'local_watcher', ambient: true }] }, { wait: gate().promise });
+    expect((await converse(daemon, id, 'go')).state).toBe('idle');
+    expect(daemon.sdk.calls).toHaveLength(2);
+    expect(daemon.sdk.calls[1]?.prompt).toMatch(RETRY);
+  });
 });
 
 describe('carrying on after a console restart', () => {

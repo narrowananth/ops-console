@@ -244,7 +244,10 @@ const RETRY_TEXT = 'Your last run ended before it finished. Try again and carry 
 
 /** How long a run waits before each automatic retry of a failure that passes on its own; one retry per entry. */
 const RETRY_DELAYS_MS = [5_000, 30_000, 120_000];
-/** With no SDK message for this long, no tool going and nothing asked of the operator, the turn counts as cut off. */
+/**
+ * With no SDK message for this long, no tool or background task going and nothing asked of the operator, the turn
+ * counts as cut off.
+ */
 const SILENCE_MS = 10 * 60_000;
 
 /** What an automatic retry after a passing failure tells the agent. */
@@ -915,6 +918,7 @@ export class AgentRuntime implements OnModuleDestroy {
       nudged: false,
       reminders: options.round ? ROUND_REMINDERS : 0,
       lastMessageAt: Date.now(),
+      background: 0,
       silent: false,
       // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
       projectSettings: options.projectSettings ?? session.prAction === null,
@@ -1386,6 +1390,8 @@ export class AgentRuntime implements OnModuleDestroy {
     let initAt: number | null = null;
     let firstTokenAt: number | null = null;
     run.lastMessageAt = Date.now();
+    // Claude Code reports its background tasks per process and sends nothing at start: a new process has none yet.
+    run.background = 0;
     const unwatch = this.watchSilence(run);
     try {
       for await (const message of spare ? spare.query(text) : this.config.sdk.query(text, options)) {
@@ -1827,14 +1833,17 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * The silence watchdog: no SDK message for `SILENCE_MS` while no tool runs and nothing waits on the operator cuts
-   * the turn, which then ends as a transport error for the retry. Returns the stop for when the attempt ends.
+   * The silence watchdog: no SDK message for `SILENCE_MS` while no tool or background task runs and nothing waits on
+   * the operator cuts the turn, which then ends as a transport error for the retry. Returns the stop for when the
+   * attempt ends.
    */
   private watchSilence(run: Run): () => void {
     const silence = this.config.silenceMs ?? SILENCE_MS;
     const timer = setInterval(
       () => {
-        if (Date.now() - run.lastMessageAt < silence || run.waits > 0 || run.answer !== null) return;
+        if (Date.now() - run.lastMessageAt < silence || run.waits > 0 || run.answer !== null || run.background > 0) {
+          return;
+        }
         if (this.steps.hasOpen(run)) return;
         this.logger.warn(
           `run of session ${run.sessionId} heard nothing for ${Math.round(silence / 1000)} s; cutting it`,
@@ -1869,6 +1878,10 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
       this.trackSubagent(run, message);
+      return;
+    }
+    if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      run.background = message.tasks.filter((task) => task.ambient !== true).length;
       return;
     }
     if (message.type === 'system' && message.subtype === 'api_retry') {

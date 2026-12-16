@@ -418,7 +418,7 @@ it at a usage threshold when Smart usage is off, as the design shows. Both leave
 (`agent_account_hold`) until it is used up. A run cut off by a limit tries each account it has not
 tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. A failure that
 passes on its own (an overloaded API, a broken connection, a dead Claude Code process, or 10 minutes of silence with no
-tool open, which a watchdog cuts) is retried on the same conversation after 5 s, 30 s and 2 min. After a restart, each
+tool open and no background task running, which a watchdog cuts) is retried on the same conversation after 5 s, 30 s and 2 min. After a restart, each
 cut-off run carries on by itself (`restart_continuations` in settings caps it), and a resume whose turn leaves cut
 subagents unresumed sends one follow-up naming them. Before an account
 counts as used up or is picked, its usage is read live (queued, at most once per account in 30 seconds).

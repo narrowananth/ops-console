@@ -80,6 +80,8 @@ export type Step =
     }
   /** A subagent ends, as `task_notification` says. */
   | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped'; summary?: string } }
+  /** The live background tasks after a change, as `background_tasks_changed` says: a shell is `local_bash`. */
+  | { background: { id: string; type?: string; ambient?: boolean }[] }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
   | { aiTitle: string }
   /** A request failed and Claude Code sends it again after a wait, as its `api_retry` message says. */
@@ -267,6 +269,19 @@ export class FakeAgentSdk implements AgentSdk {
           status: step.taskEnds.status,
           output_file: '',
           summary: step.taskEnds.summary ?? '',
+          uuid: crypto.randomUUID(),
+          session_id: sessionId,
+        });
+      } else if ('background' in step) {
+        yield sdk({
+          type: 'system',
+          subtype: 'background_tasks_changed',
+          tasks: step.background.map((task) => ({
+            task_id: task.id,
+            task_type: task.type ?? 'local_bash',
+            description: 'background task',
+            ...(task.ambient ? { ambient: true } : {}),
+          })),
           uuid: crypto.randomUUID(),
           session_id: sessionId,
         });
