@@ -4,7 +4,8 @@ A password or credential the console stores in the Keychain is never shown in pl
 operator, on a page, in the transcript, in a tool's output, in the Action Log, in the Terminals dock's output, in a log
 or in text the console posts to a Git host, it is replaced by `[redacted]`. A field that holds one of the console's own
 fixed words keeps it: a Connection's type, Access Level and status, and a Connector's id are never secrets, though a
-stored secret may be the same word, as `postgres` often is for a local Postgres. A field's name, such as
+stored secret may be the same word, as `postgres` often is for a local Postgres. An MCP Server env var that holds a
+setting word, such as `MDB_MCP_TELEMETRY=disabled` or `true`, is a setting, not a secret, and is not masked anywhere. A field's name, such as
 `secret_stored`, is never masked either. Masking never blocks: the call that holds
 the value runs, and only what is shown changes. It is the one rule the console holds over an agent run
 ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md), [ADR 0006](0006-agent-runs-are-not-sandboxed.md)).

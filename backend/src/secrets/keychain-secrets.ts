@@ -5,6 +5,13 @@ import { rememberSecret } from './secret-values';
 /** `mcp-argv:<name>` holds the command the console registered for a server, not a secret. */
 const holdsSecret = (key: string) => !key.startsWith('mcp-argv:');
 
+/**
+ * An MCP Server's setting, such as `MDB_MCP_TELEMETRY=disabled`: a word of the server's own, never a credential, and
+ * masking it would hide the same word in every text the operator reads.
+ */
+const SETTING =
+  /^(?:true|false|yes|no|on|off|enabled|disabled|none|null|debug|info|warn|warning|error|trace|verbose|production|development|staging|readonly|read-only|stdio|http|https|sse)$/i;
+
 /** Masks the value of a Keychain item: each env var of an MCP Server (`mcp:<name>`), the whole value of the rest. */
 export function rememberKeychainValue(key: string, value: string): void {
   if (!holdsSecret(key)) return;
@@ -16,7 +23,7 @@ export function rememberKeychainValue(key: string, value: string): void {
     const env: unknown = JSON.parse(value);
     if (env === null || typeof env !== 'object') return;
     for (const inner of Object.values(env)) {
-      if (typeof inner !== 'string') continue;
+      if (typeof inner !== 'string' || SETTING.test(inner.trim())) continue;
       rememberSecret(inner);
       // A credential value's token, alone or encoded, is the secret a server may print.
       for (const part of headerSecrets(inner)) rememberSecret(part);
