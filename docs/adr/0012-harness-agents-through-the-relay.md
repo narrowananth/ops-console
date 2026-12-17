@@ -4,8 +4,8 @@ An agent whose maker ships a CLI with a protocol a host can drive runs through i
 SDK, Codex through its app-server ([ADR 0011](0011-codex-through-its-app-server.md)). Grok, DeepSeek, Google Gemini
 and Antigravity are reached through Claude Code instead: the run is Claude Code in the Claude Code home, and the
 Console relay sends that run's requests to the agent's provider with the account's own sign-in, translated from
-Anthropic's Messages API as CLIProxyAPI (MIT) translates them: OpenAI-compatible chat for DeepSeek and Grok, Google's
-Cloud Code API for Gemini and Antigravity. The relay knows the run's agent and account from the run's key, not from the
+Anthropic's Messages API as CLIProxyAPI (MIT) translates them: OpenAI-compatible chat for DeepSeek, OpenAI's Responses
+API on the Grok CLI's chat proxy for Grok, Google's Cloud Code API for Gemini and Antigravity. The relay knows the run's agent and account from the run's key, not from the
 model's name.
 
 ## Consequences

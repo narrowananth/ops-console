@@ -9,6 +9,8 @@
  * - `discoveryUrl` (string): OIDC discovery document. Default `https://auth.x.ai/.well-known/openid-configuration`.
  *   With the default, discovered endpoints must be https on x.ai; with an override, they must share its origin.
  * - `callbackPort` (number): loopback port for `browser`. Default 56121, the port xAI's client allows; 0 picks one.
+ * - `chatBaseUrl` (string): where a Grok run's chat goes (`backend/src/accounts/harness/grok-route.ts`). Default the
+ *   Grok CLI's chat proxy, `https://cli-chat-proxy.grok.com/v1`.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';

@@ -68,20 +68,21 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
   // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
   // Claude accounts only.
   [Agent.DeepSeek]: { edit: true, warm: false },
+  [Agent.Grok]: { edit: true, warm: false },
   // No driver yet: their accounts sign in, and no Session runs on them.
   [Agent.Gemini]: { edit: false, warm: false },
-  [Agent.Grok]: { edit: false, warm: false },
   [Agent.Antigravity]: { edit: false, warm: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them. */
-export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
+export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.Grok, Agent.DeepSeek];
 
 const EFFORTS = Object.values(Effort);
 
 /** The efforts an agent's models take where the agent offers fewer than Claude Code. */
 export const AGENT_EFFORTS: Partial<Record<Agent, Effort[]>> = {
   [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
+  [Agent.Grok]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
 };
 
 /** The Codex models a free ChatGPT plan includes; a paid plan includes every one. */

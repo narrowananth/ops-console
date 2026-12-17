@@ -112,7 +112,7 @@ Claude run. Phase 2 (P2) adds Codex.
   Code's own OAuth is reached by other agents through the console's own sign-in for it (the Hosted bridge) wherever the
   server lets the console register.
 - **Harness agents** ([ADR 0012](../adr/0012-harness-agents-through-the-relay.md)): an agent with no CLI the console can
-  drive runs on Claude Code. DeepSeek is the first; Grok, Gemini and Antigravity each add a route.
+  drive runs on Claude Code. DeepSeek and Grok run so; Gemini and Antigravity each add a route.
   - *How it runs*: each attempt is a Claude Code run as the Claude driver starts it, in the Claude Code home, with the
     Session's model as its model and Claude Code's Opus, Sonnet, Haiku and small-model aliases set to the agent's
     models. Its relay key is bound to the Session's agent and the account the run starts on, so the Console relay sends
@@ -120,16 +120,23 @@ Claude run. Phase 2 (P2) adds Codex.
     and the answer streams back as Anthropic's. No request goes to Anthropic, whatever hub Claude runs use.
   - *Accounts*: the request goes on the account the run started on. A 429 marks that account limited until its
     Retry-After (a minute without one): the request moves to the agent's next account with room, switching skips the
-    limited one until then, and Auto-switch moves the active account off it. A refused key (401, 402, 403) is skipped as a
-    refused Claude account is. With no account left the relay answers as Anthropic does for a used-up or refused account,
+    limited one until then, and Auto-switch moves the active account off it. A refused key or sign-in (401, 403, and
+    DeepSeek's 402) is skipped as a refused Claude account is. With no account left the relay answers as Anthropic does for a used-up or refused account,
     and the run ends as a usage limit or a failed sign-in. The run's usage counts for the account that served most of
     its requests.
   - *Supports*: every integration, the console's own in-process tools, skills, Approvals, the Action Log, subagents,
     transcripts, resume, edit and delete with file rewind, and the Claude Code title. Its runs are counted in tokens at
     no cost; a cost that names one reads "—".
-  - *Models*: from the provider's own list for the agent's run account (DeepSeek's `GET /models`), kept ten minutes,
-    with the console's list when that fails. DeepSeek's models take low, medium and high; the effort sets nothing on
-    DeepSeek, whose Reasoner always reasons and Chat never does.
+  - *Models*: from the provider's own list for the agent's run account (`GET /models` at DeepSeek and at xAI), kept ten
+    minutes, with the console's list when that fails. DeepSeek's models take low, medium and high; the effort sets
+    nothing on DeepSeek, whose Reasoner always reasons and Chat never does.
+  - *Grok*: a Grok account's xAI sign-in (OAuth, refreshed as every console sign-in is) goes where CLIProxy sends a
+    signed-in Grok account: the Grok CLI's chat proxy (`cli-chat-proxy.grok.com/v1`), `POST /responses` with the Grok
+    CLI's identity headers, OpenAI's Responses API streamed and nothing stored. Claude's thinking budget or effort
+    becomes the model's nearest reasoning effort (Grok 4.7 and 4.6 take low to extra high; Grok Build takes none).
+    Thinking streams back as thinking blocks; earlier turns' thinking is not sent back. A 429 limits the account until
+    its Retry-After, or a day when xAI says its included free usage is spent; a 401 or 403 is a refused sign-in. The
+    chat proxy's `/models` lists the models, image and video models left out. xAI names no usage window.
   - *Adding one*: a route (`HarnessRoute`: `messages`, `countTokens`, `models`, `smallModel`) in `HarnessRoutes` and the
     agent in `HARNESS_AGENTS`; the driver, models endpoint, relay path and switching come with them.
 
@@ -140,12 +147,14 @@ Claude run. Phase 2 (P2) adds Codex.
 - **Moving a Session between agents**: a Session keeps its agent.
 - **Cost for Codex runs**: tokens only. A cost that names its run, model or account reads "—" for Codex; totals
   that carry no model (Insights cost per run, the Usage day totals) add Codex runs in at nothing.
-- **Gemini, Grok and Antigravity runs**: their accounts sign in; their harness routes come later.
+- **Gemini and Antigravity runs**: their accounts sign in; their harness routes come later.
 - **Warm start for harness agents**: a harness run starts Claude Code when the message is sent.
 - **Images and files on DeepSeek**: DeepSeek reads text only; an image or file reaches it as a note saying it was left
   out.
-- **Usage bars and Resume at reset for harness agents**: DeepSeek names no usage window, so its accounts show none, and a
-  run that every account's limit stopped ends there.
+- **Usage bars and Resume at reset for harness agents**: DeepSeek and xAI name no usage window, so their accounts show
+  none, and a run that every account's limit stopped ends there.
+- **Grok's web search, image models and reasoning replay**: a Grok run gets functions only (Claude Code's server tools
+  stay behind), image and video models are not offered, and encrypted reasoning is not replayed between turns.
 - **Harness runs without the Console relay**: a harness run fails at once when the relay is not listening.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
 - **Unmasked secrets in console tool answers on Codex**: a Codex run reaches the console's own tools through the Console

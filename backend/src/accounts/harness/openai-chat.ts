@@ -16,7 +16,7 @@ export type ChatOptions = {
 
 /** Claude Code's billing block in the system prompt: it is for Anthropic only. */
 const ATTRIBUTION = 'x-anthropic-billing-header:';
-const isAttribution = (text: string) => text.trimStart().startsWith(ATTRIBUTION);
+export const isAttribution = (text: string) => text.trimStart().startsWith(ATTRIBUTION);
 
 const IMAGE_PLACEHOLDER = '[Tool returned image content; the images follow in the next user message.]';
 const IMAGE_NOTICE = 'Images returned by the preceding tool call(s):';
@@ -29,7 +29,7 @@ const UNSUPPORTED_DOCUMENT = '[Unsupported document content]';
 const OMITTED = (kind: string) => `[${kind} omitted: this model reads text only]`;
 
 /** Claude's levels for a thinking budget, as CLIProxy maps them (`thinking.ConvertBudgetToLevel`). */
-function levelOfBudget(budget: number): string | null {
+export function levelOfBudget(budget: number): string | null {
   if (budget < -1) return null;
   if (budget === -1) return 'auto';
   if (budget === 0) return 'none';
@@ -42,7 +42,7 @@ function levelOfBudget(budget: number): string | null {
 }
 
 /** The text of a `document` block that carries plain text, if it does. */
-function documentText(part: Json): string | null {
+export function documentText(part: Json): string | null {
   const source = rec(part.source);
   return source.type === 'text' && typeof source.data === 'string' ? source.data : null;
 }
@@ -135,7 +135,7 @@ function placeholder(media: readonly Json[]): { text: string; notice: string } {
 }
 
 /** Orders a user turn's tool results as the assistant's calls were, when each call has exactly one result. */
-function alignToolResults(content: unknown[], ids: readonly string[]): unknown[] {
+export function alignToolResults(content: unknown[], ids: readonly string[]): unknown[] {
   const slots: number[] = [];
   const results: Json[] = [];
   content.forEach((part, index) => {
@@ -210,7 +210,7 @@ const VALUE_KEYWORDS = [
 const UNICODE_PROPERTY = /\\[pP]\{/;
 
 /** A tool's input schema as strict OpenAPI validators take it: every object has `properties`, no `true` subschema. */
-function normalizeSchema(schema: unknown): unknown {
+export function normalizeSchema(schema: unknown): unknown {
   if (schema === true) return {};
   if (Array.isArray(schema)) return schema.map(normalizeSchema);
   if (!isRecord(schema)) return schema;
@@ -445,9 +445,9 @@ export function usageOf(usage: unknown): AnthropicUsage {
 const TOOL_ID = /[^a-zA-Z0-9_-]/g;
 let generated = 0;
 /** A tool call id as Anthropic takes one. */
-const toolId = (id: string) => id.replace(TOOL_ID, '_') || `toolu_${Date.now()}_${++generated}`;
+export const toolId = (id: string) => id.replace(TOOL_ID, '_') || `toolu_${Date.now()}_${++generated}`;
 /** A tool name as Claude Code declared it, whatever case and leading underscores the provider gave back. */
-const canonical = (name: string) => name.trim().replace(/^_+/, '').toLowerCase();
+export const canonical = (name: string) => name.trim().replace(/^_+/, '').toLowerCase();
 
 /** Whether a call's arguments are a JSON object; empty arguments are an empty object. */
 function validArguments(text: string): boolean {
@@ -731,12 +731,12 @@ function reasoningTexts(delta: Json): string[] {
   return [];
 }
 
-const blockStart = (index: number, block: Json): AnthropicEvent => ({
+export const blockStart = (index: number, block: Json): AnthropicEvent => ({
   event: 'content_block_start',
   data: { type: 'content_block_start', index, content_block: block },
 });
 
-const blockDelta = (index: number, delta: Json): AnthropicEvent => ({
+export const blockDelta = (index: number, delta: Json): AnthropicEvent => ({
   event: 'content_block_delta',
   data: { type: 'content_block_delta', index, delta },
 });

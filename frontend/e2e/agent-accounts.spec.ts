@@ -331,7 +331,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
     /Claude Code/,
     /Codex.*Sign in to a Codex account first/,
     /Google Gemini.*arrives with its agent driver/,
-    /Grok.*arrives with its agent driver/,
+    /Grok.*Sign in to a Grok account first/,
     /DeepSeek.*Sign in to a DeepSeek account first/,
     /Antigravity.*arrives with its agent driver/,
   ]);

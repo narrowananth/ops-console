@@ -16,13 +16,14 @@ const PRICES: { prefix: string; price: Price }[] = [
   { prefix: 'gpt-', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
   // A harness agent's runs bill the operator's own API key at its provider's rates: tokens only here too.
   { prefix: 'deepseek-', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { prefix: 'grok-', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
 ];
 
 /**
  * The version of `PRICES`: add one with every price change. The Usage history keeps each row's cost at the prices it
  * was written at, under this number, so a change never rewrites the past.
  */
-export const PRICE_VERSION = 3;
+export const PRICE_VERSION = 4;
 
 /** A model the table does not know is priced like the dearest family, so an estimate is never too low. */
 const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 };

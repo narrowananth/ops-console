@@ -28,6 +28,12 @@ export enum Model {
   GptLuna = 'gpt-6-luna',
   DeepSeekChat = 'deepseek-chat',
   DeepSeekReasoner = 'deepseek-reasoner',
+  Grok47 = 'grok-4.7',
+  Grok47Fast = 'grok-4.7-build-fast',
+  Grok46 = 'grok-4.6',
+  Grok45 = 'grok-4.5',
+  Grok43 = 'grok-4.3',
+  GrokBuild = 'grok-build-0.1',
 }
 
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
@@ -71,13 +77,13 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
 };
 
 /** The agents the console runs Sessions on; the others sign accounts in until their driver lands. */
-export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
+export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.Grok, Agent.DeepSeek];
 
 /**
  * Harness agents: agents with no host protocol, whose runs are Claude Code with the Console relay sending each request
  * to the agent's provider (ADR 0012).
  */
-export const HARNESS_AGENTS: readonly Agent[] = [Agent.DeepSeek];
+export const HARNESS_AGENTS: readonly Agent[] = [Agent.Grok, Agent.DeepSeek];
 
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
@@ -93,15 +99,22 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
   { id: Model.GptLuna, agent: Agent.Codex, name: 'GPT 6.0 Luna' },
   { id: Model.DeepSeekChat, agent: Agent.DeepSeek, name: 'DeepSeek Chat' },
   { id: Model.DeepSeekReasoner, agent: Agent.DeepSeek, name: 'DeepSeek Reasoner' },
+  { id: Model.Grok47, agent: Agent.Grok, name: 'Grok 4.7' },
+  { id: Model.Grok47Fast, agent: Agent.Grok, name: 'Grok 4.7 Fast' },
+  { id: Model.Grok46, agent: Agent.Grok, name: 'Grok 4.6' },
+  { id: Model.Grok45, agent: Agent.Grok, name: 'Grok 4.5' },
+  { id: Model.Grok43, agent: Agent.Grok, name: 'Grok 4.3' },
+  { id: Model.GrokBuild, agent: Agent.Grok, name: 'Grok Build 0.1' },
 ];
 
 /**
  * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
- * (`model/list`) and DeepSeek's (`GET /models`).
+ * (`model/list`), DeepSeek's and xAI's (`GET /models`).
  */
 const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
   { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
   { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
+  { pattern: /^grok-/i, agent: Agent.Grok },
 ];
 
 /** The agent a model runs on: a listed model's, the agent whose catalog has ids like it, else Claude Code. */

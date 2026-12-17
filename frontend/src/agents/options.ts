@@ -16,7 +16,7 @@ const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
   [Agent.Claude]: Object.values(Effort),
   [Agent.Codex]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.Gemini]: [],
-  [Agent.Grok]: [],
+  [Agent.Grok]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
   [Agent.Antigravity]: [],
 };

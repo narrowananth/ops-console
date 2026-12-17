@@ -3,6 +3,7 @@ import { Agent } from '@ops-console/shared';
 import { SIGN_IN_ENDPOINTS, type SignInEndpointsByAgent } from '../sign-in/agent-sign-ins';
 import type { SignInEndpoints } from '../sign-in/provider-sign-in';
 import { deepSeekRoute } from './deepseek-route';
+import { grokRoute } from './grok-route';
 import type { HarnessRoute } from './harness-route';
 
 /**
@@ -11,6 +12,7 @@ import type { HarnessRoute } from './harness-route';
  */
 const ROUTES: Partial<Record<Agent, (endpoints: SignInEndpoints | undefined) => HarnessRoute>> = {
   [Agent.DeepSeek]: deepSeekRoute,
+  [Agent.Grok]: grokRoute,
 };
 
 /** The route of each harness agent; its provider's address is the one its sign-in uses. */
