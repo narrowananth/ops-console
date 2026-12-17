@@ -1,6 +1,8 @@
 import {
   AccessMode,
+  Agent,
   type AgentRun,
+  agentOf,
   Effort,
   type Failure,
   FailureKind,
@@ -116,15 +118,29 @@ export function money(usd: number): string {
   return `$${Math.round(usd).toLocaleString('en-US')}`;
 }
 
+/** Codex runs are counted in tokens only: their cost has no price behind it. */
+const unpriced = (model: string | null | undefined): boolean => !!model && agentOf(model) === Agent.Codex;
+
+/** A run's, a model's or an agent's cost: "—" for Codex, whose runs are not priced, else `money`. */
+export const costText = (usd: number, model: string | null | undefined): string => (unpriced(model) ? '—' : money(usd));
+
+/** A total over rows of several models: Codex rows add nothing, and it reads "—" only when every row is Codex's. */
+export const totalCostText = (usd: number, models: readonly (string | null | undefined)[]): string =>
+  models.length > 0 && models.every(unpriced) ? '—' : money(usd);
+
+/** An account's cost: "—" for a ChatGPT account, whose Codex runs are not priced. */
+export const accountCostText = (usd: number, agent: Agent | null | undefined): string =>
+  agent === Agent.Codex ? '—' : money(usd);
+
 /** `1.2M tok · $0.84`: the one way tokens and cost read together, on the page, the tray and the header. */
-export const usageLine = (tokenCount: number | null, costUsd: number | null): string =>
-  [tokenCount ? `${tokens(tokenCount)} tok` : null, costUsd !== null ? money(costUsd) : null]
+export const usageLine = (tokenCount: number | null, costUsd: number | null, model?: string | null): string =>
+  [tokenCount ? `${tokens(tokenCount)} tok` : null, costUsd !== null ? costText(costUsd, model) : null]
     .filter(Boolean)
     .join(' · ');
 
 /** The usage cell of a run, never cut short; null when the run has no usage. */
 export const usageText = (run: AgentRun): string | null =>
-  run.cost_usd === null && !run.tokens ? null : usageLine(run.tokens, run.cost_usd);
+  run.cost_usd === null && !run.tokens ? null : usageLine(run.tokens, run.cost_usd, run.session.model);
 
 const count = (n: number) => n.toLocaleString('en-US');
 

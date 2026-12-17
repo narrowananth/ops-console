@@ -27,7 +27,7 @@ import {
   WhoDidTheWork,
 } from './insights-panels';
 import { phraseOf, RangePicker, rangeOf } from './range-picker';
-import { money, tokens } from './run-look';
+import { costText, money, tokens } from './run-look';
 import { runKey, TopSpenders } from './top-spenders';
 import { workLabel } from './work';
 
@@ -539,7 +539,7 @@ function Dashboard({
                 key: one.model,
                 label: one.model === '' ? 'Not split by model (earlier runs)' : modelFullName(one.model),
                 value: one.cost_usd,
-                shown: money(one.cost_usd),
+                shown: costText(one.cost_usd, one.model),
                 still: one.model === '',
                 detail: `${percent(one.cost_usd, totals.cost_usd)} · ${tokens(one.tokens)} tokens`,
               }))}

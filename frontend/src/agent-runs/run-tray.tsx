@@ -196,7 +196,9 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
     ['Access', ACCESS_NAME[session.access_mode]],
     ['Model', modelName(session.model)],
     ...(account ? ([['Account', account.email ?? account.label]] as [string, string][]) : []),
-    ...(run.cost_usd !== null ? ([['Usage', usageLine(run.tokens, run.cost_usd)]] as [string, string][]) : []),
+    ...(run.cost_usd !== null
+      ? ([['Usage', usageLine(run.tokens, run.cost_usd, run.session.model)]] as [string, string][])
+      : []),
   ];
   return (
     <div className="mx-2.5 mb-3 flex flex-col gap-2.5">

@@ -1,5 +1,6 @@
 import {
   type AccountUsageReport,
+  Agent,
   accountNameOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
@@ -9,7 +10,7 @@ import {
 import { type CSSProperties, Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { RemovedChip } from '../agent-runs/failure-look';
-import { money, tokens } from '../agent-runs/run-look';
+import { accountCostText, money, tokens } from '../agent-runs/run-look';
 import { workLabel } from '../agent-runs/work';
 import { Button } from '../components/ui/button';
 import { DayBars } from '../components/ui/day-bars';
@@ -242,10 +243,13 @@ function AccountTable({
   report,
   order,
   activeId,
+  agentOfAccount,
 }: {
   report: AccountUsageReport;
   order: string[];
   activeId: string | null;
+  /** The agent an account runs; a ChatGPT account's cost reads "—", as its Codex runs are not priced. */
+  agentOfAccount: (id: string | null) => Agent | null;
 }) {
   const total = report.totals.cost_usd;
   const rows = [
@@ -304,7 +308,7 @@ function AccountTable({
               </td>
               <td className={td}>{share(one.cost_usd).toFixed(0)}%</td>
               <td className={td}>{tokens(one.tokens)}</td>
-              <td className={td}>{money(one.cost_usd)}</td>
+              <td className={td}>{accountCostText(one.cost_usd, agentOfAccount(one.account_id))}</td>
               <td className={td}>{one.runs}</td>
               <td className={td}>{one.subagents}</td>
             </tr>
@@ -313,7 +317,11 @@ function AccountTable({
             <td className={td}>All accounts</td>
             <td className={td}>{total === 0 ? '0%' : '100%'}</td>
             <td className={td}>{tokens(report.totals.total_tokens)}</td>
-            <td className={td}>{money(total)}</td>
+            <td className={td}>
+              {rows.length > 0 && rows.every((one) => agentOfAccount(one.account_id) === Agent.Codex)
+                ? '—'
+                : money(total)}
+            </td>
             <td className={td}>{report.totals.runs}</td>
             <td className={td}>{report.totals.subagents}</td>
           </tr>
@@ -549,7 +557,12 @@ export function AccountUsageView({
           </Block>
           {picked === null && (
             <Block title="By account" sub="who spent the credit">
-              <AccountTable report={report} order={order} activeId={accounts.data?.meta.active_account_id ?? null} />
+              <AccountTable
+                report={report}
+                order={order}
+                activeId={accounts.data?.meta.active_account_id ?? null}
+                agentOfAccount={(id) => list.find((one) => one.id === id)?.agent ?? null}
+              />
             </Block>
           )}
           <p className="mt-3 mb-0 px-1 text-xs text-neutral-700">

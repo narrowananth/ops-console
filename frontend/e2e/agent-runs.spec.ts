@@ -1777,3 +1777,19 @@ test('an ended run has no now line', async ({ page }) => {
   await expect(page.getByTestId('timeline')).toBeVisible();
   await expect(page.getByTestId('now-line')).toHaveCount(0);
 });
+
+test('a Codex run reads its cost as "—", as Codex runs are not priced, and a Claude run still in dollars', async ({
+  page,
+}) => {
+  await routeRuns(page, [
+    run('codex', { cost_usd: 0, tokens: 12_000 }, { agent: 'codex', model: 'gpt-6-luna' }),
+    run('claude', { cost_usd: 0.42, tokens: 30_000 }),
+  ]);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+
+  const card = (name: string) =>
+    page.locator('ul > li').filter({ has: page.getByRole('link', { name: `Session · task ${name}` }) });
+  await expect(card('codex')).toContainText('12k tok · —');
+  await expect(card('codex')).not.toContainText('$0.00');
+  await expect(card('claude')).toContainText('30k tok · $0.42');
+});

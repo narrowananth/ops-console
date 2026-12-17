@@ -105,7 +105,8 @@ Claude run. Phase 2 (P2) adds Codex.
 - **File rewind on Codex**: edit and delete of a sent message are not offered for Codex Sessions.
 - **Warm start on Codex**: a Codex run starts its app-server when the message is sent.
 - **Moving a Session between agents**: a Session keeps its agent.
-- **Cost for Codex runs**: tokens only.
+- **Cost for Codex runs**: tokens only. A cost that names its run, model or account reads "—" for Codex; totals
+  that carry no model (Insights cost per run, the Usage day totals) add Codex runs in at nothing.
 - **Gemini and other agents**: the interface allows them; none ships here.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
 - **The console's own tools on Codex, for now**: the Console tools bridge (Behavior 11) is not built yet, so a Codex run

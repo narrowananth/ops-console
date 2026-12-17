@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { duration } from '../components/ui/elapsed';
 import { modelFullName } from '../lib/model-names';
 import { sessionPath } from '../workspace/links';
-import { money, tokens } from './run-look';
+import { costText, tokens } from './run-look';
 import { workLabel } from './work';
 
 type TopRun = RunInsightsReport['top_runs'][number];
@@ -83,7 +83,7 @@ function AgentLanes({ run }: { run: TopRun }) {
             <li
               key={String(agent.agent_id)}
               className="grid grid-cols-[minmax(0,220px)_minmax(0,1fr)_64px] items-center gap-2.5 text-xs @max-[560px]:grid-cols-[minmax(0,120px)_minmax(0,1fr)_56px]"
-              title={`${name}${agent.description ? ` — ${agent.description}` : ''}: ${main ? (run.took_ms === null ? 'not timed' : duration(run.took_ms)) : lifetime(agent)}, ${tokens(agent.tokens)} tokens, ${money(agent.cost_usd)}`}
+              title={`${name}${agent.description ? ` — ${agent.description}` : ''}: ${main ? (run.took_ms === null ? 'not timed' : duration(run.took_ms)) : lifetime(agent)}, ${tokens(agent.tokens)} tokens, ${costText(agent.cost_usd, run.model)}`}
             >
               <span
                 className="flex min-w-0 items-center gap-1.5"
@@ -102,7 +102,7 @@ function AgentLanes({ run }: { run: TopRun }) {
                   style={{ left: `${left * 100}%`, width: `${Math.max((right - left) * 100, 1)}%` }}
                 />
               </span>
-              <span className="text-right font-mono">{money(agent.cost_usd)}</span>
+              <span className="text-right font-mono">{costText(agent.cost_usd, run.model)}</span>
             </li>
           );
         })}
@@ -156,7 +156,7 @@ export function TopSpenders({
               <button
                 type="button"
                 aria-expanded={opened}
-                aria-label={`${opened ? 'Hide' : 'Show'} the agents of ${run.title}, ${money(run.cost_usd)}`}
+                aria-label={`${opened ? 'Hide' : 'Show'} the agents of ${run.title}, ${costText(run.cost_usd, run.model)}`}
                 onClick={() => onOpen(opened ? null : key)}
                 className={`grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-0 px-3 py-2 text-left hover:bg-neutral-100 ${columns} ${opened ? 'bg-info/10' : 'bg-transparent'}`}
               >
@@ -184,7 +184,7 @@ export function TopSpenders({
                     {cell}
                   </span>
                 ))}
-                <span className="text-right font-mono text-xs font-semibold">{money(run.cost_usd)}</span>
+                <span className="text-right font-mono text-xs font-semibold">{costText(run.cost_usd, run.model)}</span>
               </button>
               {opened && <AgentLanes run={run} />}
             </li>

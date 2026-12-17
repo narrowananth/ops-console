@@ -14,10 +14,10 @@ import { FailureBox } from './run-ended';
 import {
   ACCESS_NAME,
   clock,
+  costText,
   EFFORT_NAME,
   KIND_NAME,
   modelName,
-  money,
   PURPOSE_NAME,
   tokens,
   usageText,
@@ -114,7 +114,7 @@ function mixOf(models: RunFacts['models']): { text: string; tip: string } | null
   return {
     text: models.map((one) => `${modelName(one.model)} ${share(one)}%`).join(' · '),
     tip: models
-      .map((one) => `${modelFullName(one.model)}: ${tokens(one.tokens)} tok · ${money(one.cost_usd)}`)
+      .map((one) => `${modelFullName(one.model)}: ${tokens(one.tokens)} tok · ${costText(one.cost_usd, one.model)}`)
       .join('\n'),
   };
 }
