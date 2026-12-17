@@ -1013,9 +1013,18 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   async remove(id: string): Promise<void> {
     const account = this.get(id);
     if (this.signIns.handles(account.agent)) {
+      if (this.runs.onAccount(id))
+        throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
       this.signIns.cancel(id);
-      await this.signIns.drop(account.agent, id);
       this.store.write((tx, emit) => {
+        // Its Sessions keep their conversation; their next run goes on the agent's active account.
+        const updated = tx
+          .update(sessions)
+          .set({ accountId: null })
+          .where(eq(sessions.accountId, id))
+          .returning()
+          .all();
+        for (const session of updated) emitSessionUpdated(emit, session);
         tx.delete(claudeAccounts).where(eq(claudeAccounts.id, id)).run();
         if (account.email !== null || account.label !== NEW_ACCOUNT_LABEL) {
           tx.insert(removedClaudeAccounts)
@@ -1024,6 +1033,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         }
         emit('account.removed', { account_id: id });
       });
+      await this.signIns.drop(account.agent, id);
       await rm(this.configDir(account), { recursive: true, force: true });
       return;
     }

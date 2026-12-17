@@ -59,13 +59,14 @@ export class AgentSignIns {
   private readonly pending = new Map<string, PendingSignIn>();
   private readonly held = new Map<string, ProviderTokens>();
   private readonly refreshing = new Map<string, Promise<ProviderTokens | null>>();
+  /** Bumped by each sign-out, so a refresh that was under way then keeps nothing it gets back. */
+  private readonly signOuts = new Map<string, number>();
 
   constructor(
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Optional() @Inject(SIGN_IN_ENDPOINTS) private readonly endpoints: SignInEndpointsByAgent = {},
   ) {}
 
-  /** Whether the console signs this agent's accounts in itself. */
   handles(agent: Agent): agent is ConsoleAgent {
     return agent !== Agent.Claude;
   }
@@ -144,6 +145,8 @@ export class AgentSignIns {
   }
 
   async drop(agent: Agent, accountId: string): Promise<void> {
+    this.signOuts.set(accountId, (this.signOuts.get(accountId) ?? 0) + 1);
+    this.refreshing.delete(accountId);
     this.held.delete(accountId);
     await this.keychain.delete(keyOf(agent, accountId));
   }
@@ -156,6 +159,7 @@ export class AgentSignIns {
   fresh(agent: ConsoleAgent, accountId: string, force = false): Promise<ProviderTokens | null> {
     const running = this.refreshing.get(accountId);
     if (running) return running;
+    const signOuts = this.signOuts.get(accountId) ?? 0;
     const work = (async () => {
       const tokens = await this.read(agent, accountId);
       const refresh = FLOWS[agent].refresh;
@@ -163,6 +167,8 @@ export class AgentSignIns {
       if (!force && Date.parse(tokens.expires_at) - REFRESH_BEFORE_MS > Date.now()) return tokens;
       try {
         const next = await refresh(tokens, this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {});
+        // The account signed out while the refresh was out: its new tokens are not kept.
+        if ((this.signOuts.get(accountId) ?? 0) !== signOuts) return null;
         await this.save(agent, accountId, next);
         return next;
       } catch (error) {
@@ -170,7 +176,9 @@ export class AgentSignIns {
         await this.drop(agent, accountId);
         return null;
       }
-    })().finally(() => this.refreshing.delete(accountId));
+    })().finally(() => {
+      if (this.refreshing.get(accountId) === work) this.refreshing.delete(accountId);
+    });
     this.refreshing.set(accountId, work);
     return work;
   }

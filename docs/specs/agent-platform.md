@@ -33,19 +33,18 @@ Claude run. Phase 2 (P2) adds Codex.
    in; Claude's are listed as today.
 6. (P1) A Session's agent is fixed once it has run: its model picker then lists only that agent's models. Before its
    first run any model may be picked. Another agent means a new Session.
-7. (P2) Add ChatGPT account (in the Codex group) creates an account with its own Codex folder (`CODEX_HOME`) and signs
-   it in with the Codex CLI's own sign-in: in this browser (`codex login`) or with a code from any device
-   (`codex login --device-auth`), whose page and code the console shows. Cancel, or the CLI giving up, removes an
-   account that never signed in; an email already added is signed out again and removed, and the Accounts page says
-   "<email> is already added".
-8. (P2) A Codex run is the Codex CLI's app-server for the account, started by the console, with one thread per Session.
+7. (P2) The Codex card in Add an account signs a ChatGPT account in with the console's own sign-in
+   (`docs/specs/provider-sign-ins.md`): in this browser, or with a device code from any device. Its tokens stay in the
+   Keychain.
+8. (P2) A Codex run is the Codex CLI's app-server, started by the console and signed in with the account's tokens, with
+   one thread per Session.
    Text streams as it is written, each command, file change and tool call is a step, and Stop interrupts the turn.
 9. (P2) Access modes map onto Codex: Supervised asks before every command and file change; Accept edits asks before
    commands only; Auto asks only for what leaves the sandbox; Full asks nothing and runs without the sandbox. Each ask is
    an Approval, as for Claude, and the Action Log records each command, file change and tool call.
-10. (P2) Every MCP server the console registers is registered in every Codex folder too, so a Codex run reaches the
-    same integrations. Servers the console signs in to itself (Hosted bridge, Google bridge) work at once; a server
-    that signs in through the agent's own OAuth shows "Sign in for Codex" on its row until it does.
+10. (P2) Every MCP server a Claude run of the same kind would get is handed to the Codex app-server for the run, so a
+    Codex run reaches the same integrations. Servers the console signs in to itself (Hosted bridge, Google bridge) work
+    at once; a server that signs in through the agent's own OAuth does not yet (Not required).
 11. (P2) The console's own tools (open_pull_request, spawn_sessions, run_integration, the browser and process tools, the
     Setup tools and the pull request Round tools) reach a Codex run through the Console tools bridge, a stdio MCP server
     the daemon serves for that run only.
@@ -71,7 +70,7 @@ Claude run. Phase 2 (P2) adds Codex.
 - **Agent driver**: the one seam between the console and an agent. It starts and resumes a run, streams Agent events
   (session, text, message, tool start and end, approval asked, subagent, retry, limit, background tasks, result), takes
   Stop, Approval answers and the operator's answers, reads and cuts the transcript, reads an account's usage, signs an
-  account in, and registers MCP servers in an account's folder. It declares what it supports (warm start, file rewind,
+  account in, and hands the agent the run's MCP servers. It declares what it supports (warm start, file rewind,
   resume at an entry, subagents, in-process tools, skill plugins, per-run MCP scope); the console offers a feature only
   where the Session's driver supports it.
 - **Claude driver**: the current runtime code behind the interface: `buildOptions`, the hooks, `canUseTool`, the SDK
@@ -86,13 +85,13 @@ Claude run. Phase 2 (P2) adds Codex.
 - **Console tools bridge**: a stdio MCP server the daemon launches per run (as the Hosted bridge is launched), proving
   itself with a per-run key; the Claude driver keeps its in-process server.
 - **Agent fixed per Session**: set at the first run, stored on the Session.
-- **Sign-in**: each agent's own CLI. Codex: `codex login` and `codex login --device-auth` with `CODEX_HOME`; the CLI
-  keeps and refreshes the tokens in that folder. The console holds no ChatGPT token.
+- **Sign-in**: Claude Code's own CLI for Claude accounts; the console's own sign-in for ChatGPT accounts, ported from
+  CLIProxy (`docs/specs/provider-sign-ins.md`). The Codex driver hands the tokens to the app-server
+  (`account/login/start` with ChatGPT tokens) and answers its refresh requests from the Keychain.
 - **Usage read**: Codex's `account/rateLimits/read`, primary window as 5-hour, secondary as weekly; updated from
   `account/rateLimits/updated` during a run.
-- **Thread on another account**: the thread's rollout file is copied into the next account's folder before the run
-  resumes there, as a Claude transcript moves between folders. To be confirmed in the build; if the Codex CLI will not
-  resume a copied thread, the run starts a new thread there with a note saying so.
+- **Codex home**: one shared Codex folder (`codex-home`) holds every Codex thread; the account only lends its tokens,
+  so a thread carries on whichever ChatGPT account runs it, and the app-server keeps no credentials on disk.
 - **Models**: from the Codex CLI's own model list for the account's plan (`model/list`), falling back to its bundled
   catalog.
 - **Data**: the accounts table gains an `agent` column (`claude` or `codex`); the API's account type is Agent account.
@@ -120,9 +119,9 @@ Claude run. Phase 2 (P2) adds Codex.
 ## Safety
 
 P1: no change. P2: a Codex run has the reach a Claude run has in the same Access mode: same integrations and Approvals,
-and none of the console's own tools until the Console tools bridge lands; Full runs without Codex's sandbox, as Full runs Claude without asking. The console holds no
-ChatGPT token: the Codex CLI keeps it in the account's folder, which only the operator can read. The Console tools
-bridge answers only its run's key and stops with the run.
+and none of the console's own tools until the Console tools bridge lands; Full runs without Codex's sandbox, as Full runs Claude without asking. ChatGPT tokens
+live in the Keychain and reach only the app-server, in memory; MCP header secrets reach it through its environment,
+never its arguments.
 
 ## Database
 
@@ -165,9 +164,12 @@ grid with one card per agent the console runs (its mark, its name, and its sign-
 Sign-in link" for Claude Code), as CLIProxy's sign-in page lays out providers. Clicking a card opens its sign-in options
 (for Claude Code: Sign in in this browser, Get a sign-in link), and picking one starts that sign-in; the card reads
 "Awaiting authorization" while it waits. The two Add buttons of the account list go. The sidebar usage card's popover
-lists each agent's accounts under the agent's name. The composer's model picker groups by agent and, for a Session that
-has run, lists only its agent's models. Codex Session messages have no Edit or Delete. MCP server rows show "Sign in for
-Codex" where needed. Every screen loses Claude-only wording outside the Claude group.
+lists each agent's signed-in accounts under the agent's name. CLIProxy sits at the top of the Accounts tab; one Account
+switching section follows the groups; every agent's row has Sign in again, Sign out, Use, Refresh, the enable switch and
+Remove. Session defaults read Agent, Model, Effort, Access. Display, Notifications and On this machine live in a General
+tab. The composer's model picker has a rail of the agents that can run Sessions, the chosen agent's models with search,
+and only the efforts the chosen model takes; for a Session that has run it lists only its agent's models. Codex Session
+messages have no Edit or Delete. Every screen loses Claude-only wording outside the Claude group.
 
 ## Rejected
 

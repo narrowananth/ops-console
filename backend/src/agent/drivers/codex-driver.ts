@@ -254,10 +254,11 @@ export class CodexDriver implements AgentDriver {
 
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     const folders = await this.writeSkills(run);
+    const mcp = await this.mcpServers(run, session);
     const config = [
       EPHEMERAL_AUTH,
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
-      ...(await this.mcpServers(run, session)),
+      ...mcp.config,
     ];
     const state: Attempt = {
       account,
@@ -269,7 +270,7 @@ export class CodexDriver implements AgentDriver {
       limits: { primary: null, secondary: null },
       usageCount: 0,
     };
-    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), config);
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), config, mcp.env);
     let settle: (end: TurnEnd) => void = () => {};
     const ended = new Promise<TurnEnd>((resolve) => {
       settle = resolve;
@@ -454,7 +455,11 @@ export class CodexDriver implements AgentDriver {
    * starts, with those the operator disabled, out of reach Connections and the run's scope left out. A stdio server
    * keeps its launcher, which reads its secrets from the Keychain as it starts.
    */
-  private async mcpServers(run: Run, session: SessionRow): Promise<string[]> {
+  /**
+   * HTTP headers carry secrets: they reach the app-server through its environment (`env_http_headers`), never its
+   * arguments, which any process on the Mac can read.
+   */
+  private async mcpServers(run: Run, session: SessionRow): Promise<{ config: string[]; env: Record<string, string> }> {
     const logSource =
       session.alertId === null
         ? null
@@ -466,7 +471,7 @@ export class CodexDriver implements AgentDriver {
     const lokiDirect =
       (logSource === null || logSource === 'loki_logs') && lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
     const scope = mcpScope(run.purpose, logSource, lokiDirect);
-    if (scope.none) return [];
+    if (scope.none) return { config: [], env: {} };
     const denied = new Set([
       ...this.store.db
         .select()
@@ -481,6 +486,7 @@ export class CodexDriver implements AgentDriver {
     const localDir = await realpath(local);
     const folders = [this.relay.home, ...this.accounts.all().map((account) => account.configDir)];
     const servers: Record<string, Record<string, unknown>> = {};
+    const env: Record<string, string> = {};
     for (const folder of folders) {
       for (const entry of await readRegistered(folder, localDir).catch(() => [])) {
         if (entry.name in servers || denied.has(entry.name)) continue;
@@ -491,14 +497,20 @@ export class CodexDriver implements AgentDriver {
             ...(entry.env && Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
           };
         } else if (entry.transport === 'http' && entry.url !== null) {
+          const headers: Record<string, string> = {};
+          for (const [header, value] of Object.entries(entry.headers)) {
+            const name = `OPS_CONSOLE_MCP_HEADER_${Object.keys(env).length}`;
+            env[name] = value;
+            headers[header] = name;
+          }
           servers[entry.name] = {
             url: entry.url,
-            ...(Object.keys(entry.headers).length > 0 ? { http_headers: entry.headers } : {}),
+            ...(Object.keys(headers).length > 0 ? { env_http_headers: headers } : {}),
           };
         }
       }
     }
-    return Object.keys(servers).length === 0 ? [] : [`mcp_servers=${toml(servers)}`];
+    return { config: Object.keys(servers).length === 0 ? [] : [`mcp_servers=${toml(servers)}`], env };
   }
 
   private addPart(run: Run, part: Part): number {

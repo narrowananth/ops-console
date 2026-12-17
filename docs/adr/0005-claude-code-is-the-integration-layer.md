@@ -2,7 +2,7 @@
 
 The console runs each agent through that agent's own SDK or CLI, behind an Agent driver: Claude Code through the Claude
 Agent SDK today, with room for more. The driver turns the agent's events into the console's steps, parts, Approvals and
-usage, and says which console features the agent supports; the rest of the console speaks to drivers only. Everything
+usage, and says which console features the agent supports; the rest of the console speaks to drivers only. Each driver hands its agent the MCP servers a run of its kind gets: the Claude driver through the servers registered in each Claude Code folder, the Codex driver through the app-server's config for the run ([ADR 0011](0011-codex-through-its-app-server.md)). Everything
 below that names Claude Code is how the Claude driver does it.
 
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own

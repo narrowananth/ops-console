@@ -46,8 +46,8 @@ device, with a screen that shows which are signed in and which are waiting.
 - **Modes**: Codex browser (loopback :1455) and device code; Grok device flow, browser mode opening its complete
   verification address here; Gemini loopback and `codeassist.google.com/authcode` paste; Antigravity loopback (:51121)
   and pasted address; DeepSeek API key.
-- **Agents**: the `Agent` list grows to the six; only Claude Code has a driver, so models and Sessions stay Claude
-  Code's.
+- **Agents**: the `Agent` list grows to the six; Claude Code and Codex have drivers (`docs/specs/agent-platform.md`), so
+  Sessions run on those two.
 - **Data**: accounts keep one table; the agent's value is checked where requests come in, not by a database list, so a
   new agent needs no migration. Keychain items `agent:<agent>:<account id>`.
 - **Terms**: these sign-ins use each provider's public client of its own CLI or app, as CLIProxy does; `TERMS.md` says
@@ -55,7 +55,7 @@ device, with a screen that shows which are signed in and which are waiting.
 
 ## Not required
 
-- **Runs on the new agents**: sign-in only until each agent's driver lands.
+- **Runs on Gemini, Grok, DeepSeek and Antigravity**: sign-in only until each agent's driver lands.
 - **Usage bars for the new agents**: they show "No usage yet".
 - **Kimi, Copilot, Meta, Devin, Google AI Ultra**: CLIProxy has them; not asked for.
 
@@ -81,4 +81,4 @@ loopback port.
 
 ## Out of scope
 
-- Agent drivers for Codex, Gemini, Grok, DeepSeek and Antigravity.
+- Agent drivers for Gemini, Grok, DeepSeek and Antigravity.

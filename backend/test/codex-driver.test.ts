@@ -124,6 +124,20 @@ describe('a Codex Session runs on the Codex app-server', () => {
     ]);
   });
 
+  it('removes an account whose Session ran on it, leaving the Session with no account', async () => {
+    const { daemon, codex, accountId } = await start();
+    await codex.script([[{ text: 'Done.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'hello');
+    expect(session(daemon, id).accountId).toBe(accountId);
+
+    expect((await api(daemon).delete(`/agent-accounts/${accountId}`)).status).toBe(204);
+    expect(session(daemon, id).accountId).toBeNull();
+    expect((await api(daemon).get('/agent-accounts')).body.data.map((one: { id: string }) => one.id)).not.toContain(
+      accountId,
+    );
+  });
+
   it('asks an Approval for a command in Supervised mode and hands the answer to Codex', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ command: 'rm -rf build', approval: true }, { text: 'Cleaned.' }]]);

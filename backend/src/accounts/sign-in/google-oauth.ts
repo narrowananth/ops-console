@@ -101,7 +101,6 @@ export function errorBody(body: unknown): GoogleErrorBody | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** POSTs an OAuth form to the token endpoint. */
 export async function postTokenForm(
   what: string,
   tokenUrl: string,

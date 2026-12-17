@@ -33,10 +33,10 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
   return dir;
 }
 
-/** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
 /** The agent platform migration's `agent` for a Session row: Claude Code's once it has run, else none. */
 const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run_started_at != null ? 'claude' : null);
 
+/** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
 const withoutPrAction = (row: Row): Row =>
   Object.fromEntries(
     Object.entries(row).filter(([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts'),

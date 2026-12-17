@@ -37,7 +37,6 @@ export type DriverSupport = {
 export interface AgentDriver {
   readonly agent: Agent;
   readonly supports: DriverSupport;
-  /** The models this agent offers. */
   models(): AgentModel[];
   /** One attempt of `run` with `prompt` on `account`; resolves when the agent's turn ends or the run is stopped. */
   attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult>;

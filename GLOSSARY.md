@@ -14,7 +14,7 @@ _Avoid_: user, admin
 **Agent**:
 A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
 the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek and
-Antigravity, and runs Sessions on those with an Agent driver: Claude Code today. A Session's model names its agent, and a
+Antigravity, and runs Sessions on those with an Agent driver: Claude Code and Codex. A Session's model names its agent, and a
 Session keeps the agent it first ran on.
 _Avoid_: bot, AI, Claude (for the agent in general)
 
@@ -28,6 +28,14 @@ An account an agent runs on, named by its email: a Claude account for Claude Cod
 account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek. Claude Code's sign in through its
 own CLI; the others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their
 tokens stay in the Keychain. Each agent has its own accounts, active account, Held account, Auto-switch, threshold and Smart usage.
+
+**ChatGPT account**:
+An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
+in the Keychain; a Codex run hands them to the Codex app-server in memory.
+
+**Codex home**:
+The one Codex folder every Codex run shares, holding the Codex threads. A ChatGPT account only lends its tokens to a
+run, so a thread carries on whichever account runs it.
 
 **Claude account**:
 An Agent account on a Claude subscription. Each is added once. Claude Code runs under the active one; through the
