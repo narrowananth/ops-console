@@ -17,6 +17,7 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
+import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ClaudeDriver } from './drivers/claude-driver';
 import { CodexDriver } from './drivers/codex-driver';
@@ -67,6 +68,7 @@ export class AgentModule {
         SkillsController,
         SkillPacksController,
         SkillMenuController,
+        ConsoleToolsBridgeController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -99,6 +101,7 @@ export class AgentModule {
         RunAnalytics,
         ResumeAtReset,
         ConsoleTools,
+        ConsoleToolsBridges,
         RunHost,
         OperatorWaits,
         ClaudeDriver,

@@ -1,9 +1,9 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 
-/** The console's own MCP server, in the daemon: it holds the tools the console runs for the agent. */
-export const CONSOLE_TOOLS_SERVER = 'ops-console';
+export { CONSOLE_TOOLS_SERVER };
 
 const named = (name: string) => `mcp__${CONSOLE_TOOLS_SERVER}__${name}`;
 

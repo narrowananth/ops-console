@@ -121,8 +121,11 @@ Claude run. Phase 2 (P2) adds Codex.
   that carry no model (Insights cost per run, the Usage day totals) add Codex runs in at nothing.
 - **Gemini and other agents**: the interface allows them; none ships here.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
-- **The console's own tools on Codex, for now**: the Console tools bridge (Behavior 11) is not built yet, so a Codex run
-  has no open_pull_request, spawn_sessions, run_integration, browser, process or Setup tools; it says so when asked.
+- **Unmasked secrets in console tool answers on Codex**: a Codex run reaches the console's own tools through the Console
+  tools bridge, whose answers pass the daemon's secret masking; a stored secret in a tool's answer reads masked there,
+  where a Claude run's in-process tool sees it.
+- **MCP servers only Claude Code can sign in to**: a server that signs in only through Claude Code's own OAuth, with no
+  sign-in of the console's, stays Claude Code's.
 - **Moving a Codex run to another ChatGPT account at a limit, and a timed usage read**: a Codex run that meets a usage
   limit or a refused sign-in ends there; the account's usage bars update from each run's rate limits.
 - **"Sign in for Codex" on MCP server rows**: a server that signs in through the agent's own OAuth works for Claude Code

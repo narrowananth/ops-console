@@ -9,7 +9,7 @@ src/
 ├── main.ts             # reads env, starts the daemon, stops it on SIGTERM
 ├── daemon.ts           # start-up order: lock, migrate, recover, listen, schedule
 ├── app.module.ts
-├── mcp-exec.ts google-mcp.ts hosted-mcp.ts   # the launcher and the Google and Hosted bridges, each its own bundle
+├── mcp-exec.ts google-mcp.ts hosted-mcp.ts console-mcp.ts   # the launcher and the Google, Hosted and Console tools bridges, each its own bundle
 ├── common/             # logger, errors, paging, session token, recovery, /ws hub, data folder
 ├── db/                 # schema, migrations runner, Store.write
 ├── auth/               # session token guard

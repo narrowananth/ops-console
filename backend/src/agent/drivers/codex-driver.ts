@@ -8,6 +8,7 @@ import {
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
+  type LogSource,
   type Message,
   type Part,
   RunPurpose,
@@ -20,12 +21,16 @@ import { AgentSignIns } from '../../accounts/sign-in/agent-sign-ins';
 import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
-import { DATA_DIR } from '../../common/data-dir';
+import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { alerts, disabledMcpServers } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { readRegistered } from '../../mcp/claude-config';
+import { defaultLauncher } from '../../mcp/launcher';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
+import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
+import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
+import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { LocalToolsNote } from '../local-tools-note';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
@@ -36,6 +41,7 @@ import { RunStepsLog } from '../run-steps';
 import { isOperatorChat, type Run } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { type SessionRow, SessionsService } from '../sessions.service';
+import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   defaultSkillsFolder,
   removeSkillPlugin,
@@ -58,8 +64,12 @@ import {
   threadReadSchema,
 } from './codex-items';
 import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
+import { ConsoleTools, type RunConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
+
+/** How long Codex lets one of the console's own tools run, as Claude Code does: a pull request push can take minutes. */
+const CONSOLE_TOOL_TIMEOUT_SEC = 60 * 60;
 
 /** After Stop, how long the turn has to end before the app-server is closed. */
 const INTERRUPT_WAIT_MS = 3_000;
@@ -170,7 +180,7 @@ const isoOf = (seconds: number) => new Date(seconds * 1000).toISOString();
 const usageWindow = (window: Window): UsageReading['fiveHour'] =>
   window ? { pct: window.usedPercent, resetsAt: window.resetsAt === null ? null : isoOf(window.resetsAt) } : null;
 
-/** Writes `value` as a TOML value for a `-c` override: strings, string lists and tables of them. */
+/** Writes `value` as a TOML value for a `-c` override: strings, numbers, lists and tables of them. */
 function toml(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(toml).join(', ')}]`;
   if (typeof value === 'object' && value !== null) {
@@ -208,6 +218,9 @@ export class CodexDriver implements AgentDriver {
     @Inject(RunHost) private readonly host: RunHost,
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(CodexModels) private readonly catalog: CodexModels,
+    @Inject(ConsoleTools) private readonly tools: ConsoleTools,
+    @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
+    @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
   ) {}
 
   models(): AgentModel[] {
@@ -253,13 +266,28 @@ export class CodexDriver implements AgentDriver {
     if (run.stopped) return 'stopped';
 
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
+    const logSource = this.logSourceOf(session);
+    const consoleTools = this.tools.forRun(run, outputFolder, logSource);
     const folders = await this.writeSkills(run);
-    const mcp = await this.mcpServers(run, session);
+    const mcp = await this.mcpServers(run, logSource);
+    const home = await codexHome(this.dataDir);
+    // The console's own tools reach Codex through the Console tools bridge, with a key that lives as long as this attempt.
+    const bridge = consoleTools.server === null ? null : await this.bridges.start(consoleTools.server);
     const config = [
       EPHEMERAL_AUTH,
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
       ...mcp.config,
+      ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
     ];
+    const env = {
+      ...mcp.env,
+      ...(bridge === null
+        ? {}
+        : {
+            [CONSOLE_BRIDGE_ENV.key]: bridge.key,
+            [CONSOLE_BRIDGE_ENV.runtime]: path.join(this.dataDir, RUNTIME_FILE),
+          }),
+    };
     const state: Attempt = {
       account,
       model: session.model,
@@ -270,7 +298,7 @@ export class CodexDriver implements AgentDriver {
       limits: { primary: null, secondary: null },
       usageCount: 0,
     };
-    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), config, mcp.env);
+    const server = CodexAppServer.start(this.catalog.launch(), home, config, env);
     let settle: (end: TurnEnd) => void = () => {};
     const ended = new Promise<TurnEnd>((resolve) => {
       settle = resolve;
@@ -305,7 +333,7 @@ export class CodexDriver implements AgentDriver {
       }
       const model = await this.modelFor(run, server, session);
       state.model = model.id;
-      threadId = await this.thread(run, server, session, model.id, outputFolder);
+      threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
       const started = turnHolderSchema.parse(
         await server.request('turn/start', {
           threadId,
@@ -332,6 +360,7 @@ export class CodexDriver implements AgentDriver {
       unwatch();
       run.abort.signal.removeEventListener('abort', stop);
       server.close();
+      await bridge?.close();
       this.steps.addUsage(run, 0, this.takeUsage(run), 0, account.id, run.purpose);
       for (const row of run.toolRows.values()) {
         this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
@@ -393,10 +422,13 @@ export class CodexDriver implements AgentDriver {
     session: SessionRow,
     model: string,
     outputFolder: string | null,
+    consoleTools: RunConsoleTools,
   ): Promise<string> {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote].filter((part) => part !== undefined).join('\n\n');
+    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
+      .filter((part) => part !== undefined)
+      .join('\n\n');
     const settings = {
       model,
       cwd: run.workingDir,
@@ -459,15 +491,10 @@ export class CodexDriver implements AgentDriver {
    * HTTP headers carry secrets: they reach the app-server through its environment (`env_http_headers`), never its
    * arguments, which any process on the Mac can read.
    */
-  private async mcpServers(run: Run, session: SessionRow): Promise<{ config: string[]; env: Record<string, string> }> {
-    const logSource =
-      session.alertId === null
-        ? null
-        : (this.store.db
-            .select({ connector: alerts.connector })
-            .from(alerts)
-            .where(eq(alerts.id, session.alertId))
-            .get()?.connector ?? null);
+  private async mcpServers(
+    run: Run,
+    logSource: LogSource | null,
+  ): Promise<{ config: string[]; env: Record<string, string> }> {
     const lokiDirect =
       (logSource === null || logSource === 'loki_logs') && lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
     const scope = mcpScope(run.purpose, logSource, lokiDirect);
@@ -489,7 +516,8 @@ export class CodexDriver implements AgentDriver {
     const env: Record<string, string> = {};
     for (const folder of folders) {
       for (const entry of await readRegistered(folder, localDir).catch(() => [])) {
-        if (entry.name in servers || denied.has(entry.name)) continue;
+        // The console's own server is the bridge's name: a registered server of that name stays out.
+        if (entry.name in servers || denied.has(entry.name) || entry.name === CONSOLE_TOOLS_SERVER) continue;
         if (entry.transport === 'stdio') {
           servers[entry.name] = {
             command: entry.command,
@@ -511,6 +539,29 @@ export class CodexDriver implements AgentDriver {
       }
     }
     return { config: Object.keys(servers).length === 0 ? [] : [`mcp_servers=${toml(servers)}`], env };
+  }
+
+  /** The Alert's log source, for a Session working on one. */
+  private logSourceOf(session: SessionRow): LogSource | null {
+    if (session.alertId === null) return null;
+    return (
+      this.store.db.select({ connector: alerts.connector }).from(alerts).where(eq(alerts.id, session.alertId)).get()
+        ?.connector ?? null
+    );
+  }
+
+  /**
+   * The Console tools bridge as Codex starts it: the launcher's `console-mcp`, handed the run's key and the daemon's
+   * runtime file by name from the app-server's environment, so neither reaches an argument list.
+   */
+  private bridgeEntry(): Record<string, unknown> {
+    const launch = this.config.consoleToolsBridge ?? { command: defaultLauncher(), args: [CONSOLE_BRIDGE_COMMAND] };
+    return {
+      command: launch.command,
+      args: launch.args,
+      env_vars: [CONSOLE_BRIDGE_ENV.key, CONSOLE_BRIDGE_ENV.runtime],
+      tool_timeout_sec: CONSOLE_TOOL_TIMEOUT_SEC,
+    };
   }
 
   private addPart(run: Run, part: Part): number {
@@ -670,6 +721,12 @@ export class CodexDriver implements AgentDriver {
       typeof item.arguments === 'object' && item.arguments !== null && !Array.isArray(item.arguments)
         ? (item.arguments as Record<string, unknown>)
         : {};
+    // The console's own tools are logged as a Claude run logs them.
+    if (item.server === CONSOLE_TOOLS_SERVER) {
+      const text = mcpCallText(item.server, item.tool, item.arguments, run.serverLabel);
+      this.open(run, state, item.id, name, text, this.tools.loggedCall(run, name, input, item.id));
+      return;
+    }
     const call = classifyCall(name, input, run.workingDir);
     const connection = this.connections.find(item.server);
     this.open(
@@ -790,6 +847,8 @@ export class CodexDriver implements AgentDriver {
         const asked = elicitationSchema.parse(params);
         // Codex asks this way before an MCP tool call its approval policy holds back.
         if (asked._meta?.codex_approval_kind === 'mcp_tool_call') {
+          // The console's own tools run at once in every Access mode, as on Claude.
+          if (asked.serverName === CONSOLE_TOOLS_SERVER) return { action: 'accept', content: null, _meta: null };
           const decision = await this.waits.ask(
             run,
             {

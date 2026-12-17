@@ -3,9 +3,13 @@
 // `node codex-app-server.mjs <state dir> [-c key=value]... app-server`.
 // The state dir holds `script.json` (the turns to play, in order, and the model catalog), `threads.json` (the threads
 // so far, kept between processes) and `log.jsonl` (every message the console sent, and each start).
+// An `mcp` step starts the stdio MCP server the `-c mcp_servers.<name>=…` override names, as Codex does: with only the
+// variables its `env_vars` lists forwarded, and calls one of its tools.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const dir = process.argv[2];
 const args = process.argv.slice(3);
@@ -13,7 +17,7 @@ const file = (name) => path.join(dir, name);
 const readJson = (name, fallback) => (existsSync(file(name)) ? JSON.parse(readFileSync(file(name), 'utf8')) : fallback);
 const log = (entry) => appendFileSync(file('log.jsonl'), `${JSON.stringify(entry)}\n`);
 
-log({ start: { args, codexHome: process.env.CODEX_HOME } });
+log({ start: { args, codexHome: process.env.CODEX_HOME, toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null } });
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const notify = (method, params) => send({ method, params });
@@ -29,6 +33,82 @@ const ask = (method, params) =>
   });
 
 let interrupt = () => {};
+
+/** Reads the TOML the console writes for an override: strings, numbers, lists and inline tables. */
+function parseToml(text) {
+  let at = 0;
+  const space = () => {
+    while (/\s/.test(text[at] ?? '')) at++;
+  };
+  const string = () => {
+    let end = at + 1;
+    while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+    const value = JSON.parse(text.slice(at, end + 1));
+    at = end + 1;
+    return value;
+  };
+  const value = () => {
+    space();
+    if (text[at] === '"') return string();
+    if (text[at] === '[' || text[at] === '{') {
+      const table = text[at] === '{';
+      const close = table ? '}' : ']';
+      const out = table ? {} : [];
+      at++;
+      for (;;) {
+        space();
+        if (text[at] === close) {
+          at++;
+          return out;
+        }
+        if (table) {
+          space();
+          const key = string();
+          space();
+          at++; // =
+          out[key] = value();
+        } else out.push(value());
+        space();
+        if (text[at] === ',') at++;
+      }
+    }
+    const number = /^-?\d+(\.\d+)?/.exec(text.slice(at))[0];
+    at += number.length;
+    return Number(number);
+  };
+  return value();
+}
+
+/** The MCP servers the console handed this app-server, by name. */
+function mcpServers() {
+  const servers = {};
+  for (let index = 0; index < args.length - 1; index++) {
+    if (args[index] !== '-c') continue;
+    const entry = args[index + 1];
+    const eq = entry.indexOf('=');
+    const key = entry.slice(0, eq);
+    const value = parseToml(entry.slice(eq + 1));
+    if (key === 'mcp_servers') Object.assign(servers, value);
+    else if (key.startsWith('mcp_servers.')) servers[key.slice('mcp_servers.'.length)] = value;
+  }
+  return servers;
+}
+
+/** Starts the server as Codex does and calls one tool; `list` logs its tools first. */
+async function callMcp({ server, tool, arguments: input, list }) {
+  const config = mcpServers()[server];
+  if (!config) throw new Error(`no MCP server ${server}`);
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+  for (const name of config.env_vars ?? []) if (process.env[name] !== undefined) env[name] = process.env[name];
+  const client = new Client({ name: 'fake-codex', version: '0.178.0' });
+  await client.connect(new StdioClientTransport({ command: config.command, args: config.args ?? [], env }));
+  try {
+    if (list) log({ mcpTools: (await client.listTools()).tools });
+    return await client.callTool({ name: tool, arguments: input });
+  } finally {
+    await client.close();
+  }
+}
 
 const thread = (id, turns = []) => ({
   id,
@@ -130,6 +210,31 @@ async function playTurn(threadId, turnId, steps, input) {
         decision = answer.result?.decision;
       }
       completed({ type: 'fileChange', id, changes, status: decision === 'accept' ? 'completed' : 'declined' });
+    } else if (step.mcp !== undefined) {
+      const id = itemId();
+      const base = {
+        type: 'mcpToolCall',
+        id,
+        server: step.mcp.server,
+        tool: step.mcp.tool,
+        arguments: step.mcp.arguments,
+      };
+      started({ ...base, status: 'inProgress', error: null, result: null });
+      let result = null;
+      let failure = null;
+      try {
+        result = await callMcp(step.mcp);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error);
+      }
+      log({ mcpResult: result, mcpError: failure });
+      const failed = failure !== null || result?.isError === true;
+      completed({
+        ...base,
+        status: failed ? 'failed' : 'completed',
+        error: failed ? { message: failure ?? result.content?.[0]?.text ?? 'failed' } : null,
+        result,
+      });
     } else if (step.rateLimits !== undefined) {
       notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...step.rateLimits } });
     } else if (step.usage !== undefined) {

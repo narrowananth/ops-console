@@ -54,42 +54,20 @@ import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
 import { ConnectionLookup } from '../connection-lookup';
-import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
 import { LocalToolsNote } from '../local-tools-note';
-import { mcpScope, offersNewRelicQuery } from '../mcp-scope';
-import { NEW_RELIC_QUERY_TOOL } from '../new-relic-tool';
-import { OutputFiles, saveFileInputSchema } from '../output-files';
+import { mcpScope } from '../mcp-scope';
+import { OutputFiles } from '../output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
-import {
-  CONSOLE_TOOLS_SERVER,
-  consoleToolsServer,
-  JOIN_REPO_TOOL,
-  joinRepoInputSchema,
-  prActionOfTool,
-  type RepoJoiner,
-  RUN_INTEGRATION_TOOL,
-  SAVE_FILE_TOOL,
-  SPAWN_SESSIONS_TOOL,
-  spawnSessionsInputSchema,
-} from '../pull-request-tool';
+import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
 import { isOperatorChat, isTriggerRun, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
-import {
-  BROWSER_EVALUATE_TOOL,
-  BROWSER_QUIET_TOOLS,
-  browserEvaluateInputSchema,
-  PROCESS_OUTPUT_TOOL,
-  START_PROCESS_TOOL,
-  STOP_PROCESS_TOOL,
-  startProcessInputSchema,
-} from '../session-tools';
 import { extraRepoIds, type SessionRow, SessionsService } from '../sessions.service';
-import { parseSetupCall, SETUP_INSTRUCTIONS, setupToolOf } from '../setup-tools';
+import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   bundledSkillDenials,
   defaultSkillNames,
@@ -550,16 +528,16 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       // Claude Code finds a conversation by its folder: one begun in a scratch copy moves to this run's folder.
       else await this.transcripts.place(resume, configDir, run.workingDir);
     }
-    // The Setup tools: the operator's chat in any Session, never a job or a pull request Round.
-    const setup = isOperatorChat(run) && this.tools.setupTools?.offers(run.sessionId) ? this.tools.setupTools : null;
+    // A run the operator started writes its files for them in the Session's output folder (a `readOnly` run has none).
+    const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
+    const logSource = this.logSourceOf(session.alertId);
+    const consoleTools = this.tools.forRun(run, outputFolder, logSource);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, setup ? SETUP_INSTRUCTIONS : undefined]
+    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
       .filter((part) => part !== undefined)
       .join('\n\n');
 
     const attached = this.attachments.existingFolder(run.sessionId);
-    // A run the operator started writes its files for them in the Session's output folder (a `readOnly` run has none).
-    const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     // The run's Trigger skill, or a skill message's own.
     const held = run.skills;
     // The run's skills sit in a folder of their own.
@@ -573,7 +551,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     // The other Repos the operator opened to this Session, for a run of their own only (the output folder's rule).
     const repoFolders = outputFolder === null ? [] : this.openedRepoFolders(session, run.workingDir);
     const extraDirs = [attached, outputFolder, ...repoFolders].filter((folder) => folder !== null);
-    const logSource = this.logSourceOf(session.alertId);
     const lokiDirect =
       (logSource === null || logSource === ConnectorId.LokiLogs) &&
       lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
@@ -602,8 +579,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       unsigned.length === 0
         ? ''
         : `These MCP servers need a sign-in for this Claude account: ${unsigned.map((server) => server.label).join(', ')}. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.`;
-    // The console tools this run offers, for `key`: the servers' own objects cannot be compared.
-    const tools: string[] = [];
     const options: Options = {
       cwd: run.workingDir,
       // A folder that holds pull request code never adds its own settings, hooks, servers or memory to the run.
@@ -637,97 +612,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       includePartialMessages: true,
       abortController: run.abort,
       // The console's own tools: the agent asks, the daemon pushes and opens the pull request as the operator.
-      ...(() => {
-        const opener =
-          run.prAction === null && this.tools.opener?.offers(run.sessionId, run.workingDir) ? this.tools.opener : null;
-        // A PR Session's tools: the calls that end each kind of Round.
-        const prAction = run.prAction !== null && this.tools.prActionTools ? { tools: this.tools.prActionTools } : null;
-        // Only a run the operator started: a job's run or a Verification in an Anonymous Session stays where it is.
-        const repoJoiner = run.onFinish === null && this.tools.joiner?.offers(run.sessionId) ? this.tools.joiner : null;
-        const joiner: RepoJoiner | null = repoJoiner && {
-          offers: (sessionId) => repoJoiner.offers(sessionId),
-          // Once the Session moved, the run's next turn starts in the Repo's folder.
-          join: async (sessionId, input) => {
-            const joined = await repoJoiner.join(sessionId, input);
-            run.joinedRepo = true;
-            return joined;
-          },
-        };
-        // A chat the operator started, in a Session no other Session spawned.
-        const spawner =
-          run.onFinish === null &&
-          run.purpose === RunPurpose.Chat &&
-          run.prAction === null &&
-          this.tools.spawner?.offers(run.sessionId)
-            ? this.tools.spawner
-            : null;
-        // The browser and the Session's processes: only a chat the operator started, never a job (ADR 0007).
-        const operatorChat = isOperatorChat(run);
-        const browser = operatorChat && this.tools.browserTools?.offers(run.sessionId) ? this.tools.browserTools : null;
-        const processes =
-          operatorChat && this.tools.processTools?.offers(run.sessionId) ? this.tools.processTools : null;
-        const saver = outputFolder === null ? null : this.outputs;
-        // The integration CLIs run in the daemon, as the operator, in the Session's output folder.
-        const integrations =
-          outputFolder === null
-            ? null
-            : {
-                run: (input: IntegrationInput) => runCli(input.cli, input.args, outputFolder),
-              };
-        // New Relic read with a User API key has no MCP server: the daemon runs the query with the key.
-        const newRelic =
-          offersNewRelicQuery(run.purpose, logSource) && this.tools.newRelicQuery?.offers()
-            ? this.tools.newRelicQuery
-            : null;
-        tools.push(
-          ...Object.entries({
-            opener,
-            prAction,
-            joiner,
-            spawner,
-            saver,
-            integrations,
-            newRelic,
-            browser,
-            processes,
-            setup,
-          })
-            .filter(([, offered]) => offered)
-            .map(([name]) => name),
-        );
-        return opener ||
-          prAction ||
-          joiner ||
-          spawner ||
-          saver ||
-          integrations ||
-          newRelic ||
-          browser ||
-          processes ||
-          setup
-          ? {
-              mcpServers: {
-                [CONSOLE_TOOLS_SERVER]: consoleToolsServer(
-                  {
-                    opener,
-                    prAction,
-                    joiner,
-                    spawner,
-                    spawnCallId: () => run.spawnCallIds.shift() ?? '',
-                    saver,
-                    integrations,
-                    newRelic,
-                    browser,
-                    processes,
-                    setup,
-                    signal: run.abort.signal,
-                  },
-                  run.sessionId,
-                ),
-              },
-            }
-          : {};
-      })(),
+      ...(consoleTools.server === null ? {} : { mcpServers: { [CONSOLE_TOOLS_SERVER]: consoleTools.server } }),
       agents: CONSOLE_SUBAGENTS,
       // A Session message gets none: `Skill(ship)` would stop the Ops Console pack's `ship` too. The console refuses a
       // `/ship` or `/steward` it has no skill for (`SkillMenuService.resolve`).
@@ -751,7 +636,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       },
       canUseTool: this.permissionPrompt(run),
     };
-    return { options, skillFolder, defaultsFolder, key: optionsKey(options, tools), unsigned };
+    return { options, skillFolder, defaultsFolder, key: optionsKey(options, consoleTools.names), unsigned };
   }
 
   /** Copies the newest copy of a conversation into `configDir` when the copy there is older or missing. */
@@ -989,7 +874,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       });
       const mcp = mcpTool(input.tool_name);
       if (mcp?.server === CONSOLE_TOOLS_SERVER) {
-        const logged = this.consoleToolCall(run, input.tool_name, toolInput, input.tool_use_id);
+        const logged = this.tools.loggedCall(run, input.tool_name, toolInput, input.tool_use_id);
         if (logged) this.logCall(run, input.tool_use_id, logged);
         return {
           hookSpecificOutput: {
@@ -1010,95 +895,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       });
       return {};
     };
-  }
-
-  /**
-   * What the Action Log records for a call to one of the console's own tools; null for a call it does not record here:
-   * opening a pull request (the opener records its push), joining a Repo, spawning Sessions, saving a file, and a call
-   * whose input the tool refuses.
-   */
-  private consoleToolCall(
-    run: Run,
-    toolName: string,
-    toolInput: Record<string, unknown>,
-    stepId: string,
-  ): { kind: ActionKind; target: string; command: string } | null {
-    if (toolName === SPAWN_SESSIONS_TOOL) {
-      const parsed = spawnSessionsInputSchema.safeParse(toolInput);
-      if (!parsed.success) return null;
-      // The tool reads its call id from here, to tie each Session it starts to this step.
-      run.spawnCallIds.push(stepId);
-      const repos = parsed.data.sessions.map((entry) => entry.repo);
-      return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
-    }
-    if (toolName === JOIN_REPO_TOOL) {
-      const parsed = joinRepoInputSchema.safeParse(toolInput);
-      return parsed.success
-        ? { kind: ActionKind.Query, target: parsed.data.repo, command: `join_repo ${parsed.data.repo}` }
-        : null;
-    }
-    if (toolName === SAVE_FILE_TOOL) {
-      const parsed = saveFileInputSchema.safeParse(toolInput);
-      return parsed.success
-        ? {
-            kind: ActionKind.Shell,
-            target: parsed.data.folder,
-            command: `save_file ${parsed.data.name} to ${parsed.data.folder}`,
-          }
-        : null;
-    }
-    const round = run.prAction === null ? undefined : prActionOfTool(toolName);
-    if (round !== undefined) {
-      return {
-        kind: ActionKind.Query,
-        target: 'pull request',
-        command: `submit the results of ${round.replace('_', ' ')}`,
-      };
-    }
-    const setupTool = setupToolOf(toolName);
-    if (setupTool) {
-      const parsed = parseSetupCall(setupTool, toolInput);
-      if ('error' in parsed || !this.tools.setupTools) return null;
-      try {
-        const { target, command } = this.tools.setupTools.plan(run.sessionId, parsed.call);
-        return { kind: ActionKind.Query, target, command };
-      } catch {
-        // The call cannot run: the tool answers why, and nothing leaves the console.
-        return null;
-      }
-    }
-    if (toolName === RUN_INTEGRATION_TOOL) {
-      const parsed = integrationInputSchema.safeParse(toolInput);
-      if (!parsed.success) return null;
-      const { cli, args } = parsed.data;
-      // The CLI runs in the output folder: make sure it is still there.
-      this.outputs.ensure(run.sessionId);
-      const command = redact(`${cli} ${args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`);
-      return { kind: ActionKind.Shell, target: cli, command: `in the console: ${command}` };
-    }
-    if (toolName === START_PROCESS_TOOL) {
-      const parsed = startProcessInputSchema.safeParse(toolInput);
-      return parsed.success
-        ? { kind: ActionKind.Shell, target: 'session process', command: parsed.data.command }
-        : null;
-    }
-    if (toolName === BROWSER_EVALUATE_TOOL) {
-      const parsed = browserEvaluateInputSchema.safeParse(toolInput);
-      return parsed.success
-        ? {
-            kind: ActionKind.Query,
-            target: 'session browser',
-            command: `browser_evaluate ${parsed.data.script.slice(0, 500)}`,
-          }
-        : null;
-    }
-    if (toolName === NEW_RELIC_QUERY_TOOL) {
-      return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
-    }
-    if (BROWSER_QUIET_TOOLS.has(toolName) || toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
-      return { kind: ActionKind.Query, target: 'session browser', command: stepText(toolName, toolInput) };
-    }
-    return null;
   }
 
   /** The call's Action Log row, before it runs. */

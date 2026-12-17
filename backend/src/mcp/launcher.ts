@@ -55,6 +55,11 @@ function withoutLoaderVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 const LAUNCHER_COMMAND = 'mcp-exec';
 
+/** The `ops-console` command the console registers its servers with: `OPS_CONSOLE_LAUNCHER`, else the installed one. */
+export function defaultLauncher(): string {
+  return process.env.OPS_CONSOLE_LAUNCHER || path.join(homedir(), '.ops-console', 'current', 'bin', 'ops-console');
+}
+
 /**
  * A stored env key `@file:<name>` holds a file, not an env var: a server that only reads a key from a file path, as
  * Firebase's does, gets it written to a private folder (mode 700, the file 600) while it runs, then removed.
