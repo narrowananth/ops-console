@@ -1,9 +1,11 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  AGENT_NAME,
   Agent,
   agentOf,
   type DeletedPrompt,
   type EditedMessage,
+  Effort,
   ErrorCode,
   FailureClass,
   type Message,
@@ -19,7 +21,7 @@ import {
   SubagentStatus,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { AccountsService } from '../accounts/accounts.service';
+import { type AccountRow, AccountsService } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay } from '../accounts/console-relay';
 import { ApprovalsService } from '../action-log/approvals.service';
@@ -31,10 +33,17 @@ import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
-import type { AgentDriver, AttemptResult, DriverSupport } from './drivers/agent-driver';
+import {
+  AGENT_EFFORTS,
+  type AgentDriver,
+  type AttemptResult,
+  type DriverSupport,
+  modelsOf,
+} from './drivers/agent-driver';
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
+import { handoffText, inTimeOrder, unseenTurns, withoutHandoff } from './handoff';
 import { MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
 import { toMessages } from './parts';
@@ -64,7 +73,7 @@ import {
 } from './sessions.service';
 import type { SetupTools } from './setup-tools';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
-import { type CutSubagent, carryOnText, SWITCHED_TEXT } from './subagents';
+import { type CutSubagent, carryOnText, MOVED_TEXT, SWITCHED_TEXT } from './subagents';
 import { Transcripts } from './transcripts';
 
 /** When to look for Claude Code's name for a new Session after its first run ends. */
@@ -581,6 +590,14 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     if (this.runs.get(session.id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
+    // Codex's thread and the Claude Code transcript cannot go back together (docs/specs/cross-agent-sessions.md).
+    if (session.sdkSessionId !== null && session.codexThreadId !== null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        `a message of a Session that moved to or from Codex cannot be ${verb}`,
+      );
+    }
     const { sdkSessionId, accountId } = session;
     if (sdkSessionId === null || accountId === null) throw notLast;
     const configDir = this.relay.runDir(accountId);
@@ -639,8 +656,12 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = spare ? Object.assign(spare, made, { warm: spare.warm }) : made;
     this.runs.add(run);
     this.sessions.setFailure(sessionId, null);
-    if (options.fresh) this.sessions.write(sessionId, { sdkSessionId: null });
-    const isFirst = session.title === NEW_SESSION_TITLE && session.sdkSessionId === null;
+    if (options.fresh) this.sessions.write(sessionId, { sdkSessionId: null, codexThreadId: null });
+    const isFirst =
+      session.title === NEW_SESSION_TITLE && session.sdkSessionId === null && session.codexThreadId === null;
+    const agent = this.agentOfSession(session);
+    if (session.lastRunAgent !== null && session.lastRunAgent !== agent) run.movedFrom = session.lastRunAgent;
+    run.movedTo = agent;
     if (isFirst) run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
     this.sessions.write(sessionId, {
       state: SessionState.Working,
@@ -652,8 +673,7 @@ export class AgentRuntime implements OnModuleDestroy {
       runSubagents: options.carry?.length ? JSON.stringify(options.carry) : null,
       runLimitSince: null,
       runLimitResetsAt: null,
-      // The Session's agent is fixed from its first run.
-      ...(session.agent === null ? { agent: agentOf(session.model) } : {}),
+      agent,
     });
     const executing = this.execute(run, options.prompt ?? text).finally(() => this.executing.delete(executing));
     this.executing.add(executing);
@@ -711,6 +731,8 @@ export class AgentRuntime implements OnModuleDestroy {
       resumeAt: options.resumeAt ?? null,
       resumeTurn: options.resumeTurn ?? false,
       carriesOn: (options.carry?.length ?? 0) > 0,
+      movedFrom: null,
+      movedTo: this.agentOfSession(session),
       nudged: false,
       reminders: options.round ? ROUND_REMINDERS : 0,
       lastMessageAt: Date.now(),
@@ -878,22 +900,10 @@ export class AgentRuntime implements OnModuleDestroy {
   async messages(sessionId: string): Promise<Message[]> {
     const session = this.sessions.get(sessionId);
     const run = this.runs.get(sessionId);
-    const kind = this.kinds.get(session.kind);
-    let messages: Message[] = [];
-    const driver = this.driverFor(session);
-    if (driver.messages) {
-      messages = this.withSkills(sessionId, await driver.messages(session, run !== undefined));
-    } else if (session.sdkSessionId !== null && session.accountId !== null && kind) {
-      const configDir = this.relay.runDir(session.accountId);
-      const transcript = await this.transcripts.messages(
-        session.sdkSessionId,
-        kind.workingDir(session),
-        configDir,
-        run?.sdkUuids,
-        this.serverLabel,
-      );
-      messages = this.withSkills(sessionId, transcript);
-    }
+    // A Session that moved between Codex and the other agents has turns in both stores, shown in time order.
+    const onCodex = this.agentOfSession(session) === Agent.Codex;
+    const { claude, codex } = await this.storeTurns(session, run !== undefined);
+    let messages = this.withSkills(sessionId, onCodex ? inTimeOrder(codex, claude) : inTimeOrder(claude, codex));
     const last = messages.at(-1);
     if (!run && session.state === SessionState.Failed && last?.role === 'agent') {
       messages = [...messages.slice(0, -1), { ...last, status: 'failed' }];
@@ -911,6 +921,47 @@ export class AgentRuntime implements OnModuleDestroy {
       ];
     }
     return messages;
+  }
+
+  /**
+   * The Session's turns in each store: the Claude Code transcript Claude Code and the harness agents share, and the
+   * Codex thread. `running` is whether the Session's run is going.
+   */
+  private async storeTurns(session: SessionRow, running: boolean): Promise<{ claude: Message[]; codex: Message[] }> {
+    const kind = this.kinds.get(session.kind);
+    const onCodex = this.agentOfSession(session) === Agent.Codex;
+    const codexDriver = this.drivers.of(Agent.Codex);
+    const codex =
+      session.codexThreadId !== null && codexDriver.messages
+        ? await codexDriver.messages(session, onCodex && running)
+        : [];
+    const run = this.runs.get(session.id);
+    const claude =
+      session.sdkSessionId !== null && kind
+        ? await this.transcripts.messages(
+            session.sdkSessionId,
+            kind.workingDir(session),
+            await this.transcriptDir(session.sdkSessionId, session.accountId),
+            onCodex ? undefined : run?.sdkUuids,
+            this.serverLabel,
+          )
+        : [];
+    return { claude: claude.map(withoutHandoff), codex: codex.map(withoutHandoff) };
+  }
+
+  /**
+   * The folder of the Session's Claude Code transcript: its account's run folder while that account runs on Claude
+   * Code; after a Codex run, the newest copy among the home and the Claude accounts' folders.
+   */
+  private async transcriptDir(sdkSessionId: string, accountId: string | null): Promise<string> {
+    const account = accountId === null ? null : this.accounts.find(accountId);
+    if (account !== null && runsOnClaudeCode(account.agent)) return this.relay.runDir(account.id);
+    let newest = { dir: this.relay.home, at: (await this.transcripts.modifiedAt(sdkSessionId, this.relay.home)) ?? -1 };
+    for (const { configDir } of this.accounts.all()) {
+      const at = await this.transcripts.modifiedAt(sdkSessionId, configDir);
+      if (at !== null && at > newest.at) newest = { dir: configDir, at };
+    }
+    return newest.dir;
   }
 
   /**
@@ -972,12 +1023,17 @@ export class AgentRuntime implements OnModuleDestroy {
       let account = this.accounts.get(run.accountId);
       // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
       const tried = new Set<string>();
-      let prompt = text;
+      let prompt = run.movedFrom === null ? text : await this.moveIn(run, run.movedFrom, text);
       let relayFellBack = false;
       for (;;) {
         tried.add(account.id);
         let thrown = false;
         try {
+          // The agent the attempt goes on is the Session's last run's from here; a run that never reached it keeps the
+          // move for the next run.
+          if (this.sessions.get(run.sessionId).lastRunAgent !== run.movedTo) {
+            this.sessions.write(run.sessionId, { lastRunAgent: run.movedTo });
+          }
           result = RUN_RESULTS[await this.driverFor(this.sessions.get(run.sessionId)).attempt(run, prompt, account)];
         } catch (error) {
           if (run.stopped || this.closing) return this.finish(run, 'stopped');
@@ -1037,27 +1093,28 @@ export class AgentRuntime implements OnModuleDestroy {
           prompt = reminderText(PR_ACTION_TOOLS[run.prAction]);
           continue;
         }
-        // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
-        // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
-        // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-        // A run moves only between its own agent's accounts. Switching moves Claude Code runs only; a Codex run ends on
-        // its account.
-        const claude = this.agentOfSession(this.sessions.get(run.sessionId)) === Agent.Claude;
-        const next =
-          this.cliProxy.enabled() || !claude
-            ? null
-            : result === ErrorCode.RateLimited
-              ? await this.accounts.switchAfterRejection(tried, Agent.Claude)
-              : result === ErrorCode.Unauthorized
-                ? this.accounts.signInFailed(account.id)
-                : null;
-        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled() && claude) {
+        // A run rejected for a limit resumes on the next account of its agent with room (Behavior 26); with none left it
+        // moves to the best account of another agent (docs/specs/cross-agent-sessions.md). One whose Claude sign-in no
+        // longer works resumes on the next signed-in account (Behavior 26a). Through CLIProxy a Claude Code limit or
+        // refused key is CLIProxy's to handle: no account switch, no account signed out.
+        const agent = this.agentOfSession(this.sessions.get(run.sessionId));
+        const proxied = this.cliProxy.enabled() && agent === Agent.Claude;
+        let next = proxied
+          ? null
+          : result === ErrorCode.RateLimited
+            ? await this.accounts.switchAfterRejection(tried, agent)
+            : result === ErrorCode.Unauthorized && agent === Agent.Claude
+              ? this.accounts.signInFailed(account.id)
+              : null;
+        const limited = result === ErrorCode.RateLimited && !proxied;
+        if (limited && next === null) next = await this.accounts.switchAcross(tried, agent);
+        if (limited && next === null && agent === Agent.Claude) {
           this.noteEarliestReset(run);
           allUsedUp = this.accounts.switching();
         }
         if (next === null || tried.has(next.id)) break;
         if (!this.mayResume(run.sessionId)) {
-          run.failure = `The console moved this run to another Claude account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
+          run.failure = `The console moved this run to another account ${AUTO_RESUMES} times in ${AUTO_RESUME_WINDOW_MS / 60_000} minutes and stopped there. Retry carries on.`;
           break;
         }
         account = next;
@@ -1066,7 +1123,19 @@ export class AgentRuntime implements OnModuleDestroy {
         run.resumeAt = null;
         run.resumeTurn = false;
         run.carriesOn = true;
-        prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
+        if (next.agent === agent) {
+          prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
+        } else {
+          this.moveSession(run, next);
+          // Another agent's store cannot resume this one's subagents by id.
+          const cut = this.interruptSubagents(run);
+          const carry = carryOnText(
+            MOVED_TEXT,
+            runsOnClaudeCode(agent) === runsOnClaudeCode(next.agent) ? cut : [],
+            true,
+          );
+          prompt = await this.moveIn(run, agent, carry);
+        }
       }
     } catch (error) {
       if (run.stopped || this.closing) return this.finish(run, 'stopped');
@@ -1164,6 +1233,40 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** Every account is used up: the run waits on whichever has room first. */
+  /**
+   * Moves the Session to `agent` for the rest of its run and after: the operator's default model when it is the
+   * agent's, else the agent's first; the effort stays when the model takes it, else High, else its highest.
+   */
+  private moveSession(run: Run, account: AccountRow): void {
+    const { agent } = account;
+    const session = this.sessions.get(run.sessionId);
+    const model = this.accounts.modelFor(agent, this.sessions.defaultsModel(), account.plan);
+    const efforts =
+      modelsOf(agent).find((one) => one.id === model)?.efforts ?? AGENT_EFFORTS[agent] ?? Object.values(Effort);
+    const effort = efforts.includes(session.effort)
+      ? session.effort
+      : efforts.includes(Effort.High)
+        ? Effort.High
+        : (efforts.at(-1) ?? session.effort);
+    this.sessions.write(run.sessionId, { agent, model, effort });
+    run.movedTo = agent;
+  }
+
+  /**
+   * The prompt of a run's first attempt on the agent the Session moved to from `from`: the move as a step, and when
+   * the move crosses between Codex and the agents on Claude Code, the turns the new agent has not seen before `prompt`.
+   */
+  private async moveIn(run: Run, from: Agent, prompt: string): Promise<string> {
+    const session = this.sessions.get(run.sessionId);
+    const to = this.agentOfSession(session);
+    run.parts.push({ kind: 'step', text: `Moved from ${AGENT_NAME[from]} to ${AGENT_NAME[to]}` });
+    this.output(run, run.parts.length - 1);
+    if (runsOnClaudeCode(from) === runsOnClaudeCode(to)) return prompt;
+    const { claude, codex } = await this.storeTurns(session, false);
+    const handoff = handoffText(from, to, to === Agent.Codex ? unseenTurns(codex, claude) : unseenTurns(claude, codex));
+    return handoff === null ? prompt : `${handoff}\n\n${prompt}`;
+  }
+
   private noteEarliestReset(run: Run): void {
     const earliest = this.accounts.earliestReset(this.agentOfSession(this.sessions.get(run.sessionId)));
     if (earliest === null) return;

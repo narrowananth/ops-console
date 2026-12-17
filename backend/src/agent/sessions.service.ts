@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
-  AGENT_NAME,
   agentOf,
   type Effort,
   ErrorCode,
@@ -154,6 +153,11 @@ export class SessionsService {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
+  }
+
+  /** The model the Session defaults name. */
+  defaultsModel(): ModelId {
+    return this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema).model;
   }
 
   /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
@@ -350,18 +354,21 @@ export class SessionsService {
     // Every field is checked before any is written.
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
-    // A Session keeps the agent it first ran on: its conversation cannot carry to another agent.
-    if (patch.model !== undefined && row.agent !== null && agentOf(patch.model) !== row.agent) {
+    // A run keeps its agent to its end: another agent's model waits for the run to end.
+    if (patch.model !== undefined && this.runs.get(id) && agentOf(patch.model) !== (row.agent ?? agentOf(row.model))) {
       throw new ApiError(
         409,
-        ErrorCode.InvalidState,
-        `this Session runs on ${AGENT_NAME[row.agent]}; start a new Session for another agent's model`,
+        ErrorCode.SessionBusy,
+        "the session's run is still going; pick another agent's model once it ends",
       );
     }
     const values = {
       ...extraRepos,
       ...(patch.title === undefined ? {} : { title: patch.title }),
-      ...(patch.model === undefined ? {} : { model: patch.model }),
+      // The Session moves to the agent the model names from its next run (docs/specs/cross-agent-sessions.md).
+      ...(patch.model === undefined
+        ? {}
+        : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
     };

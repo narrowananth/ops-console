@@ -31,8 +31,8 @@ Claude run. Phase 2 (P2) adds Codex.
    move into the Claude group.
 5. (P1) The model picker groups models by agent and lists an agent's models only once one of its accounts is signed
    in; Claude's are listed as today.
-6. (P1) A Session's agent is fixed once it has run: its model picker then lists only that agent's models. Before its
-   first run any model may be picked. Another agent means a new Session.
+6. (P1) A Session moves between agents by its model, before or after its first run
+   (`docs/specs/cross-agent-sessions.md`).
 7. (P2) The Codex card in Add an account signs a ChatGPT account in with the console's own sign-in
    (`docs/specs/provider-sign-ins.md`): in this browser, or with a device code from any device. Its tokens stay in the
    Keychain.
@@ -164,7 +164,6 @@ Claude run. Phase 2 (P2) adds Codex.
 
 - **File rewind on Codex**: edit and delete of a sent message are not offered for Codex Sessions.
 - **Warm start on Codex**: a Codex run starts its app-server when the message is sent.
-- **Moving a Session between agents**: a Session keeps its agent.
 - **Cost for Codex runs**: tokens only. A cost that names its run, model or account reads "—" for Codex; totals
   that carry no model (Insights cost per run, the Usage day totals) add Codex runs in at nothing.
 - **Warm start for harness agents**: a harness run starts Claude Code when the message is sent.
@@ -254,7 +253,6 @@ messages have no Edit or Delete. Every screen loses Claude-only wording outside 
   Codex CLI against a backend that is not a public API.
 - **The Codex TypeScript SDK**: one `codex exec` per turn with no Approvals, no streamed text and no usage limits.
 - **app-server dynamic tools for the console's tools**: Codex-only and experimental; the bridge serves any agent.
-- **Switching a Session to another agent**: transcripts do not carry between agents.
 - **Console-side file snapshots for rewind**: more work and disk for one feature.
 
 ## Glossary

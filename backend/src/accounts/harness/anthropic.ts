@@ -92,3 +92,44 @@ function characters(value: unknown): number {
   if (value.type === 'base64' && typeof value.data === 'string') return ATTACHMENT_CHARS;
   return Object.values(value).reduce((sum: number, item) => sum + characters(item), 0);
 }
+
+/**
+ * What opens the signature of each thinking block a harness agent writes. Anthropic signs its own thinking and refuses
+ * any other, so the Console relay drops thinking that carries this mark, or no signature, before a request reaches
+ * Anthropic (docs/specs/cross-agent-sessions.md).
+ */
+export const HARNESS_SIGNATURE = 'ops-console-harness:';
+
+/** The provider's events with every thinking block's signature opened by `HARNESS_SIGNATURE`, one with none given it. */
+export async function* markedThinking(events: AsyncIterable<AnthropicEvent>): AsyncGenerator<AnthropicEvent> {
+  // Each open thinking block, and whether its signature has begun.
+  const open = new Map<number, boolean>();
+  for await (const event of events) {
+    const data = event.data;
+    const index = typeof data.index === 'number' ? data.index : -1;
+    if (event.event === 'content_block_start' && rec(data.content_block).type === 'thinking') open.set(index, false);
+    const delta = rec(data.delta);
+    if (event.event === 'content_block_delta' && delta.type === 'signature_delta' && open.get(index) === false) {
+      open.set(index, true);
+      yield {
+        ...event,
+        data: { ...data, delta: { ...delta, signature: `${HARNESS_SIGNATURE}${str(delta.signature)}` } },
+      };
+      continue;
+    }
+    if (event.event === 'content_block_stop' && open.has(index)) {
+      if (open.get(index) === false) {
+        yield {
+          event: 'content_block_delta',
+          data: {
+            type: 'content_block_delta',
+            index,
+            delta: { type: 'signature_delta', signature: HARNESS_SIGNATURE },
+          },
+        };
+      }
+      open.delete(index);
+    }
+    yield event;
+  }
+}

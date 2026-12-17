@@ -35,7 +35,7 @@ _Avoid_: proxied agent, translated agent
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
 account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek. Claude Code's sign in through its
 own CLI; the others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their
-tokens stay in the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves only between its own agent's accounts.
+tokens stay in the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay

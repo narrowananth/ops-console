@@ -303,9 +303,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   newSessionModel(model: ModelId): ModelId {
     const active = this.activeRow();
-    const agent = active?.agent ?? Agent.Claude;
+    return this.modelFor(active?.agent ?? Agent.Claude, model, active?.plan ?? null);
+  }
+
+  /** `model` when it is `agent`'s and `plan` has it; else Sonnet for Claude Code, the plan's first for another agent. */
+  modelFor(agent: Agent, model: ModelId, plan: string | null = null): ModelId {
     if (agent === Agent.Claude) return agentOf(model) === Agent.Claude ? model : Model.Sonnet;
-    const offered = modelsOf(agent, active?.plan ?? null);
+    const offered = modelsOf(agent, plan);
     return offered.some((one) => one.id === model) ? model : (offered[0]?.id ?? model);
   }
 
@@ -979,8 +983,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /**
    * After a run of `agent` was rejected for a limit: the account of `agent` to resume on, or `null` when Auto-switch
-   * and Smart usage are off or every one the run has not `tried` (the rejected one among them) is used up: a
-   * conversation cannot carry to another agent. The active account comes first while it is `agent`'s and has room,
+   * and Smart usage are off or every one the run has not `tried` (the rejected one among them) is used up; then
+   * `switchAcross` may move the run to another agent. The active account comes first while it is `agent`'s and has room,
    * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet; once
    * every one is past the threshold, the one with the most room left below 100%. A live read of each account comes
    * first, so a limit stored before a reset does not count. Moving makes the account active with reason
@@ -997,6 +1001,22 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const next = own !== null && open.includes(own) ? own : (open[0] ?? null);
     if (next === null) return null;
     if (next !== own && (active === null || own !== null)) this.switchTo(next, SwitchReason.RateLimited);
+    return this.get(next);
+  }
+
+  /**
+   * After a run of `leaving` found no account of its agent with room: the best account of any other agent with a
+   * driver, ranked as the one active account is, made active with reason `rate_limited`; the run carries on there
+   * (docs/specs/cross-agent-sessions.md). Null when Auto-switch and Smart usage are off or no other agent has room.
+   */
+  async switchAcross(tried: ReadonlySet<string>, leaving: Agent): Promise<AccountRow | null> {
+    if (!this.switching()) return null;
+    const skip = new Set([...tried, ...this.rows(leaving).map((row) => row.id)]);
+    await this.liveCheck(skip);
+    const { ranked, unread } = this.order(skip, new Date());
+    const next = [...ranked, ...unread][0] ?? this.spare(skip, new Date())[0] ?? null;
+    if (next === null) return null;
+    this.switchTo(next, SwitchReason.RateLimited);
     return this.get(next);
   }
 

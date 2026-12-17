@@ -157,8 +157,9 @@ describe('Antigravity through the Claude Code harness', () => {
     expect(anthropic.seen.map((one) => one.model)).toEqual([Model.Sonnet]);
   });
 
-  it('moves a request off a rate-limited Antigravity account to another; with every one limited the run ends as a limit', async () => {
-    const { daemon, google } = await start();
+  it('moves a request off a rate-limited Antigravity account to another; with every one limited and no other agent with room the run ends as a limit', async () => {
+    const { daemon, google, claudeId } = await start();
+    await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false });
     const first = await addAntigravity(daemon, 'ag-one');
     const second = await addAntigravity(daemon, 'ag-two');
     await api(daemon).post(`/agent-accounts/${first}/activate`);

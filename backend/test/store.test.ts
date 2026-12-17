@@ -173,12 +173,15 @@ describe('migration that drops the connector CHECK', () => {
     ];
     const rows = Object.fromEntries(tables.map((table) => [table, dump(db, table)]));
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
-    // every Session to Full access, and the agent platform migration names the agent of a Session that has run.
+    // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
+    // cross-agent migration takes that agent as its last run's.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => ({
         ...rest,
         access_mode: 'full',
         agent: agentAfterMigration(rest),
+        codex_thread_id: null,
+        last_run_agent: agentAfterMigration(rest),
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -261,6 +264,8 @@ describe('migration that moves the opened pull request into a list', () => {
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
         access_mode: 'full',
         agent: agentAfterMigration(row),
+        codex_thread_id: null,
+        last_run_agent: agentAfterMigration(row),
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);

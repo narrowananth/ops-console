@@ -130,9 +130,14 @@ export const sessions = sqliteTable(
     accessMode: text('access_mode').$type<AccessMode>().notNull(),
     /** Holds the transcript; null before the first run. */
     accountId: text('account_id').references(() => claudeAccounts.id, { onDelete: 'restrict' }),
-    /** The agent the Session runs on, fixed at its first run; null before it. */
+    /** The agent of the Session's next run: its first run's, then the agent its model names; null before the first. */
     agent: text().$type<Agent>(),
+    /** The Claude Code transcript, which Claude Code and the harness agents share. */
     sdkSessionId: text('sdk_session_id'),
+    /** The Codex thread; a Session that moves keeps both. */
+    codexThreadId: text('codex_thread_id'),
+    /** The agent the Session's last run went on, so the next one on another agent names the move. */
+    lastRunAgent: text('last_run_agent').$type<Agent>(),
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),
     branch: text(),

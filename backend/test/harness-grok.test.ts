@@ -345,8 +345,9 @@ describe('Grok through the Claude Code harness', () => {
     expect(xai.responses().map(tokenOf).slice(2)).toEqual(['xai-two']);
   });
 
-  it('ends the run as a usage limit when every Grok account is rate limited', async () => {
-    const { daemon, xai } = await start();
+  it('ends the run as a usage limit when every Grok account is rate limited and no other agent has room', async () => {
+    const { daemon, xai, claudeId } = await start();
+    await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false });
     await addGrok(daemon, 'xai-one');
     xai.limited.add('xai-one');
     daemon.sdk.script({ callModel: {} });

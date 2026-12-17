@@ -54,6 +54,15 @@ async function start(plan = 'plus') {
 
 const session = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id);
 
+/** Turns the daemon's Claude Code account off, so a limited run has no other agent to move to. */
+async function withoutClaude(daemon: AgentDaemon): Promise<void> {
+  const accounts = (await api(daemon).get('/agent-accounts')).body.data as { id: string; agent: string }[];
+  const claude = accounts.find((one) => one.agent === Agent.Claude);
+  if (claude) await api(daemon).patch(`/agent-accounts/${claude.id}`, { enabled: false });
+}
+
+const USAGE_LIMIT = { fail: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } };
+
 describe('a Codex Session runs on the Codex app-server', () => {
   it('streams its text, signs in with the account tokens, and resumes its thread on the next message', async () => {
     const { daemon, codex } = await start();
@@ -75,7 +84,7 @@ describe('a Codex Session runs on the Codex app-server', () => {
     });
     const [startLog] = (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []));
     expect(startLog?.args).toContain('cli_auth_credentials_store="ephemeral"');
-    expect(session(daemon, id).sdkSessionId).toBe('thread-1');
+    expect(session(daemon, id).codexThreadId).toBe('thread-1');
 
     await converse(daemon, id, 'again');
     const [resumed] = await codex.sent('thread/resume');
@@ -183,8 +192,9 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(session(daemon, id).runOutcome).toBe('stopped');
   });
 
-  it('ends a turn over the usage limit rate limited, keeping the windows and the reset', async () => {
+  it('ends a turn over the usage limit rate limited when no other agent has room, keeping the windows and the reset', async () => {
     const { daemon, codex, accountId } = await start();
+    await withoutClaude(daemon);
     const reset = Math.floor(Date.now() / 1000) + 3600;
     await codex.script([
       [
@@ -208,6 +218,77 @@ describe('a Codex Session runs on the Codex app-server', () => {
       (one: { id: string }) => one.id === accountId,
     );
     expect(account).toMatchObject({ five_hour_pct: 100, weekly_pct: 40 });
+  });
+
+  it('carries a turn over the usage limit on to Claude Code, which gets the Codex turns it has not seen', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Codex read the code.' }], [USAGE_LIMIT]]);
+    daemon.sdk.script({ text: 'Claude finished it.' });
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'read it');
+    const socket = await listen(daemon);
+
+    const ended = await converse(daemon, id, 'now fix it');
+    expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude, last_message_preview: 'Claude finished it.' });
+    const prompt = daemon.sdk.calls[0]?.prompt ?? '';
+    expect(prompt).toMatch(/^This Session moved from Codex to Claude Code/);
+    expect(prompt).toContain('Codex:\nCodex read the code.');
+    expect(prompt).toContain('Operator:\nnow fix it');
+    expect(prompt).toContain('The agent before you ran out of tokens');
+    const streamed = socket.events.flatMap((event: WsEvent) =>
+      event.event === 'session.output' && event.data.session_id === id ? [event.data.part] : [],
+    );
+    expect(streamed).toContainEqual({ kind: 'step', text: 'Moved from Codex to Claude Code' });
+    // Both stores' turns, in time order, the handoff left out of what the page shows.
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+      role: string;
+      parts: { kind: string; text?: string }[];
+    }[];
+    expect(messages.map((one) => [one.role, one.parts.find((part) => part.kind === 'text')?.text])).toEqual([
+      ['user', 'read it'],
+      ['agent', 'Codex read the code.'],
+      ['user', 'now fix it'],
+      ['user', expect.stringMatching(/^The agent before you ran out of tokens/)],
+      ['agent', 'Claude finished it.'],
+    ]);
+  });
+
+  it('moves a Session that ran on Claude Code to Codex by its model, handing over the turns Codex has not seen', async () => {
+    const { daemon, codex } = await start();
+    daemon.sdk.script({ text: 'Claude wrote the plan.' });
+    const id = daemon.createSession({ model: Model.Sonnet, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'plan it');
+
+    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.GptAstra });
+    expect(moved.body.data).toMatchObject({ agent: Agent.Codex, model: Model.GptAstra });
+    await codex.script([[{ text: 'Codex built it.' }]]);
+    expect(await converse(daemon, id, 'build it')).toMatchObject({ state: 'idle', agent: Agent.Codex });
+    const [turn] = await codex.sent('turn/start');
+    const sent = JSON.stringify(turn?.params);
+    expect(sent).toContain('This Session moved from Claude Code to Codex');
+    expect(sent).toContain('Claude wrote the plan.');
+    expect(sent).toContain('build it');
+
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+      id: string;
+      role: string;
+      parts: { kind: string; text?: string }[];
+    }[];
+    expect(messages.map((one) => [one.role, one.parts.find((part) => part.kind === 'text')?.text])).toEqual([
+      ['user', 'plan it'],
+      ['agent', 'Claude wrote the plan.'],
+      ['user', 'build it'],
+      ['agent', 'Codex built it.'],
+    ]);
+
+    // Back on Claude Code, neither store can go back or be copied with the other.
+    await api(daemon).patch(`/sessions/${id}`, { model: Model.Sonnet });
+    const first = messages[0]?.id ?? '';
+    const edited = await api(daemon).post(`/sessions/${id}/messages/${first}/edit`, { text: 'plan again' });
+    expect(edited.status).toBe(409);
+    expect(edited.body.error.message).toBe('a message of a Session that moved to or from Codex cannot be edited');
+    const forked = await api(daemon).post(`/sessions/${id}/messages/${first}/fork`);
+    expect(forked.status).toBe(409);
   });
 });
 

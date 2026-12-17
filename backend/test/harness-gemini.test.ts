@@ -216,8 +216,9 @@ describe('Google Gemini through the Claude Code harness', () => {
     expect(google.chats().map(tokenOf).slice(2)).toEqual(['g-two']);
   });
 
-  it('ends the run as a usage limit when every Gemini account is rate limited', async () => {
-    const { daemon, google } = await start();
+  it('ends the run as a usage limit when every Gemini account is rate limited and no other agent has room', async () => {
+    const { daemon, google, claudeId } = await start();
+    await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false });
     await addGemini(daemon, 'g-one');
     google.limited.add('g-one');
     daemon.sdk.script({ callModel: {} });

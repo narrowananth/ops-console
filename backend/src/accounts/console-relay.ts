@@ -22,13 +22,14 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import { Agent, type ConsoleRelayView, HARNESS_AGENTS } from '@ops-console/shared';
+import { Agent, type ConsoleRelayView } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
+import { HARNESS_SIGNATURE, isRecord, parseJson } from './harness/anthropic';
 import { HarnessRelay, type RelayKey } from './harness/harness-relay';
 import { HarnessRoutes } from './harness/harness-routes';
 import { AgentSignIns } from './sign-in/agent-sign-ins';
@@ -203,12 +204,12 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * The Claude Code folder a Session's runs and transcripts live in: the shared home, or its Claude account's own. A
-   * harness agent's runs are always in the home.
+   * harness agent's runs are always in the home, and so is the transcript of a Session whose last run was Codex's.
    */
   runDir(accountId: string): string {
     if (this.serving()) return this.home;
     const account = this.accounts.get(accountId);
-    return HARNESS_AGENTS.includes(account.agent) ? this.home : this.accounts.configDir(account);
+    return account.agent === Agent.Claude ? this.accounts.configDir(account) : this.home;
   }
 
   /** The accounts the relay skips now, as Anthropic refused them through it within the cool-off. */
@@ -414,12 +415,13 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     const matched = this.match(keyOf(request.headers));
     const session = matched !== null && (matched.agent !== Agent.Claude || this.on()) ? matched : null;
     if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
-    const body = await readCapped(request, MAX_BODY);
-    if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
+    const read = await readCapped(request, MAX_BODY);
+    if (read === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
     // A harness agent's run: its requests go to its provider, never to Anthropic.
     if (session.agent !== Agent.Claude) {
-      return this.harness.handle(session, `${request.method} ${url.pathname}`, body, response, gone.signal);
+      return this.harness.handle(session, `${request.method} ${url.pathname}`, read, response, gone.signal);
     }
+    const body = withoutUnsignedThinking(read);
 
     // As CLIProxy does: the request goes on the account the switching rules hold, and moves on to the next account when
     // Anthropic refuses that one's sign-in or it is at its limit, each account tried once. The run stays in the home.
@@ -677,4 +679,40 @@ function passOn(headers: IncomingHttpHeaders): Record<string, string | string[]>
 function replay(response: ServerResponse, answer: Answer, body: Buffer): void {
   response.writeHead(answer.status, { ...passOn(answer.headers), 'content-length': String(body.length) });
   response.end(body);
+}
+
+/** How many times `text` is in `body`. */
+function countOf(body: Buffer, text: string): number {
+  let count = 0;
+  for (let at = body.indexOf(text); at >= 0; at = body.indexOf(text, at + text.length)) count++;
+  return count;
+}
+
+/**
+ * The request with each thinking block Anthropic did not sign taken out: one a harness agent wrote (its signature opens
+ * with `HARNESS_SIGNATURE`) or one with no signature. A Session that moved from a harness agent to Claude Code has
+ * that thinking in its transcript, and Anthropic refuses it (docs/specs/cross-agent-sessions.md). A turn left with
+ * nothing keeps a placeholder text. The body is read only when such a block may be in it; else it goes as it came.
+ */
+export function withoutUnsignedThinking(body: Buffer): Buffer {
+  const maybe = body.includes(HARNESS_SIGNATURE) || countOf(body, '"type":"thinking"') > countOf(body, '"signature":"');
+  if (!maybe) return body;
+  const parsed = parseJson(body.toString('utf8'));
+  if (!isRecord(parsed) || !Array.isArray(parsed.messages)) return body;
+  let dropped = false;
+  const messages = parsed.messages.map((message: unknown) => {
+    if (!isRecord(message) || !Array.isArray(message.content)) return message;
+    const content = message.content.filter((block: unknown) => {
+      const foreign =
+        isRecord(block) &&
+        block.type === 'thinking' &&
+        (typeof block.signature !== 'string' ||
+          block.signature === '' ||
+          block.signature.startsWith(HARNESS_SIGNATURE));
+      if (foreign) dropped = true;
+      return !foreign;
+    });
+    return { ...message, content: content.length > 0 ? content : [{ type: 'text', text: '(thinking)' }] };
+  });
+  return dropped ? Buffer.from(JSON.stringify({ ...parsed, messages })) : body;
 }

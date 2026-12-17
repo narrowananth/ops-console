@@ -788,18 +788,20 @@ test('the composer model picker lists Claude Code models from the models endpoin
   ]);
 });
 
-test("a Session that has run lists only its agent's models, and offers edit and the warm start only where its agent does", async ({
+test("a Session that has run offers every signed-in agent's models, and edit and the warm start only where its agent does", async ({
   page,
 }) => {
-  await routeAccounts(page, TWO);
+  await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' })]);
   const warmed = await routeSession(page, { agent: 'claude', supports: { edit: false, warm: false } });
+  const patches = await recordPatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const listbox = page
-    .getByRole('dialog', { name: 'Model, effort and access' })
-    .getByRole('listbox', { name: 'Model' });
-  await expect(page.getByRole('tablist', { name: 'Agent' })).toHaveCount(0);
+  const dialog = page.getByRole('dialog', { name: 'Model, effort and access' });
+  const listbox = dialog.getByRole('listbox', { name: 'Model' });
+  // Any agent carries the Session on: another agent's model moves it there from its next run.
+  const rail = dialog.getByRole('tablist', { name: 'Agent' });
+  await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex']);
   await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
   await page.keyboard.press('Escape');
 
@@ -809,6 +811,11 @@ test("a Session that has run lists only its agent's models, and offers edit and 
   await page.getByRole('textbox', { name: 'Message' }).fill('hi');
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled();
   expect(warmed).toEqual([]);
+
+  await page.getByRole('button', { name: 'Model, effort and access' }).click();
+  await rail.getByRole('tab', { name: 'Codex' }).click();
+  await listbox.getByRole('option', { name: /GPT 6\.0 Luna/ }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ model: 'gpt-6-luna' });
 });
 
 test('a Session whose agent supports edit and the warm start shows Edit and Delete and starts the agent up', async ({

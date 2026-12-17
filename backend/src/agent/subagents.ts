@@ -38,6 +38,10 @@ export type CutSubagent = { id: string; type: string | null; description: string
 export const SWITCHED_TEXT =
   'Your last turn was cut short and now goes on under another Claude account. Carry on from where you stopped.';
 
+/** A run the Session's agent ran out of tokens on, carried on by another agent (docs/specs/cross-agent-sessions.md). */
+export const MOVED_TEXT =
+  'The agent before you ran out of tokens part-way through this turn, and you carry it on. Carry on from where it stopped.';
+
 const CHECK_TEXT =
   'Before you or a subagent repeat a step that changes something, such as a file edit, a commit or a command that writes, check whether it already took effect.';
 

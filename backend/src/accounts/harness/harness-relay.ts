@@ -4,7 +4,7 @@ import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
 import type { AccountRow, AccountsService } from '../accounts.service';
 import type { AgentSignIns } from '../sign-in/agent-sign-ins';
 import type { ProviderTokens } from '../sign-in/provider-sign-in';
-import { type AnthropicEvent, collectMessage, frame, isRecord, parseJson } from './anthropic';
+import { type AnthropicEvent, collectMessage, frame, isRecord, markedThinking, parseJson } from './anthropic';
 import type { HarnessRoutes } from './harness-routes';
 
 /** A live relay key: its run's Session and agent, the account the run was started on, and what each account served. */
@@ -101,15 +101,16 @@ export class HarnessRelay {
       }
       if (answer.windows) this.accounts.recordWindows(account.id, answer.windows);
       key.served.set(account.id, (key.served.get(account.id) ?? 0) + 1);
+      const events = markedThinking(answer.events);
       if (request.stream !== true) {
-        const events: AnthropicEvent[] = [];
-        for await (const event of answer.events) events.push(event);
+        const collected: AnthropicEvent[] = [];
+        for await (const event of events) collected.push(event);
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(collectMessage(events)));
+        response.end(JSON.stringify(collectMessage(collected)));
         return;
       }
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      for await (const event of answer.events) {
+      for await (const event of events) {
         if (!response.write(frame(event))) await once(response, 'drain', { signal });
       }
       response.end();

@@ -55,7 +55,7 @@ const DefaultTag = () => (
 
 /**
  * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a rail of the agents that can run
- * Sessions and have a signed-in account (none once the Session has run, as it keeps its agent), the chosen agent's
+ * Sessions and have a signed-in account (a model of another agent moves the Session there from its next run), the chosen agent's
  * models with a search, the efforts the Session's model takes as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
@@ -71,8 +71,8 @@ export function ComposerSettings({ session }: { session: Session }) {
   const reasoning = useRef<HTMLDivElement>(null);
   const modes = useRef<HTMLDivElement>(null);
 
-  // Only agents with a driver; a Session that has run keeps its own agent, with no rail.
-  const offered = useModelOptions(session.agent, false);
+  // Only agents with a driver; any of them carries the Session on (docs/specs/cross-agent-sessions.md).
+  const offered = useModelOptions(null, false);
   const current = session.agent ?? agentOf(session.model);
   const agents = AGENTS.filter((one) => one === current || offered.some((model) => model.agent === one));
   const [agent, setAgent] = useState<Agent>(current);

@@ -229,12 +229,12 @@ export class CodexDriver implements AgentDriver {
 
   /** The Session's thread as Codex keeps it, read by a short-lived app-server. A thread Codex cannot read shows nothing. */
   async messages(session: SessionRow, running: boolean): Promise<Message[]> {
-    if (session.sdkSessionId === null) return [];
+    if (session.codexThreadId === null) return [];
     const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
     try {
       await openSession(server, null);
       const read = threadReadSchema.parse(
-        await server.request('thread/read', { threadId: session.sdkSessionId, includeTurns: true }),
+        await server.request('thread/read', { threadId: session.codexThreadId, includeTurns: true }),
       );
       return threadMessages(read.thread.turns, running, (name) => this.reachable.label(name));
     } catch (error) {
@@ -413,7 +413,7 @@ export class CodexDriver implements AgentDriver {
   }
 
   /**
-   * The Session's thread: the one `sdkSessionId` names, resumed with this run's settings, or a new one. A thread Codex
+   * The Session's thread: the one `codexThreadId` names, resumed with this run's settings, or a new one. A thread Codex
    * cannot resume starts over, and the run says so.
    */
   private async thread(
@@ -442,9 +442,9 @@ export class CodexDriver implements AgentDriver {
       ),
     };
     let id: string | null = null;
-    if (session.sdkSessionId !== null) {
+    if (session.codexThreadId !== null) {
       try {
-        id = threadSchema.parse(await server.request('thread/resume', { threadId: session.sdkSessionId, ...settings }))
+        id = threadSchema.parse(await server.request('thread/resume', { threadId: session.codexThreadId, ...settings }))
           .thread.id;
       } catch (error) {
         if (!(error instanceof CodexRpcError)) throw error;
@@ -453,7 +453,7 @@ export class CodexDriver implements AgentDriver {
       }
     }
     id ??= threadSchema.parse(await server.request('thread/start', settings)).thread.id;
-    if (id !== session.sdkSessionId) this.sessions.write(run.sessionId, { sdkSessionId: id });
+    if (id !== session.codexThreadId) this.sessions.write(run.sessionId, { codexThreadId: id });
     return id;
   }
 

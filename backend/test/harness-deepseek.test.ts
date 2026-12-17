@@ -10,7 +10,7 @@ import { costOf, type UsageLine } from '../src/agent/pricing';
 import { CONSOLE_TOOLS_SERVER } from '../src/agent/pull-request-tool';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
-import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 
 const BASH = {
@@ -301,8 +301,9 @@ describe('DeepSeek through the Claude Code harness', () => {
     expect(deepseek.completions().map(keyOf).slice(2)).toEqual(['sk-ds-two']);
   });
 
-  it('ends the run as a usage limit when every DeepSeek account is rate limited', async () => {
-    const { daemon, deepseek } = await start();
+  it('ends the run as a usage limit when every DeepSeek account is rate limited and no other agent has room', async () => {
+    const { daemon, deepseek, claudeId } = await start();
+    await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false });
     await addDeepSeek(daemon, 'sk-ds-one');
     deepseek.limited.add('sk-ds-one');
     daemon.sdk.script({ callModel: {} });
@@ -310,6 +311,65 @@ describe('DeepSeek through the Claude Code harness', () => {
 
     expect(ended.state).toBe('failed');
     expect(daemon.sdk.modelAnswers).toEqual([429]);
+  });
+
+  it('carries the run on on Claude Code when every DeepSeek account is rate limited, in the same transcript', async () => {
+    const { daemon, deepseek } = await start();
+    await addDeepSeek(daemon, 'sk-ds-one');
+    deepseek.limited.add('sk-ds-one');
+    daemon.sdk.script({ callModel: {} });
+    daemon.sdk.script({ text: 'Claude carried on.' });
+    const id = deepSeekSession(daemon);
+    const ended = await converse(daemon, id, 'hi');
+
+    expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude });
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as { parts: { text?: string }[] }[];
+    expect(messages.at(-1)?.parts[0]?.text).toBe('Claude carried on.');
+    const [first, second] = daemon.sdk.calls;
+    // Both agents run on Claude Code: the second goes on from the first's transcript, with no handoff.
+    expect(second?.options.resume).toBe(first?.sessionId);
+    expect(second?.prompt).toMatch(/^The agent before you ran out of tokens/);
+  });
+
+  it("keeps a run on its agent to its end: another agent's model waits, the same agent's applies next run", async () => {
+    const { daemon } = await start();
+    await addDeepSeek(daemon, 'sk-ds-one');
+    const hold = gate();
+    daemon.sdk.script({ text: 'Working.', hold: hold.promise });
+    const id = daemon.createSession({ model: Model.Sonnet, access_mode: AccessMode.Full });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data,
+      (one) => one.state === 'working',
+      'the run',
+    );
+
+    const other = await api(daemon).patch(`/sessions/${id}`, { model: Model.DeepSeekChat });
+    expect(other.status).toBe(409);
+    expect(other.body.error.code).toBe('session_busy');
+    expect((await api(daemon).patch(`/sessions/${id}`, { model: Model.Opus })).status).toBe(200);
+    hold.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data,
+      (one) => one.state === 'idle',
+      'the run to end',
+    );
+  });
+
+  it('moves a Session that ran on Claude Code to DeepSeek by its model, in the same transcript', async () => {
+    const { daemon } = await start();
+    await addDeepSeek(daemon, 'sk-ds-one');
+    daemon.sdk.script({ text: 'Claude answered.' });
+    const id = daemon.createSession({ model: Model.Sonnet, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'first');
+
+    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.DeepSeekChat });
+    expect(moved.body.data).toMatchObject({ agent: Agent.DeepSeek, model: Model.DeepSeekChat });
+    daemon.sdk.script({ callModel: {} });
+    expect(await converse(daemon, id, 'second')).toMatchObject({ state: 'idle', agent: Agent.DeepSeek });
+    const [first, second] = daemon.sdk.calls;
+    expect(second?.options.resume).toBe(first?.sessionId);
+    expect(second?.prompt).toBe('second');
   });
 
   it('skips a DeepSeek account whose key is refused and serves the request on the next', async () => {

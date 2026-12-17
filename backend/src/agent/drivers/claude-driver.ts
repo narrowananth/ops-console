@@ -685,10 +685,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     account: AccountRow,
     lastAccountId: string | null,
   ): Promise<void> {
-    const last = lastAccountId === null ? null : this.accounts.all().find((one) => one.id === lastAccountId);
+    const claude = this.accounts.all();
+    const last = lastAccountId === null ? null : claude.find((one) => one.id === lastAccountId);
     // A harness agent's account has no folder of its own: its runs are always in the home.
     const own = account.agent === Agent.Claude ? this.accounts.configDir(account) : undefined;
-    const sources = [...new Set([this.relay.home, own, last?.configDir])].filter(
+    // After a Codex run the last account holds no transcript: any Claude account's folder may.
+    const others = lastAccountId !== null && !last ? claude.map((one) => one.configDir) : [];
+    const sources = [...new Set([this.relay.home, own, last?.configDir, ...others])].filter(
       (dir): dir is string => dir !== undefined && dir !== configDir,
     );
     let newest: { dir: string; at: number } | null = null;
