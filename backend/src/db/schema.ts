@@ -23,7 +23,7 @@ import {
   type LogSource,
   type McpScope,
   type McpTransport,
-  type Model,
+  type ModelId,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -125,7 +125,7 @@ export const sessions = sqliteTable(
     id: text().primaryKey().notNull(),
     kind: text().$type<SessionKind>().notNull(),
     title: text().notNull(),
-    model: text().$type<Model>().notNull(),
+    model: text().$type<ModelId>().notNull(),
     effort: text().$type<Effort>().notNull(),
     accessMode: text('access_mode').$type<AccessMode>().notNull(),
     /** Holds the transcript; null before the first run. */

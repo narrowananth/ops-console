@@ -23,6 +23,9 @@ export enum Model {
   Sonnet = 'claude-sonnet-5-5',
   Haiku = 'claude-haiku-5-5',
   Fable = 'claude-fable-5-1',
+  GptAstra = 'gpt-6.3-astra',
+  GptSol = 'gpt-6.2-sol',
+  GptLuna = 'gpt-6-luna',
 }
 
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
@@ -66,7 +69,7 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
 };
 
 /** The agents the console runs Sessions on; the others sign accounts in until their driver lands. */
-export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude];
+export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex];
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
@@ -74,10 +77,31 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
   { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
   { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
   { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
+  { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
+  { id: Model.GptSol, agent: Agent.Codex, name: 'GPT 6.2 Sol' },
+  { id: Model.GptLuna, agent: Agent.Codex, name: 'GPT 6.0 Luna' },
 ];
 
-/** The agent a model runs on; a model the console does not list is Claude's. */
-export const agentOf = (model: string): Agent => AGENT_MODELS.find((one) => one.id === model)?.agent ?? Agent.Claude;
+/**
+ * The ids Codex's own model catalog uses (`model/list`), which the console reads from the provider and cannot list
+ * ahead of time.
+ */
+const CODEX_MODEL_ID = /^(gpt-|o\d|codex-)/i;
+
+/** The agent a model runs on: a listed model's, Codex for an id of its catalog, else Claude Code. */
+export const agentOf = (model: string): Agent =>
+  AGENT_MODELS.find((one) => one.id === model)?.agent ?? (CODEX_MODEL_ID.test(model) ? Agent.Codex : Agent.Claude);
+
+/** A model id: one the console lists, or one of Codex's catalog. */
+export type ModelId = Model | (string & {});
+
+export const modelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((id) => AGENT_MODELS.some((one) => one.id === id) || CODEX_MODEL_ID.test(id), 'not a model the console runs')
+  .transform((id) => id as ModelId);
 
 export enum Effort {
   Low = 'low',
@@ -338,7 +362,7 @@ export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
   title: z.string(),
-  model: z.enum(Model),
+  model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
   account_id: z.string().nullable(),
@@ -599,7 +623,7 @@ export const sessionListQuerySchema = pageQuerySchema.extend({
 export const sessionPatchSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
-    model: z.enum(Model).optional(),
+    model: modelIdSchema.optional(),
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
@@ -940,7 +964,7 @@ export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_
 
 /** `GET /agent-accounts/models`: the models a Session may pick now, for agents with a signed-in account. */
 export const agentModelSchema = z.object({
-  id: z.enum(Model),
+  id: modelIdSchema,
   agent: z.enum(Agent),
   name: z.string(),
   efforts: z.array(z.enum(Effort)),
@@ -950,7 +974,7 @@ export type AgentModel = z.infer<typeof agentModelSchema>;
 
 /** `PATCH /settings` key `session_defaults`. */
 export const sessionDefaultsSchema = z.object({
-  model: z.enum(Model),
+  model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
 });

@@ -1,0 +1,161 @@
+import type { Message, Part } from '@ops-console/shared';
+import { z } from 'zod';
+import { blockParts, type ServerLabel, stepText } from '../parts';
+
+/**
+ * The Codex app-server's thread items the console shows, as `@openai/codex` 0.178.0 sends them (`ThreadItem` in its
+ * generated bindings). Fields the console does not read are left out; other item types are skipped.
+ */
+const agentMessageSchema = z.object({ type: z.literal('agentMessage'), id: z.string(), text: z.string() });
+const userMessageSchema = z.object({
+  type: z.literal('userMessage'),
+  id: z.string(),
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+});
+const commandSchema = z.object({
+  type: z.literal('commandExecution'),
+  id: z.string(),
+  command: z.string(),
+  cwd: z.string(),
+  status: z.string(),
+  aggregatedOutput: z.string().nullable(),
+  exitCode: z.number().nullable(),
+});
+const fileChangeSchema = z.object({
+  type: z.literal('fileChange'),
+  id: z.string(),
+  changes: z.array(z.object({ path: z.string(), kind: z.object({ type: z.string() }), diff: z.string() })),
+  status: z.string(),
+});
+const mcpCallSchema = z.object({
+  type: z.literal('mcpToolCall'),
+  id: z.string(),
+  server: z.string(),
+  tool: z.string(),
+  arguments: z.unknown(),
+  status: z.string(),
+  error: z.object({ message: z.string() }).nullable(),
+});
+const reasoningSchema = z.object({ type: z.literal('reasoning'), id: z.string(), summary: z.array(z.string()) });
+
+export const itemSchema = z.discriminatedUnion('type', [
+  agentMessageSchema,
+  userMessageSchema,
+  commandSchema,
+  fileChangeSchema,
+  mcpCallSchema,
+  reasoningSchema,
+]);
+
+export type CodexItem = z.infer<typeof itemSchema>;
+export type FileChangeItem = z.infer<typeof fileChangeSchema>;
+
+/** An item the console shows, or null for one it skips (another type, or a shape it does not know). */
+export function itemOf(value: unknown): CodexItem | null {
+  return itemSchema.safeParse(value).data ?? null;
+}
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** The name the console's steps, classifier and Action Log give an MCP tool, as Claude Code names it. */
+export const mcpToolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
+
+/** A command's step text: the command line, secrets hidden. */
+export const commandText = (command: string) => stepText('Bash', { command });
+
+/** The step text of an MCP tool call. */
+export const mcpCallText = (server: string, tool: string, args: unknown, label?: ServerLabel | null) =>
+  stepText(mcpToolName(server, tool), asRecord(args), label);
+
+/** The files a change touches, for its step and its Approval. */
+export const changedFiles = (item: FileChangeItem) => item.changes.map((change) => change.path).join(', ');
+
+/** A file change's lines: a new file all added, a deleted one all removed, an update read from its unified diff. */
+function diffLines(change: FileChangeItem['changes'][number]): Extract<Part, { kind: 'diff' }>['lines'] {
+  const rows = change.diff.replace(/\n$/, '').split('\n');
+  if (change.kind.type === 'add') return rows.map((text) => ({ sign: '+', text }));
+  if (change.kind.type === 'delete') return rows.map((text) => ({ sign: '-', text }));
+  return rows.flatMap((row) => {
+    if (/^(---|\+\+\+|@@|diff |index )/.test(row)) return [];
+    const sign = row[0];
+    return sign === '+' || sign === '-' || sign === ' ' ? [{ sign, text: row.slice(1) }] : [];
+  });
+}
+
+/** The title Codex gives a reasoning summary (its first line, bold), or its first line. */
+function reasoningTitle(summary: string[]): string | null {
+  const first = summary
+    .join('\n')
+    .split('\n')
+    .find((line) => line.trim() !== '');
+  return first === undefined ? null : first.replace(/\*\*/g, '').trim();
+}
+
+/** The parts an item shows once it is whole: text, a step per command and tool call, a diff per changed file. */
+export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
+  switch (item.type) {
+    case 'agentMessage':
+      return blockParts({ type: 'text', text: item.text });
+    case 'commandExecution':
+      return [{ kind: 'step', text: commandText(item.command) }];
+    case 'fileChange':
+      return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
+    case 'mcpToolCall':
+      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label) }];
+    case 'reasoning': {
+      const title = reasoningTitle(item.summary);
+      return title === null ? [] : [{ kind: 'step', text: title }];
+    }
+    case 'userMessage':
+      return [];
+  }
+}
+
+const turnSchema = z.object({
+  id: z.string(),
+  items: z.array(z.unknown()),
+  status: z.string(),
+  startedAt: z.number().nullable(),
+});
+
+/** `thread/read`'s answer, with the thread's turns. */
+export const threadReadSchema = z.object({ thread: z.object({ id: z.string(), turns: z.array(turnSchema) }) });
+
+/**
+ * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn. With
+ * `running`, the turn still going shows only its prompt; the run serves its reply.
+ */
+export function threadMessages(
+  turns: z.infer<typeof turnSchema>[],
+  running: boolean,
+  label?: ServerLabel | null,
+): Message[] {
+  return turns.flatMap((turn) => {
+    const at = new Date((turn.startedAt ?? 0) * 1000).toISOString();
+    const items = turn.items.flatMap((value) => itemOf(value) ?? []);
+    const prompts: Message[] = items.flatMap((item) =>
+      item.type === 'userMessage'
+        ? [
+            {
+              id: item.id,
+              role: 'user' as const,
+              status: 'done' as const,
+              parts: [{ kind: 'text' as const, text: item.content.flatMap((one) => one.text ?? []).join('\n') }],
+              created_at: at,
+            },
+          ]
+        : [],
+    );
+    if (running && turn.status === 'inProgress') return prompts;
+    const parts = items.flatMap((item) => itemParts(item, label));
+    const reply: Message = {
+      id: turn.id,
+      role: 'agent',
+      status: turn.status === 'failed' ? 'failed' : 'done',
+      parts,
+      created_at: at,
+    };
+    return parts.length > 0 ? [...prompts, reply] : prompts;
+  });
+}

@@ -109,11 +109,18 @@ Claude run. Phase 2 (P2) adds Codex.
 - **Cost for Codex runs**: tokens only.
 - **Gemini and other agents**: the interface allows them; none ships here.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
+- **The console's own tools on Codex, for now**: the Console tools bridge (Behavior 11) is not built yet, so a Codex run
+  has no open_pull_request, spawn_sessions, run_integration, browser, process or Setup tools; it says so when asked.
+- **Moving a Codex run to another ChatGPT account at a limit, and a timed usage read**: a Codex run that meets a usage
+  limit or a refused sign-in ends there; the account's usage bars update from each run's rate limits.
+- **"Sign in for Codex" on MCP server rows**: a server that signs in through the agent's own OAuth works for Claude Code
+  only until that row lands.
+- **A Trigger run on Codex sees only its skills**: Codex reads every skill on its path.
 
 ## Safety
 
-P1: no change. P2: a Codex run has the reach a Claude run has in the same Access mode: same integrations, same console
-tools, same Approvals; Full runs without Codex's sandbox, as Full runs Claude without asking. The console holds no
+P1: no change. P2: a Codex run has the reach a Claude run has in the same Access mode: same integrations and Approvals,
+and none of the console's own tools until the Console tools bridge lands; Full runs without Codex's sandbox, as Full runs Claude without asking. The console holds no
 ChatGPT token: the Codex CLI keeps it in the account's folder, which only the operator can read. The Console tools
 bridge answers only its run's key and stops with the run.
 

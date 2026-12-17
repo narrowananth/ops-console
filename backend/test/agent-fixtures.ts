@@ -7,6 +7,7 @@ import WebSocket from 'ws';
 import type { RelayConfig } from '../src/accounts/console-relay';
 import type { SignInEndpointsByAgent } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentModule } from '../src/agent/agent.module';
+import type { CodexCommand } from '../src/agent/drivers/codex-app-server';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { type NewSession, SessionsService } from '../src/agent/sessions.service';
 import { repos } from '../src/db/schema';
@@ -90,6 +91,8 @@ export async function startAgentDaemon(
     relay?: RelayConfig;
     /** Each agent's console sign-in, pointed at stand-ins. */
     signIns?: SignInEndpointsByAgent;
+    /** What starts `codex app-server`: a fake for a Codex test. */
+    codex?: CodexCommand;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -112,6 +115,7 @@ export async function startAgentDaemon(
         ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
         ...(options.relay === undefined ? {} : { relay: options.relay }),
         ...(options.signIns === undefined ? {} : { signIns: options.signIns }),
+        ...(options.codex === undefined ? {} : { codex: options.codex }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

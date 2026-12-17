@@ -1,4 +1,13 @@
-import { AGENT_MODELS, Agent, type AgentModel, type EditedMessage, Effort, type SkillCopy } from '@ops-console/shared';
+import {
+  AGENT_MODELS,
+  Agent,
+  type AgentModel,
+  type EditedMessage,
+  Effort,
+  type Message,
+  Model,
+  type SkillCopy,
+} from '@ops-console/shared';
 import type { AccountRow } from '../../accounts/accounts.service';
 import type { Run } from '../runs';
 import type { SessionRow } from '../sessions.service';
@@ -43,6 +52,11 @@ export interface AgentDriver {
   dropWarm?(sessionId: string): void;
   /** `supports.edit`: puts back the files the agent changed since `at.messageId`, the Session's last prompt. */
   rewind?(at: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>>;
+  /**
+   * The Session's conversation as the agent keeps it, oldest first, for an agent whose transcript is not Claude Code's.
+   * While a run streams, the turn it is on shows only its prompt: the runtime adds the streaming reply.
+   */
+  messages?(session: SessionRow, running: boolean): Promise<Message[]>;
 }
 
 /** Where a rewind goes back to: a prompt in the agent's conversation, run in `workingDir` from `configDir`. */
@@ -51,8 +65,8 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Claude]: { edit: true, warm: true },
-  // No driver yet: their accounts sign in, and no Session runs on them.
   [Agent.Codex]: { edit: false, warm: false },
+  // No driver yet: their accounts sign in, and no Session runs on them.
   [Agent.Gemini]: { edit: false, warm: false },
   [Agent.Grok]: { edit: false, warm: false },
   [Agent.DeepSeek]: { edit: false, warm: false },
@@ -60,10 +74,15 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
 };
 
 /** The agents the console has a driver for, in the order the pickers list them. */
-export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude];
+export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude, Agent.Codex];
 
 const EFFORTS = Object.values(Effort);
 
-/** The models of `agent`, from the shared list. */
-export const modelsOf = (agent: Agent): AgentModel[] =>
-  AGENT_MODELS.filter((one) => one.agent === agent).map((one) => ({ ...one, efforts: EFFORTS }));
+/** The Codex models a free ChatGPT plan includes; a paid plan includes every one. */
+const FREE_CODEX_MODELS: readonly Model[] = [Model.GptLuna];
+
+/** The models of `agent`, from the shared list, for an account on `plan` (its provider's name for it). */
+export const modelsOf = (agent: Agent, plan: string | null = null): AgentModel[] =>
+  AGENT_MODELS.filter(
+    (one) => one.agent === agent && (agent !== Agent.Codex || plan !== 'free' || FREE_CODEX_MODELS.includes(one.id)),
+  ).map((one) => ({ ...one, efforts: EFFORTS }));

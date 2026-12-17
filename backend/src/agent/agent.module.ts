@@ -19,7 +19,10 @@ import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ClaudeDriver } from './drivers/claude-driver';
+import { CodexDriver } from './drivers/codex-driver';
+import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
+import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
 import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
@@ -97,7 +100,10 @@ export class AgentModule {
         ResumeAtReset,
         ConsoleTools,
         RunHost,
+        OperatorWaits,
         ClaudeDriver,
+        CodexModels,
+        CodexDriver,
         AgentDrivers,
         AgentRuntime,
         TriggersService,

@@ -231,10 +231,22 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The account a run goes under. Through CLIProxy it need not be signed in: CLIProxy signs the run in, and the account
-   * only lends its folder, which holds the conversations and the MCP servers.
+   * The account a run of `agent` goes under. Through CLIProxy a Claude Code run's need not be signed in: CLIProxy signs
+   * the run in, and the account only lends its folder, which holds the conversations and the MCP servers. Another
+   * agent's run goes under that agent's active account.
    */
-  forRun(): AccountRow {
+  forRun(agent: Agent = Agent.Claude): AccountRow {
+    if (agent !== Agent.Claude) {
+      const id = this.otherActive(agent);
+      if (id === null) {
+        throw new ApiError(
+          409,
+          ErrorCode.InvalidState,
+          `no ${AGENT_NAME[agent]} account is signed in and enabled; add one in Settings › Accounts`,
+        );
+      }
+      return this.get(id);
+    }
     if (!this.cliProxy.enabled()) return this.active();
     this.cliProxy.assertReady();
     const row = this.activeRow() ?? this.rows()[0];
@@ -654,7 +666,6 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       .all();
   }
 
-  /** The active account of an agent the console runs no Sessions on yet: its first signed-in, enabled account. */
   /** The operator's Use for the agent while that account is signed in and enabled; else its first such account. */
   private otherActive(agent: Agent): string | null {
     const usable = this.otherRows().filter((row) => row.agent === agent && row.signedIn && row.enabled);
@@ -722,9 +733,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.one(id);
   }
 
-  /** The account a run's usage counts for: `cliproxy` through CLIProxy, which picks the account itself. */
+  /** The account a run's usage counts for: `cliproxy` for a Claude Code run through CLIProxy, which picks the account itself. */
   attributedTo(accountId: string): string {
-    return this.cliProxy.enabled() ? CLIPROXY_ACCOUNT_ID : accountId;
+    if (!this.cliProxy.enabled()) return accountId;
+    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, accountId)).get();
+    return row && row.agent !== Agent.Claude ? accountId : CLIPROXY_ACCOUNT_ID;
   }
 
   /**
@@ -762,6 +775,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const changed = this.writeUsage(accountId, { fiveHour: asWindow(fiveHour), weekly: asWindow(weekly) }, true);
     // A rejected run switches with reason `rate_limited` when it ends (Behavior 26).
     if (changed && info.status !== 'rejected') this.autoSwitchSoon(accountId);
+  }
+
+  /** Records the windows a run of an agent other than Claude Code reported for `accountId`; a missing one keeps its last values. */
+  recordWindows(accountId: string, reading: Omit<UsageReading, 'email'>): void {
+    this.writeUsage(accountId, reading, true);
   }
 
   /** Auto-switch for an account's stream of events: the first goes at once, the rest wait until the quiet time passed. */

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AccessMode, Effort, Model, PrAction, SessionKind, sessionSchema } from './agents';
+import { AccessMode, Effort, modelIdSchema, PrAction, SessionKind, sessionSchema } from './agents';
 import { GitHost } from './repos';
 import { Trigger } from './triggers';
 
@@ -273,7 +273,7 @@ export const createRepoSessionSchema = z.strictObject({
   from_origin: z.boolean().optional(),
   /** A branch no one has: it is made at the newest commit of the Repo's default branch. */
   new_branch: z.boolean().optional(),
-  model: z.enum(Model).optional(),
+  model: modelIdSchema.optional(),
   effort: z.enum(Effort).optional(),
   access_mode: z.enum(AccessMode).optional(),
 });
@@ -284,7 +284,7 @@ export type CreateRepoSession = z.infer<typeof createRepoSessionSchema>;
 export const createAnonymousSessionSchema = z.strictObject({
   kind: z.literal(SessionKind.Anonymous),
   title: z.string().trim().min(1).max(200).optional(),
-  model: z.enum(Model).optional(),
+  model: modelIdSchema.optional(),
   effort: z.enum(Effort).optional(),
   access_mode: z.enum(AccessMode).optional(),
 });

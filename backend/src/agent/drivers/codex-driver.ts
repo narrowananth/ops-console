@@ -1,0 +1,826 @@
+import { mkdir, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  AccessMode,
+  ActionOutcome,
+  Agent,
+  type AgentModel,
+  ApprovalKind,
+  ApprovalStatus,
+  type Message,
+  type Part,
+  RunPurpose,
+} from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { type AccountRow, AccountsService } from '../../accounts/accounts.service';
+import { ConsoleRelay } from '../../accounts/console-relay';
+import { AgentSignIns } from '../../accounts/sign-in/agent-sign-ins';
+import type { UsageReading } from '../../accounts/usage-source';
+import { ActionLogService } from '../../action-log/action-log.service';
+import { classifyCall } from '../../action-log/classify';
+import { DATA_DIR } from '../../common/data-dir';
+import { alerts, disabledMcpServers } from '../../db/schema';
+import { STORE, type Store } from '../../db/store';
+import { readRegistered } from '../../mcp/claude-config';
+import { lokiLogsConfig } from '../../monitor/log-source-config';
+import { ConnectionLookup } from '../connection-lookup';
+import { LocalToolsNote } from '../local-tools-note';
+import { mcpScope } from '../mcp-scope';
+import { OutputFiles } from '../output-files';
+import { mergeLines, type UsageLine } from '../pricing';
+import { systemAppend } from '../prompts';
+import { ReachableConnections } from '../reachable-connections';
+import { RunStepsLog } from '../run-steps';
+import { isOperatorChat, type Run } from '../runs';
+import { SessionKinds } from '../session-kinds';
+import { type SessionRow, SessionsService } from '../sessions.service';
+import {
+  defaultSkillsFolder,
+  removeSkillPlugin,
+  skillRunsDir,
+  writeDefaultSkills,
+  writeSkillPlugin,
+} from '../skill-plugin';
+import { callSummary, isClassedTool } from '../tool-classes';
+import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
+import { CodexAppServer, CodexRpcError, codexHome, EPHEMERAL_AUTH, openSession } from './codex-app-server';
+import {
+  type CodexItem,
+  changedFiles,
+  commandText,
+  itemOf,
+  itemParts,
+  mcpCallText,
+  mcpToolName,
+  threadMessages,
+  threadReadSchema,
+} from './codex-items';
+import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
+import { OperatorWaits } from './operator-waits';
+import { RunHost } from './run-host';
+
+/** After Stop, how long the turn has to end before the app-server is closed. */
+const INTERRUPT_WAIT_MS = 3_000;
+
+type ApprovalPolicy = 'untrusted' | 'on-request' | 'never';
+type SandboxMode = 'workspace-write' | 'danger-full-access';
+
+/**
+ * Access modes on Codex (`agent-platform` Settled). Accept edits asks as Supervised does; the driver accepts each file
+ * change at once.
+ */
+const POLICIES: Record<AccessMode, { approvalPolicy: ApprovalPolicy; sandbox: SandboxMode }> = {
+  [AccessMode.Supervised]: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
+  [AccessMode.AcceptEdits]: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
+  [AccessMode.Auto]: { approvalPolicy: 'on-request', sandbox: 'workspace-write' },
+  [AccessMode.Full]: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
+};
+
+/** Codex's error kinds, as the console's failure codes read them (`run-failure.ts`). */
+const ERROR_CODES: Record<string, string> = {
+  usageLimitExceeded: 'rate_limit',
+  unauthorized: 'authentication_failed',
+  serverOverloaded: 'overloaded',
+  internalServerError: 'server_error',
+  httpConnectionFailed: 'server_error',
+  responseStreamConnectionFailed: 'server_error',
+  responseStreamDisconnected: 'server_error',
+  responseTooManyFailedAttempts: 'server_error',
+  modelNotFound: 'model_not_found',
+  badRequest: 'invalid_request',
+};
+
+/** The kind of a `codexErrorInfo`: a string, or the one key of an object variant. */
+function errorKind(info: unknown): string | null {
+  if (typeof info === 'string') return info;
+  if (typeof info === 'object' && info !== null) return Object.keys(info)[0] ?? null;
+  return null;
+}
+
+const turnErrorSchema = z.object({ message: z.string(), codexErrorInfo: z.unknown().optional() }).nullable();
+const turnSchema = z.object({ id: z.string(), status: z.string(), error: turnErrorSchema.optional() });
+const threadSchema = z.object({ thread: z.object({ id: z.string() }) });
+const turnHolderSchema = z.object({ turn: turnSchema });
+const itemNoteSchema = z.object({ item: z.unknown() });
+const deltaSchema = z.object({ itemId: z.string(), delta: z.string() });
+const windowSchema = z.object({ usedPercent: z.number(), resetsAt: z.number().nullable() }).nullable().optional();
+const rateLimitsSchema = z.object({ rateLimits: z.object({ primary: windowSchema, secondary: windowSchema }) });
+const breakdownSchema = z.object({
+  inputTokens: z.number(),
+  cachedInputTokens: z.number(),
+  cacheWriteInputTokens: z.number().optional(),
+  outputTokens: z.number(),
+});
+const tokenUsageSchema = z.object({ tokenUsage: z.object({ last: breakdownSchema }) });
+const errorNoteSchema = z.object({ error: turnErrorSchema, willRetry: z.boolean() });
+const commandApprovalSchema = z.object({
+  itemId: z.string(),
+  command: z.string().nullable().optional(),
+  cwd: z.string().nullable().optional(),
+  reason: z.string().nullable().optional(),
+});
+const fileApprovalSchema = z.object({ itemId: z.string(), reason: z.string().nullable().optional() });
+const permissionsSchema = z.object({
+  itemId: z.string(),
+  reason: z.string().nullable(),
+  permissions: z.object({ network: z.unknown().nullable(), fileSystem: z.unknown().nullable() }),
+});
+const questionSchema = z.object({
+  itemId: z.string(),
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      header: z.string(),
+      question: z.string(),
+      options: z.array(z.object({ label: z.string(), description: z.string() })).nullable(),
+    }),
+  ),
+});
+const elicitationSchema = z.object({
+  serverName: z.string(),
+  message: z.string().optional(),
+  _meta: z.object({ codex_approval_kind: z.string().optional() }).loose().nullable().optional(),
+});
+
+type Window = z.infer<typeof windowSchema>;
+type TurnEnd = { status: string; error: z.infer<typeof turnErrorSchema> | undefined };
+
+/** What one attempt keeps while its turn runs. */
+type Attempt = {
+  account: AccountRow;
+  model: string;
+  /** Items whose run step (and Action Log row) is open. */
+  opened: Set<string>;
+  /** Items whose parts are on the run. */
+  shown: Set<string>;
+  /** The files each file change touches, for its Approval. */
+  files: Map<string, string>;
+  /** The text part each agent message streams into. */
+  texts: Map<string, number>;
+  /** The last windows the app-server reported. */
+  limits: { primary: Window; secondary: Window };
+  usageCount: number;
+};
+
+/** Seconds since the epoch, as Codex sends a reset, in ISO. */
+const isoOf = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+const usageWindow = (window: Window): UsageReading['fiveHour'] =>
+  window ? { pct: window.usedPercent, resetsAt: window.resetsAt === null ? null : isoOf(window.resetsAt) } : null;
+
+/** Writes `value` as a TOML value for a `-c` override: strings, string lists and tables of them. */
+function toml(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(toml).join(', ')}]`;
+  if (typeof value === 'object' && value !== null) {
+    return `{${Object.entries(value)
+      .map(([key, one]) => `${JSON.stringify(key)} = ${toml(one)}`)
+      .join(', ')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * The Codex driver: runs each attempt on `codex app-server` (the pinned `@openai/codex`), one process per attempt with
+ * one thread per Session, and turns its notifications and requests into the run's parts, steps, Approvals and usage.
+ */
+@Injectable()
+export class CodexDriver implements AgentDriver {
+  readonly agent = Agent.Codex;
+  readonly supports = SUPPORTS[Agent.Codex];
+  private readonly logger = new Logger('agent');
+
+  constructor(
+    @Inject(STORE) private readonly store: Store,
+    @Inject(DATA_DIR) private readonly dataDir: string,
+    @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(AccountsService) private readonly accounts: AccountsService,
+    @Inject(AgentSignIns) private readonly signIns: AgentSignIns,
+    @Inject(ActionLogService) private readonly actionLog: ActionLogService,
+    @Inject(SessionKinds) private readonly kinds: SessionKinds,
+    @Inject(OutputFiles) private readonly outputs: OutputFiles,
+    @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
+    @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
+    @Inject(RunStepsLog) private readonly steps: RunStepsLog,
+    @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
+    @Inject(RunHost) private readonly host: RunHost,
+    @Inject(OperatorWaits) private readonly waits: OperatorWaits,
+    @Inject(CodexModels) private readonly catalog: CodexModels,
+  ) {}
+
+  models(): AgentModel[] {
+    return modelsOf(Agent.Codex);
+  }
+
+  /** The Session's thread as Codex keeps it, read by a short-lived app-server. A thread Codex cannot read shows nothing. */
+  async messages(session: SessionRow, running: boolean): Promise<Message[]> {
+    if (session.sdkSessionId === null) return [];
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+    try {
+      await openSession(server, null);
+      const read = threadReadSchema.parse(
+        await server.request('thread/read', { threadId: session.sdkSessionId, includeTurns: true }),
+      );
+      return threadMessages(read.thread.turns, running, (name) => this.reachable.label(name));
+    } catch (error) {
+      if (error instanceof CodexRpcError) return [];
+      throw error;
+    } finally {
+      server.close();
+    }
+  }
+
+  async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
+    const session = this.sessions.get(run.sessionId);
+    const kind = this.kinds.get(session.kind);
+    if (kind?.prepare && run.workingDir === kind.workingDir(session)) {
+      await kind.prepare(session).catch((error: unknown) => {
+        run.failure = error instanceof Error && error.message ? error.message : 'the Session folder is not ready';
+        throw error;
+      });
+    }
+    if (kind?.refresh && run.workingDir === kind.workingDir(session)) await kind.refresh(session);
+    if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
+    // A retry on another account starts clean: the error that ends the run is this attempt's.
+    run.error = undefined;
+    const tokens = await this.signIns.fresh(Agent.Codex, account.id);
+    if (tokens === null || tokens.account_id === null) {
+      run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
+      return 'unauthorized';
+    }
+    if (run.stopped) return 'stopped';
+
+    const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
+    const folders = await this.writeSkills(run);
+    const config = [
+      EPHEMERAL_AUTH,
+      ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
+      ...(await this.mcpServers(run, session)),
+    ];
+    const state: Attempt = {
+      account,
+      model: session.model,
+      opened: new Set(),
+      shown: new Set(),
+      files: new Map(),
+      texts: new Map(),
+      limits: { primary: null, secondary: null },
+      usageCount: 0,
+    };
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), config);
+    let settle: (end: TurnEnd) => void = () => {};
+    const ended = new Promise<TurnEnd>((resolve) => {
+      settle = resolve;
+    });
+    let threadId: string | null = null;
+    let turnId: string | null = null;
+    server.onNotification((method, params) => {
+      run.lastMessageAt = Date.now();
+      if (method === 'turn/completed') {
+        const turn = turnHolderSchema.safeParse(params).data?.turn;
+        if (turn && (turnId === null || turn.id === turnId)) settle({ status: turn.status, error: turn.error });
+        return;
+      }
+      this.notified(run, state, method, params);
+    });
+    server.onRequest((method, params) => this.requested(run, state, method, params));
+    const stop = () => {
+      if (threadId !== null && turnId !== null) {
+        void server.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+        setTimeout(() => server.close(), INTERRUPT_WAIT_MS).unref();
+      } else server.close();
+    };
+    run.abort.signal.addEventListener('abort', stop, { once: true });
+    run.lastMessageAt = Date.now();
+    const unwatch = this.host.watchSilence(run);
+    try {
+      await openSession(server, { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan });
+      if (folders.length > 0) {
+        await server.request('skills/extraRoots/set', {
+          extraRoots: folders.map((folder) => path.join(folder, 'skills')),
+        });
+      }
+      const model = await this.modelFor(run, server, session);
+      state.model = model.id;
+      threadId = await this.thread(run, server, session, model.id, outputFolder);
+      const started = turnHolderSchema.parse(
+        await server.request('turn/start', {
+          threadId,
+          input: [{ type: 'text', text: prompt, text_elements: [] }],
+          model: model.id,
+          effort: nearestEffort(session.effort, model.efforts),
+        }),
+      );
+      turnId = started.turn.id;
+      if (run.abort.signal.aborted) stop();
+      const end = await Promise.race([
+        ended,
+        server.exited.then((stderr) => {
+          throw new Error(`the Codex app-server exited before its turn ended${stderr ? `: ${stderr.trim()}` : ''}`);
+        }),
+      ]);
+      return this.resultOf(run, state, end);
+    } catch (error) {
+      if (run.stopped) return 'stopped';
+      // The watchdog cut a silent turn: the runtime retries it.
+      if (run.silent) return 'upstream_failed';
+      throw error;
+    } finally {
+      unwatch();
+      run.abort.signal.removeEventListener('abort', stop);
+      server.close();
+      this.steps.addUsage(run, 0, this.takeUsage(run), 0, account.id, run.purpose);
+      for (const row of run.toolRows.values()) {
+        this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
+      }
+      run.toolRows.clear();
+      await Promise.all(folders.map(removeSkillPlugin));
+    }
+  }
+
+  /**
+   * The model the turn runs on: the Session's when the account's catalog offers it, else the catalog's default (or
+   * first) model, which the Session then keeps, and the run says so. With no catalog read the Session's own is tried.
+   */
+  private async modelFor(run: Run, server: CodexAppServer, session: SessionRow): Promise<CodexModel> {
+    const offered = (await within(readCatalog(server), CATALOG_WAIT_MS)) ?? [];
+    const own = offered.find((one) => one.id === session.model);
+    if (own || offered.length === 0)
+      return own ?? { id: session.model, name: session.model, efforts: [], isDefault: false };
+    const next = offered.find((one) => one.isDefault) ?? (offered[0] as CodexModel);
+    this.sessions.write(run.sessionId, { model: next.id });
+    this.addPart(run, {
+      kind: 'step',
+      text: `${session.model} is not offered on this ChatGPT plan; using ${next.name}`,
+    });
+    return next;
+  }
+
+  /** How the turn's end reads for the runtime; a usage limit keeps when it resets on the Session. */
+  private resultOf(run: Run, state: Attempt, end: TurnEnd): AttemptResult {
+    if (run.stopped) return 'stopped';
+    if (end.status === 'completed') return 'done';
+    const kind = errorKind(end.error?.codexErrorInfo);
+    run.error = {
+      message:
+        kind === 'modelNotFound'
+          ? `${state.model} is not a model ${state.account.label} can run; pick another model for this Session`
+          : (end.error?.message ?? `the Codex turn ended ${end.status}`),
+      code: kind === null ? null : (ERROR_CODES[kind] ?? kind),
+    };
+    if (kind === 'modelNotFound') run.failure = run.error.message;
+    if (kind === 'usageLimitExceeded') {
+      const spent = [state.limits.primary, state.limits.secondary].find(
+        (window) => window && window.usedPercent >= 100,
+      );
+      this.noteLimit(run, spent?.resetsAt ?? null);
+      return 'rate_limited';
+    }
+    if (kind === 'unauthorized') return 'unauthorized';
+    return 'upstream_failed';
+  }
+
+  /**
+   * The Session's thread: the one `sdkSessionId` names, resumed with this run's settings, or a new one. A thread Codex
+   * cannot resume starts over, and the run says so.
+   */
+  private async thread(
+    run: Run,
+    server: CodexAppServer,
+    session: SessionRow,
+    model: string,
+    outputFolder: string | null,
+  ): Promise<string> {
+    const kind = this.kinds.get(session.kind);
+    const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
+    const instructions = [kind?.instructions, connectionsNote].filter((part) => part !== undefined).join('\n\n');
+    const settings = {
+      model,
+      cwd: run.workingDir,
+      ...POLICIES[run.accessMode],
+      developerInstructions: systemAppend(
+        instructions || undefined,
+        run.lines,
+        outputFolder,
+        [],
+        this.localTools.text(isOperatorChat(run)),
+      ),
+    };
+    let id: string | null = null;
+    if (session.sdkSessionId !== null) {
+      try {
+        id = threadSchema.parse(await server.request('thread/resume', { threadId: session.sdkSessionId, ...settings }))
+          .thread.id;
+      } catch (error) {
+        if (!(error instanceof CodexRpcError)) throw error;
+        this.logger.warn(`thread of session ${run.sessionId} not resumed: ${error.message}`);
+        this.addPart(run, { kind: 'step', text: 'Codex could not resume the conversation; it starts a new one' });
+      }
+    }
+    id ??= threadSchema.parse(await server.request('thread/start', settings)).thread.id;
+    if (id !== session.sdkSessionId) this.sessions.write(run.sessionId, { sdkSessionId: id });
+    return id;
+  }
+
+  /**
+   * The run's skills and the default ones for documents and diagrams, each in a folder of its own on Codex's skill
+   * path; the folders go when the attempt ends.
+   */
+  private async writeSkills(run: Run): Promise<string[]> {
+    const folders: string[] = [];
+    try {
+      if (run.skills.length > 0) {
+        const folder = path.join(skillRunsDir(), crypto.randomUUID());
+        folders.push(folder);
+        await writeSkillPlugin(folder, run.skills);
+      }
+      if (run.prAction === null) {
+        const folder = defaultSkillsFolder(run.sessionId);
+        folders.push(folder);
+        await writeDefaultSkills(folder);
+      }
+    } catch (error) {
+      await Promise.all(folders.map(removeSkillPlugin));
+      run.failure = `could not hand the Skills to the run: ${error instanceof Error ? error.message : String(error)}`;
+      throw error;
+    }
+    return folders;
+  }
+
+  /**
+   * The MCP servers the console registers, as one `-c mcp_servers=…` override: the servers a Claude run of this kind
+   * starts, with those the operator disabled, out of reach Connections and the run's scope left out. A stdio server
+   * keeps its launcher, which reads its secrets from the Keychain as it starts.
+   */
+  private async mcpServers(run: Run, session: SessionRow): Promise<string[]> {
+    const logSource =
+      session.alertId === null
+        ? null
+        : (this.store.db
+            .select({ connector: alerts.connector })
+            .from(alerts)
+            .where(eq(alerts.id, session.alertId))
+            .get()?.connector ?? null);
+    const lokiDirect =
+      (logSource === null || logSource === 'loki_logs') && lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
+    const scope = mcpScope(run.purpose, logSource, lokiDirect);
+    if (scope.none) return [];
+    const denied = new Set([
+      ...this.store.db
+        .select()
+        .from(disabledMcpServers)
+        .all()
+        .map(({ name }) => name),
+      ...this.reachable.outOfReach(),
+      ...scope.withoutConnectors,
+    ]);
+    const local = path.join(this.dataDir, 'mcp-local');
+    await mkdir(local, { recursive: true });
+    const localDir = await realpath(local);
+    const folders = [this.relay.home, ...this.accounts.all().map((account) => account.configDir)];
+    const servers: Record<string, Record<string, unknown>> = {};
+    for (const folder of folders) {
+      for (const entry of await readRegistered(folder, localDir).catch(() => [])) {
+        if (entry.name in servers || denied.has(entry.name)) continue;
+        if (entry.transport === 'stdio') {
+          servers[entry.name] = {
+            command: entry.command,
+            args: entry.args,
+            ...(entry.env && Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+          };
+        } else if (entry.transport === 'http' && entry.url !== null) {
+          servers[entry.name] = {
+            url: entry.url,
+            ...(Object.keys(entry.headers).length > 0 ? { http_headers: entry.headers } : {}),
+          };
+        }
+      }
+    }
+    return Object.keys(servers).length === 0 ? [] : [`mcp_servers=${toml(servers)}`];
+  }
+
+  private addPart(run: Run, part: Part): number {
+    const index = run.parts.push(part) - 1;
+    this.host.output(run, index);
+    return index;
+  }
+
+  /** The app-server's notifications: text as it streams, a step per item, usage and rate limits. */
+  private notified(run: Run, state: Attempt, method: string, params: unknown): void {
+    switch (method) {
+      case 'item/started': {
+        const item = itemOf(itemNoteSchema.safeParse(params).data?.item);
+        if (item) this.itemStarted(run, state, item);
+        return;
+      }
+      case 'item/completed': {
+        const item = itemOf(itemNoteSchema.safeParse(params).data?.item);
+        if (item) this.itemCompleted(run, state, item);
+        return;
+      }
+      case 'item/agentMessage/delta': {
+        const delta = deltaSchema.safeParse(params).data;
+        const index = delta ? state.texts.get(delta.itemId) : undefined;
+        const part = index === undefined ? undefined : run.parts[index];
+        if (delta && index !== undefined && part?.kind === 'text') {
+          part.text += delta.delta;
+          this.host.output(run, index);
+        }
+        return;
+      }
+      case 'account/rateLimits/updated': {
+        const limits = rateLimitsSchema.safeParse(params).data?.rateLimits;
+        if (!limits) return;
+        state.limits = {
+          primary: limits.primary ?? state.limits.primary,
+          secondary: limits.secondary ?? state.limits.secondary,
+        };
+        this.accounts.recordWindows(state.account.id, {
+          fiveHour: usageWindow(limits.primary),
+          weekly: usageWindow(limits.secondary),
+        });
+        return;
+      }
+      case 'thread/tokenUsage/updated': {
+        const last = tokenUsageSchema.safeParse(params).data?.tokenUsage.last;
+        if (!last) return;
+        run.messageUsage.set(`codex-${++state.usageCount}`, {
+          agentId: null,
+          model: state.model,
+          tokens: {
+            input: last.inputTokens - last.cachedInputTokens,
+            output: last.outputTokens,
+            cache_read: last.cachedInputTokens,
+            cache_write: last.cacheWriteInputTokens ?? 0,
+          },
+        });
+        return;
+      }
+      case 'error': {
+        const note = errorNoteSchema.safeParse(params).data;
+        if (note?.error && !note.willRetry) {
+          const kind = errorKind(note.error.codexErrorInfo);
+          run.error = { message: note.error.message, code: kind === null ? null : (ERROR_CODES[kind] ?? kind) };
+        }
+        return;
+      }
+    }
+  }
+
+  private itemStarted(run: Run, state: Attempt, item: CodexItem): void {
+    if (item.type === 'agentMessage') {
+      state.texts.set(item.id, this.addPart(run, { kind: 'text', text: item.text }));
+      return;
+    }
+    if (item.type === 'commandExecution') this.openCommand(run, state, item.id, item.command, item.cwd);
+    else if (item.type === 'fileChange') {
+      state.files.set(item.id, changedFiles(item));
+      this.open(run, state, item.id, 'Edit', `Edit ${changedFiles(item)}`, null);
+    } else if (item.type === 'mcpToolCall') this.openMcpCall(run, state, item);
+    else return;
+    this.show(run, state, item);
+  }
+
+  /** An item's parts, once. */
+  private show(run: Run, state: Attempt, item: CodexItem): void {
+    if (state.shown.has(item.id)) return;
+    state.shown.add(item.id);
+    for (const part of itemParts(item, run.serverLabel)) {
+      this.addPart(run, part);
+      run.onPart?.(part);
+    }
+  }
+
+  private itemCompleted(run: Run, state: Attempt, item: CodexItem): void {
+    switch (item.type) {
+      case 'agentMessage': {
+        run.said.push(item.text);
+        const parts = itemParts(item);
+        const at = state.texts.get(item.id);
+        state.texts.delete(item.id);
+        const from = at ?? run.parts.length;
+        run.parts.splice(from, at === undefined ? 0 : 1, ...parts);
+        // Text streaming after it moves along with the parts the finished one became.
+        for (const [id, index] of state.texts) if (index > from) state.texts.set(id, index + parts.length - 1);
+        for (let index = from; index < from + parts.length; index++) this.host.output(run, index);
+        for (const part of parts) run.onPart?.(part);
+        return;
+      }
+      case 'commandExecution': {
+        this.openCommand(run, state, item.id, item.command, item.cwd);
+        this.show(run, state, item);
+        const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
+        const output = (item.aggregatedOutput ?? '').trim().slice(-500);
+        this.close(
+          run,
+          item.id,
+          item.status === 'declined'
+            ? 'denied'
+            : ok
+              ? 'ok'
+              : `exit ${item.exitCode ?? item.status}${output ? `: ${output}` : ''}`,
+        );
+        return;
+      }
+      case 'fileChange':
+        this.open(run, state, item.id, 'Edit', `Edit ${changedFiles(item)}`, null);
+        this.show(run, state, item);
+        this.close(run, item.id, item.status === 'completed' ? 'ok' : item.status === 'declined' ? 'denied' : 'failed');
+        return;
+      case 'mcpToolCall': {
+        this.openMcpCall(run, state, item);
+        this.show(run, state, item);
+        const failed = item.status !== 'completed';
+        if (failed) {
+          const connection = this.connections.find(item.server);
+          if (connection) this.connections.failed(connection.id);
+        }
+        this.close(run, item.id, failed ? (item.error?.message ?? item.status) : 'ok');
+        return;
+      }
+      case 'reasoning':
+        this.show(run, state, item);
+        return;
+      case 'userMessage':
+        return;
+    }
+  }
+
+  private openCommand(run: Run, state: Attempt, id: string, command: string, cwd: string): void {
+    this.open(run, state, id, 'Bash', commandText(command), classifyCall('Bash', { command }, cwd));
+  }
+
+  private openMcpCall(run: Run, state: Attempt, item: Extract<CodexItem, { type: 'mcpToolCall' }>): void {
+    const name = mcpToolName(item.server, item.tool);
+    const input =
+      typeof item.arguments === 'object' && item.arguments !== null && !Array.isArray(item.arguments)
+        ? (item.arguments as Record<string, unknown>)
+        : {};
+    const call = classifyCall(name, input, run.workingDir);
+    const connection = this.connections.find(item.server);
+    this.open(
+      run,
+      state,
+      item.id,
+      name,
+      mcpCallText(item.server, item.tool, item.arguments, run.serverLabel),
+      call && {
+        ...call,
+        ...(isClassedTool(name) ? { command: callSummary(item.server, item.tool, input) } : {}),
+        ...(connection ? { connectionId: connection.id } : {}),
+      },
+    );
+  }
+
+  /** Opens the item's run step and, for a call that leaves the console, its Action Log row, before it runs; once. */
+  private open(
+    run: Run,
+    state: Attempt,
+    id: string,
+    tool: string,
+    summary: string,
+    call: ReturnType<typeof classifyCall> | (NonNullable<ReturnType<typeof classifyCall>> & { connectionId?: string }),
+  ): void {
+    if (state.opened.has(id)) return;
+    state.opened.add(id);
+    this.steps.start(run, { id, agentId: null, tool, summary });
+    if (call) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
+  }
+
+  /** Ends the item's step and Action Log row: `ok`, `denied` by the operator, or the error it failed with. */
+  private close(run: Run, id: string, outcome: string): void {
+    const row = run.toolRows.get(id);
+    run.toolRows.delete(id);
+    if (outcome === 'ok') {
+      this.steps.finish(id, { ok: true });
+      if (row) this.actionLog.finish(row, ActionOutcome.Ok);
+    } else if (outcome === 'denied') {
+      this.steps.finish(id, { ok: false, error: 'denied by the operator' });
+      if (row) this.actionLog.finish(row, ActionOutcome.Denied);
+    } else {
+      this.steps.finish(id, { ok: false, error: outcome });
+      if (row) this.actionLog.finish(row, ActionOutcome.Failed, outcome.slice(0, 500));
+    }
+  }
+
+  /** The app-server's own requests: Approvals in the Session's Access mode, the agent's questions, fresh tokens. */
+  private async requested(run: Run, state: Attempt, method: string, params: unknown): Promise<unknown> {
+    switch (method) {
+      case 'item/commandExecution/requestApproval': {
+        const asked = commandApprovalSchema.parse(params);
+        const command = asked.command ?? '';
+        this.openCommand(run, state, asked.itemId, command, asked.cwd ?? run.workingDir);
+        const decision = await this.waits.ask(
+          run,
+          {
+            actionLogId: run.toolRows.get(asked.itemId) ?? null,
+            sessionId: run.sessionId,
+            kind: ApprovalKind.Command,
+            summary: [commandText(command), asked.reason].filter(Boolean).join('\n'),
+          },
+          asked.itemId,
+        );
+        return { decision: decision === ApprovalStatus.Approved ? 'accept' : 'decline' };
+      }
+      case 'item/fileChange/requestApproval': {
+        const asked = fileApprovalSchema.parse(params);
+        if (run.accessMode === AccessMode.AcceptEdits) return { decision: 'accept' };
+        const decision = await this.waits.ask(
+          run,
+          {
+            actionLogId: null,
+            sessionId: run.sessionId,
+            kind: ApprovalKind.Edit,
+            summary: `Edit ${state.files.get(asked.itemId) ?? 'files'}${asked.reason ? `\n${asked.reason}` : ''}`,
+          },
+          asked.itemId,
+        );
+        return { decision: decision === ApprovalStatus.Approved ? 'accept' : 'decline' };
+      }
+      case 'item/permissions/requestApproval': {
+        const asked = permissionsSchema.parse(params);
+        const decision = await this.waits.ask(
+          run,
+          {
+            actionLogId: null,
+            sessionId: run.sessionId,
+            kind: ApprovalKind.Command,
+            summary: `Allow Codex more access${asked.reason ? `: ${asked.reason}` : ''}`,
+          },
+          asked.itemId,
+        );
+        const granted = Object.fromEntries(
+          Object.entries(asked.permissions).filter(([, value]) => value !== null && value !== undefined),
+        );
+        return { permissions: decision === ApprovalStatus.Approved ? granted : {}, scope: 'turn' };
+      }
+      case 'item/tool/requestUserInput': {
+        const asked = questionSchema.parse(params);
+        for (const question of asked.questions) {
+          const part: Part = {
+            kind: 'question',
+            text: question.question,
+            header: question.header,
+            multi_select: false,
+            options: question.options ?? [],
+          };
+          this.addPart(run, part);
+          run.onPart?.(part);
+        }
+        const answer = await this.waits.question(run, asked.itemId);
+        return {
+          answers: Object.fromEntries(asked.questions.map((question) => [question.id, { answers: [answer] }])),
+        };
+      }
+      case 'mcpServer/elicitation/request': {
+        const asked = elicitationSchema.parse(params);
+        // Codex asks this way before an MCP tool call its approval policy holds back.
+        if (asked._meta?.codex_approval_kind === 'mcp_tool_call') {
+          const decision = await this.waits.ask(
+            run,
+            {
+              actionLogId: null,
+              sessionId: run.sessionId,
+              kind: ApprovalKind.Command,
+              summary: `${run.serverLabel?.(asked.serverName) ?? asked.serverName}: ${asked.message ?? 'run a tool'}`,
+            },
+            crypto.randomUUID(),
+          );
+          return { action: decision === ApprovalStatus.Approved ? 'accept' : 'decline', content: null, _meta: null };
+        }
+        this.addPart(run, {
+          kind: 'step',
+          text: `${asked.serverName} asked for input the console cannot show; declined`,
+        });
+        return { action: 'decline', content: null, _meta: null };
+      }
+      case 'account/chatgptAuthTokens/refresh': {
+        const tokens = await this.signIns.fresh(Agent.Codex, state.account.id, true);
+        if (tokens === null || tokens.account_id === null) {
+          throw new CodexRpcError(method, -32000, `${state.account.label} must sign in again`);
+        }
+        return { accessToken: tokens.access_token, chatgptAccountId: tokens.account_id, chatgptPlanType: tokens.plan };
+      }
+      default:
+        throw new CodexRpcError(method, -32601, 'the console does not answer this request');
+    }
+  }
+
+  /** The usage of the run's model calls since the last save; they are forgotten. */
+  private takeUsage(run: Run): UsageLine[] {
+    const lines = [...run.messageUsage.values()].map((one) => ({ agent_id: null, model: one.model, ...one.tokens }));
+    run.messageUsage.clear();
+    return mergeLines(lines);
+  }
+
+  /** The run hit the account's usage limit: when, and when the window resets. */
+  private noteLimit(run: Run, resetsAtSeconds: number | null): void {
+    run.limitSince ??= new Date().toISOString();
+    this.sessions.write(run.sessionId, {
+      runLimitSince: run.limitSince,
+      ...(resetsAtSeconds === null ? {} : { runLimitResetsAt: isoOf(resetsAtSeconds) }),
+    });
+  }
+}

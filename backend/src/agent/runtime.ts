@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  Agent,
   agentOf,
   type DeletedPrompt,
   type EditedMessage,
@@ -312,9 +313,14 @@ export class AgentRuntime implements OnModuleDestroy {
     this.tools.processTools = tools;
   }
 
-  /** The driver of the Session's agent: the one it ran on, or the one its model names before its first run. */
+  /** The Session's agent: the one it ran on, or the one its model names before its first run. */
+  private agentOfSession(session: SessionRow): Agent {
+    return session.agent ?? agentOf(session.model);
+  }
+
+  /** The driver of the Session's agent. */
   private driverFor(session: SessionRow): AgentDriver {
-    return this.drivers.of(session.agent ?? agentOf(session.model));
+    return this.drivers.of(this.agentOfSession(session));
   }
 
   /** The Session's driver, refused with `invalid_state` when its agent does not support `feature`. */
@@ -618,7 +624,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     // A spare process `warm` started for the Session serves the message; its run takes the message's fields.
     const spare = onFinish === null ? (this.driverFor(session).takeWarm?.(sessionId) ?? null) : null;
-    const made = this.newRun(session, kind, this.accounts.forRun().id, {
+    const made = this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session)).id, {
       onFinish,
       onPart,
       options,
@@ -868,7 +874,10 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = this.runs.get(sessionId);
     const kind = this.kinds.get(session.kind);
     let messages: Message[] = [];
-    if (session.sdkSessionId !== null && session.accountId !== null && kind) {
+    const driver = this.driverFor(session);
+    if (driver.messages) {
+      messages = this.withSkills(sessionId, await driver.messages(session, run !== undefined));
+    } else if (session.sdkSessionId !== null && session.accountId !== null && kind) {
       const configDir = this.relay.runDir(session.accountId);
       const transcript = await this.transcripts.messages(
         session.sdkSessionId,
@@ -1025,14 +1034,17 @@ export class AgentRuntime implements OnModuleDestroy {
         // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
         // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
         // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-        const next = this.cliProxy.enabled()
-          ? null
-          : result === ErrorCode.RateLimited
-            ? await this.accounts.switchAfterRejection(tried)
-            : result === ErrorCode.Unauthorized
-              ? this.accounts.signInFailed(account.id)
-              : null;
-        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled()) {
+        // Switching moves Claude Code runs only; a Codex run ends on its account.
+        const claude = this.agentOfSession(this.sessions.get(run.sessionId)) === Agent.Claude;
+        const next =
+          this.cliProxy.enabled() || !claude
+            ? null
+            : result === ErrorCode.RateLimited
+              ? await this.accounts.switchAfterRejection(tried)
+              : result === ErrorCode.Unauthorized
+                ? this.accounts.signInFailed(account.id)
+                : null;
+        if (result === ErrorCode.RateLimited && next === null && !this.cliProxy.enabled() && claude) {
           this.noteEarliestReset(run);
           allUsedUp = this.accounts.switching();
         }
@@ -1244,7 +1256,8 @@ export class AgentRuntime implements OnModuleDestroy {
         return null;
       }
     })();
-    if (session && run.autoTitle !== null) void this.nameForTask(run.sessionId, run.autoTitle).catch(() => {});
+    if (session && run.autoTitle !== null && this.agentOfSession(session) === Agent.Claude)
+      void this.nameForTask(run.sessionId, run.autoTitle).catch(() => {});
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});
     run.onFinish?.({

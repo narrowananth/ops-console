@@ -149,17 +149,18 @@ export class AgentSignIns {
   }
 
   /**
-   * The account's tokens, refreshed first when they end within ten minutes. `null` when it holds none, or when the
-   * provider refused the refresh: then its tokens are gone and the account must sign in again.
+   * The account's tokens, refreshed first when they end within ten minutes, or at once with `force` (the agent's own
+   * request was refused). `null` when it holds none, or when the provider refused the refresh: then its tokens are gone
+   * and the account must sign in again.
    */
-  fresh(agent: ConsoleAgent, accountId: string): Promise<ProviderTokens | null> {
+  fresh(agent: ConsoleAgent, accountId: string, force = false): Promise<ProviderTokens | null> {
     const running = this.refreshing.get(accountId);
     if (running) return running;
     const work = (async () => {
       const tokens = await this.read(agent, accountId);
       const refresh = FLOWS[agent].refresh;
       if (tokens === null || tokens.expires_at === null || refresh === undefined) return tokens;
-      if (Date.parse(tokens.expires_at) - REFRESH_BEFORE_MS > Date.now()) return tokens;
+      if (!force && Date.parse(tokens.expires_at) - REFRESH_BEFORE_MS > Date.now()) return tokens;
       try {
         const next = await refresh(tokens, this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {});
         await this.save(agent, accountId, next);

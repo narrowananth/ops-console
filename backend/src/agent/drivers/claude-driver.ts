@@ -32,7 +32,6 @@ import {
   type LogSource,
   type Part,
   RunPurpose,
-  SessionState,
   type SkillCopy,
   type Subagent,
   SubagentStatus,
@@ -42,7 +41,6 @@ import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../../acc
 import { CliProxyService } from '../../accounts/cliproxy.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
-import { type ApprovalRequest, ApprovalsService, type Decision } from '../../action-log/approvals.service';
 import { classifyCall, mcpTool } from '../../action-log/classify';
 import { redact } from '../../action-log/redact';
 import { claudeEnv } from '../../claude-cli/claude-cli';
@@ -107,6 +105,7 @@ import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-c
 import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, type RewindAt, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
+import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
 
 /**
@@ -191,7 +190,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
-    @Inject(ApprovalsService) private readonly approvals: ApprovalsService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
@@ -205,6 +203,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(TriggersService) private readonly triggers: TriggersService,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(RunHost) private readonly host: RunHost,
+    @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -1134,7 +1133,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   private permissionPrompt(run: Run): CanUseTool {
     return async (toolName, input, { toolUseID, agentID }) => {
       if (toolName === 'AskUserQuestion') {
-        const answer = await this.question(run, toolUseID);
+        const answer = await this.waits.question(run, toolUseID);
         const parsed = questionInputSchema.safeParse(input);
         const questions = parsed.success ? parsed.data.questions : [];
         return {
@@ -1146,7 +1145,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         };
       }
       const isEdit = EDIT_TOOLS.has(toolName);
-      const decision = await this.ask(
+      const decision = await this.waits.ask(
         run,
         {
           actionLogId: isEdit ? null : (run.toolRows.get(toolUseID) ?? null),
@@ -1165,47 +1164,5 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ? { behavior: 'allow', updatedInput: input }
         : { behavior: 'deny', message: 'The operator denied this.' };
     };
-  }
-
-  /** The Session waits for the operator's next message, which answers the question (Behavior 8). */
-  private async question(run: Run, stepId: string): Promise<string> {
-    const since = Date.now();
-    run.waitingSince ??= since;
-    const answer = new Promise<string>((resolve) => {
-      run.answer = (text) => {
-        run.answer = null;
-        resolve(text);
-      };
-    });
-    this.sessions.setState(run.sessionId, SessionState.WaitingInput);
-    const text = await answer;
-    this.steps.waited(stepId, Date.now() - since);
-    this.resume(run);
-    return text;
-  }
-
-  /** An Approval for an edit or a command the Session's Access mode asks about; Full access asks about nothing. */
-  private async ask(run: Run, request: ApprovalRequest, stepId: string): Promise<Decision> {
-    if (run.accessMode === AccessMode.Full) return ApprovalStatus.Approved;
-    const since = Date.now();
-    run.waitingSince ??= since;
-    run.waits++;
-    this.sessions.setState(run.sessionId, SessionState.WaitingApproval);
-    const decision = await this.approvals.request({
-      ...request,
-      subagentId: request.subagentId ?? run.toolAgents.get(stepId) ?? null,
-    });
-    run.waits--;
-    this.steps.waited(stepId, Date.now() - since);
-    this.resume(run);
-    return decision;
-  }
-
-  /** Back to `working` once nothing is left to wait on. */
-  private resume(run: Run): void {
-    if (run.waits === 0 && run.answer === null) {
-      run.waitingSince = null;
-      this.sessions.setState(run.sessionId, SessionState.Working);
-    }
   }
 }

@@ -5,7 +5,7 @@ import {
   agentOf,
   type Effort,
   ErrorCode,
-  type Model,
+  type ModelId,
   type Page,
   type PrAction,
   RunOutcome,
@@ -56,7 +56,7 @@ export type OpenedPullRequest = Session['pull_requests'][number];
 
 export type NewSession = {
   kind: SessionKind;
-  model?: Model;
+  model?: ModelId;
   effort?: Effort;
   access_mode?: AccessMode;
   repoId?: string;

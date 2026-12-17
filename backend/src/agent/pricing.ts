@@ -12,13 +12,15 @@ const PRICES: { prefix: string; price: Price }[] = [
   { prefix: 'claude-sonnet', price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
   { prefix: 'claude-haiku', price: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } },
   { prefix: 'claude-fable', price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
+  // A ChatGPT plan's Codex runs have no published price per token: the console counts their tokens only.
+  { prefix: 'gpt-', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
 ];
 
 /**
  * The version of `PRICES`: add one with every price change. The Usage history keeps each row's cost at the prices it
  * was written at, under this number, so a change never rewrites the past.
  */
-export const PRICE_VERSION = 1;
+export const PRICE_VERSION = 2;
 
 /** A model the table does not know is priced like the dearest family, so an estimate is never too low. */
 const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 };

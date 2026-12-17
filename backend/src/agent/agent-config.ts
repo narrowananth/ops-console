@@ -2,6 +2,7 @@ import type { RelayConfig } from '../accounts/console-relay';
 import type { SignInEndpointsByAgent } from '../accounts/sign-in/agent-sign-ins';
 import type { UsageSource } from '../accounts/usage-source';
 import type { AgentSdk } from './agent-sdk';
+import type { CodexCommand } from './drivers/codex-app-server';
 
 export const AGENT_CONFIG = Symbol('AGENT_CONFIG');
 
@@ -21,4 +22,6 @@ export type AgentConfig = {
   relay?: RelayConfig;
   /** Where each agent's console sign-in goes; each provider's own when left out. */
   signIns?: SignInEndpointsByAgent;
+  /** What starts `codex app-server`: the pinned Codex CLI when left out; tests start a fake. */
+  codex?: CodexCommand;
 };
