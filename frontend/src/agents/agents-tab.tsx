@@ -570,7 +570,7 @@ function ProviderGroup({
   );
 }
 
-/** The accounts of an agent the console runs Sessions on, paused while CLIProxy picks Claude Code's. */
+/** The accounts of an agent the console runs Sessions on, paused while CLIProxy picks every agent's. */
 function AgentGroup({
   agent,
   list,
@@ -877,7 +877,7 @@ export function AccountsPane() {
           role="status"
           className="-mt-5 mb-8 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
         >
-          CLIProxy manages Claude Code accounts and quota now. Turn off Use CLIProxy to manage them here.
+          CLIProxy manages every agent's accounts and quota now. Turn off Use CLIProxy to manage them here.
         </div>
       )}
       {allDisabled(runnable) && !proxied && <AllDisabledBanner />}
@@ -907,7 +907,7 @@ export function AccountsPane() {
                 agent={agent}
                 list={mine}
                 pick={pickOf(agent)}
-                proxied={agent === Agent.Claude && proxied}
+                proxied={proxied}
                 onLink={setLinkFor}
                 onDialog={setSignIn}
               />

@@ -6,7 +6,9 @@ and Antigravity are reached through Claude Code instead: the run is Claude Code 
 Console relay sends that run's requests to the agent's provider with the account's own sign-in, translated from
 Anthropic's Messages API as CLIProxyAPI (MIT) translates them: OpenAI-compatible chat for DeepSeek, OpenAI's Responses
 API on the Grok CLI's chat proxy for Grok, Google's Cloud Code API for Gemini and Antigravity. The relay knows the run's agent and account from the run's key, not from the
-model's name.
+model's name. While Use CLIProxy is on, the same Claude Code run sends its requests to CLIProxy instead, which picks the
+agent's account by the model's name and translates the same way; DeepSeek, which CLIProxy has no sign-in for, pauses
+(`docs/specs/cliproxy-every-agent.md`).
 
 ## Consequences
 

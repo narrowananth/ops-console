@@ -16,6 +16,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AccountRow, AccountsService } from '../../accounts/accounts.service';
+import { CliProxyService } from '../../accounts/cliproxy.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { AgentSignIns } from '../../accounts/sign-in/agent-sign-ins';
 import type { UsageReading } from '../../accounts/usage-source';
@@ -191,6 +192,10 @@ function toml(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** The model provider a Codex run uses through CLIProxy, and the variable that carries CLIProxy's key. */
+const CLIPROXY_PROVIDER = 'cliproxy';
+const CLIPROXY_KEY_ENV = 'OPS_CONSOLE_CLIPROXY_KEY';
+
 /**
  * The Codex driver: runs each attempt on `codex app-server` (the pinned `@openai/codex`), one process per attempt with
  * one thread per Session, and turns its notifications and requests into the run's parts, steps, Approvals and usage.
@@ -216,6 +221,7 @@ export class CodexDriver implements AgentDriver {
     @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(RunHost) private readonly host: RunHost,
+    @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(CodexModels) private readonly catalog: CodexModels,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
@@ -258,8 +264,10 @@ export class CodexDriver implements AgentDriver {
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     // A retry on another account starts clean: the error that ends the run is this attempt's.
     run.error = undefined;
-    const tokens = await this.signIns.fresh(Agent.Codex, account.id);
-    if (tokens === null || tokens.account_id === null) {
+    // Through CLIProxy, which picks the ChatGPT account: no sign-in of the console's is used.
+    const proxy = await this.cliProxy.target();
+    const tokens = proxy === null ? await this.signIns.fresh(Agent.Codex, account.id) : null;
+    if (proxy === null && (tokens === null || tokens.account_id === null)) {
       run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
       return 'unauthorized';
     }
@@ -278,9 +286,21 @@ export class CodexDriver implements AgentDriver {
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
       ...mcp.config,
       ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
+      ...(proxy === null
+        ? []
+        : [
+            `model_provider=${toml(CLIPROXY_PROVIDER)}`,
+            `model_providers.${CLIPROXY_PROVIDER}=${toml({
+              name: 'CLIProxy',
+              base_url: `${proxy.baseUrl}/v1`,
+              env_key: CLIPROXY_KEY_ENV,
+              wire_api: 'responses',
+            })}`,
+          ]),
     ];
     const env = {
       ...mcp.env,
+      ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),
       ...(bridge === null
         ? {}
         : {
@@ -325,13 +345,22 @@ export class CodexDriver implements AgentDriver {
     run.lastMessageAt = Date.now();
     const unwatch = this.host.watchSilence(run);
     try {
-      await openSession(server, { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan });
+      await openSession(
+        server,
+        tokens === null || tokens.account_id === null
+          ? null
+          : { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan },
+      );
       if (folders.length > 0) {
         await server.request('skills/extraRoots/set', {
           extraRoots: folders.map((folder) => path.join(folder, 'skills')),
         });
       }
-      const model = await this.modelFor(run, server, session);
+      // CLIProxy serves the models its accounts have; the app-server's catalog is the ChatGPT plan's.
+      const model =
+        proxy === null
+          ? await this.modelFor(run, server, session)
+          : { id: session.model, name: session.model, efforts: [], isDefault: false };
       state.model = model.id;
       threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
       const started = turnHolderSchema.parse(

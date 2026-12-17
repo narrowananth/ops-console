@@ -17,7 +17,14 @@ const file = (name) => path.join(dir, name);
 const readJson = (name, fallback) => (existsSync(file(name)) ? JSON.parse(readFileSync(file(name), 'utf8')) : fallback);
 const log = (entry) => appendFileSync(file('log.jsonl'), `${JSON.stringify(entry)}\n`);
 
-log({ start: { args, codexHome: process.env.CODEX_HOME, toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null } });
+log({
+  start: {
+    args,
+    codexHome: process.env.CODEX_HOME,
+    toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null,
+    cliproxyKey: process.env.OPS_CONSOLE_CLIPROXY_KEY ?? null,
+  },
+});
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const notify = (method, params) => send({ method, params });

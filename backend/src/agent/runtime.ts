@@ -1104,7 +1104,8 @@ export class AgentRuntime implements OnModuleDestroy {
         // longer works resumes on the next signed-in account (Behavior 26a). Through CLIProxy a Claude Code limit or
         // refused key is CLIProxy's to handle: no account switch, no account signed out.
         const agent = this.agentOfSession(this.sessions.get(run.sessionId));
-        const proxied = this.cliProxy.enabled() && agent === Agent.Claude;
+        // Through CLIProxy every agent's limit and refused key is CLIProxy's to handle.
+        const proxied = this.cliProxy.enabled();
         let next = proxied
           ? null
           : result === ErrorCode.RateLimited

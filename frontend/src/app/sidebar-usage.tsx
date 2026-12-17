@@ -412,7 +412,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
     const mine = (list?.data ?? []).filter((account) => account.agent === agent);
     const pick = list?.meta.smart_pick_by_agent[agent]?.account_id ?? null;
     const pickId = mine.filter((account) => account.signed_in).length > 1 ? pick : null;
-    return { agent, accounts: ordered(mine, pickId), pickId, proxied: agent === Agent.Claude && hubOn };
+    return { agent, accounts: ordered(mine, pickId), pickId, proxied: hubOn };
   }).filter((group) => group.accounts.length > 0);
   // An agent without a driver lists its signed-in accounts apart, in `Agent` order.
   const others = AGENTS.filter((agent) => !RUNNABLE_AGENTS.includes(agent))
@@ -431,7 +431,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const active = accounts.find((account) => account.is_active && account.signed_in);
   const agent = active?.agent ?? Agent.Claude;
   const mine = groups.find((group) => group.agent === agent)?.accounts ?? [];
-  const proxied = agent === Agent.Claude && hubOn;
+  const proxied = hubOn;
   const connected = hub?.status === CliProxyStatus.Connected;
   // The dot takes the bars' colours: dark, and the accent once either window is past its mark.
   const hot =

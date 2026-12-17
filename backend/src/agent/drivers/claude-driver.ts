@@ -39,7 +39,7 @@ import {
 } from '@ops-console/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../../accounts/accounts.service';
-import { CliProxyService } from '../../accounts/cliproxy.service';
+import { CliProxyService, viaCliProxy } from '../../accounts/cliproxy.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall, mcpTool } from '../../action-log/classify';
@@ -394,7 +394,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       account,
       harness,
     );
-    // A harness run has no way to its provider but the Console relay.
+    // A harness run has no way to its provider but the Console relay or CLIProxy.
     if (harness !== null && options.env?.ANTHROPIC_BASE_URL === undefined) {
       run.failure = `${AGENT_NAME[harness.agent]} runs go through the Console relay, which is not running`;
       return 'upstream_failed';
@@ -629,7 +629,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
               .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
           }),
       ...(skillList === null ? {} : { skills: skillList }),
-      model: session.model,
+      model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(session.model) : session.model,
       effort: SDK_EFFORT[session.effort],
       permissionMode: PERMISSION_MODES[session.accessMode],
       allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
@@ -640,10 +640,16 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ...claudeEnv(configDir),
         ...(harness === null
           ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
-          : {
-              ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
-              ...harnessModels(session.model, harness.smallModel),
-            }),
+          : this.cliProxy.enabled()
+            ? // Through CLIProxy, which picks the agent's account and answers in Claude's format.
+              {
+                ...(await this.cliProxy.env()),
+                ...harnessModels(viaCliProxy(session.model), viaCliProxy(harness.smallModel)),
+              }
+            : {
+                ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
+                ...harnessModels(session.model, harness.smallModel),
+              }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),

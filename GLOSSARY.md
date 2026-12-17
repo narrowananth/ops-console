@@ -96,9 +96,10 @@ console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
-What signs the agent in to Claude: the Console relay, or CLIProxy while Use CLIProxy is on. No setting picks between
-them. With CLIProxy, runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
-tracks the quota; Auto-switch and Smart usage pause.
+What signs the agents in: the Console relay and the console's own sign-ins, or CLIProxy while Use CLIProxy is on. No
+setting picks between them. With CLIProxy, every agent's runs send CLIProxy's API key to a CLIProxy server on this Mac,
+and CLIProxy picks the account and tracks the quota; every agent's accounts, Auto-switch and Smart usage pause, and
+DeepSeek, which CLIProxy has no sign-in for, does not run.
 _Avoid_: proxy mode, account manager
 
 **Console relay**:

@@ -47,7 +47,7 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   return (
     <Section
       title="CLIProxy"
-      sub="Who signs Claude Code in: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
+      sub="Who signs every agent in: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage. DeepSeek pauses while CLIProxy is on."
     >
       <div className="divide-y divide-line">
         {mode === 'relay' && relay && !relay.serving && relay.fallbacks.length > 0 && (

@@ -245,7 +245,16 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * folder, which holds the conversations and the MCP servers.
    */
   forRun(agent: Agent = Agent.Claude): AccountRow {
-    if (agent === Agent.Claude && this.cliProxy.enabled()) {
+    // Through CLIProxy every agent's run goes on CLIProxy's accounts; the folder only keeps the conversation
+    // (docs/specs/cliproxy-every-agent.md). DeepSeek has no CLIProxy sign-in, so it waits for the hub to be off.
+    if (this.cliProxy.enabled()) {
+      if (agent === Agent.DeepSeek) {
+        throw new ApiError(
+          409,
+          ErrorCode.InvalidState,
+          'DeepSeek has no CLIProxy sign-in: turn off Use CLIProxy, or pick another agent',
+        );
+      }
       this.cliProxy.assertReady();
       const row = this.claudeFolder();
       if (!row) {
@@ -1014,7 +1023,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * (docs/specs/cross-agent-sessions.md). Null when Auto-switch and Smart usage are off or no other agent has room.
    */
   async switchAcross(tried: ReadonlySet<string>, leaving: Agent): Promise<AccountRow | null> {
-    if (!this.switching()) return null;
+    if (!this.switching() || this.cliProxy.enabled()) return null;
     const skip = new Set([...tried, ...this.rows(leaving).map((row) => row.id)]);
     await this.liveCheck(skip);
     const { ranked, unread } = this.order(skip, new Date());
@@ -1031,7 +1040,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * Nothing is made active (docs/specs/cross-agent-sessions.md).
    */
   carrierFor(agent: Agent): AccountRow | null {
-    if (!this.switching() || (agent === Agent.Claude && this.cliProxy.enabled())) return null;
+    if (!this.switching() || this.cliProxy.enabled()) return null;
     const now = new Date();
     const own = this.order(new Set(), now, agent);
     if (own.ranked.length + own.unread.length > 0 || this.spare(new Set(), now, agent).length > 0) return null;

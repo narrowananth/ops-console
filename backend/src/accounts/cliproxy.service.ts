@@ -6,6 +6,7 @@ import {
   cliProxySettingSchema,
   ErrorCode,
 } from '@ops-console/shared';
+import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
@@ -91,6 +92,23 @@ export class CliProxyService implements OnApplicationBootstrap {
     return this.view();
   }
 
+  /** The models CLIProxy's accounts serve, each with the provider that owns it; empty when it cannot be read. */
+  async models(): Promise<{ id: string; owner: string }[]> {
+    const target = await this.target().catch(() => null);
+    if (target === null) return [];
+    try {
+      const response = await fetch(`${target.baseUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${target.key}`, 'x-api-key': target.key },
+        signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      });
+      if (response.status !== 200) return [];
+      const listed = modelListSchema.safeParse(await response.json());
+      return listed.success ? listed.data.data.map((one) => ({ id: one.id, owner: one.owned_by ?? '' })) : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Asks CLIProxy for its models with the saved key: it answers 200 to a key in its `access.api-keys`. */
   async check(): Promise<CliProxy> {
     const key = await this.keychain.get(CLIPROXY_KEY);
@@ -128,6 +146,18 @@ export class CliProxyService implements OnApplicationBootstrap {
     return { ANTHROPIC_BASE_URL: base(address), ANTHROPIC_AUTH_TOKEN: key };
   }
 
+  /**
+   * Where a Codex run sends its requests through CLIProxy: its address, for CLIProxy's Responses API, and the key; null
+   * while the hub is off (docs/specs/cliproxy-every-agent.md).
+   */
+  async target(): Promise<{ baseUrl: string; key: string } | null> {
+    const { enabled, address } = this.setting();
+    if (!enabled) return null;
+    const key = await this.keychain.get(CLIPROXY_KEY);
+    if (key === null) throw noKey();
+    return { baseUrl: base(address), key };
+  }
+
   private async keyExists(): Promise<boolean> {
     this.hasKey ??= (await this.keychain.get(CLIPROXY_KEY)) !== null;
     return this.hasKey;
@@ -136,5 +166,14 @@ export class CliProxyService implements OnApplicationBootstrap {
 
 const base = (address: string) => address.trim().replace(/\/+$/, '');
 
+/** CLIProxy's `GET /v1/models`: OpenAI's model list, each with the provider that owns it. */
+const modelListSchema = z.object({ data: z.array(z.object({ id: z.string(), owned_by: z.string().optional() })) });
+
 const noKey = () =>
   new ApiError(409, ErrorCode.InvalidState, 'CLIProxy has no API key: add one in Settings › Accounts');
+
+/**
+ * A model's id as CLIProxy names it: the console's Antigravity ids carry `antigravity-` before CLIProxy's, which no
+ * other provider's id starts with.
+ */
+export const viaCliProxy = (model: string): string => model.replace(/^antigravity-/, '');

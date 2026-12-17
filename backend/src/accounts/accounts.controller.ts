@@ -1,23 +1,43 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
 import {
+  AGENT_MODELS,
   Agent,
   type AgentModel,
   accountPatchSchema,
   addAccountSchema,
+  agentOf,
   type ClaudeAccount,
+  Effort,
   HARNESS_AGENTS,
   signInCodeSchema,
   startLoginSchema,
   type UsageRead,
 } from '@ops-console/shared';
 import { z } from 'zod';
-import { AGENT_DRIVERS_SUPPORTED, modelsOf } from '../agent/drivers/agent-driver';
+import { AGENT_DRIVERS_SUPPORTED, AGENT_EFFORTS, modelsOf } from '../agent/drivers/agent-driver';
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
 import { AccountsService } from './accounts.service';
+import { CliProxyService } from './cliproxy.service';
 
 const idParams = z.object({ id: z.string().min(1) });
+
+/**
+ * CLIProxy's models as the pickers list them: each under the agent whose ids it has, Antigravity's (owned by
+ * `antigravity`) with the console's `antigravity-` before them. An id no agent names, and DeepSeek's, are left out:
+ * DeepSeek does not run through CLIProxy.
+ */
+export function proxiedModels(served: { id: string; owner: string }[]): AgentModel[] {
+  return served.flatMap(({ id, owner }) => {
+    const antigravity = owner === 'antigravity';
+    const own = antigravity ? `antigravity-${id}` : id;
+    const agent = antigravity ? Agent.Antigravity : agentOf(own);
+    if (agent === Agent.DeepSeek || (agent === Agent.Claude && !own.startsWith('claude-'))) return [];
+    const listed = AGENT_MODELS.find((one) => one.id === own);
+    return [{ id: own, agent, name: listed?.name ?? id, efforts: AGENT_EFFORTS[agent] ?? Object.values(Effort) }];
+  });
+}
 
 @Controller('agent-accounts')
 export class AccountsController {
@@ -25,6 +45,7 @@ export class AccountsController {
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CodexModels) private readonly codexModels: CodexModels,
     @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
+    @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
   ) {}
 
   @Get()
@@ -38,6 +59,8 @@ export class AccountsController {
    */
   @Get('models')
   async models(): Promise<{ data: AgentModel[] }> {
+    // Through CLIProxy, the models its accounts serve, for every agent that runs through it.
+    if (this.cliProxy.enabled()) return { data: proxiedModels(await this.cliProxy.models()) };
     const signedIn = new Set(this.accounts.list().data.flatMap((one) => (one.signed_in ? [one.agent] : [])));
     const lists = await Promise.all(
       AGENT_DRIVERS_SUPPORTED.filter((agent) => signedIn.has(agent)).map((agent) =>

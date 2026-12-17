@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Effort, Model, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { SessionsService } from '../src/agent/sessions.service';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
+import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir } from './helpers';
 
@@ -289,6 +291,26 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(edited.body.error.message).toBe('a message of a Session that moved to or from Codex cannot be edited');
     const forked = await api(daemon).post(`/sessions/${id}/messages/${first}/fork`);
     expect(forked.status).toBe(409);
+  });
+});
+
+describe('a Codex Session through CLIProxy', () => {
+  it("sends its requests to CLIProxy's Responses API with CLIProxy's key, and uses no ChatGPT sign-in", async () => {
+    const { daemon, codex } = await start();
+    await daemon.app.get<Keychain>(KEYCHAIN).set(CLIPROXY_KEY, 'sk-cliproxy-test');
+    await api(daemon).patch('/settings', { cliproxy: { enabled: true, address: 'http://127.0.0.1:8317' } });
+    await codex.script([[{ text: 'Through CLIProxy.' }]]);
+    const id = daemon.createSession({ model: Model.GptLuna, access_mode: AccessMode.Full });
+
+    expect(await converse(daemon, id, 'hi')).toMatchObject({ state: 'idle', agent: Agent.Codex, model: Model.GptLuna });
+    const [started] = (await codex.log()).flatMap((one) =>
+      'start' in one ? [one.start as { args: string[]; cliproxyKey: string | null }] : [],
+    );
+    expect(started?.args).toContain('model_provider="cliproxy"');
+    expect(started?.args.join(' ')).toContain('"base_url" = "http://127.0.0.1:8317/v1"');
+    expect(started?.args.join(' ')).not.toContain('sk-cliproxy-test');
+    expect(started?.cliproxyKey).toBe('sk-cliproxy-test');
+    expect(await codex.sent('account/login/start')).toHaveLength(0);
   });
 });
 

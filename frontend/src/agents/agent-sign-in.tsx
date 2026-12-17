@@ -176,7 +176,9 @@ function AddAccountCard({
     <li className="flex min-w-0 flex-col gap-1">
       <MenuButton
         label={`Add a ${name} account`}
-        title={paused ? 'CLIProxy manages Claude Code accounts now. Turn off Use CLIProxy to add one here.' : undefined}
+        title={
+          paused ? "CLIProxy manages every agent's accounts now. Turn off Use CLIProxy to add one here." : undefined
+        }
         disabled={paused || pending}
         className="w-full"
         width="w-60"
@@ -227,7 +229,7 @@ export function AddAccountGrid({
             key={agent}
             agent={agent}
             waiting={list.some((account) => account.agent === agent && account.signing_in)}
-            paused={agent === Agent.Claude && proxied}
+            paused={proxied}
             onClaudeLink={onClaudeLink}
             onDialog={onDialog}
           />

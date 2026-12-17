@@ -22,12 +22,23 @@ async function start(options: Parameters<typeof startAgentDaemon>[0] = {}) {
   return daemon;
 }
 
+/** What the stand-in's accounts serve: a model of each provider, one no agent names, and a DeepSeek one. */
+const SERVED = [
+  { id: 'claude-opus-5-5', owned_by: 'anthropic' },
+  { id: 'gpt-6-luna', owned_by: 'openai' },
+  { id: 'gemini-3.5-flash', owned_by: 'google' },
+  { id: 'grok-4.7', owned_by: 'xai' },
+  { id: 'gemini-3-flash', owned_by: 'antigravity' },
+  { id: 'deepseek-v4-pro', owned_by: 'devin' },
+  { id: 'kimi-k3', owned_by: 'kimi' },
+];
+
 /** A stand-in for CLIProxy: `/v1/models` answers 200 to `KEY` only. */
 async function fakeCliProxy(): Promise<string> {
   const server = createServer((req, res) => {
     const ok = req.url === '/v1/models' && req.headers.authorization === `Bearer ${KEY}`;
     res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(ok ? { data: [{ id: 'claude-opus-5-5' }] } : { error: 'unauthorized' }));
+    res.end(JSON.stringify(ok ? { data: SERVED } : { error: 'unauthorized' }));
   });
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -151,5 +162,39 @@ describe('CLIProxy as the Claude account hub', () => {
     const removed = await api(daemon).delete('/cliproxy/key');
     expect(removed.body.data).toMatchObject({ enabled: false, has_key: false, status: 'no_key' });
     expect(await daemon.app.get<Keychain>(KEYCHAIN).get(CLIPROXY_KEY)).toBeNull();
+  });
+
+  it("runs every agent through CLIProxy while on: its models, a harness agent's run, and DeepSeek paused", async () => {
+    const daemon = await start();
+    const address = await fakeCliProxy();
+    await api(daemon).put('/cliproxy/key', { key: KEY });
+    await api(daemon).patch('/settings', { cliproxy: { enabled: true, address } });
+
+    // The picker lists what CLIProxy's accounts serve, under each agent; DeepSeek's and an unknown one are left out.
+    const models = (await api(daemon).get('/agent-accounts/models')).body.data as { id: string; agent: string }[];
+    expect(models.map((one) => [one.agent, one.id])).toEqual([
+      ['claude', 'claude-opus-5-5'],
+      ['codex', 'gpt-6-luna'],
+      ['gemini', 'gemini-3.5-flash'],
+      ['grok', 'grok-4.7'],
+      ['antigravity', 'antigravity-gemini-3-flash'],
+    ]);
+
+    // An Antigravity run goes to CLIProxy under CLIProxy's model id, with no Antigravity account of the console's.
+    const ended = await converse(daemon, daemon.createSession({ model: 'antigravity-gemini-3-flash' }), 'hello');
+    expect(ended.state).toBe('idle');
+    const call = daemon.sdk.calls.at(-1);
+    expect(call?.options.model).toBe('gemini-3-flash');
+    expect(call?.options.env).toMatchObject({
+      ANTHROPIC_BASE_URL: address,
+      ANTHROPIC_AUTH_TOKEN: KEY,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'gemini-3-flash',
+    });
+
+    const deepseek = daemon.createSession({ model: 'deepseek-chat' });
+    const refused = await api(daemon).post(`/sessions/${deepseek}/messages`, { text: 'hello' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toMatch(/^DeepSeek has no CLIProxy sign-in/);
+    expect(daemon.sdk.calls).toHaveLength(1);
   });
 });

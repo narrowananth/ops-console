@@ -225,13 +225,16 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
     body: { cliproxy: { enabled: true, address: 'http://127.0.0.1:8317' } },
   });
   await expect(page.getByRole('status')).toHaveText(
-    'CLIProxy manages Claude Code accounts and quota now. Turn off Use CLIProxy to manage them here.',
+    "CLIProxy manages every agent's accounts and quota now. Turn off Use CLIProxy to manage them here.",
   );
   // The accounts and their switching are out of reach.
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).toBeDisabled();
+  // Every agent runs through CLIProxy: none of their cards adds an account here.
+  for (const agent of ['Claude Code', 'Codex', 'Google Gemini', 'Grok', 'DeepSeek', 'Antigravity']) {
+    await expect(page.getByRole('button', { name: `Add a ${agent} account` })).toBeDisabled();
+  }
   await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('CLIProxy');
   await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('connected');
 
