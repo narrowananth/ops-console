@@ -24,12 +24,13 @@ type Seen = { method: string; path: string; headers: IncomingHttpHeaders; body: 
 /**
  * A stand-in for DeepSeek's OpenAI-compatible API. A chat completion streams a call to the request's first tool, then,
  * once the call's result comes back, text; with no tools it streams text. Keys in `limited` get a 429 with a
- * Retry-After, keys in `refused` a 401.
+ * Retry-After, keys in `refused` a 401, keys in `broke` the 402 of an empty balance.
  */
 class FakeDeepSeek {
   readonly seen: Seen[] = [];
   readonly limited = new Set<string>();
   readonly refused = new Set<string>();
+  readonly broke = new Set<string>();
   /** `GET /models` answers 500. */
   modelsFail = false;
   models = ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-pro'];
@@ -61,6 +62,7 @@ class FakeDeepSeek {
       response.end(JSON.stringify(value));
     };
     if (this.refused.has(key)) return reply(401, { error: { message: 'Authentication Fails (invalid key)' } });
+    if (this.broke.has(key)) return reply(402, { error: { message: 'Insufficient Balance' } });
     if (method === 'GET' && path === '/models') {
       if (this.modelsFail) return reply(500, { error: { message: 'down' } });
       return reply(200, { object: 'list', data: this.models.map((id) => ({ id, object: 'model' })) });
@@ -325,6 +327,21 @@ describe('DeepSeek through the Claude Code harness', () => {
     expect(deepseek.completions().map(keyOf)).toEqual(['sk-ds-one', 'sk-ds-two']);
     const relay = (await api(daemon).get('/relay')).body.data as { fallbacks: { account_id: string }[] };
     expect(relay.fallbacks.map((one) => one.account_id)).toEqual([first]);
+  });
+
+  it('ends the run at once with DeepSeek’s reason when every account is refused, and again on the next run', async () => {
+    const { daemon, deepseek } = await start();
+    await addDeepSeek(daemon, 'sk-ds-one');
+    deepseek.broke.add('sk-ds-one');
+    daemon.sdk.script({ callModel: {} });
+    daemon.sdk.script({ callModel: {} });
+    const id = deepSeekSession(daemon);
+
+    expect((await converse(daemon, id, 'hi')).state).toBe('failed');
+    // A 400 Claude Code does not retry, carrying the provider's words; the skipped account's reason on the next run.
+    expect((await converse(daemon, id, 'again')).state).toBe('failed');
+    expect(daemon.sdk.modelAnswers).toEqual([400, 400]);
+    expect(deepseek.completions().map(keyOf)).toEqual(['sk-ds-one']);
   });
 
   it("lists DeepSeek's models from its /models, and the console's own when that fails", async () => {

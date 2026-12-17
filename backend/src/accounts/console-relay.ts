@@ -138,6 +138,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     this.harness = new HarnessRelay(accounts, signIns, routes, {
       skipped: () => this.skipped(),
       skip: (account, reason) => this.skip(account, reason),
+      skipReason: (accountId) => this.cooling.get(accountId)?.reason ?? null,
     });
   }
 

@@ -14,6 +14,8 @@ export type RelayKey = { sessionId: string; agent: Agent; accountId: string | nu
 export type RelayHooks = {
   skipped(): Set<string>;
   skip(account: AccountRow, reason: string): void;
+  /** Why the relay skips the account now; null when it does not. */
+  skipReason(accountId: string): string | null;
 };
 
 /**
@@ -59,7 +61,12 @@ export class HarnessRelay {
     for (let account = this.pick(key, tried); ; account = this.pick(key, tried)) {
       if (account === null) {
         if (limitedUntil !== null) return limited(response, name, limitedUntil);
-        return deny(response, 401, 'authentication_error', refused ?? `no ${name} account is signed in and enabled`);
+        // The provider's own reason ends the run at once: Claude Code retries a 401 for minutes, and a refusal such as
+        // an empty balance or a retired client is no sign-in it could mend.
+        const reason = refused ?? this.skippedReason(agent);
+        if (reason !== null)
+          return deny(response, 400, 'invalid_request_error', `${name} refused the request: ${reason}`);
+        return deny(response, 401, 'authentication_error', `no ${name} account is signed in and enabled`);
       }
       tried.add(account.id);
       const tokens: ProviderTokens | null = await this.signIns.fresh(agent, account.id).catch(() => null);
@@ -114,6 +121,16 @@ export class HarnessRelay {
    * The account a request goes on: the one the run started on while it can take requests, else the agent's best other
    * one with room, without making it active.
    */
+  /** The reason of an account of `agent` the relay skips now, as the provider gave it. */
+  private skippedReason(agent: Agent): string | null {
+    for (const id of this.hooks.skipped()) {
+      const account = this.accounts.get(id);
+      const reason = this.hooks.skipReason(id);
+      if (account.agent === agent && reason !== null) return `${account.label}: ${reason}`;
+    }
+    return null;
+  }
+
   private pick(key: RelayKey, tried: ReadonlySet<string>): AccountRow | null {
     const skip = new Set([...tried, ...this.hooks.skipped()]);
     const bound = key.accountId === null ? null : this.accounts.find(key.accountId);
