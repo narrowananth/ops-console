@@ -4,7 +4,6 @@ import {
   Effort,
   type Failure,
   FailureKind,
-  Model,
   PHASE_ORDER,
   RunHealth,
   RunOutcome,
@@ -13,6 +12,7 @@ import {
   type Session,
   SessionKind,
 } from '@ops-console/shared';
+import { modelFamily, modelFullName } from '../lib/model-names';
 import { pullRequestPath, sessionPath } from '../workspace/links';
 
 /** How each health reads on the Agent runs page: its words, and the colors every part of a card takes. */
@@ -139,7 +139,7 @@ export function usageTip(run: AgentRun): string {
     `Main agent: ${kinds(usage.main.tokens)} = ${money(usage.main.cost_usd)}`,
     `Subagents: ${kinds(usage.subagents.tokens)} = ${money(usage.subagents.cost_usd)}`,
   ];
-  if (usage.models.length > 0) lines.push(`Models: ${usage.models.join(', ')}`);
+  if (usage.models.length > 0) lines.push(`Models: ${usage.models.map((id) => modelFullName(id)).join(', ')}`);
   if (usage.reported_cost_usd !== null && Math.abs(usage.reported_cost_usd - usage.total.cost_usd) >= 0.01) {
     lines.push(`The SDK reported ${money(usage.reported_cost_usd)}. The console prices the counts itself.`);
   }
@@ -216,20 +216,8 @@ export const ACCESS_NAME: Record<AccessMode, string> = {
   [AccessMode.Full]: 'Full',
 };
 
-export const MODEL_NAME: Record<Model, string> = {
-  [Model.Opus]: 'Opus',
-  [Model.Sonnet]: 'Sonnet',
-  [Model.Haiku]: 'Haiku',
-  [Model.Fable]: 'Fable',
-};
-
-/** A model id as the lists name it: its family when the console knows it, else the id. */
-export function modelName(id: string): string {
-  const family = Object.entries(MODEL_NAME).find(([model]) => model === id)?.[1];
-  if (family) return family;
-  const loose = ['opus', 'sonnet', 'haiku', 'fable'].find((word) => id.toLowerCase().includes(word));
-  return loose ? loose.replace(/^./, (c) => c.toUpperCase()) : id;
-}
+/** A model id as the lists name it: Claude's by family, any other by its short name; never the raw id. */
+export const modelName = modelFamily;
 
 export const EFFORT_NAME: Record<Effort, string> = {
   [Effort.Low]: 'Low',

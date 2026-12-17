@@ -2,6 +2,7 @@ import type { AgentRun, RunDetail, RunFacts, RunPurpose } from '@ops-console/sha
 import { accountNameOf } from '@ops-console/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
 import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
@@ -15,7 +16,6 @@ import {
   clock,
   EFFORT_NAME,
   KIND_NAME,
-  MODEL_NAME,
   modelName,
   money,
   PURPOSE_NAME,
@@ -113,7 +113,9 @@ function mixOf(models: RunFacts['models']): { text: string; tip: string } | null
   const share = (one: RunFacts['models'][number]) => Math.round(((byCost ? one.cost_usd : one.tokens) / total) * 100);
   return {
     text: models.map((one) => `${modelName(one.model)} ${share(one)}%`).join(' · '),
-    tip: models.map((one) => `${one.model}: ${tokens(one.tokens)} tok · ${money(one.cost_usd)}`).join('\n'),
+    tip: models
+      .map((one) => `${modelFullName(one.model)}: ${tokens(one.tokens)} tok · ${money(one.cost_usd)}`)
+      .join('\n'),
   };
 }
 
@@ -150,7 +152,7 @@ export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id
           ][])
         : []),
     ['Started', run.started_at ? clock(run.started_at) : '—'],
-    ['Model', MODEL_NAME[session.model]],
+    ['Model', modelName(session.model)],
     ['Effort', EFFORT_NAME[session.effort]],
     ...(mix ? ([['Models used', mix.text, mix.tip]] as [string, string, string][]) : []),
     ...(facts?.purpose

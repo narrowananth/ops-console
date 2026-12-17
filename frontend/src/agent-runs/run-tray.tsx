@@ -36,7 +36,7 @@ import {
   clock,
   HEALTH,
   KIND_NAME,
-  MODEL_NAME,
+  modelName,
   PlayIcon,
   placeOf,
   titleOf,
@@ -194,7 +194,7 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
     ['Kind', KIND_NAME[session.kind]],
     [run.running ? 'Started' : 'Ended', clock((run.running ? run.started_at : run.finished_at) ?? session.created_at)],
     ['Access', ACCESS_NAME[session.access_mode]],
-    ['Model', MODEL_NAME[session.model]],
+    ['Model', modelName(session.model)],
     ...(account ? ([['Account', account.email ?? account.label]] as [string, string][]) : []),
     ...(run.cost_usd !== null ? ([['Usage', usageLine(run.tokens, run.cost_usd)]] as [string, string][]) : []),
   ];

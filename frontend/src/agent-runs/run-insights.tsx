@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
+import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useRunInsights } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { sessionPath } from '../workspace/links';
@@ -114,7 +115,7 @@ function chipLabel(key: Dimension, filters: Filters, report: Report | undefined,
       return `Repo: ${id === 'none' ? 'No Repo' : id === 'deleted' ? 'Deleted Sessions' : (named ?? 'Removed Repo')}`;
     }
     case 'model':
-      return `Model: ${filters.model}`;
+      return `Model: ${filters.model === null ? '' : modelFullName(filters.model)}`;
     case 'agent':
       return `Subagent: ${filters.agent}`;
     case 'cell':
@@ -536,7 +537,7 @@ function Dashboard({
               .sort((a, b) => b.cost_usd - a.cost_usd)
               .map((one) => ({
                 key: one.model,
-                label: one.model === '' ? 'Not split by model (earlier runs)' : one.model,
+                label: one.model === '' ? 'Not split by model (earlier runs)' : modelFullName(one.model),
                 value: one.cost_usd,
                 shown: money(one.cost_usd),
                 still: one.model === '',

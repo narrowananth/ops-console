@@ -1423,7 +1423,7 @@ test('Insights adds up the range, every mark filters every panel, and a failed c
   await expect(region('By work')).toContainText('Your messages (chat)');
   await expect(region('Latest failures')).toContainText('in fork abcdef1');
   await expect(region('Repos')).toContainText('Deleted Sessions');
-  await expect(region('Models')).toContainText('claude-sonnet-5-5');
+  await expect(region('Models')).toContainText('Claude Sonnet 5.5');
   await expect(region('Every split')).toHaveCount(0);
 
   // A subagent row filters every panel; its chip removes it, and Esc clears them all.

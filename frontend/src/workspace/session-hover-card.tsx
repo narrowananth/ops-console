@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { MODEL_NAME } from '../agent-runs/run-look';
+import { modelName } from '../agent-runs/run-look';
 import { consoleRect, consoleWindow } from '../app/ui-store';
 import { BranchIcon, FolderIcon, PullRequestIcon } from '../components/ui/icons';
 import { useRepoPullRequests } from '../lib/queries';
@@ -202,7 +202,7 @@ export function SessionCard({
       )}
       <div className="text-neutral-700">{stateTip}</div>
       <div className="text-neutral-700">
-        {MODEL_NAME[session.model]} · {session.effort} effort · {session.access_mode.replace('_', ' ')} access
+        {modelName(session.model)} · {session.effort} effort · {session.access_mode.replace('_', ' ')} access
       </div>
       <div className="text-neutral-600">
         Started {new Date(session.created_at).toLocaleString()} · active{' '}

@@ -1,10 +1,10 @@
 import {
-  AGENT_MODELS,
   AGENT_NAME,
   Agent,
   type AgentAccountsSetting,
   agentOf,
   type ClaudeAccount,
+  Effort,
   type Model,
   RUNNABLE_AGENTS,
   type SessionDefaults,
@@ -21,6 +21,7 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
+import { modelFullName } from '../lib/model-names';
 import {
   useActivateAccount,
   useAgentAccounts,
@@ -45,7 +46,7 @@ import {
   useBeginSignIn,
 } from './agent-sign-in';
 import { CliProxyHub } from './cliproxy-hub';
-import { ACCESS_MODES, AGENTS, EFFORTS, useModelOptions } from './options';
+import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, useModelOptions } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -500,17 +501,6 @@ const DEFAULT_ICONS: Record<'agent' | keyof SessionDefaults, ReactNode> = {
   ),
 };
 
-/** The agents a new Session may start on: those with a driver; the others say when they arrive. */
-const AGENT_OPTIONS: DropdownOption<Agent>[] = AGENTS.map((agent) => {
-  const runnable = RUNNABLE_AGENTS.includes(agent);
-  return {
-    value: agent,
-    label: AGENT_NAME[agent],
-    description: runnable ? 'Runs new sessions' : `${AGENT_NAME[agent]} arrives with its agent driver`,
-    disabled: !runnable,
-  };
-});
-
 /** Greyed and out of reach, keyboard included, while CLIProxy manages the accounts. */
 function Paused({ paused, children }: { paused: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -698,7 +688,44 @@ function DefaultRow({
 function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
   const patch = usePatchSettings();
   const agent = agentOf(defaults.model);
-  const models = useModelOptions(agent);
+  const offered = useModelOptions(null, false);
+  const models = offered.filter((one) => one.agent === agent);
+  const named = offered.map((one) => ({ id: one.value, name: one.label }));
+  // A saved model the account's plan does not offer keeps its name, with a note, until another is picked.
+  const offPlan = !models.some((one) => one.value === defaults.model);
+  const modelOptions: DropdownOption<string>[] = offPlan
+    ? [
+        ...models,
+        {
+          value: defaults.model,
+          label: modelFullName(defaults.model, named),
+          description: 'Not on your plan: pick another',
+          disabled: true,
+        },
+      ]
+    : models;
+  const efforts = EFFORTS.filter((one) =>
+    (
+      models.find((it) => it.value === defaults.model)?.efforts ??
+      MODELS.find((it) => it.value === defaults.model)?.efforts ??
+      Object.values(Effort)
+    ).includes(one.value),
+  );
+  // An agent with a driver and models on offer can be picked; the others say when they arrive.
+  const agentOptions: DropdownOption<Agent>[] = AGENTS.map((one) => {
+    const runs = RUNNABLE_AGENTS.includes(one);
+    const has = offered.some((model) => model.agent === one);
+    return {
+      value: one,
+      label: AGENT_NAME[one],
+      description: !runs
+        ? `${AGENT_NAME[one]} arrives with its agent driver`
+        : has
+          ? 'Runs new sessions'
+          : `Sign in to a ${AGENT_NAME[one]} account first`,
+      disabled: !runs || !has,
+    };
+  });
   const save = (change: Partial<SessionDefaults>) => patch.mutate({ session_defaults: { ...defaults, ...change } });
   return (
     <Section
@@ -710,19 +737,29 @@ function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
           <Dropdown
             label="Default agent"
             value={agent}
-            options={AGENT_OPTIONS}
+            options={agentOptions}
             onChange={(next) => {
-              const first = AGENT_MODELS.find((model) => model.agent === next);
-              if (first) save({ model: first.id });
+              const first = offered.find((model) => model.agent === next && !model.disabled);
+              if (!first) return;
+              const effort = first.efforts.includes(defaults.effort) ? defaults.effort : first.efforts.at(-1);
+              save({ model: first.value as Model, ...(effort ? { effort } : {}) });
             }}
             className="w-52"
           />
         </DefaultRow>
-        <DefaultRow icon={DEFAULT_ICONS.model} label="Default model" description="Model new sessions start with.">
+        <DefaultRow
+          icon={DEFAULT_ICONS.model}
+          label="Default model"
+          description={
+            offPlan
+              ? `${modelFullName(defaults.model, named)} is not on your plan; pick another.`
+              : 'Model new sessions start with.'
+          }
+        >
           <Dropdown
             label="Default model"
             value={defaults.model as string}
-            options={models}
+            options={modelOptions}
             onChange={(model) => save({ model: model as Model })}
             className="w-52"
           />
@@ -735,7 +772,7 @@ function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
           <Dropdown
             label="Default effort"
             value={defaults.effort}
-            options={EFFORTS}
+            options={efforts}
             onChange={(effort) => save({ effort })}
             className="w-52"
           />
@@ -828,7 +865,8 @@ export function AccountsPane() {
         <AddAccountGrid list={list} proxied={proxied} onClaudeLink={setLinkFor} onDialog={setSignIn} />
         {AGENTS.map((agent) => {
           const mine = list.filter((account) => account.agent === agent);
-          if (RUNNABLE_AGENTS.includes(agent)) {
+          // Claude Code's group always shows, with CLIProxy's pause; another agent's once it has an account.
+          if (RUNNABLE_AGENTS.includes(agent) && (agent === Agent.Claude || mine.length > 0)) {
             return (
               <AgentGroup
                 key={agent}

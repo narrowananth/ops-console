@@ -1,7 +1,7 @@
 import { type Repo, type Session, SessionKind, SessionState, SubagentStatus } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
-import { MODEL_NAME } from '../agent-runs/run-look';
+import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
@@ -396,7 +396,7 @@ function SessionRow({
               <span className="flex-1" />
             )}
             <PullRequestChip session={session} />
-            <span className="flex-none">{MODEL_NAME[session.model]}</span>
+            <span className="flex-none">{modelName(session.model)}</span>
           </span>
         </button>
       </HoverCard>

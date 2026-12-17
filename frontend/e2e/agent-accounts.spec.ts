@@ -31,10 +31,16 @@ const account = (id: string, email: string, change: Record<string, unknown> = {}
   ...change,
 });
 
-/** What `GET /agent-accounts/models` answers: Claude Code's models under names the console does not use itself. */
+const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'];
+
+/**
+ * What `GET /agent-accounts/models` answers for the agents with a signed-in account: two of Claude Code's models, and
+ * the one model a free Codex plan offers, with the efforts it takes.
+ */
 const SERVED = [
-  { id: 'claude-opus-5-5', agent: 'claude', name: 'Claude Opus 5.5 (served)', efforts: ['low', 'high'] },
-  { id: 'claude-sonnet-5-5', agent: 'claude', name: 'Claude Sonnet 5.5 (served)', efforts: ['low', 'high'] },
+  { id: 'claude-opus-5-5', agent: 'claude', name: 'Claude Opus 5.5', efforts: ALL_EFFORTS },
+  { id: 'claude-sonnet-5-5', agent: 'claude', name: 'Claude Sonnet 5.5', efforts: ALL_EFFORTS },
+  { id: 'gpt-6-luna', agent: 'codex', name: 'GPT 6.0 Luna', efforts: ['low', 'medium', 'high'] },
 ];
 
 const LINK = 'https://claude.example.com/cai/oauth/authorize?code=true&state=fake-state';
@@ -168,7 +174,11 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
       return route.fulfill({ json: { data: list.find((one) => path.includes(one.id)) } });
     return route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'no such route' } } });
   });
-  await page.route('**/api/agent-accounts/models', (route) => route.fulfill({ json: { data: SERVED } }));
+  await page.route('**/api/agent-accounts/models', (route) =>
+    route.fulfill({
+      json: { data: SERVED.filter((model) => list.some((one) => one.agent === model.agent && one.signed_in)) },
+    }),
+  );
   // A provider page a browser sign-in opens in a new tab.
   await page.context().route('https://auth.example.com/**', (route) => route.fulfill({ body: 'Sign in' }));
   return sent;
@@ -257,6 +267,20 @@ async function routeSession(page: Page, change: Record<string, unknown> = {}) {
   return warmed;
 }
 
+/** Answers the Session's PATCHes with the change applied, and returns their bodies. */
+async function recordPatches(page: Page): Promise<unknown[]> {
+  const patches: unknown[] = [];
+  let current = session();
+  await page.route('**/api/sessions/s1', (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    const body = route.request().postDataJSON();
+    patches.push(body);
+    current = { ...current, ...body };
+    return route.fulfill({ json: { data: current } });
+  });
+  return patches;
+}
+
 test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agent, switching, then the defaults', async ({
   page,
 }) => {
@@ -305,7 +329,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
   const agents = page.getByRole('listbox', { name: 'Default agent' });
   await expect(agents.getByRole('option')).toHaveText([
     /Claude Code/,
-    /Codex.*arrives with its agent driver/,
+    /Codex.*Sign in to a Codex account first/,
     /Google Gemini.*arrives with its agent driver/,
     /Grok.*arrives with its agent driver/,
     /DeepSeek.*arrives with its agent driver/,
@@ -319,7 +343,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
   const models = page.getByRole('listbox', { name: 'Default model' });
   await expect(models.getByRole('group')).toHaveCount(1);
   await expect(
-    models.getByRole('group', { name: 'Claude Code' }).getByRole('option', { name: /Claude Opus 5\.5 \(served\)/ }),
+    models.getByRole('group', { name: 'Claude Code' }).getByRole('option', { name: /Claude Opus 5\.5/ }),
   ).toBeVisible();
 });
 
@@ -510,19 +534,27 @@ test('a browser sign-in whose port is busy says so and offers a sign-in link', a
   expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-codex/logins', body: { via: 'link' } });
 });
 
-test("a Codex account's row has Claude Code's actions, without usage until Codex has its driver", async ({ page }) => {
+test("every agent's rows have Claude Code's actions; an agent without a driver shows no usage", async ({ page }) => {
   const sent = await routeAccounts(page, [
     ...TWO,
     account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' }),
     account('c2', 'two@example.com', { agent: 'codex', plan: 'pro', is_active: true }),
+    account('g1', 'me@example.com', { agent: 'gemini', plan: 'free' }),
   ]);
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
 
   const codex = page.getByRole('region', { name: 'Codex accounts' });
   const row = codex.getByRole('listitem', { name: 'dev@example.com' });
   await expect(row).toContainText('plus');
-  await expect(row).toContainText('Signed in. Sessions on Codex arrive with its agent driver.');
-  await expect(row).not.toContainText('5-hour');
+  await expect(row).toContainText('5-hour');
+  const gemini = page
+    .getByRole('region', { name: 'Google Gemini accounts' })
+    .getByRole('listitem', { name: 'me@example.com' });
+  await expect(gemini).toContainText('Signed in. Sessions on Google Gemini arrive with its agent driver.');
+  await expect(gemini).not.toContainText('5-hour');
+  for (const button of ['Sign in again', 'Sign out', 'Use me@example.com', 'Refresh me@example.com']) {
+    await expect(gemini.getByRole('button', { name: button })).toBeVisible();
+  }
   for (const name of ['Sign in again', 'Sign out', 'Use dev@example.com', 'Refresh dev@example.com']) {
     await expect(row.getByRole('button', { name })).toBeVisible();
   }
@@ -555,10 +587,10 @@ test("a Codex account's row has Claude Code's actions, without usage until Codex
   await expect(dialog).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 
-  // The sidebar lists it under Codex, compact: no bars, Use, Refresh, its switch, and one line for the group.
+  // The sidebar lists every agent with a signed-in account; an agent without a driver compact, with one line.
   await page.getByRole('button', { name: 'Agent accounts', exact: true }).click();
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
-  await expect(popover.getByRole('heading', { level: 3 })).toHaveText(['Claude Code', 'Codex']);
+  await expect(popover.getByRole('heading', { level: 3 })).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
   const group = popover.getByRole('region', { name: 'Codex', exact: true });
   const item = group.getByRole('listitem', { name: 'dev@example.com' });
   await expect(item).toContainText('plus');
@@ -568,36 +600,85 @@ test("a Codex account's row has Claude Code's actions, without usage until Codex
   await expect(
     group.getByRole('listitem', { name: 'two@example.com' }).getByRole('button', { name: 'Use two@example.com' }),
   ).toBeVisible();
-  await expect(item).not.toContainText('5-hour');
-  await expect(group.getByText('Sessions arrive with its agent driver.')).toHaveCount(1);
+  const waiting = popover.getByRole('region', { name: 'Google Gemini', exact: true });
+  await expect(waiting.getByRole('listitem', { name: 'me@example.com' })).not.toContainText('5-hour');
+  await expect(waiting.getByText('Sessions arrive with its agent driver.')).toHaveCount(1);
 });
 
-test("the pickers show a signed-in agent's group with its rows disabled until its driver lands", async ({ page }) => {
+test('the composer picker has a rail of the agents that can run, each with its own models and efforts', async ({
+  page,
+}) => {
   await routeAccounts(page, [
     ...TWO,
     account('c1', 'dev@example.com', { agent: 'codex' }),
     account('g1', 'me@example.com', { agent: 'gemini' }),
   ]);
   await routeSession(page);
+  const patches = await recordPatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
   const dialog = page.getByRole('dialog', { name: 'Model, effort and access' });
-  const listbox = dialog.getByRole('listbox', { name: 'Model' });
-  await expect(listbox.getByRole('group')).toHaveText([/^Claude Code/, /^Codex/, /^Google Gemini/]);
-  const codex = listbox.getByRole('group', { name: 'Codex' });
-  await expect(codex.getByRole('option')).toHaveText([/GPT 6\.3 Astra/, /GPT 6\.2 Sol/, /GPT 6\.0 Luna/]);
-  for (const option of await codex.getByRole('option').all()) await expect(option).toBeDisabled();
-  await expect(codex.getByRole('option', { name: 'GPT 6.3 Astra' })).toHaveAttribute(
-    'title',
-    'Sessions on Codex arrive with its agent driver',
-  );
-  await expect(listbox.getByRole('group', { name: 'Google Gemini' }).getByRole('option')).toHaveText([
-    /Sessions on Google Gemini arrive with its agent driver/,
+  // Google Gemini has no driver: it stays in Settings, not in the picker.
+  const rail = dialog.getByRole('tablist', { name: 'Agent' });
+  await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex']);
+  await expect(rail.getByRole('tab', { name: 'Claude Code' })).toHaveAttribute('aria-selected', 'true');
+  const models = dialog.getByRole('listbox', { name: 'Model' });
+  await expect(models.getByRole('option')).toHaveText([/Opus 5\.5/, /Sonnet 5\.5/, /Haiku/, /Fable/]);
+
+  // Codex lists what its plan offers; search stays within the agent.
+  await rail.getByRole('tab', { name: 'Codex' }).click();
+  await expect(models.getByRole('option')).toHaveText([/GPT 6\.0 Luna/]);
+  await dialog.getByRole('searchbox', { name: 'Search models' }).fill('opus');
+  await expect(models.getByRole('option')).toHaveCount(0);
+  await dialog.getByRole('searchbox', { name: 'Search models' }).fill('');
+
+  // Picking it keeps an effort it takes.
+  await models.getByRole('option', { name: /GPT 6\.0 Luna/ }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ model: 'gpt-6-luna' });
+  await expect(page.getByRole('button', { name: 'Model, effort and access' })).toContainText('GPT 6.0 Luna Medium');
+  // A GPT model takes its own efforts: no Ultrathink.
+  await expect(dialog.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio')).toHaveText([
+    /Low/,
+    /Medium/,
+    /High/,
   ]);
-  // Search runs across the groups.
-  await dialog.getByRole('searchbox', { name: 'Search models' }).fill('gpt 6.2');
-  await expect(listbox.getByRole('option')).toHaveText([/GPT 6\.2 Sol/]);
+});
+
+test('a GPT Session reads its model by name in the hover card', async ({ page }) => {
+  await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex' })]);
+  await routeSession(page, { agent: 'codex', model: 'gpt-6-luna', effort: 'high', access_mode: 'full' });
+  await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
+
+  await page.getByRole('main').getByText('engage platform', { exact: true }).first().hover();
+  const tip = page.getByRole('tooltip');
+  await expect(tip).toContainText('GPT 6.0 Luna · high effort · full access');
+  await expect(tip).not.toContainText('gpt-6-luna');
+});
+
+test('a saved default model the plan does not offer reads by name, never its id, and another can be picked', async ({
+  page,
+}) => {
+  await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex' })]);
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.session_defaults = { model: 'gpt-6.3-astra', effort: 'high', access_mode: 'auto' };
+    return route.fulfill({ response, json: body });
+  });
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+
+  const defaults = page.getByRole('region', { name: 'Defaults for new sessions' });
+  await expect(defaults.getByRole('button', { name: 'Default agent' })).toHaveText('Codex');
+  const model = defaults.getByRole('button', { name: 'Default model' });
+  await expect(model).toHaveText('GPT 6.3 Astra');
+  await expect(defaults).toContainText('GPT 6.3 Astra is not on your plan; pick another.');
+  await expect(page.getByRole('main')).not.toContainText('gpt-6.3-astra');
+  await openMenu(page, model);
+  const list = page.getByRole('listbox', { name: 'Default model' });
+  await expect(list.getByRole('option', { name: /GPT 6\.0 Luna/ })).toBeEnabled();
+  await expect(list.getByRole('option', { name: /GPT 6\.3 Astra.*Not on your plan/ })).toBeDisabled();
 });
 
 test('the sidebar card opens Agent accounts, with each agent that has an account under its name', async ({ page }) => {
@@ -619,23 +700,30 @@ test('the sidebar card opens Agent accounts, with each agent that has an account
   ]);
 });
 
-test('the composer model picker groups the models by agent, from the models endpoint', async ({ page }) => {
+test('the composer model picker lists Claude Code models from the models endpoint, with no rail for one agent', async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await routeSession(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const listbox = page
-    .getByRole('dialog', { name: 'Model, effort and access' })
-    .getByRole('listbox', { name: 'Model' });
-  const group = listbox.getByRole('group', { name: 'Claude Code' });
-  await expect(group).toContainText('Claude Code');
-  // The served names, and Claude Code's other models as before.
-  await expect(group.getByRole('option')).toHaveText([
-    /Opus 5\.5 \(served\)/,
-    /Sonnet 5\.5 \(served\)/,
+  const dialog = page.getByRole('dialog', { name: 'Model, effort and access' });
+  await expect(dialog.getByRole('tablist', { name: 'Agent' })).toHaveCount(0);
+  // The served models, and Claude Code's other models as before, by the console's names.
+  await expect(dialog.getByRole('listbox', { name: 'Model' }).getByRole('option')).toHaveText([
+    /Opus 5\.5/,
+    /Sonnet 5\.5/,
     /Haiku/,
     /Fable/,
+  ]);
+  await expect(dialog.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio')).toHaveText([
+    /Low/,
+    /Medium/,
+    /High/,
+    /Extra high/,
+    /Max/,
+    /Ultrathink/,
   ]);
 });
 
@@ -650,8 +738,8 @@ test("a Session that has run lists only its agent's models, and offers edit and 
   const listbox = page
     .getByRole('dialog', { name: 'Model, effort and access' })
     .getByRole('listbox', { name: 'Model' });
-  await expect(listbox.getByRole('group')).toHaveCount(1);
-  await expect(listbox.getByRole('group', { name: 'Claude Code' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Agent' })).toHaveCount(0);
+  await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
   await page.keyboard.press('Escape');
 
   await expect(page.getByText('add a health check')).toBeVisible();

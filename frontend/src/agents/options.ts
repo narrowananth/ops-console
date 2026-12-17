@@ -1,27 +1,45 @@
 import { AccessMode, AGENT_MODELS, AGENT_NAME, Agent, Effort, Model, RUNNABLE_AGENTS } from '@ops-console/shared';
 import type { DropdownOption } from '../components/ui/dropdown';
+import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useAgentModels } from '../lib/queries';
 
 /** What each model is for, under its name in the pickers. */
-const MODEL_USE: Record<Model, string> = {
+const MODEL_USE: Partial<Record<string, string>> = {
   [Model.Opus]: 'Most capable for complex, multi-step work',
   [Model.Sonnet]: 'Balanced speed and capability for everyday coding',
   [Model.Haiku]: 'Fastest, for quick edits and lookups',
   [Model.Fable]: 'Mythos-tier model, for the hardest problems',
 };
 
+/** The efforts a model takes when the models endpoint has not said: every one for Claude, none of Claude's own for GPT. */
+const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
+  [Agent.Claude]: Object.values(Effort),
+  [Agent.Codex]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
+  [Agent.Gemini]: [],
+  [Agent.Grok]: [],
+  [Agent.DeepSeek]: [],
+  [Agent.Antigravity]: [],
+};
+
 /**
- * A row of a model picker. `value` is a `Model` for a model the console runs; a row of an agent without a driver yet is
+ * A row of a model picker: a model with its agent and the efforts it takes. A row of an agent without a driver yet is
  * `disabled`, and its `description` says why.
  */
-export type ModelOption = DropdownOption<string> & { agent: Agent; group: string; disabled?: boolean };
+export type ModelOption = DropdownOption<string> & {
+  agent: Agent;
+  group: string;
+  efforts: readonly Effort[];
+  disabled?: boolean;
+};
 
-const option = (model: { id: Model; agent: Agent; name: string }): ModelOption => ({
+const option = (model: { id: string; agent: Agent; name: string; efforts?: readonly Effort[] }): ModelOption => ({
   value: model.id,
-  label: model.name,
+  // The console's own name first, so a model reads the same in every picker and list.
+  label: modelFullName(model.id, [model]),
   description: MODEL_USE[model.id],
   agent: model.agent,
   group: AGENT_NAME[model.agent],
+  efforts: model.efforts && model.efforts.length > 0 ? model.efforts : FALLBACK_EFFORTS[model.agent],
 });
 
 /** Every model the console runs, for a name the models endpoint did not list. */
@@ -33,39 +51,45 @@ export const AGENTS = Object.values(Agent);
 /** Why an agent's rows cannot be picked yet. */
 export const awaitingDriver = (agent: Agent) => `Sessions on ${AGENT_NAME[agent]} arrive with its agent driver`;
 
-/** Codex's models, named before its driver lands so the picker shows what is coming. Not selectable. */
-const CODEX_MODELS = [
-  { id: 'gpt-6.3-astra', name: 'GPT 6.3 Astra' },
-  { id: 'gpt-6.2-sol', name: 'GPT 6.2 Sol' },
-  { id: 'gpt-6-luna', name: 'GPT 6.0 Luna' },
-];
-
-/** The rows of an agent the console cannot run yet: Codex's models, or one line for an agent with none named. */
-function waitingRows(agent: Agent): ModelOption[] {
+/** The one row of an agent the console cannot run yet. */
+const waitingRow = (agent: Agent): ModelOption => {
   const why = awaitingDriver(agent);
-  const base = { agent, group: AGENT_NAME[agent], disabled: true };
-  return agent === Agent.Codex
-    ? CODEX_MODELS.map((model) => ({ ...base, value: model.id, label: model.name, description: why }))
-    : [{ ...base, value: `${agent}:waiting`, label: why, description: why }];
-}
+  return {
+    agent,
+    group: AGENT_NAME[agent],
+    efforts: [],
+    disabled: true,
+    value: `${agent}:waiting`,
+    label: why,
+    description: why,
+  };
+};
 
 /**
- * The models a picker offers, grouped by agent in `AGENTS` order. Claude Code's always, from the models endpoint, or
- * every one the console knows while that list loads or when it fails. Another agent's group shows once one of its
- * accounts is signed in, disabled until its driver lands. `agent`: a Session that has run lists only its own agent's.
+ * The models a picker offers, grouped by agent in `AGENTS` order. Claude Code's always: the models endpoint's, or every
+ * one the console knows while that list loads or when it fails. Another agent with a driver lists its models once one
+ * of its accounts is signed in, as its plan offers them. `withWaiting`: an agent without a driver and a signed-in
+ * account shows one disabled row saying when it arrives (Settings); the composer leaves those out. `agent`: a Session
+ * that has run lists only its own agent's.
  */
-export function useModelOptions(agent: Agent | null = null): ModelOption[] {
+export function useModelOptions(agent: Agent | null = null, withWaiting = true): ModelOption[] {
   const models = useAgentModels();
   const accounts = useAgentAccounts().data?.data ?? [];
-  const served = models.isSuccess ? models.data.data.map(option) : MODELS;
-  const listed = [
-    ...served,
-    ...MODELS.filter((known) => known.agent === Agent.Claude && !served.some((one) => one.value === known.value)),
-  ];
+  const served = models.isSuccess ? models.data.data.map(option) : null;
+  const signedIn = (one: Agent) => accounts.some((account) => account.agent === one && account.signed_in);
   return AGENTS.filter((one) => agent === null || one === agent).flatMap((one) => {
-    if (RUNNABLE_AGENTS.includes(one)) return listed.filter((model) => model.agent === one);
-    const signedIn = accounts.some((account) => account.agent === one && account.signed_in);
-    return signedIn || one === agent ? waitingRows(one) : [];
+    if (!RUNNABLE_AGENTS.includes(one)) return withWaiting && (signedIn(one) || one === agent) ? [waitingRow(one)] : [];
+    const listed = served?.filter((model) => model.agent === one) ?? [];
+    // Claude Code keeps every model it has always listed, under the endpoint's names where it gives them.
+    if (one === Agent.Claude) {
+      return [
+        ...listed,
+        ...MODELS.filter((model) => model.agent === one && !listed.some((it) => it.value === model.value)),
+      ];
+    }
+    if (listed.length > 0) return listed;
+    // Another agent's models wait for a signed-in account, and for its plan's list once that has come.
+    return served === null && signedIn(one) ? MODELS.filter((model) => model.agent === one) : [];
   });
 }
 

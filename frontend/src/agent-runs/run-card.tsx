@@ -6,7 +6,7 @@ import { ReasonLine } from './failure-look';
 import { ResumeLine } from './resume-line';
 import { HealthIcon, RunButtons } from './run-controls';
 import { RunDetailPanel } from './run-detail';
-import { ACCESS_NAME, clock, HEALTH, MODEL_NAME, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
+import { ACCESS_NAME, clock, HEALTH, modelName, PHASE, placeOf, statusLabel, titleOf, usageText } from './run-look';
 
 /** The time a run spent in each phase, as one strip. */
 function PhaseStrip({ run }: { run: AgentRun }) {
@@ -49,7 +49,7 @@ export function RunCard({
     place.where,
     session.branch,
     ACCESS_NAME[session.access_mode],
-    MODEL_NAME[session.model],
+    modelName(session.model),
     run.subagents.length > 0
       ? `${run.subagents.length} ${run.subagents.length === 1 ? 'subagent' : 'subagents'}${going > 0 ? ` (${going} working)` : ''}`
       : null,

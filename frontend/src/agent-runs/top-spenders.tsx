@@ -1,6 +1,7 @@
 import { type RunAgent, type RunInsightsReport, RunOutcome, SubagentStatus } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { duration } from '../components/ui/elapsed';
+import { modelFullName } from '../lib/model-names';
 import { sessionPath } from '../workspace/links';
 import { money, tokens } from './run-look';
 import { workLabel } from './work';
@@ -59,7 +60,9 @@ function AgentLanes({ run }: { run: TopRun }) {
     <div className="bg-surface/60 px-4 pt-2.5 pb-3.5">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-neutral-700">
         <span className="min-w-0 flex-1">
-          {[run.model, run.took_ms === null ? null : `${duration(run.took_ms)} end to end`].filter(Boolean).join(' · ')}
+          {[run.model && modelFullName(run.model), run.took_ms === null ? null : `${duration(run.took_ms)} end to end`]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         {run.session_exists ? (
           <Link to={sessionPath(run.session_id)} className="font-semibold text-accent-700">
