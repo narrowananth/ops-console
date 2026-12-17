@@ -103,7 +103,6 @@ export const claudeAccounts = sqliteTable(
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
     check('claude_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
-    check('claude_accounts_agent', sql`${table.agent} IN ('claude', 'codex')`),
     index('claude_accounts_agent_idx').on(table.agent, table.position),
   ],
 );

@@ -1,22 +1,25 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Agent } from '@ops-console/shared';
+import { Agent, AGENT_NAME, ErrorCode } from '@ops-console/shared';
+import { ApiError } from '../../common/errors';
 import type { AgentDriver } from './agent-driver';
 import { ClaudeDriver } from './claude-driver';
 
 /** Each agent's driver. */
 @Injectable()
 export class AgentDrivers {
-  private readonly drivers: Record<Agent, AgentDriver>;
+  private readonly drivers: Partial<Record<Agent, AgentDriver>>;
 
   constructor(@Inject(ClaudeDriver) claude: ClaudeDriver) {
     this.drivers = { [Agent.Claude]: claude };
   }
 
   of(agent: Agent): AgentDriver {
-    return this.drivers[agent];
+    const driver = this.drivers[agent];
+    if (!driver) throw new ApiError(409, ErrorCode.InvalidState, `Sessions on ${AGENT_NAME[agent]} are not available yet`);
+    return driver;
   }
 
   all(): AgentDriver[] {
-    return Object.values(this.drivers);
+    return Object.values(this.drivers).filter((driver) => driver !== undefined);
   }
 }

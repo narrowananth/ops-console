@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } f
 import {
   type AgentModel,
   accountPatchSchema,
+  addAccountSchema,
   type ClaudeAccount,
   signInCodeSchema,
   startLoginSchema,
@@ -31,8 +32,9 @@ export class AccountsController {
   }
 
   @Post()
-  async add() {
-    return { data: await this.accounts.add() };
+  async add(@Body() body: unknown) {
+    const { agent } = parseInput(addAccountSchema, body ?? {}, 'body');
+    return { data: await this.accounts.add(agent) };
   }
 
   @Patch(':id')
@@ -69,9 +71,9 @@ export class AccountsController {
 
   @Post(':id/logins')
   @HttpCode(200)
-  login(@Param() params: unknown, @Body() body: unknown): { data: ClaudeAccount } {
-    const { via } = parseInput(startLoginSchema, body ?? {}, 'body');
-    return { data: this.accounts.startLogin(parseInput(idParams, params, 'params').id, via) };
+  async login(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
+    const { via, api_key } = parseInput(startLoginSchema, body ?? {}, 'body');
+    return { data: await this.accounts.startLogin(parseInput(idParams, params, 'params').id, via, api_key) };
   }
 
   @Post(':id/logins/code')

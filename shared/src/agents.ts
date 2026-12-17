@@ -28,10 +28,45 @@ export enum Model {
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
 export enum Agent {
   Claude = 'claude',
+  Codex = 'codex',
+  Gemini = 'gemini',
+  Grok = 'grok',
+  DeepSeek = 'deepseek',
+  Antigravity = 'antigravity',
 }
 
 /** What the console calls each agent. */
-export const AGENT_NAME: Record<Agent, string> = { [Agent.Claude]: 'Claude Code' };
+export const AGENT_NAME: Record<Agent, string> = {
+  [Agent.Claude]: 'Claude Code',
+  [Agent.Codex]: 'Codex',
+  [Agent.Gemini]: 'Google Gemini',
+  [Agent.Grok]: 'Grok',
+  [Agent.DeepSeek]: 'DeepSeek',
+  [Agent.Antigravity]: 'Antigravity',
+};
+
+/**
+ * How an account signs in: `browser` opens the provider's page in a browser tab on this Mac; `link` gives a page to
+ * open on any device, with a code to enter there or a code to paste back; `api_key` takes a key (DeepSeek).
+ */
+export enum SignInVia {
+  Browser = 'browser',
+  Link = 'link',
+  ApiKey = 'api_key',
+}
+
+/** How each agent's accounts sign in, in the order its card offers them. */
+export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
+  [Agent.Claude]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Codex]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Gemini]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Grok]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.DeepSeek]: [SignInVia.ApiKey],
+  [Agent.Antigravity]: [SignInVia.Browser, SignInVia.Link],
+};
+
+/** The agents the console runs Sessions on; the others sign accounts in until their driver lands. */
+export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude];
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
@@ -835,21 +870,20 @@ export const claudeAccountSchema = z.object({
    * sign-in stops waiting. Held in memory.
    */
   sign_in_link: z.object({ url: z.string().nullable(), expires_at: z.string() }).nullable(),
+  /** A code to enter on `sign_in_link`'s page (a device code); null otherwise. Held in memory. */
+  sign_in_code: z.string().nullable().default(null),
+  /** The sign-in waits for the operator to paste the code, or the address its page ended on, back. */
+  sign_in_paste: z.boolean().default(false),
 });
 
 export type ClaudeAccount = z.infer<typeof claudeAccountSchema>;
 
-/**
- * How a Claude account signs in: `browser` opens Anthropic's page in a browser tab on this Mac; `link` gives a link
- * to open in any browser, and the code Anthropic shows there is pasted back.
- */
-export enum SignInVia {
-  Browser = 'browser',
-  Link = 'link',
-}
-
 /** `POST /agent-accounts/:id/logins` */
-export const startLoginSchema = z.object({ via: z.enum(SignInVia).default(SignInVia.Browser) });
+export const startLoginSchema = z.object({
+  via: z.enum(SignInVia).default(SignInVia.Browser),
+  /** For `api_key`. */
+  api_key: z.string().trim().min(1).max(4096).optional(),
+});
 
 /** `PATCH /agent-accounts/:id` */
 export const accountPatchSchema = z.object({ enabled: z.boolean() });
@@ -898,7 +932,11 @@ export const usageReadSchema = z.object({
 
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
-export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string() });
+/** `POST /agent-accounts`. */
+export const addAccountSchema = z.object({ agent: z.enum(Agent).default(Agent.Claude) });
+
+/** An account of an agent other than Claude Code has no command: it signs in through the console. */
+export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string().nullable() });
 
 /** `GET /agent-accounts/models`: the models a Session may pick now, for agents with a signed-in account. */
 export const agentModelSchema = z.object({

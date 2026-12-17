@@ -4,6 +4,7 @@ import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
+import { AgentSignIns, SIGN_IN_ENDPOINTS } from '../accounts/sign-in/agent-sign-ins';
 import { RelayController } from '../accounts/relay.controller';
 import { USAGE_SOURCE } from '../accounts/usage-source';
 import { ActionLogController, ApprovalsController } from '../action-log/action-log.controller';
@@ -68,6 +69,8 @@ export class AgentModule {
         { provide: AGENT_CONFIG, useValue: config },
         { provide: USAGE_SOURCE, useValue: config.usage },
         ...(config.relay ? [{ provide: RELAY_CONFIG, useValue: config.relay }] : []),
+        ...(config.signIns ? [{ provide: SIGN_IN_ENDPOINTS, useValue: config.signIns }] : []),
+        AgentSignIns,
         ConsoleRelay,
         RunRegistry,
         SessionKinds,

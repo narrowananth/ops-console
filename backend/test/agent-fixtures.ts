@@ -5,6 +5,7 @@ import { GitHost, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/sh
 import request from 'supertest';
 import WebSocket from 'ws';
 import type { RelayConfig } from '../src/accounts/console-relay';
+import type { SignInEndpointsByAgent } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentModule } from '../src/agent/agent.module';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { type NewSession, SessionsService } from '../src/agent/sessions.service';
@@ -87,6 +88,8 @@ export async function startAgentDaemon(
     scripts?: Step[][];
     /** The Console relay, pointed at a stand-in for Anthropic. */
     relay?: RelayConfig;
+    /** Each agent's console sign-in, pointed at stand-ins. */
+    signIns?: SignInEndpointsByAgent;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -108,6 +111,7 @@ export async function startAgentDaemon(
         retryDelaysMs: options.retryDelaysMs ?? [],
         ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
         ...(options.relay === undefined ? {} : { relay: options.relay }),
+        ...(options.signIns === undefined ? {} : { signIns: options.signIns }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

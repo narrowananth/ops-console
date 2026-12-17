@@ -51,6 +51,12 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Claude]: { edit: true, warm: true },
+  // No driver yet: their accounts sign in, and no Session runs on them.
+  [Agent.Codex]: { edit: false, warm: false },
+  [Agent.Gemini]: { edit: false, warm: false },
+  [Agent.Grok]: { edit: false, warm: false },
+  [Agent.DeepSeek]: { edit: false, warm: false },
+  [Agent.Antigravity]: { edit: false, warm: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them. */

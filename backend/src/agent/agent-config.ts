@@ -1,4 +1,5 @@
 import type { RelayConfig } from '../accounts/console-relay';
+import type { SignInEndpointsByAgent } from '../accounts/sign-in/agent-sign-ins';
 import type { UsageSource } from '../accounts/usage-source';
 import type { AgentSdk } from './agent-sdk';
 
@@ -18,4 +19,6 @@ export type AgentConfig = {
   silenceMs?: number;
   /** The Console relay; left out, runs use each account's own folder unless CLIProxy is on. */
   relay?: RelayConfig;
+  /** Where each agent's console sign-in goes; each provider's own when left out. */
+  signIns?: SignInEndpointsByAgent;
 };

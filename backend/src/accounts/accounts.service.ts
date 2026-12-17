@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
+  AGENT_NAME,
   Agent,
   type AgentAccountsSetting,
   agentAccountsSettingSchema,
@@ -14,7 +15,7 @@ import {
   SwitchReason,
   type UsageRead,
 } from '@ops-console/shared';
-import { asc, eq, max } from 'drizzle-orm';
+import { asc, eq, max, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { RunRegistry } from '../agent/runs';
 import { emitSessionUpdated } from '../agent/sessions.service';
@@ -28,6 +29,7 @@ import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { CliProxyService } from './cliproxy.service';
+import { AgentSignIns } from './sign-in/agent-sign-ins';
 import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedUp } from './smart-rank';
 import { USAGE_SOURCE, type UsageReading, type UsageSource, usageFailure } from './usage-source';
 
@@ -163,6 +165,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(USAGE_SOURCE) private readonly usageSource: UsageSource,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(AgentSignIns) private readonly signIns: AgentSignIns,
   ) {
     registry.register({
       key: AGENT_ACCOUNTS,
@@ -187,6 +190,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     clearInterval(this.usageTimer);
     for (const timer of this.eventSwitchTimers.values()) clearTimeout(timer);
     for (const login of this.logins.values()) login.abort.abort();
+    this.signIns.cancelAll();
   }
 
   /** Auto-switch or Smart usage is on: runs move between accounts, and a run every account stopped resumes at reset. */
@@ -284,17 +288,30 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           }
         : null;
     return {
-      data: rows.map((row) => ({
-        ...this.view(row, now),
-        is_active: row.id === setting.active_account_id,
-        ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
-      })),
+      data: [
+        ...rows.map((row) => ({
+          ...this.view(row, now),
+          is_active: row.id === setting.active_account_id,
+          ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
+        })),
+        ...this.otherRows().map((row) => ({
+          ...this.view(row, now),
+          is_active: row.id === this.otherActive(row.agent),
+        })),
+      ],
       meta: {
         next_cursor: null,
         active_account_id: setting.active_account_id,
         smart_pick: smartPick,
-        active_by_agent: { [Agent.Claude]: setting.active_account_id },
-        smart_pick_by_agent: { [Agent.Claude]: smartPick },
+        active_by_agent: Object.fromEntries(
+          Object.values(Agent).map((agent) => [
+            agent,
+            agent === Agent.Claude ? setting.active_account_id : this.otherActive(agent),
+          ]),
+        ) as Record<Agent, string | null>,
+        smart_pick_by_agent: Object.fromEntries(
+          Object.values(Agent).map((agent) => [agent, agent === Agent.Claude ? smartPick : null]),
+        ) as Record<Agent, SmartPick | null>,
         removed: this.removed(),
       },
     };
@@ -346,8 +363,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return run;
   }
 
-  /** A new config dir under the data directory; the operator signs in with Anthropic's own flow. */
-  async add(): Promise<{ account: ClaudeAccount; sign_in_command: string }> {
+  /**
+   * A new account with its own folder under the data directory. A Claude Code account signs in with Anthropic's own
+   * flow; any other agent's through the console's sign-in.
+   */
+  async add(agent: Agent = Agent.Claude): Promise<{ account: ClaudeAccount; sign_in_command: string | null }> {
     const id = crypto.randomUUID();
     const configDir = path.join(this.dataDir, 'accounts', id);
     await mkdir(configDir, { recursive: true, mode: 0o700 });
@@ -357,9 +377,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .from(claudeAccounts)
         .get();
       tx.insert(claudeAccounts)
-        .values({ id, label: NEW_ACCOUNT_LABEL, configDir, position: (last?.position ?? 0) + 1 })
+        .values({ id, agent, label: NEW_ACCOUNT_LABEL, configDir, position: (last?.position ?? 0) + 1 })
         .run();
     });
+    if (agent !== Agent.Claude) return { account: this.one(id), sign_in_command: null };
     await this.ready(id);
     return { account: this.one(id), sign_in_command: `CLAUDE_CONFIG_DIR='${configDir}' claude auth login` };
   }
@@ -369,8 +390,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * a browser tab on this Mac. `link` opens nothing: the account carries a link to sign in on from any browser, and
    * the code Anthropic shows there comes back through `submitCode`. One already waiting is stopped and replaced.
    */
-  startLogin(id: string, via: SignInVia = SignInVia.Browser): ClaudeAccount {
+  async startLogin(id: string, via: SignInVia = SignInVia.Browser, apiKey?: string): Promise<ClaudeAccount> {
     const account = this.get(id);
+    if (this.signIns.handles(account.agent)) return this.startAgentLogin(account, via, apiKey);
     this.logins.get(id)?.abort.abort();
     const abort = new AbortController();
     const byLink = via === SignInVia.Link;
@@ -399,10 +421,41 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.one(id);
   }
 
+  /**
+   * The console's own sign-in for an agent other than Claude Code (ported from CLIProxyAPI): the account carries the
+   * page to open and any code, and is checked once the provider answers. The tokens go to the Keychain.
+   */
+  private async startAgentLogin(account: AccountRow, via: SignInVia, apiKey?: string): Promise<ClaudeAccount> {
+    const agent = account.agent;
+    if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
+    const sign = await this.signIns.start(agent, account.id, via, apiKey);
+    void sign.done
+      .then(async (tokens) => {
+        if (this.signIns.waiting(account.id) !== sign) return;
+        await this.signIns.save(agent, account.id, tokens);
+        this.signIns.settled(account.id, sign);
+        await this.check(account.id);
+      })
+      .catch(async (error: unknown) => {
+        const current = this.signIns.waiting(account.id) === sign;
+        this.signIns.settled(account.id, sign);
+        if (current) {
+          this.logger.warn(
+            `signing in "${account.label}" failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          await this.discardIfNew(account.id);
+        }
+      })
+      .finally(() => this.emitCurrent(account.id));
+    this.emitCurrent(account.id);
+    return this.one(account.id);
+  }
+
   /** Stops the sign-in. An account that never signed in is deleted with it. */
   async cancelLogin(id: string): Promise<void> {
     this.get(id);
     this.logins.get(id)?.abort.abort();
+    this.signIns.cancel(id);
     await this.discardIfNew(id);
   }
 
@@ -411,7 +464,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * took it or turned it down. The CLI ends its sign-in on a code it turns down, so the account gets a new link.
    */
   async submitCode(id: string, pasted: string): Promise<ClaudeAccount> {
-    this.get(id);
+    const account = this.get(id);
+    if (this.signIns.handles(account.agent)) {
+      this.signIns.submit(id, pasted.trim());
+      return this.one(id);
+    }
     const login = this.logins.get(id);
     if (!login?.link) throw new ApiError(409, ErrorCode.InvalidState, 'no sign-in by link is waiting for this account');
     login.codeSent = true;
@@ -424,7 +481,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     // An account that signed in as one already added is signed out, and deleted when new.
     if (failure instanceof ApiError && failure.status === 409) throw failure;
     if (login.abort.signal.aborted) throw new ApiError(409, ErrorCode.InvalidState, 'the sign-in was stopped');
-    this.startLogin(id, SignInVia.Link);
+    await this.startLogin(id, SignInVia.Link);
     throw new ApiError(
       422,
       ErrorCode.ValidationFailed,
@@ -470,6 +527,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   async check(id: string, readAfter = true): Promise<ClaudeAccount> {
     const before = this.get(id);
+    if (this.signIns.handles(before.agent)) return this.checkAgent(before);
     const status = await this.claude.authStatus(this.configDir(before));
     const same = (a: string | null, b: string | null) =>
       a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
@@ -539,6 +597,75 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     throw new ApiError(409, ErrorCode.InvalidState, `${email} is already added`);
   }
 
+  /**
+   * An account the console signs in itself: signed in while the Keychain holds its tokens, refreshed first when they
+   * are near their end. A refresh the provider refuses signs it out. An email already signed in for the same agent is
+   * signed out again, and the new account removed.
+   */
+  private async checkAgent(before: AccountRow): Promise<ClaudeAccount> {
+    const agent = before.agent;
+    if (!this.signIns.handles(agent)) throw new Error('Claude Code accounts are checked through its CLI');
+    const tokens = await this.signIns.fresh(agent, before.id);
+    const twin =
+      tokens === null
+        ? undefined
+        : this.otherRows().find(
+            (row) =>
+              row.agent === agent &&
+              row.id !== before.id &&
+              row.signedIn &&
+              row.email?.toLowerCase() === tokens.email.toLowerCase(),
+          );
+    if (tokens !== null && twin && before.email?.toLowerCase() !== tokens.email.toLowerCase()) {
+      await this.signIns.drop(agent, before.id);
+      await this.discardIfNew(before.id);
+      throw new ApiError(409, ErrorCode.InvalidState, `${tokens.email} is already added`);
+    }
+    this.store.write((tx, emit) => {
+      const row = tx
+        .update(claudeAccounts)
+        .set({
+          signedIn: tokens !== null,
+          email: tokens?.email ?? before.email,
+          plan: tokens?.plan ?? null,
+          lastCheckedAt: nowIso,
+          ...(tokens ? { label: tokens.email } : {}),
+        })
+        .where(eq(claudeAccounts.id, before.id))
+        .returning()
+        .get();
+      if (row) this.emitUpdated(emit, row);
+    });
+    return this.one(before.id);
+  }
+
+  /** Every account of agents other than Claude Code, in list order. Claude Code's switching never sees them. */
+  private otherRows(): AccountRow[] {
+    return this.store.db
+      .select()
+      .from(claudeAccounts)
+      .where(ne(claudeAccounts.agent, Agent.Claude))
+      .orderBy(asc(claudeAccounts.position))
+      .all();
+  }
+
+  /** The active account of an agent the console runs no Sessions on yet: its first signed-in, enabled account. */
+  private otherActive(agent: Agent): string | null {
+    return this.otherRows().find((row) => row.agent === agent && row.signedIn && row.enabled)?.id ?? null;
+  }
+
+  /** Refreshes each signed-in account the console signs in itself whose tokens near their end; one failing skips. */
+  private async refreshAgentSignIns(): Promise<void> {
+    for (const row of this.otherRows()) {
+      if (!row.signedIn) continue;
+      await this.checkAgent(row).catch((error: unknown) => {
+        this.logger.debug(
+          `sign-in of "${row.label}" not checked: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    }
+  }
+
   /** An active account that signed out hands over to the next signed-in one, or leaves none active. */
   private handOver(id: string): void {
     if (id !== this.activeRow()?.id) return;
@@ -550,6 +677,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** Signs the account out of its config dir. */
   async logout(id: string): Promise<ClaudeAccount> {
     const account = this.get(id);
+    if (this.signIns.handles(account.agent)) {
+      this.signIns.cancel(id);
+      await this.signIns.drop(account.agent, id);
+      return this.check(id);
+    }
     if (this.runs.onAccount(id))
       throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
     this.logins.get(id)?.abort.abort();
@@ -570,6 +702,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       const row = tx.update(claudeAccounts).set({ enabled }).where(eq(claudeAccounts.id, id)).returning().get();
       if (row) this.emitUpdated(emit, row);
     });
+    if (account.agent !== Agent.Claude) return this.one(id);
     if (!enabled && id === this.setting().active_account_id) {
       const next = this.candidate(id) ?? this.rows().find((row) => row.id !== id && row.signedIn && row.enabled)?.id;
       if (next) this.switchTo(next, SwitchReason.Disabled);
@@ -592,6 +725,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   activate(id: string): ClaudeAccount {
     const account = this.get(id);
+    if (account.agent !== Agent.Claude) {
+      throw new ApiError(409, ErrorCode.InvalidState, `Sessions on ${AGENT_NAME[account.agent]} are not available yet`);
+    }
     if (!account.signedIn) throw new ApiError(409, ErrorCode.InvalidState, 'the account is not signed in');
     if (!account.enabled) throw new ApiError(409, ErrorCode.InvalidState, 'the account is disabled; enable it first');
     const smart = this.list().meta.smart_pick?.account_id === id;
@@ -639,6 +775,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * after any read of it.
    */
   async pollUsage(scheduled = false): Promise<void> {
+    await this.refreshAgentSignIns();
     if (this.reads > 0) return;
     await this.enqueueRead(() => this.readUsage(null, scheduled ? 'scheduled' : 'forced'));
   }
@@ -842,6 +979,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   async remove(id: string): Promise<void> {
     const account = this.get(id);
+    if (this.signIns.handles(account.agent)) {
+      this.signIns.cancel(id);
+      await this.signIns.drop(account.agent, id);
+      this.store.write((tx, emit) => {
+        tx.delete(claudeAccounts).where(eq(claudeAccounts.id, id)).run();
+        if (account.email !== null || account.label !== NEW_ACCOUNT_LABEL) {
+          tx.insert(removedClaudeAccounts)
+            .values({ id, agent: account.agent, email: account.email, label: account.label, removedAt: nowIso })
+            .run();
+        }
+        emit('account.removed', { account_id: id });
+      });
+      await rm(this.configDir(account), { recursive: true, force: true });
+      return;
+    }
     if (this.runs.onAccount(id))
       throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
     this.logins.get(id)?.abort.abort();
@@ -1046,8 +1198,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     });
   }
 
+  /** Claude Code's accounts in list order: the ones its runs, usage reads and switching work on. */
   private rows(): AccountRow[] {
-    return this.store.db.select().from(claudeAccounts).orderBy(asc(claudeAccounts.position)).all();
+    return this.store.db
+      .select()
+      .from(claudeAccounts)
+      .where(eq(claudeAccounts.agent, Agent.Claude))
+      .orderBy(asc(claudeAccounts.position))
+      .all();
   }
 
   private activeRow(): AccountRow | null {
@@ -1056,15 +1214,18 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   private view(row: AccountRow, now: Date): Omit<ClaudeAccount, 'is_active' | 'smart_note'> {
+    const waiting = this.signIns.waiting(row.id);
     return {
       id: row.id,
       agent: row.agent,
       label: row.label,
       position: row.position,
       signed_in: row.signedIn,
-      signing_in: this.logins.has(row.id),
+      signing_in: this.logins.has(row.id) || waiting !== null,
       enabled: row.enabled,
-      sign_in_link: signInLink(this.logins.get(row.id)),
+      sign_in_link: waiting ? { url: waiting.url, expires_at: waiting.expiresAt } : signInLink(this.logins.get(row.id)),
+      sign_in_code: waiting?.code ?? null,
+      sign_in_paste: waiting?.paste ?? false,
       email: row.email,
       plan: row.plan,
       five_hour_pct: effectivePct(row.fiveHourPct, row.fiveHourResetsAt, now),
