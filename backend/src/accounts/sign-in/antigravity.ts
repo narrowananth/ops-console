@@ -32,6 +32,7 @@ import {
 } from './google-oauth';
 import { listenForCallback } from './loopback';
 import {
+  ClientSecretMissingError,
   type PendingSignIn,
   type ProviderSignIn,
   type ProviderTokens,
@@ -40,8 +41,9 @@ import {
   type SignInMode,
 } from './provider-sign-in';
 
+// Antigravity's installed-app client. Its secret comes from the Keychain (`oauth-client:antigravity`): this public repo
+// holds none.
 const CLIENT_ID = '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com';
-const CLIENT_SECRET = '';
 const CALLBACK_PORT = 51121;
 const CALLBACK_PATH = '/oauth-callback';
 const SCOPES = [
@@ -65,13 +67,15 @@ const DEFAULTS = {
   cloudCodeUrl: 'https://daily-cloudcode-pa.googleapis.com',
 };
 
-type Urls = typeof DEFAULTS;
+type Urls = typeof DEFAULTS & { secret: string };
 
-function urls(endpoints: SignInEndpoints | undefined): Urls {
+function urls(endpoints: SignInEndpoints | undefined, secret: string | undefined): Urls {
+  if (!secret) throw new ClientSecretMissingError(`Antigravity's OAuth client secret is not on this Mac`);
   return {
     authUrl: endpoint(endpoints, 'authUrl', DEFAULTS.authUrl),
     tokenUrl: endpoint(endpoints, 'tokenUrl', DEFAULTS.tokenUrl),
     userInfoUrl: endpoint(endpoints, 'userInfoUrl', DEFAULTS.userInfoUrl),
+    secret,
     cloudCodeUrl: endpoint(endpoints, 'cloudCodeUrl', DEFAULTS.cloudCodeUrl),
   };
 }
@@ -211,7 +215,7 @@ async function exchange(
     {
       code,
       client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
+      client_secret: u.secret,
       redirect_uri: redirectUri,
       grant_type: 'authorization_code',
       code_verifier: verifier,
@@ -325,10 +329,14 @@ function refreshRefused(status: number, body: unknown): boolean {
 
 export const ANTIGRAVITY_SIGN_IN: ProviderSignIn = {
   modes: ['browser', 'link'],
+  clientSecret: true,
 
-  async start(mode: SignInMode, options: { endpoints?: SignInEndpoints }): Promise<PendingSignIn> {
+  async start(
+    mode: SignInMode,
+    options: { endpoints?: SignInEndpoints; clientSecret?: string },
+  ): Promise<PendingSignIn> {
     if (mode !== 'browser' && mode !== 'link') throw new Error(`Antigravity does not sign in by ${mode}`);
-    const u = urls(options.endpoints);
+    const u = urls(options.endpoints, options.clientSecret);
     const state = randomState(16);
     const { verifier, challenge } = pkcePair(96);
     const wanted = port(options.endpoints, CALLBACK_PORT);
@@ -353,15 +361,18 @@ export const ANTIGRAVITY_SIGN_IN: ProviderSignIn = {
     return run.pending(authUrl(u.authUrl, redirectUri, state, challenge), false, submit);
   },
 
-  async refresh(tokens: ProviderTokens, options: { endpoints?: SignInEndpoints }): Promise<ProviderTokens> {
+  async refresh(
+    tokens: ProviderTokens,
+    options: { endpoints?: SignInEndpoints; clientSecret?: string },
+  ): Promise<ProviderTokens> {
     if (!tokens.refresh_token) throw new RefreshRefusedError('Antigravity has no refresh token; sign in again');
-    const u = urls(options.endpoints);
+    const u = urls(options.endpoints, options.clientSecret);
     const issued = Date.now();
     const { response, body } = await postTokenForm('Antigravity token refresh', u.tokenUrl, {
       grant_type: 'refresh_token',
       refresh_token: tokens.refresh_token,
       client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
+      client_secret: u.secret,
     });
     if (!response.ok && refreshRefused(response.status, body)) {
       throw new RefreshRefusedError(`Google refused the refresh token (${errorBody(body)?.error ?? 'error'})`);

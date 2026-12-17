@@ -34,7 +34,7 @@ import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { CliProxyService } from './cliproxy.service';
-import { AgentSignIns } from './sign-in/agent-sign-ins';
+import { AgentSignIns, type SignInGiven } from './sign-in/agent-sign-ins';
 import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedUp } from './smart-rank';
 import { USAGE_SOURCE, type UsageReading, type UsageSource, usageFailure } from './usage-source';
 
@@ -450,9 +450,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * a browser tab on this Mac. `link` opens nothing: the account carries a link to sign in on from any browser, and
    * the code Anthropic shows there comes back through `submitCode`. One already waiting is stopped and replaced.
    */
-  async startLogin(id: string, via: SignInVia = SignInVia.Browser, apiKey?: string): Promise<ClaudeAccount> {
+  async startLogin(id: string, via: SignInVia = SignInVia.Browser, given: SignInGiven = {}): Promise<ClaudeAccount> {
     const account = this.get(id);
-    if (this.signIns.handles(account.agent)) return this.startAgentLogin(account, via, apiKey);
+    if (this.signIns.handles(account.agent)) return this.startAgentLogin(account, via, given);
     this.logins.get(id)?.abort.abort();
     const abort = new AbortController();
     const byLink = via === SignInVia.Link;
@@ -485,10 +485,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * The console's own sign-in for an agent other than Claude Code (ported from CLIProxyAPI): the account carries the
    * page to open and any code, and is checked once the provider answers. The tokens go to the Keychain.
    */
-  private async startAgentLogin(account: AccountRow, via: SignInVia, apiKey?: string): Promise<ClaudeAccount> {
+  private async startAgentLogin(account: AccountRow, via: SignInVia, given: SignInGiven): Promise<ClaudeAccount> {
     const agent = account.agent;
     if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
-    const sign = await this.signIns.start(agent, account.id, via, apiKey);
+    const sign = await this.signIns.start(agent, account.id, via, given);
     void sign.done
       .then(async (tokens) => {
         if (this.signIns.waiting(account.id) !== sign) return;

@@ -465,11 +465,25 @@ export function useReadUsage() {
 export function useStartLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, via = SignInVia.Browser, apiKey }: { id: string; via?: SignInVia; apiKey?: string }) =>
+    mutationFn: ({
+      id,
+      via = SignInVia.Browser,
+      apiKey,
+      clientSecret,
+    }: {
+      id: string;
+      via?: SignInVia;
+      apiKey?: string;
+      clientSecret?: string;
+    }) =>
       apiSend(
         'POST',
         `/agent-accounts/${id}/logins`,
-        apiKey === undefined ? { via } : { via, api_key: apiKey },
+        {
+          via,
+          ...(apiKey === undefined ? {} : { api_key: apiKey }),
+          ...(clientSecret === undefined ? {} : { client_secret: clientSecret }),
+        },
         accountResponse,
       ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),

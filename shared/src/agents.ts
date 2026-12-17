@@ -981,6 +981,8 @@ export const startLoginSchema = z.object({
   via: z.enum(SignInVia).default(SignInVia.Browser),
   /** For `api_key`. */
   api_key: z.string().trim().min(1).max(4096).optional(),
+  /** The OAuth client secret of an agent whose sign-in takes one (Google Gemini, Antigravity); kept once it signs in. */
+  client_secret: z.string().trim().min(1).max(512).optional(),
 });
 
 /** `PATCH /agent-accounts/:id` */

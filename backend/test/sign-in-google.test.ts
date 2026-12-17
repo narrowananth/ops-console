@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ANTIGRAVITY_SIGN_IN } from '../src/accounts/sign-in/antigravity';
 import { GEMINI_SIGN_IN } from '../src/accounts/sign-in/gemini';
 import {
+  ClientSecretMissingError,
   type PendingSignIn,
   PortBusyError,
   type ProviderTokens,
@@ -74,6 +75,8 @@ async function fakeGoogle() {
 
 const servers: Server[] = [];
 const pendings: PendingSignIn[] = [];
+/** Stands in for the client secret the operator saves once; the repo holds no real one. */
+const CLIENT_SECRET = 'test-client-secret';
 afterEach(async () => {
   for (const pending of pendings.splice(0)) pending.cancel();
   await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))));
@@ -112,7 +115,9 @@ const challengeOf = (verifier: string) => createHash('sha256').update(verifier).
 describe('Gemini sign-in', () => {
   it('signs in through the loopback page and reads the email', async () => {
     const google = await fakeGoogle();
-    const pending = track(await GEMINI_SIGN_IN.start('browser', { endpoints: google.endpoints }));
+    const pending = track(
+      await GEMINI_SIGN_IN.start('browser', { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    );
     const auth = new URL(pending.url);
     expect(auth.searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/oauth2callback$/);
     expect(pending.paste).toBe(false);
@@ -132,12 +137,25 @@ describe('Gemini sign-in', () => {
     expect(google.tokenForms[0]).toMatchObject({
       code: 'good-code',
       redirect_uri: auth.searchParams.get('redirect_uri'),
+      client_secret: CLIENT_SECRET,
     });
+  });
+
+  it('does not start without the client secret the operator saved', async () => {
+    const google = await fakeGoogle();
+    await expect(GEMINI_SIGN_IN.start('link', { endpoints: google.endpoints })).rejects.toBeInstanceOf(
+      ClientSecretMissingError,
+    );
+    await expect(ANTIGRAVITY_SIGN_IN.start('link', { endpoints: google.endpoints })).rejects.toBeInstanceOf(
+      ClientSecretMissingError,
+    );
   });
 
   it('keeps waiting when the callback carries another state', async () => {
     const google = await fakeGoogle();
-    const pending = track(await GEMINI_SIGN_IN.start('browser', { endpoints: google.endpoints }));
+    const pending = track(
+      await GEMINI_SIGN_IN.start('browser', { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    );
     const state = new URL(pending.url).searchParams.get('state') ?? '';
 
     const wrong = await redirectBack(pending, { code: 'good-code', state: 'someone-else' });
@@ -150,7 +168,9 @@ describe('Gemini sign-in', () => {
 
   it('link mode sends the authcode redirect with a PKCE challenge and exchanges the pasted code with its verifier', async () => {
     const google = await fakeGoogle();
-    const pending = track(await GEMINI_SIGN_IN.start('link', { endpoints: google.endpoints }));
+    const pending = track(
+      await GEMINI_SIGN_IN.start('link', { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    );
     const auth = new URL(pending.url);
     expect(pending.paste).toBe(true);
     expect(auth.searchParams.get('redirect_uri')).toBe('https://codeassist.google.com/authcode');
@@ -166,7 +186,9 @@ describe('Gemini sign-in', () => {
 
   it('a refused code rejects with the status and code only', async () => {
     const google = await fakeGoogle();
-    const pending = track(await GEMINI_SIGN_IN.start('link', { endpoints: google.endpoints }));
+    const pending = track(
+      await GEMINI_SIGN_IN.start('link', { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    );
     pending.submit('bad-code');
     const error = await pending.done.catch((e: unknown) => e);
     expect(String(error)).toContain('status 400, invalid_grant');
@@ -179,14 +201,20 @@ describe('Gemini sign-in', () => {
     const port = await listenOn(holder, 0);
     servers.push(holder);
     await expect(
-      GEMINI_SIGN_IN.start('browser', { endpoints: { ...google.endpoints, callbackPort: port } }),
+      GEMINI_SIGN_IN.start('browser', {
+        endpoints: { ...google.endpoints, callbackPort: port },
+        clientSecret: CLIENT_SECRET,
+      }),
     ).rejects.toBeInstanceOf(PortBusyError);
   });
 
   it('cancel frees the port and rejects done', async () => {
     const google = await fakeGoogle();
     const port = await freePort();
-    const pending = await GEMINI_SIGN_IN.start('browser', { endpoints: { ...google.endpoints, callbackPort: port } });
+    const pending = await GEMINI_SIGN_IN.start('browser', {
+      endpoints: { ...google.endpoints, callbackPort: port },
+      clientSecret: CLIENT_SECRET,
+    });
     pending.cancel();
     await expect(pending.done).rejects.toBeInstanceOf(SignInCancelledError);
 
@@ -206,11 +234,17 @@ describe('Gemini sign-in', () => {
       account_id: null,
       extra: {},
     };
-    const refreshed = await GEMINI_SIGN_IN.refresh?.(tokens, { endpoints: google.endpoints });
+    const refreshed = await GEMINI_SIGN_IN.refresh?.(tokens, {
+      endpoints: google.endpoints,
+      clientSecret: CLIENT_SECRET,
+    });
     expect(refreshed).toMatchObject({ access_token: 'access-refreshed', refresh_token: 'refresh-1' });
 
     await expect(
-      GEMINI_SIGN_IN.refresh?.({ ...tokens, refresh_token: 'revoked' }, { endpoints: google.endpoints }),
+      GEMINI_SIGN_IN.refresh?.(
+        { ...tokens, refresh_token: 'revoked' },
+        { endpoints: google.endpoints, clientSecret: CLIENT_SECRET },
+      ),
     ).rejects.toBeInstanceOf(RefreshRefusedError);
   });
 });
@@ -220,7 +254,10 @@ describe('Antigravity sign-in', () => {
     const google = await fakeGoogle();
     const port = await freePort();
     const pending = track(
-      await ANTIGRAVITY_SIGN_IN.start('browser', { endpoints: { ...google.endpoints, callbackPort: port } }),
+      await ANTIGRAVITY_SIGN_IN.start('browser', {
+        endpoints: { ...google.endpoints, callbackPort: port },
+        clientSecret: CLIENT_SECRET,
+      }),
     );
     const auth = new URL(pending.url);
     expect(auth.searchParams.get('redirect_uri')).toBe(`http://localhost:${port}/oauth-callback`);
@@ -244,7 +281,10 @@ describe('Antigravity sign-in', () => {
     const google = await fakeGoogle();
     const port = await freePort();
     const pending = track(
-      await ANTIGRAVITY_SIGN_IN.start('link', { endpoints: { ...google.endpoints, callbackPort: port } }),
+      await ANTIGRAVITY_SIGN_IN.start('link', {
+        endpoints: { ...google.endpoints, callbackPort: port },
+        clientSecret: CLIENT_SECRET,
+      }),
     );
     expect(pending.paste).toBe(true);
     const auth = new URL(pending.url);
@@ -262,7 +302,9 @@ describe('Antigravity sign-in', () => {
 
   it('link mode rejects an address from another sign-in', async () => {
     const google = await fakeGoogle();
-    const pending = track(await ANTIGRAVITY_SIGN_IN.start('link', { endpoints: google.endpoints }));
+    const pending = track(
+      await ANTIGRAVITY_SIGN_IN.start('link', { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    );
     pending.submit('http://localhost:51121/oauth-callback?state=other&code=good-code');
     await expect(pending.done).rejects.toThrow('another sign-in');
     expect(google.tokenForms).toHaveLength(0);
@@ -274,7 +316,10 @@ describe('Antigravity sign-in', () => {
     const port = await listenOn(holder, 0);
     servers.push(holder);
     await expect(
-      ANTIGRAVITY_SIGN_IN.start('browser', { endpoints: { ...google.endpoints, callbackPort: port } }),
+      ANTIGRAVITY_SIGN_IN.start('browser', {
+        endpoints: { ...google.endpoints, callbackPort: port },
+        clientSecret: CLIENT_SECRET,
+      }),
     ).rejects.toBeInstanceOf(PortBusyError);
   });
 
@@ -289,13 +334,18 @@ describe('Antigravity sign-in', () => {
       account_id: '1234567890',
       extra: { project_id: 'proj-abc123' },
     };
-    await expect(ANTIGRAVITY_SIGN_IN.refresh?.(tokens, { endpoints: google.endpoints })).resolves.toMatchObject({
+    await expect(
+      ANTIGRAVITY_SIGN_IN.refresh?.(tokens, { endpoints: google.endpoints, clientSecret: CLIENT_SECRET }),
+    ).resolves.toMatchObject({
       access_token: 'access-refreshed',
       refresh_token: 'refresh-1',
       extra: { project_id: 'proj-abc123' },
     });
     await expect(
-      ANTIGRAVITY_SIGN_IN.refresh?.({ ...tokens, refresh_token: 'revoked' }, { endpoints: google.endpoints }),
+      ANTIGRAVITY_SIGN_IN.refresh?.(
+        { ...tokens, refresh_token: 'revoked' },
+        { endpoints: google.endpoints, clientSecret: CLIENT_SECRET },
+      ),
     ).rejects.toBeInstanceOf(RefreshRefusedError);
   });
 });

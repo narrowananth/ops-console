@@ -50,6 +50,9 @@ device, with a screen that shows which are signed in and which are waiting.
   and Codex their own, the other four the Claude Code harness.
 - **Data**: accounts keep one table; the agent's value is checked where requests come in, not by a database list, so a
   new agent needs no migration. Keychain items `agent:<agent>:<account id>`.
+- **Client secrets**: Google's clients for Gemini and Antigravity carry an OAuth client secret, and this public repo
+  holds none. The first sign-in answers 409 `client_secret_missing`; the sign-in dialog asks for the secret once, with
+  where it is published, and the daemon keeps it as `oauth-client:<agent>` once an account signs in with it.
 - **Terms**: these sign-ins use each provider's public client of its own CLI or app, as CLIProxy does; `TERMS.md` says
   providers may treat that as against their terms.
 

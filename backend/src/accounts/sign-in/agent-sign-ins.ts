@@ -47,6 +47,11 @@ const tokensSchema = z.object({
 });
 
 const keyOf = (agent: Agent, accountId: string) => `agent:${agent}:${accountId}`;
+/** The agent's OAuth client secret, for a sign-in that takes one: this public repo holds none. */
+const clientKeyOf = (agent: Agent) => `oauth-client:${agent}`;
+
+/** What the operator gave with a sign-in: an API key, or the OAuth client secret entered once. */
+export type SignInGiven = { apiKey?: string | undefined; clientSecret?: string | undefined };
 
 /**
  * The sign-ins the console runs itself, ported from CLIProxyAPI (Gemini from Gemini CLI): a sign-in waiting on the
@@ -61,6 +66,8 @@ export class AgentSignIns {
   private readonly refreshing = new Map<string, Promise<ProviderTokens | null>>();
   /** Bumped by each sign-out, so a refresh that was under way then keeps nothing it gets back. */
   private readonly signOuts = new Map<string, number>();
+  /** A client secret given with a sign-in under way, kept once that sign-in succeeds. */
+  private readonly givenSecrets = new Map<string, { agent: Agent; secret: string }>();
 
   constructor(
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
@@ -73,20 +80,32 @@ export class AgentSignIns {
 
   /**
    * Starts the account's sign-in; one already waiting is stopped and replaced. Answers 409 `port_busy` when the
-   * loopback port a browser sign-in needs is taken, and 422 for a way the agent does not sign in.
+   * loopback port a browser sign-in needs is taken, 409 `client_secret_missing` when the agent's sign-in takes a client
+   * secret and none is given or saved, and 422 for a way the agent does not sign in.
    */
-  async start(agent: ConsoleAgent, accountId: string, via: SignInVia, apiKey?: string): Promise<PendingSignIn> {
+  async start(agent: ConsoleAgent, accountId: string, via: SignInVia, given: SignInGiven = {}): Promise<PendingSignIn> {
+    const { apiKey } = given;
     if (!AGENT_SIGN_INS[agent].includes(via)) {
       throw new ApiError(422, ErrorCode.ValidationFailed, `${AGENT_NAME[agent]} does not sign in by ${via}`);
     }
     if (via === SignInVia.ApiKey && !apiKey) {
       throw new ApiError(422, ErrorCode.ValidationFailed, 'an API key is required');
     }
+    const clientSecret = FLOWS[agent].clientSecret ? (given.clientSecret ?? (await this.clientSecret(agent))) : null;
+    if (clientSecret === undefined) {
+      throw new ApiError(
+        409,
+        ErrorCode.ClientSecretMissing,
+        `${AGENT_NAME[agent]}'s sign-in needs its OAuth client secret, entered once on this Mac`,
+      );
+    }
     this.cancel(accountId);
+    if (given.clientSecret) this.givenSecrets.set(accountId, { agent, secret: given.clientSecret });
     try {
       const started = await FLOWS[agent].start(via, {
         ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}),
         ...(apiKey ? { apiKey } : {}),
+        ...(clientSecret ? { clientSecret } : {}),
       });
       this.pending.set(accountId, started);
       return started;
@@ -113,6 +132,7 @@ export class AgentSignIns {
   }
 
   cancel(accountId: string): void {
+    this.givenSecrets.delete(accountId);
     const sign = this.pending.get(accountId);
     if (!sign) return;
     this.pending.delete(accountId);
@@ -126,6 +146,15 @@ export class AgentSignIns {
   async save(agent: Agent, accountId: string, tokens: ProviderTokens): Promise<void> {
     await this.keychain.set(keyOf(agent, accountId), JSON.stringify(tokens));
     this.held.set(accountId, tokens);
+    // The client secret signed an account in, so Google takes it: kept for every sign-in and refresh after.
+    const given = this.givenSecrets.get(accountId);
+    this.givenSecrets.delete(accountId);
+    if (given) await this.keychain.set(clientKeyOf(given.agent), given.secret);
+  }
+
+  /** The agent's saved OAuth client secret; undefined when none is. */
+  private async clientSecret(agent: Agent): Promise<string | undefined> {
+    return (await this.keychain.get(clientKeyOf(agent))) ?? undefined;
   }
 
   async read(agent: Agent, accountId: string): Promise<ProviderTokens | null> {
@@ -166,7 +195,11 @@ export class AgentSignIns {
       if (tokens === null || tokens.expires_at === null || refresh === undefined) return tokens;
       if (!force && Date.parse(tokens.expires_at) - REFRESH_BEFORE_MS > Date.now()) return tokens;
       try {
-        const next = await refresh(tokens, this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {});
+        const clientSecret = FLOWS[agent].clientSecret ? await this.clientSecret(agent) : undefined;
+        const next = await refresh(tokens, {
+          ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}),
+          ...(clientSecret ? { clientSecret } : {}),
+        });
         // The account signed out while the refresh was out: its new tokens are not kept.
         if ((this.signOuts.get(accountId) ?? 0) !== signOuts) return null;
         await this.save(agent, accountId, next);

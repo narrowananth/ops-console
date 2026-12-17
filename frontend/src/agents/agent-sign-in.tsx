@@ -40,6 +40,18 @@ function optionTitle(agent: Agent, via: SignInVia): string {
 /** Where DeepSeek's API keys are made. */
 const API_KEYS_PAGE: Partial<Record<Agent, string>> = { [Agent.DeepSeek]: 'https://platform.deepseek.com/api_keys' };
 
+/** Where the OAuth client secret of an agent whose sign-in takes one is published. */
+const CLIENT_SECRET_SOURCE: Partial<Record<Agent, { where: string; url: string }>> = {
+  [Agent.Gemini]: {
+    where: "Gemini CLI's source, packages/core/src/code_assist/oauth2.ts (OAUTH_CLIENT_SECRET)",
+    url: 'https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/oauth2.ts',
+  },
+  [Agent.Antigravity]: {
+    where: "CLIProxyAPI's source, internal/auth/antigravity/constants.go (ClientSecret)",
+    url: 'https://github.com/router-for-me/CLIProxyAPI/blob/main/internal/auth/antigravity/constants.go',
+  },
+};
+
 /** An agent's sign-in dialog: the account it signs in (none yet for an API key not saved), and how. */
 export type SignInDialogState = {
   agent: Agent;
@@ -47,6 +59,8 @@ export type SignInDialogState = {
   via: SignInVia;
   /** The browser sign-in found its loopback port taken: the daemon's message. */
   portBusy?: string;
+  /** The sign-in takes an OAuth client secret and none is saved on this Mac yet. */
+  needsSecret?: boolean;
 };
 
 /**
@@ -90,6 +104,9 @@ export function useBeginSignIn({
           if (error instanceof ApiError && error.code === ErrorCode.PortBusy) {
             onDialog({ agent, accountId: id, via, portBusy: error.message });
           }
+          if (error instanceof ApiError && error.code === ErrorCode.ClientSecretMissing) {
+            onDialog({ agent, accountId: id, via, needsSecret: true });
+          }
         },
       );
     if (accountId) return void go(accountId);
@@ -98,8 +115,11 @@ export function useBeginSignIn({
       () => tab?.close(),
     );
   };
-  const failed =
-    add.error ?? (login.error instanceof ApiError && login.error.code === ErrorCode.PortBusy ? null : login.error);
+  const shown = (error: Error | null) =>
+    error instanceof ApiError && (error.code === ErrorCode.PortBusy || error.code === ErrorCode.ClientSecretMissing)
+      ? null
+      : error;
+  const failed = add.error ?? shown(login.error);
   return {
     begin,
     pending: add.isPending || login.isPending,
@@ -320,6 +340,65 @@ function ApiKeyForm({ agent, onSave }: { agent: Agent; onSave: (key: string) => 
   );
 }
 
+/**
+ * The one-time OAuth client secret of an agent whose sign-in takes one. The secret goes to the daemon with the sign-in
+ * and leaves this page's state as it is sent; the daemon keeps it in the Keychain once the account signs in.
+ */
+function ClientSecretForm({ agent, onSave }: { agent: Agent; onSave: (secret: string) => void }) {
+  const [secret, setSecret] = useState('');
+  const source = CLIENT_SECRET_SOURCE[agent];
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const typed = secret.trim();
+        if (typed === '') return;
+        setSecret('');
+        onSave(typed);
+      }}
+    >
+      <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
+        {AGENT_NAME[agent]} signs in with Google through a published OAuth client, and Google wants its client secret
+        too. Enter it once: the console keeps it in the macOS Keychain after the first sign-in and uses it for every
+        sign-in after.{source && ` It is in ${source.where}.`}
+      </p>
+      <div className="flex gap-2">
+        <input
+          aria-label="OAuth client secret"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Client secret"
+          value={secret}
+          // biome-ignore lint/a11y/noAutofocus: the dialog opens to take the secret
+          autoFocus
+          onChange={(event) => setSecret(event.target.value)}
+          className={INPUT}
+        />
+        <Button
+          type="submit"
+          variant="primary"
+          className="flex-none px-3 py-1.5 text-xs"
+          disabled={secret.trim() === ''}
+        >
+          Continue
+        </Button>
+      </div>
+      {source && (
+        <a
+          href={source.url}
+          target="_blank"
+          rel="noreferrer"
+          className="self-start text-xs font-semibold text-accent-700"
+        >
+          Open where it is published ↗
+        </a>
+      )}
+    </form>
+  );
+}
+
 /** Link mode: the page to open anywhere, then the code to enter there, or the box for what to paste back. */
 function LinkSteps({ account, url }: { account: ClaudeAccount; url: string }) {
   const submit = useSubmitSignInCode();
@@ -466,6 +545,18 @@ export function ProviderSignInDialog({
       },
     });
   };
+  const saveSecret = (secret: string) => {
+    if (!state.accountId) return;
+    login.mutate(
+      { id: state.accountId, via, clientSecret: secret },
+      {
+        onSuccess: () => {
+          waited.current = true;
+          onState({ ...state, needsSecret: false });
+        },
+      },
+    );
+  };
   const stop = () => {
     if (!state.accountId) return onClose();
     cancel.mutate(state.accountId, { onSettled: onClose });
@@ -473,7 +564,9 @@ export function ProviderSignInDialog({
   const link = account?.sign_in_link ?? null;
 
   let body: ReactNode;
-  if (state.portBusy && account && !account.signing_in) {
+  if (state.needsSecret && account && !account.signing_in) {
+    body = <ClientSecretForm agent={agent} onSave={saveSecret} />;
+  } else if (state.portBusy && account && !account.signing_in) {
     body = (
       <div className="flex flex-col gap-3">
         <p role="alert" className="m-0 rounded-lg bg-accent-100 px-3 py-2 text-[13px] text-accent-900">
@@ -587,7 +680,7 @@ export function ProviderSignInDialog({
           </div>
         )}
       </div>
-      {(account?.signing_in || (state.portBusy && account)) && (
+      {(account?.signing_in || ((state.portBusy || state.needsSecret) && account)) && (
         <div className="flex items-center gap-2 border-t border-line bg-surface/40 px-5 py-3 text-xs text-neutral-700">
           {account.signing_in && (
             <span className="size-1.75 flex-none animate-pulse rounded-full bg-accent" aria-hidden />

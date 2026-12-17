@@ -36,10 +36,18 @@ export type PendingSignIn = {
 /** One provider's sign-in, ported from CLIProxyAPI (or Gemini CLI for Gemini). */
 export interface ProviderSignIn {
   readonly modes: readonly SignInMode[];
+  /** The sign-in takes the OAuth client secret the operator saved once (`clientSecret`); Google's clients do. */
+  readonly clientSecret?: true;
   /** Starts a sign-in; `api_key` takes the key as `apiKey` and resolves `done` once the key is checked. */
-  start(mode: SignInMode, options: { endpoints?: SignInEndpoints; apiKey?: string }): Promise<PendingSignIn>;
+  start(
+    mode: SignInMode,
+    options: { endpoints?: SignInEndpoints; apiKey?: string; clientSecret?: string },
+  ): Promise<PendingSignIn>;
   /** New tokens from the refresh token; throws `RefreshRefusedError` when the account must sign in again. */
-  refresh?(tokens: ProviderTokens, options: { endpoints?: SignInEndpoints }): Promise<ProviderTokens>;
+  refresh?(
+    tokens: ProviderTokens,
+    options: { endpoints?: SignInEndpoints; clientSecret?: string },
+  ): Promise<ProviderTokens>;
 }
 
 /** The provider refused the refresh token: the account must sign in again. */
@@ -49,3 +57,9 @@ export class PortBusyError extends Error {}
 /** The sign-in waited too long, or its code expired. */
 export class SignInExpiredError extends Error {}
 export class SignInCancelledError extends Error {}
+
+/**
+ * The sign-in's OAuth client secret is not on this Mac yet. Google's clients for Gemini and Antigravity carry one, and
+ * this public repo holds no secret: the operator enters it once and the Keychain keeps it.
+ */
+export class ClientSecretMissingError extends Error {}

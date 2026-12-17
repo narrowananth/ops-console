@@ -167,10 +167,16 @@ describe('sign-ins the console runs itself', () => {
     expect(keychain.values.get(`agent:codex:${id}`)).toContain('at-openai');
   });
 
-  it('takes a pasted Google code for a Gemini sign-in by link', async () => {
-    const { daemon } = await start();
+  it('takes a pasted Google code for a Gemini sign-in by link, and keeps the client secret it signed in with', async () => {
+    const { daemon, keychain } = await start();
     const id = await add(daemon, 'gemini');
-    const started = await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
+    const refused = await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('client_secret_missing');
+    const started = await api(daemon).post(`/agent-accounts/${id}/logins`, {
+      via: 'link',
+      client_secret: 'test-client-secret',
+    });
     expect(started.body.data).toMatchObject({ signing_in: true, sign_in_paste: true });
     expect(started.body.data.sign_in_link.url).toContain('/google/auth');
     await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
@@ -180,6 +186,7 @@ describe('sign-ins the console runs itself', () => {
       'signed in',
     );
     expect(account).toMatchObject({ agent: 'gemini', email: 'gemini@example.com' });
+    expect(keychain.values.get('oauth-client:gemini')).toBe('test-client-secret');
   });
 
   it('runs Sessions on every agent it signs accounts in for: a signed-in Gemini account can be Used', async () => {
@@ -187,7 +194,7 @@ describe('sign-ins the console runs itself', () => {
     expect(new Set(AGENT_DRIVERS_SUPPORTED)).toEqual(new Set(Object.values(Agent)));
     const { daemon } = await start();
     const id = await add(daemon, 'gemini');
-    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
+    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link', client_secret: 'test-client-secret' });
     await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
     await until(
       () => accountOf(daemon, id),

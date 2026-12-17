@@ -100,8 +100,9 @@ export class AccountsController {
   @Post(':id/logins')
   @HttpCode(200)
   async login(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
-    const { via, api_key } = parseInput(startLoginSchema, body ?? {}, 'body');
-    return { data: await this.accounts.startLogin(parseInput(idParams, params, 'params').id, via, api_key) };
+    const { via, api_key, client_secret } = parseInput(startLoginSchema, body ?? {}, 'body');
+    const id = parseInput(idParams, params, 'params').id;
+    return { data: await this.accounts.startLogin(id, via, { apiKey: api_key, clientSecret: client_secret }) };
   }
 
   @Post(':id/logins/code')

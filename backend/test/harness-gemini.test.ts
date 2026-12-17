@@ -9,6 +9,7 @@ import { costOf, type UsageLine } from '../src/agent/pricing';
 import { CONSOLE_TOOLS_SERVER } from '../src/agent/pull-request-tool';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
+import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 import { FakeAnthropic } from './fakes/anthropic';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
@@ -41,6 +42,8 @@ async function start(): Promise<Ctx> {
     signIns: { [Agent.Gemini]: { codeAssistUrl: google.url, tokenUrl: `${google.url}/token` } },
   });
   running.push(daemon);
+  // The client secret the operator saves once; refreshes take it.
+  await daemon.app.get<Keychain>(KEYCHAIN).set(`oauth-client:${Agent.Gemini}`, 'test-client-secret');
   credentials.claude.set(daemon.home, { accessToken: 'tok-claude', expiresAt: Date.now() + 3_600_000 });
   const accounts = (await api(daemon).get('/agent-accounts')).body.data as { id: string; agent: string }[];
   return { daemon, google, anthropic, claudeId: accounts.find((one) => one.agent === Agent.Claude)?.id ?? '' };

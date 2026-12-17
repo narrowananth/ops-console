@@ -98,7 +98,13 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
         },
       });
     }
-    const body = request.postDataJSON() as { agent?: string; via?: string; api_key?: string; code?: string } | null;
+    const body = request.postDataJSON() as {
+      agent?: string;
+      via?: string;
+      api_key?: string;
+      client_secret?: string;
+      code?: string;
+    } | null;
     sent.push({ path, body });
     if (path === '/agent-accounts') {
       const agent = body?.agent ?? 'claude';
@@ -146,6 +152,13 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
               )
             : list.filter((one) => one.id !== id);
         return route.fulfill({ json: { data: waiting } });
+      }
+      // Antigravity's sign-in takes its OAuth client secret, and none is saved on this Mac.
+      if (agent === 'antigravity' && !body.client_secret) {
+        return route.fulfill({
+          status: 409,
+          json: { error: { code: 'client_secret_missing', message: 'the client secret is needed once' } },
+        });
       }
       if (body.via === 'browser' && busy.includes(agent)) {
         return route.fulfill({ status: 409, json: { error: { code: 'port_busy', message: PORT_BUSY } } });
@@ -508,6 +521,23 @@ test('a Google Gemini sign-in link takes the pasted code or address', async ({ p
       body: { code: 'http://localhost:8085/oauth2callback?code=4/abc&state=s1' },
     });
   await expect(box).toHaveValue('');
+});
+
+test('a sign-in that takes an OAuth client secret asks for it once, then signs in', async ({ page }) => {
+  const sent = await routeAccounts(page, TWO);
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+
+  await addBy(page, 'Antigravity', 'Get a sign-in link');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Antigravity by link' });
+  const secret = dialog.getByLabel('OAuth client secret');
+  await secret.fill('test-client-secret');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', CODEX_PAGE);
+  expect(sent.at(-1)).toEqual({
+    path: '/agent-accounts/new-antigravity/logins',
+    body: { via: 'link', client_secret: 'test-client-secret' },
+  });
+  await expect(secret).toHaveCount(0);
 });
 
 test('a browser sign-in opens the provider page in a new tab', async ({ page }) => {

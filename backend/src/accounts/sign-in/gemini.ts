@@ -24,6 +24,7 @@ import {
 } from './google-oauth';
 import { listenForCallback } from './loopback';
 import {
+  ClientSecretMissingError,
   type PendingSignIn,
   type ProviderSignIn,
   type ProviderTokens,
@@ -32,9 +33,8 @@ import {
   type SignInMode,
 } from './provider-sign-in';
 
-// Gemini CLI's installed-app client; Google documents its secret as not secret for this client type.
+// Gemini CLI's installed-app client. Its secret comes from the Keychain (`oauth-client:gemini`): this public repo holds none.
 const OAUTH_CLIENT_ID = '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com';
-const OAUTH_CLIENT_SECRET = '';
 const OAUTH_SCOPE = [
   'https://www.googleapis.com/auth/cloud-platform',
   'https://www.googleapis.com/auth/userinfo.email',
@@ -48,13 +48,15 @@ const DEFAULTS = {
   userInfoUrl: 'https://www.googleapis.com/oauth2/v2/userinfo',
 };
 
-type Urls = typeof DEFAULTS;
+type Urls = typeof DEFAULTS & { secret: string };
 
-function urls(endpoints: SignInEndpoints | undefined): Urls {
+function urls(endpoints: SignInEndpoints | undefined, secret: string | undefined): Urls {
+  if (!secret) throw new ClientSecretMissingError(`Google Gemini's OAuth client secret is not on this Mac`);
   return {
     authUrl: endpoint(endpoints, 'authUrl', DEFAULTS.authUrl),
     tokenUrl: endpoint(endpoints, 'tokenUrl', DEFAULTS.tokenUrl),
     userInfoUrl: endpoint(endpoints, 'userInfoUrl', DEFAULTS.userInfoUrl),
+    secret,
   };
 }
 
@@ -81,7 +83,7 @@ async function exchange(
   const form: Record<string, string> = {
     code,
     client_id: OAUTH_CLIENT_ID,
-    client_secret: OAUTH_CLIENT_SECRET,
+    client_secret: u.secret,
     redirect_uri: redirectUri,
     grant_type: 'authorization_code',
   };
@@ -145,23 +147,30 @@ function startLink(u: Urls): PendingSignIn {
 
 export const GEMINI_SIGN_IN: ProviderSignIn = {
   modes: ['browser', 'link'],
+  clientSecret: true,
 
-  async start(mode: SignInMode, options: { endpoints?: SignInEndpoints }): Promise<PendingSignIn> {
-    const u = urls(options.endpoints);
+  async start(
+    mode: SignInMode,
+    options: { endpoints?: SignInEndpoints; clientSecret?: string },
+  ): Promise<PendingSignIn> {
+    const u = urls(options.endpoints, options.clientSecret);
     if (mode === 'browser') return startBrowser(u, options.endpoints);
     if (mode === 'link') return startLink(u);
     throw new Error(`Gemini does not sign in by ${mode}`);
   },
 
-  async refresh(tokens: ProviderTokens, options: { endpoints?: SignInEndpoints }): Promise<ProviderTokens> {
+  async refresh(
+    tokens: ProviderTokens,
+    options: { endpoints?: SignInEndpoints; clientSecret?: string },
+  ): Promise<ProviderTokens> {
     if (!tokens.refresh_token) throw new RefreshRefusedError('Gemini has no refresh token; sign in again');
-    const u = urls(options.endpoints);
+    const u = urls(options.endpoints, options.clientSecret);
     const issued = Date.now();
     const { response, body } = await postTokenForm('Google token refresh', u.tokenUrl, {
       grant_type: 'refresh_token',
       refresh_token: tokens.refresh_token,
       client_id: OAUTH_CLIENT_ID,
-      client_secret: OAUTH_CLIENT_SECRET,
+      client_secret: u.secret,
     });
     if (!response.ok && errorBody(body)?.error === 'invalid_grant') {
       throw new RefreshRefusedError('Google refused the refresh token (invalid_grant)');
