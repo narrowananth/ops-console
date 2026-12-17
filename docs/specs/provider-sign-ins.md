@@ -1,6 +1,6 @@
 # Provider sign-ins
 
-**Status:** ready
+**Status:** shipped
 **Design:** Settings › Accounts, Add an account (see `docs/specs/agent-platform.md`), laid out as CLIProxy's sign-in
 page: one card per agent, each opening its sign-in options.
 

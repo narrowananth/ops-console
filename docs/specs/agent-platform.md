@@ -1,6 +1,6 @@
 # Agent platform
 
-**Status:** ready
+**Status:** shipped
 **Design:** Settings › Accounts and the sidebar's usage card in `design/ops-console-sidebar.html`, renamed Agent accounts
 and grouped by agent; the design shows Claude only, and this spec adds a Codex group of the same rows.
 
@@ -177,6 +177,9 @@ Claude run. Phase 2 (P2) adds Codex.
 - **Google's search grounding, image models and thought replay**: a Gemini or Antigravity run gets functions only,
   image models are not offered, and earlier turns' thinking is not sent back; a replayed call carries the signature
   Google's validator accepts in place of the one Google gave.
+- **Gemini on an individual Google account**: Google no longer serves Gemini CLI's client to individual Code Assist
+  accounts (it answers 403 and points to Antigravity); such a Gemini run ends at once with Google's words. A Workspace
+  or paid Code Assist account is not affected.
 - **Harness runs without the Console relay**: a harness run fails at once when the relay is not listening.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
 - **Unmasked secrets in console tool answers on Codex**: a Codex run reaches the console's own tools through the Console
