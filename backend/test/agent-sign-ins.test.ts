@@ -195,7 +195,9 @@ describe('sign-ins the console runs itself', () => {
     expect(list.meta.active_by_agent.deepseek).toBe(id);
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as { agent: string }[];
     expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
-    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).status).toBe(409);
+    // Use picks the agent's own active account and leaves Claude Code's alone.
+    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).body.data).toMatchObject({ is_active: true });
+    expect((await accounts(daemon)).meta.active_account_id).toBe(claudeBefore);
   });
 
   it('signs an account out and removes it, Keychain item and all', async () => {

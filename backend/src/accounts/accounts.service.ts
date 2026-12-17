@@ -39,6 +39,10 @@ const AGENT_ACCOUNTS = 'agent_accounts';
 const HELD_ACCOUNT = 'agent_account_hold';
 const heldSchema = z.string().min(1).nullable();
 
+/** The operator's Use for each agent other than Claude Code, by agent; Claude Code's lives in `agent_accounts`. */
+const OTHER_ACTIVE = 'agent_active_accounts';
+const otherActiveSchema = z.record(z.string(), z.string());
+
 /** Until the account signs in; then its label is the email Claude reports. */
 const NEW_ACCOUNT_LABEL = 'New account';
 
@@ -178,6 +182,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       },
     });
     registry.register({ key: HELD_ACCOUNT, schema: heldSchema, default: null });
+    registry.register({ key: OTHER_ACTIVE, schema: otherActiveSchema, default: {} });
   }
 
   onApplicationBootstrap(): void {
@@ -650,8 +655,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** The active account of an agent the console runs no Sessions on yet: its first signed-in, enabled account. */
+  /** The operator's Use for the agent while that account is signed in and enabled; else its first such account. */
   private otherActive(agent: Agent): string | null {
-    return this.otherRows().find((row) => row.agent === agent && row.signedIn && row.enabled)?.id ?? null;
+    const usable = this.otherRows().filter((row) => row.agent === agent && row.signedIn && row.enabled);
+    const picked = this.settings.get(OTHER_ACTIVE, otherActiveSchema)[agent];
+    return usable.find((row) => row.id === picked)?.id ?? usable[0]?.id ?? null;
   }
 
   /** Refreshes each signed-in account the console signs in itself whose tokens near their end; one failing skips. */
@@ -725,11 +733,18 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   activate(id: string): ClaudeAccount {
     const account = this.get(id);
-    if (account.agent !== Agent.Claude) {
-      throw new ApiError(409, ErrorCode.InvalidState, `Sessions on ${AGENT_NAME[account.agent]} are not available yet`);
-    }
     if (!account.signedIn) throw new ApiError(409, ErrorCode.InvalidState, 'the account is not signed in');
     if (!account.enabled) throw new ApiError(409, ErrorCode.InvalidState, 'the account is disabled; enable it first');
+    if (account.agent !== Agent.Claude) {
+      const picked = this.settings.get(OTHER_ACTIVE, otherActiveSchema);
+      this.store.write((tx: Tx, emit) => {
+        this.settings.set(tx, OTHER_ACTIVE, { ...picked, [account.agent]: id });
+        emit('settings.updated', { keys: [OTHER_ACTIVE] });
+        const row = tx.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+        if (row) this.emitUpdated(emit, row);
+      });
+      return this.one(id);
+    }
     const smart = this.list().meta.smart_pick?.account_id === id;
     const held = smart ? null : id;
     if (id !== this.setting().active_account_id)
