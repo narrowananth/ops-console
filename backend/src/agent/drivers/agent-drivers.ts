@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Agent, AGENT_NAME, ErrorCode } from '@ops-console/shared';
+import { AGENT_NAME, Agent, ErrorCode } from '@ops-console/shared';
 import { ApiError } from '../../common/errors';
 import type { AgentDriver } from './agent-driver';
 import { ClaudeDriver } from './claude-driver';
@@ -15,7 +15,8 @@ export class AgentDrivers {
 
   of(agent: Agent): AgentDriver {
     const driver = this.drivers[agent];
-    if (!driver) throw new ApiError(409, ErrorCode.InvalidState, `Sessions on ${AGENT_NAME[agent]} are not available yet`);
+    if (!driver)
+      throw new ApiError(409, ErrorCode.InvalidState, `Sessions on ${AGENT_NAME[agent]} are not available yet`);
     return driver;
   }
 

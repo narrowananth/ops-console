@@ -91,8 +91,8 @@ describe('a fresh install', () => {
         next_cursor: null,
         active_account_id: null,
         smart_pick: null,
-        active_by_agent: { claude: null },
-        smart_pick_by_agent: { claude: null },
+        active_by_agent: { claude: null, codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
+        smart_pick_by_agent: { claude: null, codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
         removed: [],
       },
     });
@@ -137,8 +137,15 @@ describe('the first account', () => {
       next_cursor: null,
       active_account_id: list.data[0]?.id,
       smart_pick: null,
-      active_by_agent: { claude: list.data[0]?.id },
-      smart_pick_by_agent: { claude: null },
+      active_by_agent: {
+        claude: list.data[0]?.id,
+        codex: null,
+        gemini: null,
+        grok: null,
+        deepseek: null,
+        antigravity: null,
+      },
+      smart_pick_by_agent: { claude: null, codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
       removed: [],
     });
   });

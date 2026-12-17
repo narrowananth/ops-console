@@ -6,7 +6,7 @@ import { FakeKeychain } from './fakes/keychain';
 
 /** An unsigned JWT with these claims, as OpenAI's and Google's id tokens carry them. */
 const jwt = (claims: object) =>
-  ['{"alg":"none"}', JSON.stringify(claims)].map((part) => Buffer.from(part).toString('base64url')).join('.') + '.sig';
+  `${['{"alg":"none"}', JSON.stringify(claims)].map((part) => Buffer.from(part).toString('base64url')).join('.')}.sig`;
 
 /**
  * One stand-in for the providers: DeepSeek's model list, OpenAI's device code sign-in and Google's token and userinfo
@@ -18,10 +18,7 @@ class FakeProviders {
 
   async start(): Promise<void> {
     this.server = createServer((request, response) => {
-      let body = '';
-      request.on('data', (chunk) => {
-        body += chunk;
-      });
+      request.resume();
       request.on('end', () => {
         const json = (status: number, value: unknown) => {
           response.writeHead(status, { 'content-type': 'application/json' });
