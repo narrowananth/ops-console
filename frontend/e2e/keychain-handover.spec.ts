@@ -22,13 +22,13 @@ async function mockStatus(page: Page, handover: () => unknown, wait: unknown = I
 
 const refusal = (page: Page) => page.getByRole('main').getByRole('alert', { name: 'Keychain handover' });
 
-test('Accounts & Privacy shows a refused Keychain handover with its reason, read-only, and again after a reload', async ({
+test('Settings › General shows a refused Keychain handover with its reason, read-only, and again after a reload', async ({
   page,
 }) => {
   const since = '2026-11-04T09:30:00.000Z';
   await mockStatus(page, () => ({ refused: true, reason: REASON }), { waiting: true, since, pending: 1 });
   await page.routeWebSocket('**/ws', () => {});
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const row = refusal(page);
   await expect(row).toContainText(REFUSED);
@@ -44,7 +44,7 @@ test('Accounts & Privacy shows a refused Keychain handover with its reason, read
   await expect(row).toContainText(REASON);
 });
 
-test('an open Accounts & Privacy page shows the refusal when the daemon sends it', async ({ page }) => {
+test('an open Settings › General page shows the refusal when the daemon sends it', async ({ page }) => {
   let handover: { refused: boolean; reason: string | null } = { refused: false, reason: null };
   await mockStatus(page, () => handover);
   let push = null as ((data: unknown) => void) | null;
@@ -52,7 +52,7 @@ test('an open Accounts & Privacy page shows the refusal when the daemon sends it
     push = (data) =>
       socket.send(JSON.stringify({ event: 'keychain.handover_refused', at: new Date().toISOString(), data }));
   });
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   await expect(page.getByRole('main').getByRole('listitem', { name: 'Keychain' })).toBeVisible();
   await expect(refusal(page)).toHaveCount(0);
@@ -64,10 +64,10 @@ test('an open Accounts & Privacy page shows the refusal when the daemon sends it
   await expect(refusal(page)).toContainText(REASON);
 });
 
-test('Accounts & Privacy shows no refusal when the handover went through', async ({ page }) => {
+test('Settings › General shows no refusal when the handover went through', async ({ page }) => {
   await mockStatus(page, () => ({ refused: false, reason: null }));
   await page.routeWebSocket('**/ws', () => {});
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   await expect(page.getByRole('main').getByRole('listitem', { name: 'Keychain' })).toBeVisible();
   await expect(refusal(page)).toHaveCount(0);
 });

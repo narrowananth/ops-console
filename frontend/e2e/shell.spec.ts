@@ -71,7 +71,7 @@ test('Full Disk Access reads off with its steps, opens System Settings, and read
     opened += 1;
     return route.fulfill({ status: 204 });
   });
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const disk = page.getByRole('main').getByRole('listitem', { name: 'Full Disk Access' });
   await expect(disk).toContainText('off');
   await expect(disk).toContainText('Drag Ops Console from the Finder window');
@@ -89,7 +89,7 @@ test('pnpm dev runs as Ops Console (dev), and asks for Full Disk Access under th
   await page.route('**/api/terminals/disk-access', (route) =>
     route.fulfill({ json: { data: { granted: false, app_path: '/repo/backend/.data/Ops Console (dev).app' } } }),
   );
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const disk = page.getByRole('main').getByRole('listitem', { name: 'Full Disk Access' });
   await expect(disk).toContainText('Drag Ops Console (dev) from the Finder window');
   await expect(disk).toContainText('stop pnpm dev and run it again');
@@ -100,7 +100,7 @@ test('a daemon that is no app reads off · dev build, with nothing to open', asy
   await page.route('**/api/terminals/disk-access', (route) =>
     route.fulfill({ json: { data: { granted: false, app_path: null } } }),
   );
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const disk = page.getByRole('main').getByRole('listitem', { name: 'Full Disk Access' });
   await expect(disk).toContainText('off · dev build');
   await expect(disk.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0);
@@ -110,7 +110,7 @@ test('Start at login shows in the On this machine section, after Notifications',
   await page.route('**/api/terminals/start-at-login', (route) =>
     route.fulfill({ json: { data: { on: true, dev_build: false } } }),
   );
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const main = page.getByRole('main');
   const login = main.getByRole('listitem', { name: 'Start at login' });
   await expect(login).toContainText('on');
@@ -119,10 +119,10 @@ test('Start at login shows in the On this machine section, after Notifications',
   expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
 });
 
-test('Accounts & Privacy leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({
+test('General leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({
   page,
 }) => {
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   await expect(page.locator('#on-this-machine')).toBeVisible();
   const above = await page.locator('#notifications').boundingBox();
   const below = await page.locator('#on-this-machine').boundingBox();

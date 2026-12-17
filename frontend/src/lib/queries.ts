@@ -465,8 +465,13 @@ export function useReadUsage() {
 export function useStartLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, via = SignInVia.Browser }: { id: string; via?: SignInVia }) =>
-      apiSend('POST', `/agent-accounts/${id}/logins`, { via }, accountResponse),
+    mutationFn: ({ id, via = SignInVia.Browser, apiKey }: { id: string; via?: SignInVia; apiKey?: string }) =>
+      apiSend(
+        'POST',
+        `/agent-accounts/${id}/logins`,
+        apiKey === undefined ? { via } : { via, api_key: apiKey },
+        accountResponse,
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
@@ -506,9 +511,21 @@ export function useRemoveAccount() {
   });
 }
 
+/** Use: makes the account its agent's active one; another agent's active account is unaffected. */
 export function useActivateAccount() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/activate`, undefined, accountResponse),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
+/** Refresh for an agent the console signs in itself: reads the sign-in again, refreshing its tokens when due. */
+export function useCheckAccount() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/checks`, undefined, accountResponse),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
 

@@ -66,9 +66,12 @@ export function Section({
   sub,
   aside,
   level = 2,
+  icon,
   children,
 }: {
   title: string;
+  /** A small mark before the title, such as an agent's. */
+  icon?: ReactNode;
   sub?: ReactNode;
   aside?: ReactNode;
   /** The heading's level, deeper for a Section inside a group with its own heading. */
@@ -80,7 +83,14 @@ export function Section({
     <section aria-label={title} className="mb-8 last:mb-0">
       <div className="mb-3 flex items-end gap-4 px-1">
         <div className="min-w-0 flex-1">
-          <Heading className="m-0 text-[15px]">{title}</Heading>
+          <Heading className={`m-0 text-[15px] ${icon ? 'flex items-center gap-2' : ''}`}>
+            {icon && (
+              <span aria-hidden className="inline-flex">
+                {icon}
+              </span>
+            )}
+            {title}
+          </Heading>
           {sub && <p className="mt-1 mb-0 text-xs text-neutral-700">{sub}</p>}
         </div>
         {aside}

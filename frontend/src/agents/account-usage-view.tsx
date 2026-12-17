@@ -3,6 +3,7 @@ import {
   accountNameOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
+  RUNNABLE_AGENTS,
   UsageRange,
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment } from 'react';
@@ -382,7 +383,8 @@ export function AccountUsageView({
 }) {
   const accounts = useAgentAccounts(true);
   const hub = useCliProxy(true);
-  const list = accounts.data?.data ?? [];
+  // Runs, and so spending, are on the agents the console runs Sessions on.
+  const list = (accounts.data?.data ?? []).filter((one) => RUNNABLE_AGENTS.includes(one.agent));
   const picked =
     account === 'none' || account === CLIPROXY_ACCOUNT_ID || list.some((one) => one.id === account) ? account : null;
   const current = rangeOf(range);

@@ -2,7 +2,14 @@ import { Agent, ConnectionType, ConnectorId, GitHost } from '@ops-console/shared
 import { BRANDS, type Brand, type BrandSlug } from './brands';
 
 /** Each agent's mark, on its group in Settings › Accounts and beside its models. */
-export const AGENT_BRAND: Record<Agent, BrandSlug> = { [Agent.Claude]: 'claude' };
+export const AGENT_BRAND: Record<Agent, BrandSlug> = {
+  [Agent.Claude]: 'claude',
+  [Agent.Codex]: 'codex',
+  [Agent.Gemini]: 'gemini',
+  [Agent.Grok]: 'grok',
+  [Agent.DeepSeek]: 'deepseek',
+  [Agent.Antigravity]: 'antigravity',
+};
 
 export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {
   [ConnectionType.Postgres]: 'postgresql',
@@ -117,7 +124,7 @@ const SIZES = {
 
 /** A service's mark on a tile of its brand colour, in front of its name. */
 export function BrandIcon({ brand, size = 'md' }: { brand: BrandSlug; size?: keyof typeof SIZES }) {
-  const { title, hex, path, viewBox }: Brand = BRANDS[brand];
+  const { title, hex, path, viewBox, evenodd }: Brand = BRANDS[brand];
   return (
     <span
       title={title}
@@ -125,7 +132,7 @@ export function BrandIcon({ brand, size = 'md' }: { brand: BrandSlug; size?: key
       style={{ background: hex }}
     >
       <svg viewBox={viewBox ?? '0 0 24 24'} className="size-full" fill={inkOn(hex)} aria-hidden>
-        <path d={path} />
+        <path d={path} fillRule={evenodd ? 'evenodd' : undefined} />
       </svg>
     </span>
   );

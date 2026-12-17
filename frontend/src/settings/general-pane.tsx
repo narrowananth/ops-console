@@ -1,0 +1,202 @@
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import {
+  type AlertPermission,
+  sendTestAlert,
+  type TestAlertResult,
+  useAlertPermission,
+  useDesktopAlerts,
+} from '../agent-runs/alerts';
+import { MachineSection } from '../agents/machine-section';
+import { Section } from '../app/page';
+import { type DisplaySize, useUi } from '../app/ui-store';
+import { Button } from '../components/ui/button';
+import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
+import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
+import { useStored } from '../lib/remember';
+
+/** The sections a link may name after `#`: the page scrolls to it once drawn. */
+export const GENERAL_SECTIONS = ['#display', '#notifications', '#on-this-machine'];
+
+/** Settings › General: how this browser draws the console, what it does when the agent is done, and this Mac. */
+export function GeneralPane() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!GENERAL_SECTIONS.includes(hash)) return;
+    const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  }, [hash]);
+  return (
+    <div>
+      <DisplaySection />
+      <NotificationsSection />
+      <MachineSection />
+    </div>
+  );
+}
+
+/** What the browser's permission means for the alerts, in a line. It is kept per address, so the dev copy has its own. */
+function permissionText(permission: AlertPermission): string {
+  switch (permission) {
+    case 'allowed':
+      return `Allowed for ${location.host}. An alert shows while this console is open in a tab you are not looking at, so none shows while you are on this page. If a test shows nothing, check your Mac's System Settings › Notifications for this browser, and Focus.`;
+    case 'blocked':
+      return `Blocked in this browser for ${location.host}, so no alert below can show. Allow notifications for this site in the browser's site settings.`;
+    case 'not-asked':
+      return `Not asked yet for ${location.host}. Turning an alert on, or sending a test, asks the browser once.`;
+    case 'unsupported':
+      return 'This browser has no desktop alerts.';
+  }
+}
+
+function testedText(result: TestAlertResult): string {
+  switch (result) {
+    case 'sent':
+      return 'Sent. If nothing appeared, your Mac is holding it back: open System Settings › Notifications, allow this browser, and check that no Focus is on.';
+    case 'blocked':
+      return 'The browser did not allow the alert. Allow notifications for this site in the browser, then send a test again.';
+    case 'unsupported':
+      return 'This browser has no desktop alerts.';
+    case 'failed':
+      return 'The browser refused to show the alert.';
+  }
+}
+
+const DISPLAY_SIZES: { value: DisplaySize; label: string; title: string }[] = [
+  { value: 'small', label: 'Small', title: '80%, as the browser zoomed to 80%' },
+  { value: 'medium', label: 'Medium', title: '90%, as the browser zoomed to 90%' },
+  { value: 'large', label: 'Large', title: "100%, the browser's own size" },
+];
+
+/** How large this browser draws the console. The browser keeps the choice; Medium until one is made. */
+function DisplaySection() {
+  const size = useUi((state) => state.displaySize);
+  const setSize = useUi((state) => state.setDisplaySize);
+  return (
+    <div id="display" className="mb-8 scroll-mt-6">
+      <Section title="Display" sub="How large this browser draws the console.">
+        <NotifyRow
+          title="Display size"
+          text="Small is 80%, Medium 90% and Large 100%, as the browser's own zoom. Text, buttons and panels all scale."
+        >
+          <Segmented label="Display size" hideLabel value={size} onChange={setSize} options={DISPLAY_SIZES} />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+/** One row of Notifications: what it does, and the control that sets it. */
+function NotifyRow({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">{title}</div>
+        <div className="text-xs text-neutral-700">{text}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * What this browser does when the agent is done: the chime and how loud it is, and the desktop alerts. Every choice is
+ * kept per browser, like the theme.
+ */
+function NotificationsSection() {
+  const [on, setOn] = useStored(CHIME_KEY, chimeSchema, true);
+  const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
+  const alerts = useDesktopAlerts();
+  const permission = useAlertPermission();
+  const [tested, setTested] = useState<TestAlertResult | null>(null);
+  const anyOn = alerts.needs || alerts.ends || alerts.health;
+  const hear = () => {
+    unlockChime();
+    playChime('done', true);
+  };
+  return (
+    <div id="notifications" className="mb-8 scroll-mt-6">
+      <Section title="Notifications" sub="What this browser does when the agent is done, or needs you.">
+        <div className="divide-y divide-line">
+          <NotifyRow
+            title="Sound when the agent finishes"
+            text="A soft two-note chime when a run you started ends: rising when it finished, falling when it failed. Monitor and pull request jobs stay quiet."
+          >
+            <Button className="px-3 py-1.25 text-xs" title="Hear the chime" onClick={hear}>
+              Play
+            </Button>
+            <Toggle label="Sound when the agent finishes" checked={on} onChange={setOn} />
+          </NotifyRow>
+          <NotifyRow title="Volume" text="How loud the chime is. Release the slider to hear it.">
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={volume}
+              disabled={!on}
+              aria-label="Volume"
+              title={on ? `${volume}%` : 'Turn the sound on to set the volume'}
+              onChange={(event) => setVolume(Number(event.target.value))}
+              onPointerUp={hear}
+              onKeyUp={hear}
+              className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
+            />
+            <span className={`w-10 text-right font-mono text-xs ${on ? '' : 'opacity-40'}`}>{volume}%</span>
+          </NotifyRow>
+          <NotifyRow
+            title="Alert when a run needs me"
+            text="A desktop alert while this console is open in a tab you are not looking at."
+          >
+            <Toggle label="Alert when a run needs me" checked={alerts.needs} onChange={alerts.setNeeds} />
+          </NotifyRow>
+          <NotifyRow
+            title="Alert when a run ends"
+            text="A desktop alert when a run finishes, fails or stops, in a tab you are not looking at."
+          >
+            <Toggle label="Alert when a run ends" checked={alerts.ends} onChange={alerts.setEnds} />
+          </NotifyRow>
+          <NotifyRow
+            title="Alert when a connection or integration breaks"
+            text="A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers."
+          >
+            <Toggle
+              label="Alert when a connection or integration breaks"
+              checked={alerts.health}
+              onChange={alerts.setHealth}
+            />
+          </NotifyRow>
+        </div>
+        <NotifyRow title="Alert status" text={permissionText(permission)}>
+          <Button
+            className="px-3 py-1.25 text-xs"
+            title="Show one alert now, to see that this browser and your Mac let it through"
+            onClick={() => void sendTestAlert().then(setTested)}
+          >
+            Send a test alert
+          </Button>
+        </NotifyRow>
+        {anyOn && permission !== 'allowed' && (
+          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
+            An alert is on, but this browser has not allowed desktop alerts for {location.host}, so none will show.
+            {permission === 'blocked'
+              ? ' Allow notifications for this site in the browser, then send a test.'
+              : ' Send a test alert to be asked.'}
+          </p>
+        )}
+        {tested !== null && (
+          <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
+            {testedText(tested)}
+          </p>
+        )}
+        {alerts.refused && (
+          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
+            The browser did not allow alerts. Allow notifications for this site in the browser, then turn this on again.
+          </p>
+        )}
+      </Section>
+    </div>
+  );
+}

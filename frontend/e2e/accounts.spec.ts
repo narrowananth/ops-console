@@ -45,8 +45,15 @@ async function accounts(page: Page) {
             next_cursor: null,
             active_account_id: null,
             smart_pick: null,
-            active_by_agent: { claude: null },
-            smart_pick_by_agent: { claude: null },
+            active_by_agent: { claude: null, codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
+            smart_pick_by_agent: {
+              claude: null,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+            },
             removed: [],
           },
         },
@@ -89,7 +96,11 @@ test('Add by sign-in link shows the link and signs in with the pasted code', asy
     .getByRole('link', { name: /^Settings/ })
     .click();
 
-  await page.getByRole('button', { name: 'Add a Claude Code account' }).click();
+  // The card scrolls into view before the click: a scroll closes a menu, and Playwright's own would land just after it.
+  const card = page.getByRole('button', { name: 'Add a Claude Code account' });
+  await card.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await card.click();
   await page.getByRole('menuitem', { name: 'Get a sign-in link' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Sign in by link' });
@@ -142,8 +153,22 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
           next_cursor: null,
           active_account_id: 'acc-1',
           smart_pick: null,
-          active_by_agent: { claude: 'acc-1' },
-          smart_pick_by_agent: { claude: null },
+          active_by_agent: {
+            claude: 'acc-1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+          },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+          },
           removed: [],
         },
       },
@@ -204,9 +229,7 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   );
   // The accounts and their switching are out of reach.
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
-  await expect(
-    page.getByRole('region', { name: 'Claude Code' }).locator('[inert] section[aria-label="Claude Code accounts"]'),
-  ).toHaveCount(1);
+  await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('CLIProxy');
@@ -243,8 +266,22 @@ async function listAccounts(page: Page, list: ReturnType<typeof account>[], acti
             next_cursor: null,
             active_account_id: active,
             smart_pick: null,
-            active_by_agent: { claude: active },
-            smart_pick_by_agent: { claude: null },
+            active_by_agent: {
+              claude: active,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+            },
+            smart_pick_by_agent: {
+              claude: null,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+            },
             removed: [],
           },
         },
@@ -392,8 +429,8 @@ test('an account card has text buttons above and icon buttons below, and a signe
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
 
   const sam = page.getByRole('listitem', { name: 'sam@example.com' });
-  const reLogin = await sam.getByRole('button', { name: 'Re-login' }).boundingBox();
-  const logOut = await sam.getByRole('button', { name: 'Log out' }).boundingBox();
+  const reLogin = await sam.getByRole('button', { name: 'Sign in again' }).boundingBox();
+  const logOut = await sam.getByRole('button', { name: 'Sign out' }).boundingBox();
   const lower = ['Use sam@example.com', 'Refresh sam@example.com', 'Remove sam@example.com'];
   const lowerBoxes = await Promise.all(lower.map((name) => sam.getByRole('button', { name }).boundingBox()));
   const switchBox = await sam.getByRole('switch', { name: 'Enabled sam@example.com' }).boundingBox();
@@ -416,7 +453,7 @@ test('an account card has text buttons above and icon buttons below, and a signe
   await expect(team.getByRole('switch', { name: 'Enabled team@example.com' })).toBeDisabled();
 });
 
-test('a failed usage read shows on the card, and an expired sign-in asks for Re-login', async ({ page }) => {
+test('a failed usage read shows on the card, and an expired sign-in asks to Sign in again', async ({ page }) => {
   const at = new Date(Date.now() - 2 * 60_000).toISOString();
   const list = [
     signedIn('a1', 'ops@example.com', {
@@ -434,7 +471,7 @@ test('a failed usage read shows on the card, and an expired sign-in asks for Re-
     "Couldn't read usage: usage request failed (429) · 2m ago",
   );
   const sam = page.getByRole('listitem', { name: 'sam@example.com' });
-  await expect(sam).toContainText('Sign-in expired. Re-login to read usage again · 2m ago');
+  await expect(sam).toContainText('Sign-in expired. Sign in again to read usage again · 2m ago');
   await expect(sam).not.toContainText('401');
 });
 

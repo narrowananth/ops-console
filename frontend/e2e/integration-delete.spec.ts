@@ -140,5 +140,7 @@ test('Jira keeps the Atlassian server while Bitbucket uses it, and Outlook says 
   await main.getByRole('listitem', { name: 'Jira' }).getByRole('button', { name: 'Delete…' }).click();
   await expect(pane.getByText('Delete Jira?')).toBeVisible();
   await main.getByRole('listitem', { name: 'Outlook' }).getByRole('button', { name: 'Delete…' }).click();
-  await expect(pane.getByText(/Runs the server's --logout first\. .*ms-365-mcp-server, stays\./)).toBeVisible();
+  await expect(
+    pane.getByText(/Signs the server out first, with its own sign-out command\. .*ms-365-mcp-server, stays\./),
+  ).toBeVisible();
 });

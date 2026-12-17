@@ -25,7 +25,7 @@ const INPUT =
   'w-60 rounded-md border border-divider bg-card px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-accent-400';
 
 /**
- * CLIProxy, in the Claude Code group of Settings › Accounts: who signs Claude Code runs in, the console's own accounts
+ * CLIProxy, first on Settings › Accounts: who signs Claude Code runs in, the console's own accounts
  * or CLIProxy. On, runs sign in to Claude through CLIProxy's API key and CLIProxy picks the account and tracks the quota.
  */
 export function CliProxyHub({ hub }: { hub: CliProxy }) {
@@ -47,7 +47,6 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   return (
     <Section
       title="CLIProxy"
-      level={4}
       sub="Who signs the agent in to Claude: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
     >
       <div className="divide-y divide-line">

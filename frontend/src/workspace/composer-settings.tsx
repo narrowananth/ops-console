@@ -2,7 +2,7 @@ import { AccessMode, type Agent, agentOf, type Model, type Session } from '@ops-
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, EFFORTS, MODELS, useModelOptions } from '../agents/options';
 import { AGENT_BRAND } from '../components/ui/brand-icon';
-import { BRANDS } from '../components/ui/brands';
+import { BRANDS, type Brand } from '../components/ui/brands';
 import { groupRuns } from '../components/ui/dropdown';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
@@ -21,10 +21,10 @@ const short = (label: string) => label.replace(/^Claude /, '');
 
 /** The mark of the agent a model runs on. */
 function AgentMark({ agent }: { agent: Agent }) {
-  const brand = BRANDS[AGENT_BRAND[agent]];
+  const brand: Brand = BRANDS[AGENT_BRAND[agent]];
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" fill={brand.hex} aria-hidden className="flex-none">
-      <path d={brand.path} />
+      <path d={brand.path} fillRule={brand.evenodd ? 'evenodd' : undefined} />
     </svg>
   );
 }
@@ -33,7 +33,7 @@ function AgentMark({ agent }: { agent: Agent }) {
 function walk(event: KeyboardEvent<HTMLElement>, group: HTMLElement | null, before?: HTMLElement | null) {
   const keys = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'];
   if (!keys.includes(event.key) || !group) return;
-  const buttons = [...group.querySelectorAll<HTMLElement>('button')];
+  const buttons = [...group.querySelectorAll<HTMLElement>('button:not(:disabled)')];
   const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   event.preventDefault();
@@ -89,6 +89,7 @@ export function ComposerSettings({ session }: { session: Session }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
+  const firstPickable = matching.find((one) => !one.disabled);
   const pickModel = (value: Model) => {
     if (value !== session.model) update.mutate({ model: value });
   };
@@ -149,10 +150,10 @@ export function ComposerSettings({ session }: { session: Session }) {
                 onKeyDown={(event) => {
                   if (event.key === 'ArrowDown') {
                     event.preventDefault();
-                    models.current?.querySelector<HTMLElement>('button')?.focus();
-                  } else if (event.key === 'Enter' && matching[0]) {
+                    models.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+                  } else if (event.key === 'Enter' && firstPickable) {
                     event.preventDefault();
-                    pickModel(matching[0].value);
+                    pickModel(firstPickable.value as Model);
                   }
                 }}
                 className="block w-full rounded-md border border-divider bg-bg px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400"
@@ -183,8 +184,10 @@ export function ComposerSettings({ session }: { session: Session }) {
                           type="button"
                           role="option"
                           aria-selected={selected}
+                          aria-disabled={one.disabled || undefined}
+                          disabled={one.disabled}
                           title={one.description}
-                          onClick={() => pickModel(one.value)}
+                          onClick={() => pickModel(one.value as Model)}
                           className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
                         >
                           <AgentMark agent={one.agent} />

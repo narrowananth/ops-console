@@ -70,7 +70,7 @@ test("a run the operator started chimes when it ends; a job's run and a turned-o
   await page.routeWebSocket('**/ws', (ws) => {
     socket = ws;
   });
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const played = () => page.evaluate(() => (window as unknown as { played: number[] }).played);
   // The page opens its socket after it listens for the first click, so wait for the socket, then click: audio starts
   // only after the operator touched the page.
@@ -94,7 +94,7 @@ test('Volume sets how loud the chime is, is kept in the browser, and is off limi
   page,
 }) => {
   await page.addInitScript(STUB_AUDIO);
-  await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const peaks = () => page.evaluate(() => (window as unknown as { peaks: number[] }).peaks);
   const volume = page.getByRole('slider', { name: 'Volume' });
   await expect(volume).toHaveValue('100');

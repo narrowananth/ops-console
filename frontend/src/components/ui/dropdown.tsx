@@ -3,7 +3,14 @@ import { consoleRect, consoleWindow } from '../../app/ui-store';
 import { item, menu } from './item';
 
 /** `group`: options in a row with the same group draw under its name, as the model picker's agents. */
-export type DropdownOption<T extends string> = { value: T; label: string; description?: string; group?: string };
+export type DropdownOption<T extends string> = {
+  value: T;
+  label: string;
+  description?: string;
+  group?: string;
+  /** Shown but not pickable; `description` says why, under the label and on hover. */
+  disabled?: boolean;
+};
 
 /** Options in a row that share a group, in their order. */
 export function groupRuns<O extends { group?: string }>(options: O[]): { group: string | undefined; options: O[] }[] {
@@ -161,7 +168,7 @@ export function Dropdown<T extends string>({
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the list is measured and shown
   useEffect(() => {
     if (!open || !measured || searchable) return;
-    const options = list.current?.querySelectorAll<HTMLElement>('[role=option]');
+    const options = list.current?.querySelectorAll<HTMLElement>('[role=option]:not(:disabled)');
     const at = options && [...options].find((option) => option.getAttribute('aria-selected') === 'true');
     (at ?? options?.[0])?.focus({ preventScroll: true });
   }, [open, measured]);
@@ -169,7 +176,7 @@ export function Dropdown<T extends string>({
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
-    const options = [...(list.current?.querySelectorAll<HTMLElement>('[role=option]') ?? [])];
+    const options = [...(list.current?.querySelectorAll<HTMLElement>('[role=option]:not(:disabled)') ?? [])];
     if (options.length === 0) return;
     event.preventDefault();
     const at = options.indexOf(document.activeElement as HTMLElement);
@@ -206,6 +213,9 @@ export function Dropdown<T extends string>({
         type="button"
         role="option"
         aria-selected={selected}
+        aria-disabled={option.disabled || undefined}
+        disabled={option.disabled}
+        title={option.disabled ? option.description : undefined}
         onClick={() => {
           setPlace(null);
           trigger.current?.focus();
@@ -215,7 +225,9 @@ export function Dropdown<T extends string>({
       >
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={`text-[13px] break-words ${selected ? 'font-semibold' : ''}`}>{option.label}</span>
-          {option.description && <span className="text-xs font-normal text-neutral-700">{option.description}</span>}
+          {option.description && option.description !== option.label && (
+            <span className="text-xs font-normal text-neutral-700">{option.description}</span>
+          )}
         </span>
         {option.value === defaultValue && (
           <span className="mt-0.5 rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">

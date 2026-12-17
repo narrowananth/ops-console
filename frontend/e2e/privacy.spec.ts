@@ -69,8 +69,15 @@ async function open(page: Page, report: unknown = REPORT) {
           next_cursor: null,
           active_account_id: 'a1',
           smart_pick: null,
-          active_by_agent: { claude: 'a1' },
-          smart_pick_by_agent: { claude: null },
+          active_by_agent: { claude: 'a1', codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+          },
           removed: [],
         },
       },
@@ -130,11 +137,14 @@ test('Privacy is the third tab after Accounts and Usage, reached by the arrow ke
   await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Privacy').press('Home');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
+  // General is the last tab: ArrowUp from the first wraps to it.
   await accounts.press('ArrowUp');
+  await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'General').press('ArrowUp');
   await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Failures').press('End');
-  await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Failures').press('Home');
+  await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'General').press('Home');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
   await accounts.press('ArrowDown');
   await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');

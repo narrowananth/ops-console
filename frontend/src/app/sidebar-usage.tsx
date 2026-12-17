@@ -1,4 +1,4 @@
-import { AGENT_NAME, Agent, agentOf, type ClaudeAccount, CliProxyStatus } from '@ops-console/shared';
+import { AGENT_NAME, Agent, agentOf, type ClaudeAccount, CliProxyStatus, RUNNABLE_AGENTS } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
 import { Pill } from '../agent-runs/run-controls';
 import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
@@ -7,7 +7,14 @@ import { AGENTS } from '../agents/options';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
-import { useActivateAccount, useAgentAccounts, useCliProxy, useReadUsage, useRepoSessions } from '../lib/queries';
+import {
+  useActivateAccount,
+  useAgentAccounts,
+  useCheckAccount,
+  useCliProxy,
+  useReadUsage,
+  useRepoSessions,
+} from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { OpensBeside } from './running-tasks';
@@ -86,8 +93,14 @@ function AccountItem({
   pickId: string | null;
   proxied: boolean;
 }) {
-  const refresh = useReadUsage();
+  const readUsage = useReadUsage();
+  const check = useCheckAccount();
   const activate = useActivateAccount();
+  const claude = account.agent === Agent.Claude;
+  const runnable = RUNNABLE_AGENTS.includes(account.agent);
+  const name = AGENT_NAME[account.agent];
+  // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
+  const refresh = claude ? readUsage : check;
   const current = account.is_active && account.signed_in;
   const error = refresh.error ?? activate.error;
   return (
@@ -101,8 +114,13 @@ function AccountItem({
         </div>
         <div className="flex flex-none items-center gap-1.5">
           {current && (
-            <Badge tone="ok" title="The agent runs under this account now">
+            <Badge tone="ok" title={`${name} runs under this account now`}>
               ACTIVE
+            </Badge>
+          )}
+          {!runnable && account.signed_in && !current && (
+            <Badge tone="ok" title="Signed in; its tokens are in the Keychain">
+              Signed in
             </Badge>
           )}
           {isPick && (
@@ -127,7 +145,7 @@ function AccountItem({
                 proxied
                   ? PROXIED
                   : account.enabled
-                    ? 'Make this the active account. The agent runs under it from now on.'
+                    ? `Make this ${name}'s active account. ${name} runs under it from now on.`
                     : 'Enable this account first'
               }
               disabled={!account.enabled || proxied || activate.isPending}
@@ -141,7 +159,13 @@ function AccountItem({
               icon
               className={ICON_BUTTON}
               aria-label={`Refresh ${account.label}`}
-              title={proxied ? PROXIED : "Read this account's usage from Anthropic now"}
+              title={
+                proxied
+                  ? PROXIED
+                  : claude
+                    ? "Read this account's usage from Anthropic now"
+                    : `Check this account's sign-in with ${name} now, refreshing it when due`
+              }
               disabled={proxied || refresh.isPending}
               onClick={() => refresh.mutate(account.id)}
             >
@@ -158,7 +182,7 @@ function AccountItem({
           )}
         </div>
       </div>
-      {!account.signed_in ? (
+      {!runnable ? null : !account.signed_in ? (
         <div className="text-xs text-neutral-700">
           {account.signing_in
             ? account.sign_in_link
@@ -191,7 +215,7 @@ function AccountItem({
             <div className="text-xs text-accent-700">
               {account.usage_error.reason === 'auth' ? (
                 <>
-                  <strong>Sign-in expired.</strong> Re-login in{' '}
+                  <strong>Sign-in expired.</strong> Sign in again in{' '}
                   <NavLink to="/settings" className="font-semibold underline">
                     Settings
                   </NavLink>
@@ -220,14 +244,35 @@ function AccountItem({
   );
 }
 
+/** A group's heading in the popover: the agent's mark and name, held at the top while its rows scroll under it. */
+function GroupHeading({ agent }: { agent: Agent }) {
+  return (
+    <h3 className="sticky top-0 z-1 m-0 flex items-center gap-2 border-b border-line bg-neutral-100 px-4 py-1.5 text-xs font-semibold text-neutral-700">
+      <BrandIcon brand={AGENT_BRAND[agent]} size="xs" />
+      {AGENT_NAME[agent]}
+    </h3>
+  );
+}
+
 /**
  * The popover: one header row like the agent runs one, with the title and count, what the last read did, Refresh all and
  * a link out to Settings; and each agent that has an account, under its name, in a scrolling list.
  */
-function AccountsPopover({ groups, proxied }: { groups: AgentAccounts[]; proxied: boolean }) {
+function AccountsPopover({
+  groups,
+  others,
+  proxied,
+}: {
+  groups: AgentAccounts[];
+  /** Agents the console signs accounts in for before it runs them: their signed-in accounts, by agent. */
+  others: { agent: Agent; accounts: ClaudeAccount[] }[];
+  proxied: boolean;
+}) {
   const read = useReadUsage();
   const readAt = read.data?.data.read_at;
   const all = groups.flatMap((group) => group.accounts);
+  const signedIn =
+    all.filter((account) => account.signed_in).length + others.reduce((sum, group) => sum + group.accounts.length, 0);
   const seen = all
     .map((account) => account.usage_seen_at)
     .filter((at) => at !== null)
@@ -250,7 +295,7 @@ function AccountsPopover({ groups, proxied }: { groups: AgentAccounts[]; proxied
     <>
       <PopoverHeader
         title="Agent accounts"
-        count={all.length}
+        count={signedIn}
         to="/settings"
         openLabel="Open Settings"
         openTitle="Open Settings"
@@ -273,17 +318,14 @@ function AccountsPopover({ groups, proxied }: { groups: AgentAccounts[]; proxied
           Refresh all
         </Pill>
       </PopoverHeader>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
         {groups.map((group) => (
           <section
             key={group.agent}
             aria-label={AGENT_NAME[group.agent]}
             className="border-b border-line last:border-b-0"
           >
-            <h3 className="m-0 flex items-center gap-2 border-b border-line bg-neutral-100 px-4 py-1.5 text-xs font-semibold text-neutral-700">
-              <BrandIcon brand={AGENT_BRAND[group.agent]} size="xs" />
-              {AGENT_NAME[group.agent]}
-            </h3>
+            <GroupHeading agent={group.agent} />
             <ul aria-label={`${AGENT_NAME[group.agent]} accounts`} className="m-0 list-none divide-y divide-line p-0">
               {group.accounts.map((account) => (
                 <AccountItem
@@ -296,6 +338,30 @@ function AccountsPopover({ groups, proxied }: { groups: AgentAccounts[]; proxied
                 />
               ))}
             </ul>
+          </section>
+        ))}
+        {others.map((group) => (
+          <section
+            key={group.agent}
+            aria-label={AGENT_NAME[group.agent]}
+            className="border-b border-line last:border-b-0"
+          >
+            <GroupHeading agent={group.agent} />
+            <ul aria-label={`${AGENT_NAME[group.agent]} accounts`} className="m-0 list-none divide-y divide-line p-0">
+              {group.accounts.map((account) => (
+                <AccountItem
+                  key={account.id}
+                  account={account}
+                  list={group.accounts}
+                  isPick={false}
+                  pickId={null}
+                  proxied={false}
+                />
+              ))}
+            </ul>
+            <p className="m-0 border-t border-line px-4 py-2 text-[11px] text-neutral-600">
+              Sessions arrive with its agent driver.
+            </p>
           </section>
         ))}
       </div>
@@ -338,14 +404,25 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const openSession = useRepoSessions().data?.find((one) => one.id === sessionId);
   const { open, setOpen, box, trigger, room } = useSidebarPopover();
   const hubOn = hub?.enabled ?? false;
-  const groups: AgentAccounts[] = AGENTS.map((agent) => {
+  // Usage, Use and switching are Claude Code's: the agents the console runs Sessions on.
+  const groups: AgentAccounts[] = RUNNABLE_AGENTS.map((agent) => {
     const mine = (list?.data ?? []).filter((account) => account.agent === agent);
     const pick = list?.meta.smart_pick_by_agent[agent]?.account_id ?? null;
     const pickId = mine.filter((account) => account.signed_in).length > 1 ? pick : null;
     return { agent, accounts: ordered(mine, pickId), pickId, proxied: agent === Agent.Claude && hubOn };
   }).filter((group) => group.accounts.length > 0);
+  // The other agents' signed-in accounts, in `Agent` order: sign-in only until their drivers land.
+  const others = AGENTS.filter((agent) => !RUNNABLE_AGENTS.includes(agent))
+    .map((agent) => ({
+      agent,
+      accounts: ascending(
+        (list?.data ?? []).filter((account) => account.agent === agent && account.signed_in),
+        (account) => account.label,
+      ),
+    }))
+    .filter((group) => group.accounts.length > 0);
   const accounts = groups.flatMap((group) => group.accounts);
-  if (accounts.length === 0 && !hubOn) return null;
+  if (accounts.length === 0 && others.length === 0 && !hubOn) return null;
 
   // The card follows the open Session's agent, the one its next run goes on.
   const agent = openSession ? (openSession.agent ?? agentOf(openSession.model)) : Agent.Claude;
@@ -432,7 +509,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
       </button>
       {open && (
         <SidebarPopover label="Agent accounts" room={room} width="w-128 max-w-[calc(100vw-20rem)]">
-          <AccountsPopover groups={groups} proxied={hubOn} />
+          <AccountsPopover groups={groups} others={others} proxied={hubOn} />
         </SidebarPopover>
       )}
     </div>

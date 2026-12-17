@@ -59,9 +59,9 @@ const REVOKE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.GoogleDrive]: GOOGLE_GRANT,
   [ConnectorId.Gmail]: GOOGLE_GRANT,
   [ConnectorId.Outlook]:
-    "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
+    "Signs the server out first, with its own sign-out command. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
   [ConnectorId.Teams]:
-    "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
+    "Signs the server out first, with its own sign-out command. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
   [ConnectorId.Stripe]: 'Revoke the session under OAuth sessions in your Stripe user settings.',
 };
 
