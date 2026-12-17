@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { openSync, readFileSync, rmSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -32,15 +32,29 @@ export default async function setup(): Promise<() => Promise<void>> {
   await symlink(path.join(repo, 'backend/node_modules'), path.join(app, 'node_modules'));
   const dataDir = await mkdtemp(path.join(tmpdir(), 'ops-console-e2e-data-'));
 
+  // The daemon's log goes to a file, not the test output; it is printed when the daemon does not start or stops early.
+  const logFile = path.join(dataDir, 'e2e-daemon.log');
+  const log = openSync(logFile, 'a');
   const daemon: ChildProcess = spawn(process.execPath, [path.join(app, 'main.js')], {
     env: { ...process.env, OPS_CONSOLE_DATA_DIR: dataDir, OPS_CONSOLE_PORT: '0' },
-    stdio: 'inherit',
+    stdio: ['ignore', log, log],
+  });
+  const printLog = () => process.stderr.write(readFileSync(logFile, 'utf8'));
+  // Set before the setup stops the daemon itself: it exits 0 on SIGTERM, which is no early stop.
+  let stopping = false;
+  daemon.once('exit', (code, signal) => {
+    if (stopping) return;
+    process.stderr.write(`e2e daemon exited early (${code ?? signal}):\n`);
+    printLog();
   });
   const runtimeFile = path.join(dataDir, 'runtime.json');
   const deadline = Date.now() + 15_000;
   let runtime: { port: number; token: string } | null = null;
   while (runtime === null) {
-    if (Date.now() > deadline) throw new Error('daemon did not start');
+    if (Date.now() > deadline) {
+      printLog();
+      throw new Error('daemon did not start');
+    }
     runtime = await readFile(runtimeFile, 'utf8').then(JSON.parse, () => null);
     if (runtime === null) await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -60,6 +74,7 @@ export default async function setup(): Promise<() => Promise<void>> {
 
   // A run stopped by a signal or a crash skips the returned teardown; without this the daemon and the temp dirs outlive it.
   const stopSync = () => {
+    stopping = true;
     daemon.kill('SIGTERM');
     rmSync(DAEMON_FILE, { force: true });
     if (process.env.OC_E2E_STORAGE_FILE) rmSync(process.env.OC_E2E_STORAGE_FILE, { force: true });
@@ -77,6 +92,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   return async () => {
     process.off('exit', stopSync);
     if (daemon.exitCode === null) {
+      stopping = true;
       daemon.kill('SIGTERM');
       await new Promise((resolve) => daemon.once('exit', resolve));
     }

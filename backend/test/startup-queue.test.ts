@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StartupQueue } from '../src/common/startup-queue';
 import { everyMinutes, Scheduler } from '../src/scheduler/scheduler';
@@ -46,6 +47,7 @@ describe('start-up queue', () => {
   });
 
   it('keeps going when a task fails, and runs a task added after it opened', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const queue = new StartupQueue();
     const ran: string[] = [];
     queue.add('broken', () => {
@@ -58,6 +60,8 @@ describe('start-up queue', () => {
     await vi.advanceTimersByTimeAsync(1);
 
     expect(ran).toEqual(['fine', 'late']);
+    expect(warn).toHaveBeenCalledWith('broken failed: boom');
+    warn.mockRestore();
   });
 
   it('holds the scans a stopped daemon missed until the queue opens', async () => {

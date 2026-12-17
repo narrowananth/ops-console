@@ -45,7 +45,7 @@ const results = {
     const all = out && existsSync(out) ? (JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>) : {};
     all[key] = value;
     if (out) writeFileSync(out, JSON.stringify(all, null, 2));
-    console.log(`RESULT ${key} ${JSON.stringify(value)}`);
+    test.info().annotations.push({ type: `RESULT ${key}`, description: JSON.stringify(value) });
   },
 };
 

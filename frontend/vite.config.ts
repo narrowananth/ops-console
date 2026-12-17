@@ -1,14 +1,29 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { createLogger, defineConfig } from 'vite';
 
 // Development only: the installed daemon serves the built UI itself on 127.0.0.1:4545, so `pnpm dev` keeps to
 // 4555 and 4556 and both run at once.
 const backend = 'http://127.0.0.1:4556';
 
-export default defineConfig({
+// A tab that closes or reloads while the dev proxy writes to its WebSocket leaves the write with nowhere to go. That is
+// the browser leaving, not a fault, so the dev server does not log it; every other proxy error still is. A build keeps
+// Vite's own logger, so `--logLevel` still applies.
+const GONE = new Set(['EPIPE', 'ECONNRESET']);
+const logger = createLogger();
+const logError = logger.error.bind(logger);
+logger.error = (message, options) => {
+  const code = (options?.error as NodeJS.ErrnoException | null | undefined)?.code;
+  if (message.includes('ws proxy') && code !== undefined && GONE.has(code)) return;
+  logError(message, options);
+};
+
+export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
+  ...(command === 'serve' ? { customLogger: logger } : {}),
   build: {
+    // Mermaid's layout and Graphviz are over a megabyte each; they load only when a diagram is drawn (`viewer/draw.ts`).
+    chunkSizeWarningLimit: 1600,
     rolldownOptions: {
       output: {
         // Libraries change less often than the app, so each keeps its own file and the browser keeps it cached across
@@ -36,4 +51,4 @@ export default defineConfig({
       '/processes': { target: backend, ws: true },
     },
   },
-});
+}));
