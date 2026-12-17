@@ -117,6 +117,16 @@ describe('Agent run options', () => {
     expect(cleared.body.data.extra_repo_ids).toEqual([]);
   });
 
+  it('does not retry a request the provider turned down, and still retries an overloaded one', () => {
+    const refused =
+      'API Error: 400 DeepSeek refused the request: DeepSeek key …f705: DeepSeek answered 402: Insufficient Balance';
+    expect(classOf({ message: refused, code: null })).toMatchObject({
+      failureClass: FailureClass.ProviderError,
+      retryable: false,
+    });
+    expect(classOf({ message: 'API Error: 529 {"type":"overloaded_error"}', code: null })?.retryable).toBe(true);
+  });
+
   it('reads a failure that mentions a sandbox as any other failure', async () => {
     expect(classOf({ message: 'sandbox unavailable: sandbox-exec failed', code: null })).toBeNull();
     expect(classOf({ message: 'sandbox: Operation not permitted', code: null })?.failureClass).toBe(

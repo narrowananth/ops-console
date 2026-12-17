@@ -49,6 +49,11 @@ const BY_TEXT: { pattern: RegExp; failureClass: FailureClass; retryable: boolean
       /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|timed out|Could not resolve host/i,
     ...verdict(FailureClass.TransportError, true),
   },
+  // A request the provider turned down, or an empty balance: the same request would be turned down again.
+  {
+    pattern: /\b40[02]\b|invalid[ _]request|bad request|refused the request|insufficient balance/i,
+    ...verdict(FailureClass.ProviderError, false),
+  },
   {
     pattern: /overloaded|\b5\d\d\b|internal server error|bad gateway|service unavailable|api error/i,
     ...verdict(FailureClass.ProviderError, true),
