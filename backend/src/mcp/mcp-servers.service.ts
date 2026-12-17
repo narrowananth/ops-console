@@ -1020,7 +1020,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     } catch {
       // The daemon is stopping: nothing is kept.
       if (this.stopping.signal.aborted) return;
-      read = { name, status: 'failed', error: 'Claude did not answer', tools: [] };
+      read = { name, status: 'failed', error: 'The agent did not answer', tools: [] };
     }
     if (generation !== this.generation) return;
     this.keep(key, read);

@@ -15,7 +15,7 @@ const item = (id: string, label: string, bytes: number, leftover: number | null)
 const REPORT = {
   items: [
     item('session_worktrees', 'Session worktrees', 3300 * MB, null),
-    item('transcripts', 'Claude transcripts', 1500 * MB, null),
+    item('transcripts', 'Agent transcripts', 1500 * MB, null),
     item('attachments', 'Attached files', 388 * MB, 339 * MB),
     item('anonymous', 'Sessions without a Repo', 46 * MB, 42 * MB),
     item('outputs', 'Files the agent made', 21 * MB, 2 * MB),
@@ -159,6 +159,9 @@ test('Privacy is the third tab after Accounts and Usage, reached by the arrow ke
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('388 MB');
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('339 MB belong to no Session');
   await expect(list.getByRole('listitem', { name: 'Database' })).not.toContainText('belong to no Session');
+  // The transcripts are any agent's: no generic Claude wording.
+  await expect(list.getByRole('listitem', { name: 'Agent transcripts' })).toContainText('1.46 GB');
+  await expect(panel(page)).not.toContainText(/claude/i);
 });
 
 test('Clear what no Session holds asks first, then clears and says what it freed', async ({ page }) => {

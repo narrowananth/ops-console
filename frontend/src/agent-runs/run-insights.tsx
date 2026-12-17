@@ -2,6 +2,7 @@ import type { RunInsightsReport } from '@ops-console/shared';
 import { accountNameOf, MAIN_AGENT_FILTER, UsageRange } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { accountText } from '../components/ui/agent-badge';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
 import { modelFullName } from '../lib/model-names';
@@ -149,8 +150,12 @@ export function InsightsView() {
   const query = useRunInsights(range, filterParams(filters));
   const report = query.data;
   const accounts = useAgentAccounts().data;
-  const accountName = (id: string) =>
-    accountNameOf(id === 'none' ? null : id, accounts?.data ?? [], accounts?.meta.removed ?? []).name;
+  const accountName = (id: string) => {
+    const known = accounts?.data.find((one) => one.id === id);
+    return known
+      ? accountText(known)
+      : accountNameOf(id === 'none' ? null : id, accounts?.data ?? [], accounts?.meta.removed ?? []).name;
+  };
   const filtered = hasFilters(filters);
   const clear = () => setAddress(noFilters());
   const toggle = (dimension: Dimension, next: Partial<Filters>) => {

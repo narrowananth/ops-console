@@ -107,7 +107,7 @@ export function deleteText(connector: Connector, hosted: McpServer | undefined, 
   const parts = [
     // After a Disconnect the server is gone from every folder; only the row MCP servers keeps of it is left.
     server && sharedWith === null && (connector.status !== HealthStatus.Off || hosted?.registered)
-      ? `the ${server.name} MCP Server from the Claude Code home and every Claude account, with Claude Code's sign-in to it in each`
+      ? `the ${server.name} MCP Server from the Claude Code home and every Claude Code account, with Claude Code's sign-in to it in each`
       : server && sharedWith === null && hosted !== undefined
         ? `the ${server.name} row MCP servers kept after the Disconnect`
         : null,

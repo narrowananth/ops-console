@@ -15,6 +15,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
 import { MenuButton } from '../browser/menu-button';
+import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -155,7 +156,7 @@ function AccountRow({
       <div className={`flex min-w-0 flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
         <div className="flex flex-wrap items-center gap-2">
           <strong className="font-mono text-[13px]">{account.label}</strong>
-          {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
+          <AgentBadge agent={account.agent} />
           {current && (
             <span
               title={`${name} runs under this account now`}
@@ -180,6 +181,15 @@ function AccountRow({
               SMART PICK
             </span>
           )}
+          {!runnable && account.signed_in && !current && (
+            <span
+              title="Signed in; its tokens are in the Keychain"
+              className="rounded-full bg-ok/12 px-2 py-px text-xs font-semibold text-ok"
+            >
+              SIGNED IN
+            </span>
+          )}
+          {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
         </div>
         {!account.signed_in ? (
           <div className="text-xs text-neutral-700">
@@ -843,7 +853,7 @@ export function AccountsPane() {
           role="status"
           className="-mt-5 mb-8 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
         >
-          CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.
+          CLIProxy manages Claude Code accounts and quota now. Turn off Use CLIProxy to manage them here.
         </div>
       )}
       {allDisabled(runnable) && !proxied && <AllDisabledBanner />}

@@ -100,7 +100,7 @@ describe('healthOf', () => {
     const failure = classifyFailure({ outcome: RunOutcome.RateLimited, lastError: null, steps: [] });
     expect(healthOf({ ...base, running: false, outcome: RunOutcome.RateLimited, steps: [], now: 0, failure })).toEqual({
       health: RunHealth.Failed,
-      reason: 'Failed: The Claude account hit its usage limit.',
+      reason: 'Failed: The agent account hit its usage limit.',
     });
   });
 });

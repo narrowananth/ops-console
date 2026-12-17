@@ -51,7 +51,7 @@ export function SignInSection({ server }: { server: McpServer }) {
         <div className="text-neutral-700">
           {signIn.holder === SignInHolder.Console
             ? 'Ops Console signed in once. Every agent account and CLIProxy use this sign-in.'
-            : 'Claude Code keeps this sign-in in each Claude account.'}
+            : 'Claude Code keeps this sign-in in each Claude Code account.'}
         </div>
         {signIn.holder === SignInHolder.PerAccount && (
           <div className="text-neutral-700">

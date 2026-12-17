@@ -198,7 +198,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
             <div className="font-semibold text-accent-900">Remove {server.name}?</div>
             <div className="text-xs text-accent-900">
               Runs <span className={mono}>{`claude mcp remove "${server.name}" -s ${server.scope}`}</span>. Every Claude
-              account loses access until it is authenticated again. The server stays in the MCP servers list.
+              Code account loses access until it is authenticated again. The server stays in the MCP servers list.
             </div>
             <div className="flex gap-2">
               <Button

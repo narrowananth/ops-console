@@ -955,7 +955,8 @@ test('a failed run says why up front, its failed subagent too, and the opened ru
       .filter({ hasText: new RegExp(`^${name}`) })
       .locator('dd');
   // The run ran on the second account; the Session uses the first now.
-  await expect(value('Ran on')).toHaveText('other@example.com');
+  await expect(value('Ran on')).toHaveText('other@example.comClaude Code');
+  await expect(value('Ran on').getByTitle('Claude Code')).toBeVisible();
   await expect(value('Ran on')).toHaveAttribute('title', 'The Session uses dev@example.com now.');
   await expect(value('Purpose')).toHaveText('Your message');
   await expect(value('Models used')).toHaveText('Sonnet 80% · Haiku 20%');

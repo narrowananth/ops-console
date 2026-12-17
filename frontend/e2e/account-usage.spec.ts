@@ -277,8 +277,8 @@ test('Usage shows all accounts: the figures, the daily cost and each account, an
 
   await expect(page.getByRole('group', { name: 'Cost per day' })).toContainText('Fri 6 · today');
   const table = page.getByRole('region', { name: 'By account' }).getByRole('table');
-  await expect(table.getByRole('row', { name: /ops@example.com ACTIVE/ })).toContainText('$312');
-  await expect(table.getByRole('row', { name: /dev@example.com DISABLED/ })).toContainText('$31.10');
+  await expect(table.getByRole('row', { name: /ops@example.com Claude Code ACTIVE/ })).toContainText('$312');
+  await expect(table.getByRole('row', { name: /dev@example.com Claude Code DISABLED/ })).toContainText('$31.10');
   await expect(table.getByRole('row', { name: /Not attributed/ })).toContainText('runs before accounts were tracked');
   await expect(table.getByRole('row', { name: /All accounts/ })).toContainText('$536');
 
@@ -296,11 +296,9 @@ test('one account shows its own bars, its state and a trend by work, and links t
   const asked = await mock(page, (url) => ({
     json: { data: url.searchParams.get('account') === 'a3' ? ONE : REPORT },
   }));
-  await open(page);
-
-  await page.getByRole('button', { name: 'dev@example.com' }).click();
-  await expect(page).toHaveURL(/account=a3/);
-  await expect.poll(() => asked.at(-1)).toBe('7d|a3');
+  // One account opens from Insights and the Accounts page, by its address.
+  await open(page, '&account=a3');
+  await expect.poll(() => asked).toContain('7d|a3');
   await expect(page.getByText('Agents skip it. Enable it on the Accounts tab.')).toBeVisible();
   await expect(page.getByText('DISABLED').first()).toBeVisible();
   await expect(page.getByText('Weekly', { exact: true }).first()).toBeVisible();
@@ -310,7 +308,10 @@ test('one account shows its own bars, its state and a trend by work, and links t
     'href',
     '/settings?tab=insights&account=a3',
   );
-  await expect(page.getByRole('button', { name: 'dev@example.com' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'All agents' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });
 
 test('a range asks again, and the address keeps it', async ({ page }) => {
@@ -520,14 +521,14 @@ test('a removed account shows by its email with a Removed chip, and one removed 
   const table = page.getByRole('region', { name: 'By account' }).getByRole('table');
   await expect(table.getByRole('row', { name: /left@example.com Removed/ })).toContainText('$12');
   await expect(table.getByRole('row', { name: /Unknown account Removed/ })).toContainText('$3');
-  await expect(table.getByRole('row', { name: /ops@example.com ACTIVE/ })).not.toContainText('Removed');
+  await expect(table.getByRole('row', { name: /ops@example.com Claude Code ACTIVE/ })).not.toContainText('Removed');
 });
 
 test('no Not attributed chip when nothing is unattributed', async ({ page }) => {
   const clean = { ...REPORT, accounts: REPORT.accounts.slice(0, 3) };
   await mock(page, () => ({ json: { data: clean } }));
   await open(page);
-  await expect(page.getByRole('button', { name: 'ops@example.com' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Claude Code' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Not attributed' })).toHaveCount(0);
 });
 
@@ -542,4 +543,41 @@ test('an account with no runs counted says so and points to Not attributed', asy
   await page.getByRole('main').getByRole('button', { name: 'Not attributed' }).last().click();
   await expect(page).toHaveURL(/account=none/);
   await expect.poll(() => asked.at(-1)).toBe('7d|none');
+});
+
+test('the chips filter by agent: All agents, then each agent with accounts, narrowing the page to its accounts', async ({
+  page,
+}) => {
+  const codex = account('c1', 'ops@example.com', { agent: 'codex', plan: 'plus' });
+  const withCodex = {
+    ...REPORT,
+    accounts: [
+      ...REPORT.accounts,
+      {
+        account_id: 'c1',
+        label: 'ops@example.com',
+        removed: false,
+        enabled: true,
+        tokens: 900_000,
+        cost_usd: 0,
+        runs: 5,
+        subagents: 2,
+      },
+    ],
+  };
+  await mock(page, () => ({ json: { data: withCodex } }), [...ACCOUNTS, codex]);
+  await open(page);
+
+  const chips = page.getByRole('group', { name: 'Agent' }).getByRole('button');
+  await expect(chips).toHaveText(['All agents', 'Claude Code', 'Codex', 'Not attributed']);
+  await expect(chips.first()).toHaveAttribute('aria-pressed', 'true');
+  const table = page.getByRole('region', { name: 'By account' }).getByRole('table');
+  // Two accounts share an email: the agent badge tells them apart.
+  await expect(table.getByRole('row', { name: /ops@example.com Claude Code ACTIVE/ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /ops@example.com Codex/ })).toContainText('—');
+
+  await chips.filter({ hasText: 'Codex' }).click();
+  await expect(page).toHaveURL(/agent=codex/);
+  await expect(table.getByRole('row')).toHaveText([/Account/, /ops@example\.comCodex/, /All accounts/]);
+  await expect(page.getByRole('region', { name: 'Agent runs', exact: true })).toContainText('5');
 });

@@ -130,8 +130,8 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
       ) : (
         <div className="flex flex-col gap-4 px-5 pt-3 pb-5">
           <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
-            Open the link in any browser, or send it to whoever owns the Claude account. After the sign-in, Anthropic
-            shows a code: paste it in step 2. The agent then runs on that account's Claude subscription.
+            Open the link in any browser, or send it to whoever owns the Claude Code account. After the sign-in,
+            Anthropic shows a code: paste it in step 2. The agent then runs on that account's Claude subscription.
           </p>
           <Step number={1} title="Open the sign-in link">
             {url ? (

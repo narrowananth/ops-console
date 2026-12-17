@@ -1,5 +1,13 @@
-import { accountNameOf, CLIPROXY_ACCOUNT_ID, type RunFailure, UsageRange } from '@ops-console/shared';
+import {
+  AGENT_NAME,
+  type Agent,
+  accountNameOf,
+  CLIPROXY_ACCOUNT_ID,
+  type RunFailure,
+  UsageRange,
+} from '@ops-console/shared';
 import { Link } from 'react-router-dom';
+import { AgentBadge } from '../components/ui/agent-badge';
 import { Button } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { useAgentAccounts, useRunFailures } from '../lib/queries';
@@ -37,7 +45,13 @@ function whereOf(failure: RunFailure): string {
   return `${failure.agent_type ?? 'subagent'} · ${failure.agent_id}`;
 }
 
-function FailureRow({ failure, account }: { failure: RunFailure; account: { name: string; removed: boolean } }) {
+function FailureRow({
+  failure,
+  account,
+}: {
+  failure: RunFailure;
+  account: { name: string; removed: boolean; agent?: Agent };
+}) {
   return (
     <tr data-testid="failure-row" className="border-t border-line first:border-t-0">
       <td className={`${td} font-mono whitespace-nowrap`} title={new Date(failure.at).toLocaleString()}>
@@ -64,6 +78,7 @@ function FailureRow({ failure, account }: { failure: RunFailure; account: { name
       <td className={`${td} max-w-40`} title={account.name}>
         <span className="flex items-center gap-2">
           <span className="truncate">{account.name}</span>
+          {account.agent && <AgentBadge agent={account.agent} />}
           {account.removed && <RemovedChip />}
         </span>
       </td>
@@ -120,6 +135,8 @@ export function FailuresView() {
             ...ascending(accounts, (one) => one.email ?? one.label).map((one) => ({
               value: one.id,
               label: one.email ?? one.label,
+              // Accounts of several agents can share an email: the agent tells them apart.
+              description: AGENT_NAME[one.agent],
             })),
             { value: CLIPROXY_ACCOUNT_ID, label: 'CLIProxy' },
             { value: 'none', label: 'Not attributed' },
@@ -204,7 +221,10 @@ export function FailuresView() {
                   <FailureRow
                     key={`${failure.source}:${failure.id}`}
                     failure={failure}
-                    account={accountNameOf(failure.account_id, accounts, removed)}
+                    account={{
+                      ...accountNameOf(failure.account_id, accounts, removed),
+                      agent: accounts.find((one) => one.id === failure.account_id)?.agent,
+                    }}
                   />
                 ))}
               </tbody>

@@ -142,6 +142,7 @@ export function SettingsPage() {
           {tab === 'usage' && (
             <AccountUsageView
               account={address.account}
+              agent={address.agent}
               range={address.range}
               onChange={(next) => setAddress(next, { replace: true })}
               onOpenAccounts={() => pick('accounts')}

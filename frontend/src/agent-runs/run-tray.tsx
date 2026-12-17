@@ -6,10 +6,11 @@ import {
   type Subagent,
   SubagentStatus,
 } from '@ops-console/shared';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INTERRUPTED_HINT } from '../agents/subagent-look';
 import { PopoverHeader } from '../app/sidebar-popover';
+import { AccountName } from '../components/ui/agent-badge';
 import { Elapsed } from '../components/ui/elapsed';
 import {
   useAgentAccounts,
@@ -190,12 +191,14 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
   const account = accounts.find((one) => one.id === session.account_id);
   const working = run.subagents.filter((one) => one.status === SubagentStatus.Working).length;
   const ended = !run.running && run.outcome !== null && run.outcome !== RunOutcome.Done;
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['Kind', KIND_NAME[session.kind]],
     [run.running ? 'Started' : 'Ended', clock((run.running ? run.started_at : run.finished_at) ?? session.created_at)],
     ['Access', ACCESS_NAME[session.access_mode]],
     ['Model', modelName(session.model)],
-    ...(account ? ([['Account', account.email ?? account.label]] as [string, string][]) : []),
+    ...(account
+      ? ([['Account', <AccountName key="account" account={account} compact />]] as [string, ReactNode][])
+      : []),
     ...(run.cost_usd !== null
       ? ([['Usage', usageLine(run.tokens, run.cost_usd, run.session.model)]] as [string, string][])
       : []),
@@ -213,7 +216,10 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
           {facts.map(([name, value]) => (
             <div key={name} className="flex gap-3">
               <dt className="w-14 flex-none text-neutral-700">{name}</dt>
-              <dd title={name === 'Usage' ? usageTip(run) : value} className="m-0 min-w-0 font-mono break-words">
+              <dd
+                title={name === 'Usage' ? usageTip(run) : typeof value === 'string' ? value : undefined}
+                className="m-0 min-w-0 font-mono break-words"
+              >
                 {value}
               </dd>
             </div>

@@ -225,7 +225,7 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
     body: { cliproxy: { enabled: true, address: 'http://127.0.0.1:8317' } },
   });
   await expect(page.getByRole('status')).toHaveText(
-    'CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.',
+    'CLIProxy manages Claude Code accounts and quota now. Turn off Use CLIProxy to manage them here.',
   );
   // The accounts and their switching are out of reach.
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);

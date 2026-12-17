@@ -116,6 +116,7 @@ function inkOn(hex: string): string {
 }
 
 const SIZES = {
+  xxs: 'size-3.5 rounded-[4px] p-0.5',
   xs: 'size-4.5 rounded-[5px] p-0.75',
   sm: 'size-6 rounded-md p-1',
   md: 'size-8 rounded-lg p-1.5',

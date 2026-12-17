@@ -546,6 +546,11 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   const codex = page.getByRole('region', { name: 'Codex accounts' });
   const row = codex.getByRole('listitem', { name: 'dev@example.com' });
   await expect(row).toContainText('plus');
+  // Email, then the agent's badge, then the status.
+  await expect(row).toContainText(/dev@example\.com\s*Codex/);
+  await expect(codex.getByRole('listitem', { name: 'two@example.com' })).toContainText(
+    /two@example\.com\s*Codex\s*ACTIVE/,
+  );
   await expect(row).toContainText('5-hour');
   const gemini = page
     .getByRole('region', { name: 'Google Gemini accounts' })
