@@ -26,6 +26,8 @@ export enum Model {
   GptAstra = 'gpt-6.3-astra',
   GptSol = 'gpt-6.2-sol',
   GptLuna = 'gpt-6-luna',
+  DeepSeekChat = 'deepseek-chat',
+  DeepSeekReasoner = 'deepseek-reasoner',
 }
 
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
@@ -69,7 +71,16 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
 };
 
 /** The agents the console runs Sessions on; the others sign accounts in until their driver lands. */
-export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex];
+export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
+
+/**
+ * Harness agents: agents with no host protocol, whose runs are Claude Code with the Console relay sending each request
+ * to the agent's provider (ADR 0012).
+ */
+export const HARNESS_AGENTS: readonly Agent[] = [Agent.DeepSeek];
+
+/** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
+export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
@@ -80,19 +91,26 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
   { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
   { id: Model.GptSol, agent: Agent.Codex, name: 'GPT 6.2 Sol' },
   { id: Model.GptLuna, agent: Agent.Codex, name: 'GPT 6.0 Luna' },
+  { id: Model.DeepSeekChat, agent: Agent.DeepSeek, name: 'DeepSeek Chat' },
+  { id: Model.DeepSeekReasoner, agent: Agent.DeepSeek, name: 'DeepSeek Reasoner' },
 ];
 
 /**
- * The ids Codex's own model catalog uses (`model/list`), which the console reads from the provider and cannot list
- * ahead of time.
+ * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
+ * (`model/list`) and DeepSeek's (`GET /models`).
  */
-const CODEX_MODEL_ID = /^(gpt-|o\d|codex-)/i;
+const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
+  { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
+  { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
+];
 
-/** The agent a model runs on: a listed model's, Codex for an id of its catalog, else Claude Code. */
+/** The agent a model runs on: a listed model's, the agent whose catalog has ids like it, else Claude Code. */
 export const agentOf = (model: string): Agent =>
-  AGENT_MODELS.find((one) => one.id === model)?.agent ?? (CODEX_MODEL_ID.test(model) ? Agent.Codex : Agent.Claude);
+  AGENT_MODELS.find((one) => one.id === model)?.agent ??
+  CATALOG_IDS.find((one) => one.pattern.test(model))?.agent ??
+  Agent.Claude;
 
-/** A model id: one the console lists, or one of Codex's catalog. */
+/** A model id: one the console lists, or one of a provider's catalog. */
 export type ModelId = Model | (string & {});
 
 export const modelIdSchema = z
@@ -100,7 +118,10 @@ export const modelIdSchema = z
   .trim()
   .min(1)
   .max(100)
-  .refine((id) => AGENT_MODELS.some((one) => one.id === id) || CODEX_MODEL_ID.test(id), 'not a model the console runs')
+  .refine(
+    (id) => AGENT_MODELS.some((one) => one.id === id) || CATALOG_IDS.some((one) => one.pattern.test(id)),
+    'not a model the console runs',
+  )
   .transform((id) => id as ModelId);
 
 export enum Effort {

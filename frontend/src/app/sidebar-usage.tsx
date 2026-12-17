@@ -1,9 +1,16 @@
-import { AGENT_NAME, Agent, type ClaudeAccount, CliProxyStatus, RUNNABLE_AGENTS } from '@ops-console/shared';
+import {
+  AGENT_NAME,
+  Agent,
+  type ClaudeAccount,
+  CliProxyStatus,
+  HARNESS_AGENTS,
+  RUNNABLE_AGENTS,
+} from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
 import { Pill } from '../agent-runs/run-controls';
 import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
-import { AGENTS } from '../agents/options';
+import { AGENTS, NO_WINDOWS } from '../agents/options';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
@@ -189,22 +196,26 @@ function AccountItem({
         </div>
       ) : (
         <>
-          <div className={`flex flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
-            <UsageBar
-              label="5-hour"
-              tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
-              pct={account.five_hour_pct}
-              resetsAt={account.five_hour_resets_at}
-              accentAt={FIVE_HOUR_HOT}
-            />
-            <UsageBar
-              label="Weekly"
-              tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
-              pct={account.weekly_pct}
-              resetsAt={account.weekly_resets_at}
-              accentAt={WEEKLY_HOT}
-            />
-          </div>
+          {HARNESS_AGENTS.includes(account.agent) ? (
+            <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
+          ) : (
+            <div className={`flex flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
+              <UsageBar
+                label="5-hour"
+                tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
+                pct={account.five_hour_pct}
+                resetsAt={account.five_hour_resets_at}
+                accentAt={FIVE_HOUR_HOT}
+              />
+              <UsageBar
+                label="Weekly"
+                tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
+                pct={account.weekly_pct}
+                resetsAt={account.weekly_resets_at}
+                accentAt={WEEKLY_HOT}
+              />
+            </div>
+          )}
           {account.usage_error && (
             <div className="text-xs text-accent-700">
               {account.usage_error.reason === 'auth' ? (

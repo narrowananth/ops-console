@@ -65,17 +65,24 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Claude]: { edit: true, warm: true },
   [Agent.Codex]: { edit: false, warm: false },
+  // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
+  // Claude accounts only.
+  [Agent.DeepSeek]: { edit: true, warm: false },
   // No driver yet: their accounts sign in, and no Session runs on them.
   [Agent.Gemini]: { edit: false, warm: false },
   [Agent.Grok]: { edit: false, warm: false },
-  [Agent.DeepSeek]: { edit: false, warm: false },
   [Agent.Antigravity]: { edit: false, warm: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them. */
-export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude, Agent.Codex];
+export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
 
 const EFFORTS = Object.values(Effort);
+
+/** The efforts an agent's models take where the agent offers fewer than Claude Code. */
+export const AGENT_EFFORTS: Partial<Record<Agent, Effort[]>> = {
+  [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
+};
 
 /** The Codex models a free ChatGPT plan includes; a paid plan includes every one. */
 const FREE_CODEX_MODELS: readonly Model[] = [Model.GptLuna];
@@ -84,4 +91,4 @@ const FREE_CODEX_MODELS: readonly Model[] = [Model.GptLuna];
 export const modelsOf = (agent: Agent, plan: string | null = null): AgentModel[] =>
   AGENT_MODELS.filter(
     (one) => one.agent === agent && (agent !== Agent.Codex || plan !== 'free' || FREE_CODEX_MODELS.includes(one.id)),
-  ).map((one) => ({ ...one, efforts: EFFORTS }));
+  ).map((one) => ({ ...one, efforts: AGENT_EFFORTS[agent] ?? EFFORTS }));

@@ -260,7 +260,7 @@ function AccountTable({
   report: AccountUsageReport;
   order: string[];
   activeId: string | null;
-  /** The agent an account runs; a ChatGPT account's cost reads "—", as its Codex runs are not priced. */
+  /** The agent an account runs; an account of an agent other than Claude Code reads "—", as its runs are not priced. */
   agentOfAccount: (id: string | null) => Agent | null;
 }) {
   const total = report.totals.cost_usd;
@@ -333,7 +333,7 @@ function AccountTable({
             <td className={td}>{total === 0 ? '0%' : '100%'}</td>
             <td className={td}>{tokens(report.totals.total_tokens)}</td>
             <td className={td}>
-              {rows.length > 0 && rows.every((one) => agentOfAccount(one.account_id) === Agent.Codex)
+              {rows.length > 0 && rows.every((one) => (agentOfAccount(one.account_id) ?? Agent.Claude) !== Agent.Claude)
                 ? '—'
                 : money(total)}
             </td>

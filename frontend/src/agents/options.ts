@@ -11,13 +11,13 @@ const MODEL_USE: Partial<Record<string, string>> = {
   [Model.Fable]: 'Mythos-tier model, for the hardest problems',
 };
 
-/** The efforts a model takes when the models endpoint has not said: every one for Claude, none of Claude's own for GPT. */
+/** The efforts a model takes when the models endpoint has not said: every one for Claude, fewer for the others. */
 const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
   [Agent.Claude]: Object.values(Effort),
   [Agent.Codex]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.Gemini]: [],
   [Agent.Grok]: [],
-  [Agent.DeepSeek]: [],
+  [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
   [Agent.Antigravity]: [],
 };
 
@@ -47,6 +47,9 @@ export const MODELS: ModelOption[] = AGENT_MODELS.map(option);
 
 /** The agents in the order the pickers and Settings › Accounts show them. */
 export const AGENTS = Object.values(Agent);
+
+/** What a harness agent's account shows in place of usage bars: its provider names no usage window. */
+export const NO_WINDOWS = (name: string) => `Signed in. ${name} names no usage window to show.`;
 
 /** Why an agent's rows cannot be picked yet. */
 export const awaitingDriver = (agent: Agent) => `Sessions on ${AGENT_NAME[agent]} arrive with its agent driver`;

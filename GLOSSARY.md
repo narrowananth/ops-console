@@ -14,14 +14,21 @@ _Avoid_: user, admin
 **Agent**:
 A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
 the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek and
-Antigravity, and runs Sessions on those with an Agent driver: Claude Code and Codex. A Session's model names its agent, and a
-Session keeps the agent it first ran on.
+Antigravity, and runs Sessions on those with an Agent driver: Claude Code, Codex and DeepSeek. A Session's model names
+its agent, and a Session keeps the agent it first ran on.
 _Avoid_: bot, AI, Claude (for the agent in general)
 
 **Agent driver**:
 What runs one agent for the console: it runs each attempt of a run, turns the agent's own events into steps, parts,
 Approvals and usage, and says which of the console's features the agent supports (edit with file rewind, warm start).
 The console offers a feature in a Session only where its agent's driver supports it.
+
+**Harness agent**:
+An agent with no CLI the console can drive, run on Claude Code instead: each run is Claude Code in the Claude Code home,
+and the Console relay sends its requests to the agent's provider on the agent's account, translated from Anthropic's
+API. DeepSeek is one; Grok, Gemini and Antigravity follow. A harness agent's run gets every integration and the console's
+own tools as a Claude run does, and its runs are counted in tokens only.
+_Avoid_: proxied agent, translated agent
 
 **Agent account**:
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
@@ -96,7 +103,8 @@ _Avoid_: proxy mode, account manager
 **Console relay**:
 The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
 sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
-moves a request a usage limit refused to the next account with room. Every run then works in one Claude Code home, so an
+moves a request a usage limit refused to the next account with room. A harness agent's run has a key bound to its agent:
+its requests go to that agent's provider on the agent's accounts, never to Anthropic. Every run then works in one Claude Code home, so an
 integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
 Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
 hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account

@@ -158,6 +158,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** Per account, when a rate-limit event last ran Auto-switch, and the run waiting for the quiet time to pass. */
   private readonly eventSwitchAt = new Map<string, number>();
   private readonly eventSwitchTimers = new Map<string, NodeJS.Timeout>();
+  /** Accounts a provider limited with no usage window to show it (`noteLimited`), skipped until when (epoch ms). */
+  private readonly limitedUntil = new Map<string, number>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -208,6 +210,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   setting(): AgentAccountsSetting {
     return this.settings.get(AGENT_ACCOUNTS, agentAccountsSettingSchema);
+  }
+
+  /** The account, or `null` once it is removed. */
+  find(id: string): AccountRow | null {
+    return this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get() ?? null;
   }
 
   get(id: string): AccountRow {
@@ -805,6 +812,24 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (this.writeUsage(accountId, reading, true)) this.autoSwitchSoon(accountId);
   }
 
+  /**
+   * A provider that reports no usage windows (a harness agent's) answered a rate limit for the account: switching skips
+   * it until `until` (epoch ms), and the active account moves off it as off a used-up one. Its bars stay as they were.
+   */
+  noteLimited(accountId: string, until: number): void {
+    this.limitedUntil.set(accountId, until);
+    this.autoSwitch();
+  }
+
+  /** Whether a provider limited the account (`noteLimited`) and the wait has not passed. */
+  isLimited(accountId: string, now = new Date()): boolean {
+    const until = this.limitedUntil.get(accountId);
+    if (until === undefined) return false;
+    if (until > now.getTime()) return true;
+    this.limitedUntil.delete(accountId);
+    return false;
+  }
+
   /** Auto-switch for an account's stream of events: the first goes at once, the rest wait until the quiet time passed. */
   private autoSwitchSoon(accountId: string): void {
     if (this.eventSwitchTimers.has(accountId)) return;
@@ -1139,7 +1164,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       return;
     }
     if (!this.switching() || !active) return;
-    const failed = this.signInRefused(active.id);
+    const failed = this.signInRefused(active.id) || this.isLimited(active.id, now);
     if (!failed && !usedUp(usageOf(active), setting.threshold, now)) return;
     const next = this.candidate(active.id);
     if (next !== null) {
@@ -1216,6 +1241,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         row.signedIn &&
         row.enabled &&
         !this.signInRefused(row.id) &&
+        !this.isLimited(row.id, now) &&
         !usedUp(usageOf(row), setting.threshold, now),
     );
     const read = (row: AccountRow) => row.fiveHourPct !== null && (!setting.smart_usage || row.weeklyPct !== null);

@@ -5,6 +5,7 @@ import {
   accountPatchSchema,
   addAccountSchema,
   type ClaudeAccount,
+  HARNESS_AGENTS,
   signInCodeSchema,
   startLoginSchema,
   type UsageRead,
@@ -12,6 +13,7 @@ import {
 import { z } from 'zod';
 import { AGENT_DRIVERS_SUPPORTED, modelsOf } from '../agent/drivers/agent-driver';
 import { CodexModels } from '../agent/drivers/codex-models';
+import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
 import { AccountsService } from './accounts.service';
 
@@ -22,6 +24,7 @@ export class AccountsController {
   constructor(
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CodexModels) private readonly codexModels: CodexModels,
+    @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
   ) {}
 
   @Get()
@@ -31,14 +34,18 @@ export class AccountsController {
 
   /**
    * The models a Session may pick now: those of each agent with a signed-in account. Codex's come from its own catalog
-   * for the active ChatGPT account; Claude Code's from the console's list.
+   * for the active ChatGPT account, a harness agent's from its provider's list; Claude Code's from the console's list.
    */
   @Get('models')
   async models(): Promise<{ data: AgentModel[] }> {
     const signedIn = new Set(this.accounts.list().data.flatMap((one) => (one.signed_in ? [one.agent] : [])));
     const lists = await Promise.all(
       AGENT_DRIVERS_SUPPORTED.filter((agent) => signedIn.has(agent)).map((agent) =>
-        agent === Agent.Codex ? this.codexModels.list() : modelsOf(agent),
+        agent === Agent.Codex
+          ? this.codexModels.list()
+          : HARNESS_AGENTS.includes(agent)
+            ? this.harnessModels.list(agent)
+            : modelsOf(agent),
       ),
     );
     return { data: lists.flat() };
@@ -62,6 +69,7 @@ export class AccountsController {
   async check(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
     const { id } = parseInput(idParams, params, 'params');
     this.codexModels.forget(id);
+    this.harnessModels.forget(id);
     return { data: await this.accounts.check(id) };
   }
 
@@ -70,6 +78,7 @@ export class AccountsController {
   @HttpCode(200)
   async readAll(): Promise<{ data: UsageRead }> {
     this.codexModels.forget(null);
+    this.harnessModels.forget(null);
     return { data: await this.accounts.refreshUsage(null) };
   }
 
@@ -78,6 +87,7 @@ export class AccountsController {
   async readOne(@Param() params: unknown): Promise<{ data: UsageRead }> {
     const { id } = parseInput(idParams, params, 'params');
     this.codexModels.forget(id);
+    this.harnessModels.forget(id);
     return { data: await this.accounts.refreshUsage(id) };
   }
 

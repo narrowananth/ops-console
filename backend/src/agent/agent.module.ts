@@ -4,6 +4,7 @@ import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
+import { HarnessRoutes } from '../accounts/harness/harness-routes';
 import { RelayController } from '../accounts/relay.controller';
 import { AgentSignIns, SIGN_IN_ENDPOINTS } from '../accounts/sign-in/agent-sign-ins';
 import { USAGE_SOURCE } from '../accounts/usage-source';
@@ -23,6 +24,7 @@ import { ClaudeDriver } from './drivers/claude-driver';
 import { CodexDriver } from './drivers/codex-driver';
 import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
+import { HarnessModels } from './drivers/harness-models';
 import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
 import { LocalToolsNote } from './local-tools-note';
@@ -76,6 +78,7 @@ export class AgentModule {
         ...(config.relay ? [{ provide: RELAY_CONFIG, useValue: config.relay }] : []),
         ...(config.signIns ? [{ provide: SIGN_IN_ENDPOINTS, useValue: config.signIns }] : []),
         AgentSignIns,
+        HarnessRoutes,
         ConsoleRelay,
         RunRegistry,
         SessionKinds,
@@ -107,6 +110,7 @@ export class AgentModule {
         ClaudeDriver,
         CodexModels,
         CodexDriver,
+        HarnessModels,
         AgentDrivers,
         AgentRuntime,
         TriggersService,

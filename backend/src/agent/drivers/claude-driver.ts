@@ -20,6 +20,7 @@ import {
   AccessMode,
   ActionKind,
   ActionOutcome,
+  AGENT_NAME,
   Agent,
   type AgentModel,
   ApprovalKind,
@@ -145,6 +146,20 @@ function optionsKey(options: Options, tools: string[]): string {
   const text = JSON.stringify([rest, tools], (_key, value: unknown) => (typeof value === 'function' ? null : value));
   return createHash('sha256').update(text).digest('hex');
 }
+
+/**
+ * A run of a harness agent on Claude Code (ADR 0012): its relay key is bound to the agent and the run's account, and
+ * Claude Code's model aliases name the agent's models, so no request goes to Anthropic.
+ */
+export type HarnessRun = { agent: Agent; smallModel: string };
+
+/** Claude Code's model aliases for a harness run on `model`: the small, fast requests go to the route's small model. */
+const harnessModels = (model: string, smallModel: string): Record<string, string> => ({
+  ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+  ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: smallModel,
+  ANTHROPIC_SMALL_FAST_MODEL: smallModel,
+});
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -355,7 +370,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       .flatMap(({ id }) => CONNECTOR_SERVERS[id]?.name ?? []);
   }
 
-  async attempt(run: Run, text: string, account: AccountRow): Promise<AttemptResult> {
+  attempt(run: Run, text: string, account: AccountRow): Promise<AttemptResult> {
+    return this.attemptAs(run, text, account, null);
+  }
+
+  /** One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. */
+  async attemptAs(run: Run, text: string, account: AccountRow, harness: HarnessRun | null): Promise<AttemptResult> {
     const began = performance.now();
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
@@ -368,7 +388,17 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     }
     // The code update runs beside the rest of the start-up; `beforeTool` holds the first tool until it ends.
     run.fetching = kind?.refresh && run.workingDir === kind.workingDir(session) ? kind.refresh(session) : null;
-    const { options, skillFolder, defaultsFolder, key, unsigned } = await this.buildOptions(run, session, account);
+    const { options, skillFolder, defaultsFolder, key, unsigned } = await this.buildOptions(
+      run,
+      session,
+      account,
+      harness,
+    );
+    // A harness run has no way to its provider but the Console relay.
+    if (harness !== null && options.env?.ANTHROPIC_BASE_URL === undefined) {
+      run.failure = `${AGENT_NAME[harness.agent]} runs go through the Console relay, which is not running`;
+      return 'upstream_failed';
+    }
     const folders = [skillFolder, defaultsFolder].filter((folder) => folder !== null);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     for (const server of unsigned) {
@@ -433,7 +463,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           if (info.success) {
             // Through CLIProxy the numbers are of whichever account CLIProxy picked, not this one.
             // Through the Console relay the relay reads each answer's numbers for the account that served it.
-            if (!this.cliProxy.enabled() && !this.relay.on()) this.accounts.recordUsage(account.id, info.data);
+            // A harness run's limits are its provider's, which the relay reads.
+            if (harness === null && !this.cliProxy.enabled() && !this.relay.on())
+              this.accounts.recordUsage(account.id, info.data);
             rejected ||= info.data.status === 'rejected';
             if (info.data.status === 'rejected') this.noteLimit(run, info.data.resetsAt);
           }
@@ -443,7 +475,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
             if (row) this.actionLog.finish(row, ActionOutcome.Denied);
           }
           failed = message.is_error;
-          reportedCost += message.total_cost_usd ?? 0;
+          // Claude Code prices a harness agent's model as it guesses; the console counts its tokens only.
+          if (harness === null) reportedCost += message.total_cost_usd ?? 0;
           const used = message.usage;
           reportedTokens +=
             (used?.input_tokens ?? 0) +
@@ -479,7 +512,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
       // Through the Console relay the run counts for the account that served most of its requests.
-      run.accountId = (this.relay.on() ? this.relay.servedMost(run.sessionId) : null) ?? run.accountId;
+      run.accountId =
+        (this.relay.on() || harness !== null ? this.relay.servedMost(run.sessionId) : null) ?? run.accountId;
       // Saved even when the query threw: a run the limit cut off still used what it used.
       this.steps.addUsage(
         run,
@@ -508,6 +542,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     run: Run,
     session: SessionRow,
     account: AccountRow,
+    harness: HarnessRun | null = null,
   ): Promise<{
     options: Options;
     skillFolder: string | null;
@@ -603,8 +638,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       enableFileCheckpointing: true,
       env: {
         ...claudeEnv(configDir),
-        ...(await this.cliProxy.env()),
-        ...(await this.relay.envFor(session.id)),
+        ...(harness === null
+          ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
+          : {
+              ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
+              ...harnessModels(session.model, harness.smallModel),
+            }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
@@ -647,7 +686,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     lastAccountId: string | null,
   ): Promise<void> {
     const last = lastAccountId === null ? null : this.accounts.all().find((one) => one.id === lastAccountId);
-    const sources = [...new Set([this.relay.home, this.accounts.configDir(account), last?.configDir])].filter(
+    // A harness agent's account has no folder of its own: its runs are always in the home.
+    const own = account.agent === Agent.Claude ? this.accounts.configDir(account) : undefined;
+    const sources = [...new Set([this.relay.home, own, last?.configDir])].filter(
       (dir): dir is string => dir !== undefined && dir !== configDir,
     );
     let newest: { dir: string; at: number } | null = null;

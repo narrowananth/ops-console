@@ -324,7 +324,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
     await expect(controls.nth(at)).toHaveAccessibleName(name);
   }
   await expect(controls.nth(0)).toHaveText('Claude Code');
-  // Only Claude Code runs Sessions; the others say when they arrive and cannot be picked.
+  // An agent with a driver needs a signed-in account; the others say when they arrive. None of those can be picked.
   await openMenu(page, defaults.getByRole('button', { name: 'Default agent' }));
   const agents = page.getByRole('listbox', { name: 'Default agent' });
   await expect(agents.getByRole('option')).toHaveText([
@@ -332,7 +332,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
     /Codex.*Sign in to a Codex account first/,
     /Google Gemini.*arrives with its agent driver/,
     /Grok.*arrives with its agent driver/,
-    /DeepSeek.*arrives with its agent driver/,
+    /DeepSeek.*Sign in to a DeepSeek account first/,
     /Antigravity.*arrives with its agent driver/,
   ]);
   await expect(agents.getByRole('option', { name: /Codex/ })).toBeDisabled();
@@ -454,7 +454,7 @@ test("DeepSeek's card takes an API key, which never shows on the page, and signs
   const row = page
     .getByRole('region', { name: 'DeepSeek accounts' })
     .getByRole('listitem', { name: 'dev@deepseek.example' });
-  await expect(row).toContainText('Signed in. Sessions on DeepSeek arrive with its agent driver.');
+  await expect(row).toContainText('Signed in. DeepSeek names no usage window to show.');
   expect(await page.content()).not.toContain(GOOD_KEY);
 });
 

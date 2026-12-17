@@ -10,6 +10,7 @@ import {
   type Part,
   RunOutcome,
   RunPurpose,
+  runsOnClaudeCode,
   SessionKind,
   SessionState,
   type SkillCopy,
@@ -1262,7 +1263,7 @@ export class AgentRuntime implements OnModuleDestroy {
         return null;
       }
     })();
-    if (session && run.autoTitle !== null && this.agentOfSession(session) === Agent.Claude)
+    if (session && run.autoTitle !== null && runsOnClaudeCode(this.agentOfSession(session)))
       void this.nameForTask(run.sessionId, run.autoTitle).catch(() => {});
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});

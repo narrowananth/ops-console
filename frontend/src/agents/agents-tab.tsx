@@ -5,6 +5,7 @@ import {
   agentOf,
   type ClaudeAccount,
   Effort,
+  HARNESS_AGENTS,
   Model,
   RUNNABLE_AGENTS,
   type SessionDefaults,
@@ -47,7 +48,7 @@ import {
   useBeginSignIn,
 } from './agent-sign-in';
 import { CliProxyHub } from './cliproxy-hub';
-import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, useModelOptions } from './options';
+import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -203,6 +204,8 @@ function AccountRow({
                   ? 'Finish signing in with Anthropic in your browser.'
                   : 'Not signed in.'}
           </div>
+        ) : runnable && HARNESS_AGENTS.includes(account.agent) ? (
+          <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
         ) : runnable ? (
           <>
             <UsageBar

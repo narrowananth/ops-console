@@ -111,15 +111,42 @@ Claude run. Phase 2 (P2) adds Codex.
   agents without in-process tools through the Console tools bridge, and an MCP server that signs in through Claude
   Code's own OAuth is reached by other agents through the console's own sign-in for it (the Hosted bridge) wherever the
   server lets the console register.
+- **Harness agents** ([ADR 0012](../adr/0012-harness-agents-through-the-relay.md)): an agent with no CLI the console can
+  drive runs on Claude Code. DeepSeek is the first; Grok, Gemini and Antigravity each add a route.
+  - *How it runs*: each attempt is a Claude Code run as the Claude driver starts it, in the Claude Code home, with the
+    Session's model as its model and Claude Code's Opus, Sonnet, Haiku and small-model aliases set to the agent's
+    models. Its relay key is bound to the Session's agent and the account the run starts on, so the Console relay sends
+    every request to the agent's provider, translated from Anthropic's Messages API (CLIProxyAPI's translator, ported),
+    and the answer streams back as Anthropic's. No request goes to Anthropic, whatever hub Claude runs use.
+  - *Accounts*: the request goes on the account the run started on. A 429 marks that account limited until its
+    Retry-After (a minute without one): the request moves to the agent's next account with room, switching skips the
+    limited one until then, and Auto-switch moves the active account off it. A refused key (401, 402, 403) is skipped as a
+    refused Claude account is. With no account left the relay answers as Anthropic does for a used-up or refused account,
+    and the run ends as a usage limit or a failed sign-in. The run's usage counts for the account that served most of
+    its requests.
+  - *Supports*: every integration, the console's own in-process tools, skills, Approvals, the Action Log, subagents,
+    transcripts, resume, edit and delete with file rewind, and the Claude Code title. Its runs are counted in tokens at
+    no cost; a cost that names one reads "—".
+  - *Models*: from the provider's own list for the agent's run account (DeepSeek's `GET /models`), kept ten minutes,
+    with the console's list when that fails. DeepSeek's models take low, medium and high; the effort sets nothing on
+    DeepSeek, whose Reasoner always reasons and Chat never does.
+  - *Adding one*: a route (`HarnessRoute`: `messages`, `countTokens`, `models`, `smallModel`) in `HarnessRoutes` and the
+    agent in `HARNESS_AGENTS`; the driver, models endpoint, relay path and switching come with them.
 
-
+## Not required
 
 - **File rewind on Codex**: edit and delete of a sent message are not offered for Codex Sessions.
 - **Warm start on Codex**: a Codex run starts its app-server when the message is sent.
 - **Moving a Session between agents**: a Session keeps its agent.
 - **Cost for Codex runs**: tokens only. A cost that names its run, model or account reads "—" for Codex; totals
   that carry no model (Insights cost per run, the Usage day totals) add Codex runs in at nothing.
-- **Gemini and other agents**: the interface allows them; none ships here.
+- **Gemini, Grok and Antigravity runs**: their accounts sign in; their harness routes come later.
+- **Warm start for harness agents**: a harness run starts Claude Code when the message is sent.
+- **Images and files on DeepSeek**: DeepSeek reads text only; an image or file reaches it as a note saying it was left
+  out.
+- **Usage bars and Resume at reset for harness agents**: DeepSeek names no usage window, so its accounts show none, and a
+  run that every account's limit stopped ends there.
+- **Harness runs without the Console relay**: a harness run fails at once when the relay is not listening.
 - **CLIProxy for Codex**: CLIProxy serves Claude runs only.
 - **Unmasked secrets in console tool answers on Codex**: a Codex run reaches the console's own tools through the Console
   tools bridge, whose answers pass the daemon's secret masking; a stored secret in a tool's answer reads masked there,
@@ -205,6 +232,8 @@ messages have no Edit or Delete. Every screen loses Claude-only wording outside 
 - **Console tools bridge**: the stdio MCP server that carries the console's own tools to an agent without in-process
   tools.
 - **Claude account hub**: retired as a heading; CLIProxy is part of the Claude group.
+- **Harness agent**: an agent run on Claude Code with the Console relay sending its requests to the agent's provider
+  (Settled later).
 
 ## ADR
 

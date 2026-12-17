@@ -183,8 +183,9 @@ describe('sign-ins the console runs itself', () => {
   it('never makes an account of an agent with no driver active, and refuses its Use', async () => {
     const { daemon } = await start();
     const claudeBefore = (await accounts(daemon)).meta.active_account_id;
-    const id = await add(daemon, 'deepseek');
-    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'api_key', api_key: 'sk-good-1234' });
+    const id = await add(daemon, 'gemini');
+    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
+    await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
     await until(
       () => accountOf(daemon, id),
       (one) => one?.signed_in === true,
@@ -192,7 +193,7 @@ describe('sign-ins the console runs itself', () => {
     );
     const list = await accounts(daemon);
     expect(list.meta.active_account_id).toBe(claudeBefore);
-    expect(list.meta.active_by_agent.deepseek).toBeNull();
+    expect(list.meta.active_by_agent.gemini).toBeNull();
     expect(list.data.find((one: Account) => one.id === id)).toMatchObject({ signed_in: true, is_active: false });
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as { agent: string }[];
     expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
