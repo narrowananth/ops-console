@@ -3,7 +3,8 @@
  * `code_assist/oauth2.js`: the browser (loopback) and no-browser (pasted authcode) Google sign-ins.
  *
  * Endpoint keys (`options.endpoints`): `authUrl`, `tokenUrl`, `userInfoUrl`, and `callbackPort` (browser mode; 0 or
- * absent picks a free port, as Gemini CLI does).
+ * absent picks a free port, as Gemini CLI does). A Gemini run's chat goes to `codeAssistUrl`, default
+ * https://cloudcode-pa.googleapis.com (`backend/src/accounts/harness/gemini-route.ts`).
  */
 import {
   BROWSER_TTL_MS,

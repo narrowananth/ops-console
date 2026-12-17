@@ -14,8 +14,8 @@ _Avoid_: user, admin
 **Agent**:
 A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
 the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek and
-Antigravity, and runs Sessions on those with an Agent driver: Claude Code, Codex, Grok and DeepSeek. A Session's model names
-its agent, and a Session keeps the agent it first ran on.
+Antigravity, and runs Sessions on each of them, every one with its Agent driver. A Session's model names its agent, and
+a Session keeps the agent it first ran on.
 _Avoid_: bot, AI, Claude (for the agent in general)
 
 **Agent driver**:
@@ -26,8 +26,9 @@ The console offers a feature in a Session only where its agent's driver supports
 **Harness agent**:
 An agent with no CLI the console can drive, run on Claude Code instead: each run is Claude Code in the Claude Code home,
 and the Console relay sends its requests to the agent's provider on the agent's account, translated from Anthropic's
-API. DeepSeek and Grok are two; Gemini and Antigravity follow. A harness agent's run gets every integration and the console's
-own tools as a Claude run does, and its runs are counted in tokens only.
+API. Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration
+and the console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids
+carry `antigravity-` before Google's, so a model names its agent alone.
 _Avoid_: proxied agent, translated agent
 
 **Agent account**:

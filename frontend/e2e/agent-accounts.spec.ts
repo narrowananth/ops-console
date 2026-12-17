@@ -34,13 +34,14 @@ const account = (id: string, email: string, change: Record<string, unknown> = {}
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'];
 
 /**
- * What `GET /agent-accounts/models` answers for the agents with a signed-in account: two of Claude Code's models, and
- * the one model a free Codex plan offers, with the efforts it takes.
+ * What `GET /agent-accounts/models` answers for the agents with a signed-in account: two of Claude Code's models, the
+ * one model a free Codex plan offers and one of Code Assist's for Gemini, with the efforts each takes.
  */
 const SERVED = [
   { id: 'claude-opus-5-5', agent: 'claude', name: 'Claude Opus 5.5', efforts: ALL_EFFORTS },
   { id: 'claude-sonnet-5-5', agent: 'claude', name: 'Claude Sonnet 5.5', efforts: ALL_EFFORTS },
   { id: 'gpt-6-luna', agent: 'codex', name: 'GPT 6.0 Luna', efforts: ['low', 'medium', 'high'] },
+  { id: 'gemini-3-pro-preview', agent: 'gemini', name: 'Gemini 3 Pro Preview', efforts: ['low', 'high'] },
 ];
 
 const LINK = 'https://claude.example.com/cai/oauth/authorize?code=true&state=fake-state';
@@ -324,17 +325,18 @@ test('the defaults for new sessions are the agent, its model, the effort and the
     await expect(controls.nth(at)).toHaveAccessibleName(name);
   }
   await expect(controls.nth(0)).toHaveText('Claude Code');
-  // An agent with a driver needs a signed-in account; the others say when they arrive. None of those can be picked.
+  // Every agent has its driver: one with no signed-in account says to sign in first, and cannot be picked.
   await openMenu(page, defaults.getByRole('button', { name: 'Default agent' }));
   const agents = page.getByRole('listbox', { name: 'Default agent' });
   await expect(agents.getByRole('option')).toHaveText([
     /Claude Code/,
     /Codex.*Sign in to a Codex account first/,
-    /Google Gemini.*arrives with its agent driver/,
+    /Google Gemini.*Sign in to a Google Gemini account first/,
     /Grok.*Sign in to a Grok account first/,
     /DeepSeek.*Sign in to a DeepSeek account first/,
-    /Antigravity.*arrives with its agent driver/,
+    /Antigravity.*Sign in to an Antigravity account first/,
   ]);
+  await expect(agents.getByText(/arrives with its agent driver/)).toHaveCount(0);
   await expect(agents.getByRole('option', { name: /Codex/ })).toBeDisabled();
   await page.keyboard.press('Escape');
 
@@ -534,7 +536,9 @@ test('a browser sign-in whose port is busy says so and offers a sign-in link', a
   expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-codex/logins', body: { via: 'link' } });
 });
 
-test("every agent's rows have Claude Code's actions; an agent without a driver shows no usage", async ({ page }) => {
+test("every agent's rows have Claude Code's actions; a harness agent's says it names no usage window", async ({
+  page,
+}) => {
   const sent = await routeAccounts(page, [
     ...TWO,
     account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' }),
@@ -557,13 +561,13 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   const gemini = page
     .getByRole('region', { name: 'Google Gemini accounts' })
     .getByRole('listitem', { name: 'me@example.com' });
-  await expect(gemini).toContainText('Signed in. Sessions on Google Gemini arrive with its agent driver.');
+  await expect(gemini).toContainText('Signed in. Google Gemini names no usage window to show.');
   await expect(gemini).not.toContainText('5-hour');
-  for (const button of ['Sign in again', 'Sign out', 'Refresh me@example.com']) {
+  // Every agent has its driver: Gemini's account can be Used like any other.
+  for (const button of ['Sign in again', 'Sign out', 'Refresh me@example.com', 'Use me@example.com']) {
     await expect(gemini.getByRole('button', { name: button })).toBeVisible();
   }
-  // An agent without a driver is never active: no Use.
-  await expect(gemini.getByRole('button', { name: 'Use me@example.com' })).toHaveCount(0);
+  await expect(page.getByText(/arrive with its agent driver/)).toHaveCount(0);
   for (const name of ['Sign in again', 'Sign out', 'Use dev@example.com', 'Refresh dev@example.com']) {
     await expect(row.getByRole('button', { name })).toBeVisible();
   }
@@ -602,7 +606,7 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   const card = page.getByRole('button', { name: 'Agent accounts', exact: true });
   await expect(card).toHaveAttribute('title', /^dev is active on Codex\./);
   await expect(card.getByTitle('Codex', { exact: true }).first()).toBeVisible();
-  // The sidebar lists every agent with a signed-in account; an agent without a driver compact, with one line.
+  // The sidebar lists every agent with a signed-in account, each with its own group.
   await card.click();
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
   await expect(popover.getByText('ACTIVE', { exact: true })).toHaveCount(1);
@@ -616,9 +620,11 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   await expect(
     group.getByRole('listitem', { name: 'two@example.com' }).getByRole('button', { name: 'Use two@example.com' }),
   ).toBeVisible();
-  const waiting = popover.getByRole('region', { name: 'Google Gemini', exact: true });
-  await expect(waiting.getByRole('listitem', { name: 'me@example.com' })).not.toContainText('5-hour');
-  await expect(waiting.getByText('Sessions arrive with its agent driver.')).toHaveCount(1);
+  const geminiGroup = popover.getByRole('region', { name: 'Google Gemini', exact: true });
+  await expect(geminiGroup.getByRole('listitem', { name: 'me@example.com' })).toContainText(
+    'Google Gemini names no usage window to show.',
+  );
+  await expect(popover.getByText(/arrive with its agent driver/)).toHaveCount(0);
 });
 
 test('the composer picker has a rail of the agents that can run, each with its own models and efforts', async ({
@@ -635,12 +641,15 @@ test('the composer picker has a rail of the agents that can run, each with its o
 
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
   const dialog = page.getByRole('dialog', { name: 'Model, effort and access' });
-  // Google Gemini has no driver: it stays in Settings, not in the picker.
+  // Every agent with a signed-in account and models has a tab: Google Gemini's too.
   const rail = dialog.getByRole('tablist', { name: 'Agent' });
-  await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex']);
+  await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
   await expect(rail.getByRole('tab', { name: 'Claude Code' })).toHaveAttribute('aria-selected', 'true');
   const models = dialog.getByRole('listbox', { name: 'Model' });
   await expect(models.getByRole('option')).toHaveText([/Opus 5\.5/, /Sonnet 5\.5/, /Haiku/, /Fable/]);
+
+  await rail.getByRole('tab', { name: 'Google Gemini' }).click();
+  await expect(models.getByRole('option')).toHaveText([/Gemini 3 Pro Preview/]);
 
   // Codex lists what its plan offers; search stays within the agent.
   await rail.getByRole('tab', { name: 'Codex' }).click();

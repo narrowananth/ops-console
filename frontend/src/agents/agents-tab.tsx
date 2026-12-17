@@ -752,7 +752,7 @@ function DefaultsSection({
         ? `${AGENT_NAME[one]} arrives with its agent driver`
         : has
           ? 'Runs new sessions'
-          : `Sign in to a ${AGENT_NAME[one]} account first`,
+          : `Sign in to ${/^[aeiou]/i.test(AGENT_NAME[one]) ? 'an' : 'a'} ${AGENT_NAME[one]} account first`,
       disabled: !runs || !has,
     };
   });

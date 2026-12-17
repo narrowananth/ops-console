@@ -136,7 +136,7 @@ function toolOutput(content: unknown): unknown {
 export type ResponsesModel = { efforts: readonly string[]; maxOutput: number };
 
 /** The run's effort as one the model takes: the nearest of its levels, `null` when it takes none. */
-function effortFor(wanted: string, levels: readonly string[]): string | null {
+export function effortFor(wanted: string, levels: readonly string[]): string | null {
   if (levels.length === 0) return null;
   if (levels.includes(wanted)) return wanted;
   const order = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];

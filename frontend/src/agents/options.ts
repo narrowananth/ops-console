@@ -15,10 +15,10 @@ const MODEL_USE: Partial<Record<string, string>> = {
 const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
   [Agent.Claude]: Object.values(Effort),
   [Agent.Codex]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
-  [Agent.Gemini]: [],
+  [Agent.Gemini]: [Effort.Low, Effort.Medium, Effort.High],
   [Agent.Grok]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
-  [Agent.Antigravity]: [],
+  [Agent.Antigravity]: [Effort.Low, Effort.Medium, Effort.High],
 };
 
 /**

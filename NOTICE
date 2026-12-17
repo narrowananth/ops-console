@@ -67,11 +67,15 @@ CLIProxyAPI at commit be4991ff, as are the translation between Anthropic's Messa
 completions (backend/src/accounts/harness/openai-chat.ts), from its internal/translator/openai/claude, and the
 translation between the Messages API and OpenAI's Responses API with the Grok CLI's request headers
 (backend/src/accounts/harness/openai-responses.ts and grok-route.ts), from its internal/translator/codex/claude and
-its xAI executor.
+its xAI executor, and the translation between the Messages API and Google's generateContent with Antigravity's
+request envelope and headers (backend/src/accounts/harness/google-content.ts and antigravity-route.ts), from its
+internal/translator/gemini/claude and internal/translator/antigravity/claude and its Antigravity executor.
 
 Gemini CLI
 Copyright 2025 Google LLC
 Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
 
 The Google Gemini sign-in (backend/src/accounts/sign-in/gemini.ts) is ported from Gemini CLI's own Google sign-in,
-@google/gemini-cli-core 0.74.0.
+@google/gemini-cli-core 0.74.0, and a Gemini run's Code Assist calls (backend/src/accounts/harness/gemini-route.ts:
+the project lookup and onboarding, the streamed chat request and its headers, the model list) follow its
+code_assist/server.js, converter.js and setup.js.

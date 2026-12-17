@@ -2,7 +2,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Agent } from '@ops-console/shared';
 import { SIGN_IN_ENDPOINTS, type SignInEndpointsByAgent } from '../sign-in/agent-sign-ins';
 import type { SignInEndpoints } from '../sign-in/provider-sign-in';
+import { antigravityRoute } from './antigravity-route';
 import { deepSeekRoute } from './deepseek-route';
+import { geminiRoute } from './gemini-route';
 import { grokRoute } from './grok-route';
 import type { HarnessRoute } from './harness-route';
 
@@ -11,8 +13,10 @@ import type { HarnessRoute } from './harness-route';
  * its place in `HARNESS_AGENTS`.
  */
 const ROUTES: Partial<Record<Agent, (endpoints: SignInEndpoints | undefined) => HarnessRoute>> = {
-  [Agent.DeepSeek]: deepSeekRoute,
+  [Agent.Gemini]: geminiRoute,
   [Agent.Grok]: grokRoute,
+  [Agent.DeepSeek]: deepSeekRoute,
+  [Agent.Antigravity]: antigravityRoute,
 };
 
 /** The route of each harness agent; its provider's address is the one its sign-in uses. */

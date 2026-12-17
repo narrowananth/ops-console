@@ -54,6 +54,7 @@ export function collectMessage(events: readonly AnthropicEvent[]): Json {
         if (!block) break;
         if (delta.type === 'text_delta') block.text = str(block.text) + str(delta.text);
         else if (delta.type === 'thinking_delta') block.thinking = str(block.thinking) + str(delta.thinking);
+        else if (delta.type === 'signature_delta') block.signature = str(block.signature) + str(delta.signature);
         else if (delta.type === 'input_json_delta')
           partial.set(index, (partial.get(index) ?? '') + str(delta.partial_json));
         break;

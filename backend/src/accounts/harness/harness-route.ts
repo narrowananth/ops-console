@@ -7,8 +7,11 @@ import type { AnthropicEvent, Json } from './anthropic';
 export type RouteFailure =
   /** The account is at a rate or usage limit until `until` (epoch ms): the request moves to the next account. */
   | { kind: 'limited'; until: number; reason: string }
-  /** The provider refused the account's sign-in: the relay skips the account, as it skips a refused Claude account. */
-  | { kind: 'refused'; reason: string }
+  /**
+   * The provider refused the account's sign-in: the relay skips the account, as it skips a refused Claude account.
+   * `stale`: the access token may only have run out, so the relay refreshes it once and tries the account again first.
+   */
+  | { kind: 'refused'; reason: string; stale?: boolean }
   /** Anything else: Claude Code reads it as the API error it is, with its status. */
   | { kind: 'other'; status: number; reason: string };
 

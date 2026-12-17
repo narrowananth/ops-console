@@ -67,7 +67,12 @@ export class HarnessRelay {
         this.hooks.skip(account, `its ${name} sign-in could not be read from the Keychain`);
         continue;
       }
-      const answer = await route.messages(request, tokens, signal);
+      let answer = await route.messages(request, tokens, signal);
+      if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.stale) {
+        // A token Google no longer takes is refreshed once; refused again, the account is skipped.
+        const renewed = await this.signIns.fresh(agent, account.id, true).catch(() => null);
+        if (renewed !== null) answer = await route.messages(request, renewed, signal);
+      }
       if (!answer.ok) {
         const { failure } = answer;
         if (failure.kind === 'other') {

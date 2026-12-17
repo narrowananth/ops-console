@@ -34,6 +34,23 @@ export enum Model {
   Grok45 = 'grok-4.5',
   Grok43 = 'grok-4.3',
   GrokBuild = 'grok-build-0.1',
+  Gemini31Pro = 'gemini-3.1-pro-preview',
+  Gemini3Pro = 'gemini-3-pro-preview',
+  Gemini25Pro = 'gemini-2.5-pro',
+  Gemini35Flash = 'gemini-3.5-flash',
+  Gemini3Flash = 'gemini-3-flash-preview',
+  Gemini31FlashLite = 'gemini-3.1-flash-lite',
+  /**
+   * Antigravity's models carry `antigravity-` before the id CLIProxy names them by, so no id is both Antigravity's and
+   * Claude's, Codex's or Gemini's: the model names its agent.
+   */
+  AntigravityOpus = 'antigravity-claude-opus-5-5-high',
+  AntigravitySonnet = 'antigravity-claude-sonnet-5-5-high',
+  AntigravityArgon = 'antigravity-gemini-4-argon-high',
+  AntigravityHydrogen = 'antigravity-gemini-4-hydrogen-xhigh',
+  AntigravityFlash38 = 'antigravity-gemini-3.8-flash-high',
+  AntigravityFlash3 = 'antigravity-gemini-3-flash',
+  AntigravityGptOss = 'antigravity-gpt-oss-120b-medium',
 }
 
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
@@ -76,14 +93,21 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
   [Agent.Antigravity]: [SignInVia.Browser, SignInVia.Link],
 };
 
-/** The agents the console runs Sessions on; the others sign accounts in until their driver lands. */
-export const RUNNABLE_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.Grok, Agent.DeepSeek];
+/** The agents the console runs Sessions on: every agent it signs accounts in for has its driver. */
+export const RUNNABLE_AGENTS: readonly Agent[] = [
+  Agent.Claude,
+  Agent.Codex,
+  Agent.Gemini,
+  Agent.Grok,
+  Agent.DeepSeek,
+  Agent.Antigravity,
+];
 
 /**
  * Harness agents: agents with no host protocol, whose runs are Claude Code with the Console relay sending each request
  * to the agent's provider (ADR 0012).
  */
-export const HARNESS_AGENTS: readonly Agent[] = [Agent.Grok, Agent.DeepSeek];
+export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent.DeepSeek, Agent.Antigravity];
 
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
@@ -105,16 +129,32 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
   { id: Model.Grok45, agent: Agent.Grok, name: 'Grok 4.5' },
   { id: Model.Grok43, agent: Agent.Grok, name: 'Grok 4.3' },
   { id: Model.GrokBuild, agent: Agent.Grok, name: 'Grok Build 0.1' },
+  { id: Model.Gemini31Pro, agent: Agent.Gemini, name: 'Gemini 3.1 Pro Preview' },
+  { id: Model.Gemini3Pro, agent: Agent.Gemini, name: 'Gemini 3 Pro Preview' },
+  { id: Model.Gemini25Pro, agent: Agent.Gemini, name: 'Gemini 2.5 Pro' },
+  { id: Model.Gemini35Flash, agent: Agent.Gemini, name: 'Gemini 3.5 Flash' },
+  { id: Model.Gemini3Flash, agent: Agent.Gemini, name: 'Gemini 3 Flash Preview' },
+  { id: Model.Gemini31FlashLite, agent: Agent.Gemini, name: 'Gemini 3.1 Flash Lite' },
+  { id: Model.AntigravityOpus, agent: Agent.Antigravity, name: 'Claude Opus 5.5 (High)' },
+  { id: Model.AntigravitySonnet, agent: Agent.Antigravity, name: 'Claude Sonnet 5.5 (High)' },
+  { id: Model.AntigravityArgon, agent: Agent.Antigravity, name: 'Gemini 4 Argon' },
+  { id: Model.AntigravityHydrogen, agent: Agent.Antigravity, name: 'Gemini 4 Hydrogen' },
+  { id: Model.AntigravityFlash38, agent: Agent.Antigravity, name: 'Gemini 3.8 Flash' },
+  { id: Model.AntigravityFlash3, agent: Agent.Antigravity, name: 'Gemini 3 Flash' },
+  { id: Model.AntigravityGptOss, agent: Agent.Antigravity, name: 'GPT-OSS 120B (Medium)' },
 ];
 
 /**
  * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
- * (`model/list`), DeepSeek's and xAI's (`GET /models`).
+ * (`model/list`), DeepSeek's and xAI's (`GET /models`), Code Assist's for Gemini (`retrieveUserQuota`) and
+ * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it). No id matches two.
  */
 const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
   { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
   { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
   { pattern: /^grok-/i, agent: Agent.Grok },
+  { pattern: /^gemini-/i, agent: Agent.Gemini },
+  { pattern: /^antigravity-/i, agent: Agent.Antigravity },
 ];
 
 /** The agent a model runs on: a listed model's, the agent whose catalog has ids like it, else Claude Code. */

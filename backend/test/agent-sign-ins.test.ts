@@ -1,6 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Agent, RUNNABLE_AGENTS } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AGENT_DRIVERS_SUPPORTED } from '../src/agent/drivers/agent-driver';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
 
@@ -180,9 +182,10 @@ describe('sign-ins the console runs itself', () => {
     expect(account).toMatchObject({ agent: 'gemini', email: 'gemini@example.com' });
   });
 
-  it('never makes an account of an agent with no driver active, and refuses its Use', async () => {
+  it('runs Sessions on every agent it signs accounts in for: a signed-in Gemini account can be Used', async () => {
+    expect(new Set(RUNNABLE_AGENTS)).toEqual(new Set(Object.values(Agent)));
+    expect(new Set(AGENT_DRIVERS_SUPPORTED)).toEqual(new Set(Object.values(Agent)));
     const { daemon } = await start();
-    const claudeBefore = (await accounts(daemon)).meta.active_account_id;
     const id = await add(daemon, 'gemini');
     await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
     await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
@@ -191,14 +194,11 @@ describe('sign-ins the console runs itself', () => {
       (one) => one?.signed_in === true,
       'signed in',
     );
+    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).status).toBeLessThan(300);
     const list = await accounts(daemon);
-    expect(list.meta.active_account_id).toBe(claudeBefore);
-    expect(list.meta.active_by_agent.gemini).toBeNull();
-    expect(list.data.find((one: Account) => one.id === id)).toMatchObject({ signed_in: true, is_active: false });
-    const models = (await api(daemon).get('/agent-accounts/models')).body.data as { agent: string }[];
-    expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
-    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).status).toBe(409);
-    expect((await accounts(daemon)).meta.active_account_id).toBe(claudeBefore);
+    expect(list.meta.active_account_id).toBe(id);
+    expect(list.meta.active_by_agent.gemini).toBe(id);
+    expect(list.data.find((one: Account) => one.id === id)).toMatchObject({ signed_in: true, is_active: true });
   });
 
   it('signs an account out and removes it, Keychain item and all', async () => {

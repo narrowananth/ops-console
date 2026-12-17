@@ -414,7 +414,7 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
     const pickId = mine.filter((account) => account.signed_in).length > 1 ? pick : null;
     return { agent, accounts: ordered(mine, pickId), pickId, proxied: agent === Agent.Claude && hubOn };
   }).filter((group) => group.accounts.length > 0);
-  // The other agents' signed-in accounts, in `Agent` order: sign-in only until their drivers land.
+  // An agent without a driver lists its signed-in accounts apart, in `Agent` order.
   const others = AGENTS.filter((agent) => !RUNNABLE_AGENTS.includes(agent))
     .map((agent) => ({
       agent,

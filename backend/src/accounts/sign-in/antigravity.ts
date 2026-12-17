@@ -7,7 +7,8 @@
  * - `authUrl`: Google's consent page, default https://accounts.google.com/o/oauth2/v2/auth
  * - `tokenUrl`: default https://oauth2.googleapis.com/token
  * - `userInfoUrl`: default https://www.googleapis.com/oauth2/v2/userinfo?alt=json
- * - `cloudCodeUrl`: Cloud Code base, default https://daily-cloudcode-pa.googleapis.com
+ * - `cloudCodeUrl`: Cloud Code base, default https://daily-cloudcode-pa.googleapis.com; an Antigravity run's chat goes
+ *   there too (`backend/src/accounts/harness/antigravity-route.ts`)
  * - `callbackPort`: loopback port in the redirect, default 51121
  */
 import { z } from 'zod';
@@ -51,7 +52,8 @@ const SCOPES = [
   'https://www.googleapis.com/auth/cclog',
   'https://www.googleapis.com/auth/experimentsandconfigs',
 ];
-const USER_AGENT = 'antigravity/hub/2.40.0 (aidev_client; os_type=darwin; arch=arm64; cl=1042482837)';
+/** The Antigravity client's User-Agent, which its sign-in and its chat (`harness/antigravity-route.ts`) send. */
+export const USER_AGENT = 'antigravity/hub/2.40.0 (aidev_client; os_type=darwin; arch=arm64; cl=1042482837)';
 const MAX_TOKEN_SECONDS = 24 * 60 * 60;
 const ONBOARD_POLL_MS = 1_000;
 const ONBOARD_POLLS = 30;
