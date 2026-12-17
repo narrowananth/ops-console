@@ -18,10 +18,13 @@ function tidy(id: string): string {
 
 /**
  * A model's name wherever the console shows one: the console's own list, then the models endpoint's names, then the
- * id made readable. Never the raw id.
+ * id made readable. Never the raw id: an endpoint name written as an id (Codex's `GPT-5.6-Luna`) is made readable too.
  */
 export function modelFullName(id: string, served: readonly Named[] = []): string {
-  return AGENT_MODELS.find((one) => one.id === id)?.name ?? served.find((one) => one.id === id)?.name ?? tidy(id);
+  const listed = AGENT_MODELS.find((one) => one.id === id)?.name;
+  if (listed) return listed;
+  const name = served.find((one) => one.id === id)?.name;
+  return name && /\s/.test(name) ? name : tidy(name ?? id);
 }
 
 /** The name without its maker where the maker is the agent's own: `Sonnet 5.5`, `GPT 6.0 Luna`. */

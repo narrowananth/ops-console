@@ -41,6 +41,8 @@ const SERVED = [
   { id: 'claude-opus-5-5', agent: 'claude', name: 'Claude Opus 5.5', efforts: ALL_EFFORTS },
   { id: 'claude-sonnet-5-5', agent: 'claude', name: 'Claude Sonnet 5.5', efforts: ALL_EFFORTS },
   { id: 'gpt-6-luna', agent: 'codex', name: 'GPT 6.0 Luna', efforts: ['low', 'medium', 'high'] },
+  // Codex names some models as their ids.
+  { id: 'gpt-5.6-luna', agent: 'codex', name: 'GPT-5.6-Luna', efforts: ['low', 'medium', 'high'] },
   { id: 'gemini-3-pro-preview', agent: 'gemini', name: 'Gemini 3 Pro Preview', efforts: ['low', 'high'] },
 ];
 
@@ -681,9 +683,9 @@ test('the composer picker has a rail of the agents that can run, each with its o
   await rail.getByRole('tab', { name: 'Google Gemini' }).click();
   await expect(models.getByRole('option')).toHaveText([/Gemini 3 Pro Preview/]);
 
-  // Codex lists what its plan offers; search stays within the agent.
+  // Codex lists what its plan offers, a name written as an id made readable; search stays within the agent.
   await rail.getByRole('tab', { name: 'Codex' }).click();
-  await expect(models.getByRole('option')).toHaveText([/GPT 6\.0 Luna/]);
+  await expect(models.getByRole('option')).toHaveText([/GPT 6\.0 Luna/, /^GPT 5\.6 Luna/]);
   await dialog.getByRole('searchbox', { name: 'Search models' }).fill('opus');
   await expect(models.getByRole('option')).toHaveCount(0);
   await dialog.getByRole('searchbox', { name: 'Search models' }).fill('');
