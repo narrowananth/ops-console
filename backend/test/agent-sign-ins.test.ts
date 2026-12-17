@@ -169,10 +169,13 @@ describe('sign-ins the console runs itself', () => {
 
   it('takes a pasted Google code for a Gemini sign-in by link, and keeps the client secret it signed in with', async () => {
     const { daemon, keychain } = await start();
-    const id = await add(daemon, 'gemini');
-    const refused = await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
+    const first = await add(daemon, 'gemini');
+    const refused = await api(daemon).post(`/agent-accounts/${first}/logins`, { via: 'link' });
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('client_secret_missing');
+    // A sign-in that never started leaves no new account behind.
+    expect(await accountOf(daemon, first)).toBeUndefined();
+    const id = await add(daemon, 'gemini');
     const started = await api(daemon).post(`/agent-accounts/${id}/logins`, {
       via: 'link',
       client_secret: 'test-client-secret',

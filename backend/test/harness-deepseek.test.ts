@@ -356,6 +356,26 @@ describe('DeepSeek through the Claude Code harness', () => {
     );
   });
 
+  it('moves a Session whose agent has no account that can run to the active agent before its run starts', async () => {
+    const { daemon, claudeId } = await start();
+    const deepseekId = await addDeepSeek(daemon, 'sk-ds-one');
+    daemon.sdk.script({ callModel: {} });
+    const id = deepSeekSession(daemon);
+    expect(await converse(daemon, id, 'hi')).toMatchObject({ state: 'idle', agent: Agent.DeepSeek });
+
+    await api(daemon).patch(`/agent-accounts/${deepseekId}`, { enabled: false });
+    await api(daemon).post(`/agent-accounts/${claudeId}/activate`);
+    daemon.sdk.script({ text: 'Claude here.' });
+    expect(await converse(daemon, id, 'again')).toMatchObject({
+      state: 'idle',
+      agent: Agent.Claude,
+      model: Model.Sonnet,
+    });
+    const [first, second] = daemon.sdk.calls;
+    expect(second?.options.resume).toBe(first?.sessionId);
+    expect(second?.prompt).toBe('again');
+  });
+
   it('moves a Session that ran on Claude Code to DeepSeek by its model, in the same transcript', async () => {
     const { daemon } = await start();
     await addDeepSeek(daemon, 'sk-ds-one');

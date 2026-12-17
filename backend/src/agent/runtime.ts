@@ -645,6 +645,12 @@ export class AgentRuntime implements OnModuleDestroy {
     const kind = this.kinds.get(session.kind);
     if (!kind) throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session cannot run`);
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
+    const carrier = this.accounts.carrierFor(this.agentOfSession(session));
+    if (carrier !== null) {
+      this.moveSession(sessionId, carrier);
+      return this.begin(sessionId, text, onFinish, onPart, options);
+    }
     // A spare process `warm` started for the Session serves the message; its run takes the message's fields.
     const spare = onFinish === null ? (this.driverFor(session).takeWarm?.(sessionId) ?? null) : null;
     const made = this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session)).id, {
@@ -1126,7 +1132,8 @@ export class AgentRuntime implements OnModuleDestroy {
         if (next.agent === agent) {
           prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
         } else {
-          this.moveSession(run, next);
+          this.moveSession(run.sessionId, next);
+          run.movedTo = next.agent;
           // Another agent's store cannot resume this one's subagents by id.
           const cut = this.interruptSubagents(run);
           const carry = carryOnText(
@@ -1237,9 +1244,9 @@ export class AgentRuntime implements OnModuleDestroy {
    * Moves the Session to `agent` for the rest of its run and after: the operator's default model when it is the
    * agent's, else the agent's first; the effort stays when the model takes it, else High, else its highest.
    */
-  private moveSession(run: Run, account: AccountRow): void {
+  private moveSession(sessionId: string, account: AccountRow): void {
     const { agent } = account;
-    const session = this.sessions.get(run.sessionId);
+    const session = this.sessions.get(sessionId);
     const model = this.accounts.modelFor(agent, this.sessions.defaultsModel(), account.plan);
     const efforts =
       modelsOf(agent).find((one) => one.id === model)?.efforts ?? AGENT_EFFORTS[agent] ?? Object.values(Effort);
@@ -1248,8 +1255,7 @@ export class AgentRuntime implements OnModuleDestroy {
       : efforts.includes(Effort.High)
         ? Effort.High
         : (efforts.at(-1) ?? session.effort);
-    this.sessions.write(run.sessionId, { agent, model, effort });
-    run.movedTo = agent;
+    this.sessions.write(sessionId, { agent, model, effort });
   }
 
   /**

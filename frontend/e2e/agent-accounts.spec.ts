@@ -157,6 +157,8 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
       }
       // Antigravity's sign-in takes its OAuth client secret, and none is saved on this Mac.
       if (agent === 'antigravity' && !body.client_secret) {
+        // The daemon removes the new account a sign-in that never started was for.
+        list = list.filter((one) => one.id !== id || one.signed_in);
         return route.fulfill({
           status: 409,
           json: { error: { code: 'client_secret_missing', message: 'the client secret is needed once' } },
@@ -438,6 +440,30 @@ test('Get a sign-in link opens the sign-in link dialog', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: 'Sign in by link' });
   await expect(dialog.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', LINK);
   expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-claude/logins', body: { via: 'link' } });
+
+  // Closing it cancels the new account's sign-in: no row or card is left waiting.
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-claude/logins', body: null });
+  await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).not.toContainText(
+    'Awaiting authorization',
+  );
+  await expect(page.getByRole('listitem', { name: 'New account' })).toHaveCount(0);
+});
+
+test("closing another agent's sign-in by link cancels a new account's sign-in", async ({ page }) => {
+  const sent = await routeAccounts(page, TWO);
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+
+  await addBy(page, 'Google Gemini', 'Get a sign-in link');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Google Gemini by link' });
+  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-gemini/logins', body: null });
+  await expect(page.getByRole('button', { name: 'Add a Google Gemini account' })).not.toContainText(
+    'Awaiting authorization',
+  );
 });
 
 /** Picks one of an agent's sign-in options from its card in Add an account. */

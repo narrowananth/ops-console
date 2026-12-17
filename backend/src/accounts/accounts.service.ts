@@ -492,7 +492,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private async startAgentLogin(account: AccountRow, via: SignInVia, given: SignInGiven): Promise<ClaudeAccount> {
     const agent = account.agent;
     if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
-    const sign = await this.signIns.start(agent, account.id, via, given);
+    const sign = await this.signIns.start(agent, account.id, via, given).catch(async (error: unknown) => {
+      // A sign-in that never started leaves no new account behind; a busy port keeps it for the link offered instead.
+      if (!(error instanceof ApiError && error.code === ErrorCode.PortBusy)) await this.discardIfNew(account.id);
+      throw error;
+    });
     void sign.done
       .then(async (tokens) => {
         if (this.signIns.waiting(account.id) !== sign) return;
@@ -1018,6 +1022,25 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (next === null) return null;
     this.switchTo(next, SwitchReason.RateLimited);
     return this.get(next);
+  }
+
+  /**
+   * The account a Session of `agent` moves to before its run starts: when Auto-switch or Smart usage is on and no
+   * account of `agent` can take a run (each is used up, at its limit, signed out or off), the active account if it is
+   * another agent's with room, else the best account of another agent; null when `agent` can run or none can take it.
+   * Nothing is made active (docs/specs/cross-agent-sessions.md).
+   */
+  carrierFor(agent: Agent): AccountRow | null {
+    if (!this.switching() || (agent === Agent.Claude && this.cliProxy.enabled())) return null;
+    const now = new Date();
+    const own = this.order(new Set(), now, agent);
+    if (own.ranked.length + own.unread.length > 0 || this.spare(new Set(), now, agent).length > 0) return null;
+    const skip = new Set(this.rows(agent).map((row) => row.id));
+    const { ranked, unread } = this.order(skip, now);
+    const open = [...ranked, ...unread];
+    const active = this.activeRow();
+    const id = active !== null && open.includes(active.id) ? active.id : (open[0] ?? this.spare(skip, now)[0] ?? null);
+    return id === null ? null : this.get(id);
   }
 
   /**

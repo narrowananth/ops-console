@@ -51,8 +51,11 @@ device, with a screen that shows which are signed in and which are waiting.
 - **Data**: accounts keep one table; the agent's value is checked where requests come in, not by a database list, so a
   new agent needs no migration. Keychain items `agent:<agent>:<account id>`.
 - **Client secrets**: Google's clients for Gemini and Antigravity carry an OAuth client secret, and this public repo
-  holds none. The first sign-in answers 409 `client_secret_missing`; the sign-in dialog asks for the secret once, with
-  where it is published, and the daemon keeps it as `oauth-client:<agent>` once an account signs in with it.
+  holds none. The first sign-in answers 409 `client_secret_missing` and removes the new account it was for; the
+  sign-in dialog asks for the secret once, with where it is published, then adds the account and signs it in, and the
+  daemon keeps the secret as `oauth-client:<agent>` once an account signs in with it.
+- **Leaving a sign-in**: closing a sign-in dialog cancels a new account's sign-in, and the daemon removes the account;
+  a signed-in account's sign-in again keeps waiting, and its row's Show link opens it again.
 - **Terms**: these sign-ins use each provider's public client of its own CLI or app, as CLIProxy does; `TERMS.md` says
   providers may treat that as against their terms.
 

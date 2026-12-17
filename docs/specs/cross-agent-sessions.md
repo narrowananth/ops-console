@@ -34,7 +34,10 @@ Session's agent has no account left.
 8. (P2) Edit, delete and fork are refused with 409 `invalid_state` in a Session that has run on Codex and on another
    agent (edit and delete), or on Codex at all (fork): Codex's thread and the Claude Code transcript cannot go back or
    be copied together.
-9. (P1) A run keeps its agent to its end. Another agent's model picked while a run goes is refused with 409
+9. (P1) Before a run starts, with Auto-switch or Smart usage on: when no account of the Session's agent can take it
+   (each is used up, at its limit, signed out or off), the Session moves to the active account's agent when that
+   account has room, else to the best account of another agent, and the run starts there (Behavior 7 picks the model).
+10. (P1) A run keeps its agent to its end. Another agent's model picked while a run goes is refused with 409
    `session_busy`; a model of the same agent applies from the next run, as today.
 
 ## Settled
