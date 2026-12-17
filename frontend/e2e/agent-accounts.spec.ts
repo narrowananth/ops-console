@@ -82,15 +82,15 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
     const request = route.request();
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
-      const active = list.find((one) => one.is_active)?.id ?? null;
+      const active = list.find((one) => one.is_active);
       return route.fulfill({
         json: {
           data: list,
           meta: {
             next_cursor: null,
-            active_account_id: active,
+            active_account_id: active?.id ?? null,
             smart_pick: null,
-            active_by_agent: { claude: active, ...META_AGENTS },
+            active_by_agent: { claude: null, ...META_AGENTS, ...(active ? { [active.agent]: active.id } : {}) },
             smart_pick_by_agent: { claude: null, ...META_AGENTS },
             removed: [],
           },
@@ -108,12 +108,12 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
         json: { data: { account: added, sign_in_command: agent === 'claude' ? 'claude auth login' : null } },
       });
     }
-    // Use makes the account its agent's active one; Refresh checks it; both answer the account.
+    // Use makes the account the one active account, of any agent; Refresh checks it; both answer the account.
     const action = path.match(/^\/agent-accounts\/([^/]+)\/(activate|checks)$/);
     const acted = list.find((one) => one.id === action?.[1]);
     if (action && acted) {
       if (action[2] === 'activate') {
-        list = list.map((one) => (one.agent === acted.agent ? { ...one, is_active: one.id === acted.id } : one));
+        list = list.map((one) => ({ ...one, is_active: one.id === acted.id }));
       }
       return route.fulfill({ json: { data: list.find((one) => one.id === acted.id) } });
     }
@@ -538,9 +538,10 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   const sent = await routeAccounts(page, [
     ...TWO,
     account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' }),
-    account('c2', 'two@example.com', { agent: 'codex', plan: 'pro', is_active: true }),
+    account('c2', 'two@example.com', { agent: 'codex', plan: 'pro' }),
     account('g1', 'me@example.com', { agent: 'gemini', plan: 'free' }),
   ]);
+  const pills = page.getByRole('main').getByText('ACTIVE', { exact: true });
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
 
   const codex = page.getByRole('region', { name: 'Codex accounts' });
@@ -548,32 +549,37 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   await expect(row).toContainText('plus');
   // Email, then the agent's badge, then the status.
   await expect(row).toContainText(/dev@example\.com\s*Codex/);
-  await expect(codex.getByRole('listitem', { name: 'two@example.com' })).toContainText(
-    /two@example\.com\s*Codex\s*ACTIVE/,
-  );
+  await expect(codex.getByRole('listitem', { name: 'two@example.com' })).toContainText(/two@example\.com\s*Codex/);
+  // One account is active across every agent.
+  await expect(pills).toHaveCount(1);
+  await expect(page.getByRole('listitem', { name: 'ops@example.com' })).toContainText('ACTIVE');
   await expect(row).toContainText('5-hour');
   const gemini = page
     .getByRole('region', { name: 'Google Gemini accounts' })
     .getByRole('listitem', { name: 'me@example.com' });
   await expect(gemini).toContainText('Signed in. Sessions on Google Gemini arrive with its agent driver.');
   await expect(gemini).not.toContainText('5-hour');
-  for (const button of ['Sign in again', 'Sign out', 'Use me@example.com', 'Refresh me@example.com']) {
+  for (const button of ['Sign in again', 'Sign out', 'Refresh me@example.com']) {
     await expect(gemini.getByRole('button', { name: button })).toBeVisible();
   }
+  // An agent without a driver is never active: no Use.
+  await expect(gemini.getByRole('button', { name: 'Use me@example.com' })).toHaveCount(0);
   for (const name of ['Sign in again', 'Sign out', 'Use dev@example.com', 'Refresh dev@example.com']) {
     await expect(row.getByRole('button', { name })).toBeVisible();
   }
   await expect(row.getByRole('switch', { name: 'Enabled dev@example.com' })).toBeVisible();
   await expect(row.getByRole('button', { name: 'Remove dev@example.com' })).toBeVisible();
-  await expect(codex.getByRole('listitem', { name: 'two@example.com' })).toContainText('ACTIVE');
   await expect(page.getByText(/log ?out/i)).toHaveCount(0);
 
-  // Use makes it Codex's active account; Claude Code's stays.
+  // Use makes it the one active account; Claude Code's is no longer active, and the Default agent follows.
   await row.getByRole('button', { name: 'Use dev@example.com' }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/c1/activate', body: null });
   await expect(row).toContainText('ACTIVE');
-  await expect(codex.getByRole('listitem', { name: 'two@example.com' })).not.toContainText('ACTIVE');
-  await expect(page.getByRole('listitem', { name: 'ops@example.com' })).toContainText('ACTIVE');
+  await expect(pills).toHaveCount(1);
+  await expect(page.getByRole('listitem', { name: 'ops@example.com' })).not.toContainText('ACTIVE');
+  await expect(
+    page.getByRole('region', { name: 'Defaults for new sessions' }).getByRole('button', { name: 'Default agent' }),
+  ).toHaveText('Codex');
 
   // Refresh checks the sign-in.
   await row.getByRole('button', { name: 'Refresh dev@example.com' }).click();
@@ -592,9 +598,14 @@ test("every agent's rows have Claude Code's actions; an agent without a driver s
   await expect(dialog).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 
+  // The sidebar card names the active account, of Codex; the popover has the one ACTIVE pill.
+  const card = page.getByRole('button', { name: 'Agent accounts', exact: true });
+  await expect(card).toHaveAttribute('title', /^dev is active on Codex\./);
+  await expect(card.getByTitle('Codex', { exact: true }).first()).toBeVisible();
   // The sidebar lists every agent with a signed-in account; an agent without a driver compact, with one line.
-  await page.getByRole('button', { name: 'Agent accounts', exact: true }).click();
+  await card.click();
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
+  await expect(popover.getByText('ACTIVE', { exact: true })).toHaveCount(1);
   await expect(popover.getByRole('heading', { level: 3 })).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
   const group = popover.getByRole('region', { name: 'Codex', exact: true });
   const item = group.getByRole('listitem', { name: 'dev@example.com' });
@@ -664,7 +675,11 @@ test('a GPT Session reads its model by name in the hover card', async ({ page })
 test('a saved default model the plan does not offer reads by name, never its id, and another can be picked', async ({
   page,
 }) => {
-  await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex' })]);
+  await routeAccounts(page, [
+    account('a1', 'ops@example.com'),
+    account('a2', 'sam@example.com'),
+    account('c1', 'dev@example.com', { agent: 'codex', is_active: true }),
+  ]);
   await page.route('**/api/settings', async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const response = await route.fetch();

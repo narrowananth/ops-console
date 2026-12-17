@@ -6,19 +6,24 @@ import {
   Agent,
   type AgentAccountsSetting,
   agentAccountsSettingSchema,
+  agentOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
   ErrorCode,
+  Model,
+  type ModelId,
   type RemovedClaudeAccount,
+  RUNNABLE_AGENTS,
   SignInVia,
   type SmartPick,
   SwitchReason,
   type UsageRead,
 } from '@ops-console/shared';
-import { asc, eq, max, ne } from 'drizzle-orm';
+import { asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
+import { modelsOf } from '../agent/drivers/agent-driver';
 import { RunRegistry } from '../agent/runs';
-import { emitSessionUpdated } from '../agent/sessions.service';
+import { emitSessionUpdated, SessionsService } from '../agent/sessions.service';
 import { Transcripts } from '../agent/transcripts';
 import { type AuthLogin, CLAUDE_CLI, type ClaudeCli, LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
 import { DATA_DIR } from '../common/data-dir';
@@ -38,10 +43,6 @@ const AGENT_ACCOUNTS = 'agent_accounts';
 /** The Held account: the operator's Use, which Smart usage and Auto-switch leave alone until it is used up. */
 const HELD_ACCOUNT = 'agent_account_hold';
 const heldSchema = z.string().min(1).nullable();
-
-/** The operator's Use for each agent other than Claude Code, by agent; Claude Code's lives in `agent_accounts`. */
-const OTHER_ACTIVE = 'agent_active_accounts';
-const otherActiveSchema = z.record(z.string(), z.string());
 
 /** Until the account signs in; then its label is the email Claude reports. */
 const NEW_ACCOUNT_LABEL = 'New account';
@@ -170,6 +171,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(AgentSignIns) private readonly signIns: AgentSignIns,
+    @Inject(SessionsService) sessionsService: SessionsService,
   ) {
     registry.register({
       key: AGENT_ACCOUNTS,
@@ -182,7 +184,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       },
     });
     registry.register({ key: HELD_ACCOUNT, schema: heldSchema, default: null });
-    registry.register({ key: OTHER_ACTIVE, schema: otherActiveSchema, default: {} });
+    sessionsService.useDefaultModel((model) => this.newSessionModel(model));
   }
 
   onApplicationBootstrap(): void {
@@ -214,15 +216,15 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return row;
   }
 
-  /** The account runs go under. */
+  /** The Claude Code account its runs go under: the active account when it is Claude Code's, else its best one. */
   active(): AccountRow {
-    const row = this.activeRow();
-    if (!row?.signedIn || !row.enabled) {
-      const disabled = this.rows().some((one) => one.signedIn && !one.enabled);
+    const row = this.runAccount(Agent.Claude);
+    if (!row) {
+      const claude = this.rows(Agent.Claude);
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
-        disabled && !this.rows().some((one) => one.signedIn && one.enabled)
+        claude.some((one) => one.signedIn && !one.enabled)
           ? 'every Claude account is disabled; enable one in Settings › Accounts'
           : 'no Claude account is signed in; add one in Settings › Accounts',
       );
@@ -231,43 +233,78 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The account a run of `agent` goes under. Through CLIProxy a Claude Code run's need not be signed in: CLIProxy signs
-   * the run in, and the account only lends its folder, which holds the conversations and the MCP servers. Another
-   * agent's run goes under that agent's active account.
+   * The account a run of `agent` goes under: the active account when it is `agent`'s, else `agent`'s best. Through
+   * CLIProxy a Claude Code run's need not be signed in: CLIProxy signs the run in, and the account only lends its
+   * folder, which holds the conversations and the MCP servers.
    */
   forRun(agent: Agent = Agent.Claude): AccountRow {
-    if (agent !== Agent.Claude) {
-      const id = this.otherActive(agent);
-      if (id === null) {
+    if (agent === Agent.Claude && this.cliProxy.enabled()) {
+      this.cliProxy.assertReady();
+      const row = this.claudeFolder();
+      if (!row) {
         throw new ApiError(
           409,
           ErrorCode.InvalidState,
-          `no ${AGENT_NAME[agent]} account is signed in and enabled; add one in Settings › Accounts`,
+          "runs through CLIProxy keep their conversations and MCP servers in a Claude account's folder: add one first",
         );
       }
-      return this.get(id);
+      return row;
     }
-    if (!this.cliProxy.enabled()) return this.active();
-    this.cliProxy.assertReady();
-    const row = this.activeRow() ?? this.rows()[0];
+    if (agent === Agent.Claude) return this.active();
+    const row = this.runAccount(agent);
     if (!row) {
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
-        "runs through CLIProxy keep their conversations and MCP servers in a Claude account's folder: add one first",
+        `no ${AGENT_NAME[agent]} account is signed in and enabled; add one in Settings › Accounts`,
       );
     }
     return row;
   }
 
-  /** The id of the account runs go under, signed in or not; `null` before the first account. */
+  /** The id of the Claude Code account its runs go under, signed in or not; `null` before the first Claude account. */
   activeId(): string | null {
-    return this.setting().active_account_id;
+    return this.claudeFolder()?.id ?? null;
   }
 
-  /** Every account with its config dir, in list order. */
+  /** The Claude Code account its runs go under, else, signed in or not, the active one or the first. */
+  private claudeFolder(): AccountRow | null {
+    const active = this.activeRow();
+    return (
+      this.runAccount(Agent.Claude) ?? (active?.agent === Agent.Claude ? active : (this.rows(Agent.Claude)[0] ?? null))
+    );
+  }
+
+  /**
+   * The signed-in, enabled account a run of `agent` goes under, not in `exclude`: the active account when it is
+   * `agent`'s, else `agent`'s best ranked, then one with no usage read, then the one with most room, then any, used up
+   * or not. Null when `agent` has none. It is not made active.
+   */
+  private runAccount(agent: Agent, exclude: ReadonlySet<string> = new Set()): AccountRow | null {
+    const active = this.activeRow();
+    if (active?.agent === agent && active.signedIn && active.enabled && !exclude.has(active.id)) return active;
+    return (
+      this.bestOther(exclude, agent) ??
+      this.rows(agent).find((row) => !exclude.has(row.id) && row.signedIn && row.enabled) ??
+      null
+    );
+  }
+
+  /**
+   * The model a new Session that names none starts on: the active account's agent's. `model`, the Session defaults',
+   * when it is that agent's and the account's plan has it; else Sonnet for Claude Code, the plan's first for another.
+   */
+  newSessionModel(model: ModelId): ModelId {
+    const active = this.activeRow();
+    const agent = active?.agent ?? Agent.Claude;
+    if (agent === Agent.Claude) return agentOf(model) === Agent.Claude ? model : Model.Sonnet;
+    const offered = modelsOf(agent, active?.plan ?? null);
+    return offered.some((one) => one.id === model) ? model : (offered[0]?.id ?? model);
+  }
+
+  /** Every Claude Code account with its config dir, in list order. */
   all(): { id: string; label: string; configDir: string; signedIn: boolean }[] {
-    return this.rows().map((row) => ({
+    return this.rows(Agent.Claude).map((row) => ({
       id: row.id,
       label: row.label,
       configDir: this.configDir(row),
@@ -295,6 +332,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const setting = this.setting();
     const rows = this.rows();
     const now = new Date();
+    const active = this.activeRow();
     const { ranked, notes } = smartRank(rows.map(usageOf), setting.threshold, now);
     const top = ranked[0];
     const smartPick =
@@ -305,29 +343,27 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           }
         : null;
     return {
-      data: [
-        ...rows.map((row) => ({
-          ...this.view(row, now),
-          is_active: row.id === setting.active_account_id,
-          ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
-        })),
-        ...this.otherRows().map((row) => ({
-          ...this.view(row, now),
-          is_active: row.id === this.otherActive(row.agent),
-        })),
-      ],
+      data: this.allRows().map((row) =>
+        RUNNABLE_AGENTS.includes(row.agent)
+          ? {
+              ...this.view(row, now),
+              is_active: row.id === active?.id,
+              ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
+            }
+          : { ...this.view(row, now), is_active: false },
+      ),
       meta: {
         next_cursor: null,
-        active_account_id: setting.active_account_id,
+        active_account_id: active?.id ?? null,
         smart_pick: smartPick,
         active_by_agent: Object.fromEntries(
-          Object.values(Agent).map((agent) => [
-            agent,
-            agent === Agent.Claude ? setting.active_account_id : this.otherActive(agent),
-          ]),
+          Object.values(Agent).map((agent) => [agent, active?.agent === agent ? active.id : null]),
         ) as Record<Agent, string | null>,
         smart_pick_by_agent: Object.fromEntries(
-          Object.values(Agent).map((agent) => [agent, agent === Agent.Claude ? smartPick : null]),
+          Object.values(Agent).map((agent) => [
+            agent,
+            smartPick && rows.find((row) => row.id === smartPick.account_id)?.agent === agent ? smartPick : null,
+          ]),
         ) as Record<Agent, SmartPick | null>,
         removed: this.removed(),
       },
@@ -550,7 +586,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
     // A Claude account is added once: an account that signs in as one already signed in elsewhere is signed out again.
     const twin = status.signedIn
-      ? this.rows().find((row) => row.id !== id && row.signedIn && same(row.email, status.email))
+      ? this.rows(Agent.Claude).find((row) => row.id !== id && row.signedIn && same(row.email, status.email))
       : undefined;
     if (twin && !same(before.email, status.email)) return this.rejectTwin(before, status.email ?? '');
     if (status.signedIn && readAfter) {
@@ -572,16 +608,24 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .get();
       if (row) this.emitUpdated(emit, row);
     });
-    // The active account is always signed in: the first account to sign in becomes active, and so does one that signs
-    // in while the active one is signed out. An active account that signs out hands over, or leaves none active.
-    const active = this.activeRow();
-    if (status.signedIn && this.get(id).enabled && id !== active?.id && !active?.signedIn)
-      this.switchTo(id, SwitchReason.Manual);
-    else if (!status.signedIn) this.handOver(id);
+    this.settleActive(id, status.signedIn);
     if (status.signedIn && readAfter) void this.enqueueRead(() => this.readUsage(id, 'forced'));
     if (status.signedIn && !before.signedIn) await this.ready(id);
     this.autoSwitch();
     return this.one(id);
+  }
+
+  /**
+   * The active account is always signed in: the first account of an agent with a driver to sign in becomes active, and
+   * so does one that signs in while the active one is signed out. An active account that signs out hands over, or
+   * leaves none active.
+   */
+  private settleActive(id: string, signedIn: boolean): void {
+    const row = this.get(id);
+    if (!RUNNABLE_AGENTS.includes(row.agent)) return;
+    const active = this.activeRow();
+    if (signedIn && row.enabled && id !== active?.id && !active?.signedIn) this.switchTo(id, SwitchReason.Manual);
+    else if (!signedIn) this.handOver(id);
   }
 
   /**
@@ -626,7 +670,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const twin =
       tokens === null
         ? undefined
-        : this.otherRows().find(
+        : this.allRows().find(
             (row) =>
               row.agent === agent &&
               row.id !== before.id &&
@@ -653,30 +697,15 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .get();
       if (row) this.emitUpdated(emit, row);
     });
+    this.settleActive(before.id, tokens !== null);
+    if ((tokens !== null) !== before.signedIn) this.autoSwitch();
     return this.one(before.id);
-  }
-
-  /** Every account of agents other than Claude Code, in list order. Claude Code's switching never sees them. */
-  private otherRows(): AccountRow[] {
-    return this.store.db
-      .select()
-      .from(claudeAccounts)
-      .where(ne(claudeAccounts.agent, Agent.Claude))
-      .orderBy(asc(claudeAccounts.position))
-      .all();
-  }
-
-  /** The operator's Use for the agent while that account is signed in and enabled; else its first such account. */
-  private otherActive(agent: Agent): string | null {
-    const usable = this.otherRows().filter((row) => row.agent === agent && row.signedIn && row.enabled);
-    const picked = this.settings.get(OTHER_ACTIVE, otherActiveSchema)[agent];
-    return usable.find((row) => row.id === picked)?.id ?? usable[0]?.id ?? null;
   }
 
   /** Refreshes each signed-in account the console signs in itself whose tokens near their end; one failing skips. */
   private async refreshAgentSignIns(): Promise<void> {
-    for (const row of this.otherRows()) {
-      if (!row.signedIn) continue;
+    for (const row of this.allRows()) {
+      if (!row.signedIn || !this.signIns.handles(row.agent)) continue;
       await this.checkAgent(row).catch((error: unknown) => {
         this.logger.debug(
           `sign-in of "${row.label}" not checked: ${error instanceof Error ? error.message : String(error)}`,
@@ -685,7 +714,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  /** An active account that signed out hands over to the next signed-in one, or leaves none active. */
+  /** An active account that signed out hands over to the next signed-in one of any agent with a driver, or leaves none active. */
   private handOver(id: string): void {
     if (id !== this.activeRow()?.id) return;
     const next = this.rows().find((row) => row.id !== id && row.signedIn && row.enabled);
@@ -721,12 +750,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       const row = tx.update(claudeAccounts).set({ enabled }).where(eq(claudeAccounts.id, id)).returning().get();
       if (row) this.emitUpdated(emit, row);
     });
-    if (account.agent !== Agent.Claude) return this.one(id);
-    if (!enabled && id === this.setting().active_account_id) {
+    if (!RUNNABLE_AGENTS.includes(account.agent)) return this.one(id);
+    if (!enabled && id === this.activeRow()?.id) {
       const next = this.candidate(id) ?? this.rows().find((row) => row.id !== id && row.signedIn && row.enabled)?.id;
       if (next) this.switchTo(next, SwitchReason.Disabled);
       else this.clearActive();
-    } else if (enabled && account.signedIn && this.setting().active_account_id === null) {
+    } else if (enabled && account.signedIn && this.activeRow() === null) {
       this.switchTo(id, SwitchReason.Manual);
     }
     this.autoSwitch();
@@ -741,27 +770,18 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The operator's Use: `smart` when the account is the Smart pick, `manual` otherwise. A manual Use makes it the Held
-   * account; Use of the Smart pick hands the choice back to Smart usage.
+   * The operator's Use, of any agent with a driver: `smart` when the account is the Smart pick, `manual` otherwise. A
+   * manual Use makes it the Held account; Use of the Smart pick hands the choice back to Smart usage.
    */
   activate(id: string): ClaudeAccount {
     const account = this.get(id);
+    if (!RUNNABLE_AGENTS.includes(account.agent))
+      throw new ApiError(409, ErrorCode.InvalidState, `${AGENT_NAME[account.agent]} runs no Session yet`);
     if (!account.signedIn) throw new ApiError(409, ErrorCode.InvalidState, 'the account is not signed in');
     if (!account.enabled) throw new ApiError(409, ErrorCode.InvalidState, 'the account is disabled; enable it first');
-    if (account.agent !== Agent.Claude) {
-      const picked = this.settings.get(OTHER_ACTIVE, otherActiveSchema);
-      this.store.write((tx: Tx, emit) => {
-        this.settings.set(tx, OTHER_ACTIVE, { ...picked, [account.agent]: id });
-        emit('settings.updated', { keys: [OTHER_ACTIVE] });
-        const row = tx.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
-        if (row) this.emitUpdated(emit, row);
-      });
-      return this.one(id);
-    }
     const smart = this.list().meta.smart_pick?.account_id === id;
     const held = smart ? null : id;
-    if (id !== this.setting().active_account_id)
-      this.switchTo(id, smart ? SwitchReason.Smart : SwitchReason.Manual, held);
+    if (id !== this.activeRow()?.id) this.switchTo(id, smart ? SwitchReason.Smart : SwitchReason.Manual, held);
     else this.hold(held);
     return this.one(id);
   }
@@ -777,9 +797,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (changed && info.status !== 'rejected') this.autoSwitchSoon(accountId);
   }
 
-  /** Records the windows a run of an agent other than Claude Code reported for `accountId`; a missing one keeps its last values. */
+  /**
+   * Records the windows a run of an agent other than Claude Code reported for `accountId`; a missing one keeps its
+   * last values. May move the active account, as a rate-limit event does.
+   */
   recordWindows(accountId: string, reading: Omit<UsageReading, 'email'>): void {
-    this.writeUsage(accountId, reading, true);
+    if (this.writeUsage(accountId, reading, true)) this.autoSwitchSoon(accountId);
   }
 
   /** Auto-switch for an account's stream of events: the first goes at once, the rest wait until the quiet time passed. */
@@ -848,7 +871,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     let asked = 0;
     let held = 0;
     const picked = (id: string) => only === null || (typeof only === 'string' ? id === only : only.has(id));
-    const rows = this.rows().filter((row) => row.signedIn && row.configDir !== null && picked(row.id));
+    const rows = this.rows(Agent.Claude).filter((row) => row.signedIn && row.configDir !== null && picked(row.id));
     for (const row of rows) {
       if (this.runs.onAccount(row.id)) continue;
       if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
@@ -885,11 +908,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The live check before an account counts as spent or is picked: a fresh read of every signed-in account but those in
-   * `exclude`, queued behind any read going. An account read in the last `USAGE_READ_GAP_MS` keeps that read.
+   * The live check before an account counts as spent or is picked: a fresh read of every signed-in Claude Code account
+   * but those in `exclude`, queued behind any read going. An account read in the last `USAGE_READ_GAP_MS` keeps that
+   * read. Another agent's usage comes only from its runs.
    */
   async liveCheck(exclude: ReadonlySet<string> = new Set()): Promise<void> {
-    const ids = new Set(this.rows().flatMap((row) => (exclude.has(row.id) ? [] : [row.id])));
+    const ids = new Set(this.rows(Agent.Claude).flatMap((row) => (exclude.has(row.id) ? [] : [row.id])));
     await this.enqueueRead(() => this.readUsage(ids, 'manual', false));
   }
 
@@ -929,34 +953,39 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * After a run was rejected for a limit: the account to resume on, or `null` when Auto-switch and Smart usage are off or every account
-   * the run has not `tried` (the rejected one among them) is used up. The active account comes first while it has room,
+   * After a run of `agent` was rejected for a limit: the account of `agent` to resume on, or `null` when Auto-switch
+   * and Smart usage are off or every one the run has not `tried` (the rejected one among them) is used up: a
+   * conversation cannot carry to another agent. The active account comes first while it is `agent`'s and has room,
    * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet; once
    * every one is past the threshold, the one with the most room left below 100%. A live read of each account comes
-   * first, so a limit stored before a reset does not count. Moving makes the account active with reason `rate_limited`.
+   * first, so a limit stored before a reset does not count. Moving makes the account active with reason
+   * `rate_limited` while the active one is `agent`'s; an active account of another agent stays.
    */
-  async switchAfterRejection(tried: ReadonlySet<string>): Promise<AccountRow | null> {
+  async switchAfterRejection(tried: ReadonlySet<string>, agent: Agent = Agent.Claude): Promise<AccountRow | null> {
     if (!this.switching()) return null;
     await this.liveCheck(tried);
-    const setting = this.setting();
-    const { ranked, unread } = this.order(tried);
+    const { ranked, unread } = this.order(tried, new Date(), agent);
     // Every account is past the threshold: the second pass spends what each has left.
-    const open = ranked.length + unread.length > 0 ? [...ranked, ...unread] : this.spare(tried);
-    const active = setting.active_account_id;
-    const next = active !== null && open.includes(active) ? active : (open[0] ?? null);
+    const open = ranked.length + unread.length > 0 ? [...ranked, ...unread] : this.spare(tried, new Date(), agent);
+    const active = this.activeRow();
+    const own = active?.agent === agent ? active.id : null;
+    const next = own !== null && open.includes(own) ? own : (open[0] ?? null);
     if (next === null) return null;
-    if (next !== active) this.switchTo(next, SwitchReason.RateLimited);
+    if (next !== own && (active === null || own !== null)) this.switchTo(next, SwitchReason.RateLimited);
     return this.get(next);
   }
 
-  /** When the first used-up account has room again, for a run that found none; null when neither Auto-switch nor Smart usage is on, or no reset is known. */
-  earliestReset(): string | null {
-    return this.switching() ? (this.firstFree()?.at ?? null) : null;
+  /**
+   * When the first used-up account of `agent` has room again, for a run that found none; null when neither
+   * Auto-switch nor Smart usage is on, or no reset is known.
+   */
+  earliestReset(agent: Agent = Agent.Claude): string | null {
+    return this.switching() ? (this.firstFree(new Date(), agent)?.at ?? null) : null;
   }
 
-  /** The spent account (100%) that has room again first, and when; null when none is spent or no reset is known. */
-  firstFree(now = new Date()): { at: string; accountId: string } | null {
-    const free = this.rows()
+  /** The spent account (100%) of `agent` that has room again first, and when; null when none is spent or no reset is known. */
+  firstFree(now = new Date(), agent: Agent = Agent.Claude): { at: string; accountId: string } | null {
+    const free = this.rows(agent)
       .filter((row) => row.signedIn && row.enabled)
       .flatMap((row) => {
         const at = freeAt(usageOf(row), 100, now);
@@ -966,26 +995,29 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * For a run resuming at a reset: the active account when it has room at `now`, else the best account with room, made
-   * active with reason `auto`. Null when every account is still used up; one with no usage read does not count.
+   * For a run of `agent` resuming at a reset: the active account when it is `agent`'s and has room at `now`, else
+   * `agent`'s best account with room, made active with reason `auto` unless the active account is another agent's.
+   * Null when every account of `agent` is still used up; one with no usage read does not count.
    */
-  roomAt(now: Date): AccountRow | null {
-    const { ranked } = this.order(new Set(), now);
-    const open = ranked.length > 0 ? ranked : this.spare(new Set(), now);
-    const active = this.setting().active_account_id;
-    if (active !== null && open.includes(active)) return this.get(active);
+  roomAt(now: Date, agent: Agent = Agent.Claude): AccountRow | null {
+    const { ranked } = this.order(new Set(), now, agent);
+    const open = ranked.length > 0 ? ranked : this.spare(new Set(), now, agent);
+    const active = this.activeRow();
+    if (active?.agent === agent && open.includes(active.id)) return active;
     const next = open[0];
     if (next === undefined) return null;
-    this.switchTo(next, SwitchReason.Auto);
+    if (active === null || active.agent === agent) this.switchTo(next, SwitchReason.Auto);
     return this.get(next);
   }
 
   /**
    * After a run under `accountId` failed to authenticate: its saved sign-in no longer works, though `claude auth
    * status` may still read signed in (an expired token that cannot refresh). Marks it signed out, hands the active
-   * role to the account Auto-switch would pick, else any signed-in one, with reason `sign_in_failed`, and returns the account to resume on, or `null`.
+   * role to the account Auto-switch would pick, else any signed-in one, with reason `sign_in_failed`, and returns the
+   * account of the same agent to resume on, or `null`.
    */
   signInFailed(accountId: string): AccountRow | null {
+    const { agent } = this.get(accountId);
     this.store.write((tx, emit) => {
       const row = tx
         .update(claudeAccounts)
@@ -1002,8 +1034,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       if (next) this.switchTo(next, SwitchReason.SignInFailed);
       else this.clearActive();
     }
-    const active = this.activeRow();
-    return active?.signedIn && active.id !== accountId ? active : null;
+    return this.runAccount(agent, new Set([accountId]));
   }
 
   /**
@@ -1016,8 +1047,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       if (this.runs.onAccount(id))
         throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
       this.signIns.cancel(id);
+      this.handOver(id);
       this.store.write((tx, emit) => {
-        // Its Sessions keep their conversation; their next run goes on the agent's active account.
+        // Its Sessions keep their conversation; their next run goes on the agent's best account.
         const updated = tx
           .update(sessions)
           .set({ accountId: null })
@@ -1040,10 +1072,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (this.runs.onAccount(id))
       throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
     this.logins.get(id)?.abort.abort();
-    const wasActive = id === this.setting().active_account_id;
-    const target = wasActive
-      ? (this.rows().find((row) => row.id !== id && row.signedIn && row.enabled) ?? null)
-      : this.activeRow();
+    // The Claude Code account its Sessions move to: a conversation cannot carry to another agent.
+    const target = this.runAccount(Agent.Claude, new Set([id]));
     const moved = this.store.db.select().from(sessions).where(eq(sessions.accountId, id)).all();
     for (const session of moved) {
       if (session.sdkSessionId !== null && target) {
@@ -1051,10 +1081,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
     if (account.signedIn) await this.claude.authLogout(this.configDir(account));
-    if (wasActive) {
-      if (target) this.switchTo(target.id, SwitchReason.Manual);
-      else this.clearActive();
-    }
+    this.handOver(id);
     this.store.write((tx, emit) => {
       const updated = tx
         .update(sessions)
@@ -1134,8 +1161,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * The second pass, once every account is past the threshold: the signed-in, enabled accounts not in `exclude` with
    * room left below 100%, most room first.
    */
-  private spare(exclude: ReadonlySet<string>, now = new Date()): string[] {
-    return this.rows()
+  private spare(exclude: ReadonlySet<string>, now = new Date(), agent?: Agent): string[] {
+    return this.rows(agent)
       .filter(
         (row) =>
           !exclude.has(row.id) &&
@@ -1154,19 +1181,20 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       .map((one) => one.id);
   }
 
-  /** Whether any account not in `exclude` is signed in and enabled, used up or not. */
-  anyUsable(exclude: ReadonlySet<string>): boolean {
-    return this.rows().some((row) => !exclude.has(row.id) && row.signedIn && row.enabled);
+  /** Whether any account of `agent` not in `exclude` is signed in and enabled, used up or not. */
+  anyUsable(exclude: ReadonlySet<string>, agent: Agent = Agent.Claude): boolean {
+    return this.rows(agent).some((row) => !exclude.has(row.id) && row.signedIn && row.enabled);
   }
 
   /**
-   * The account a request moves to when the active one cannot take it: the best ranked of the signed-in, enabled
-   * accounts not in `exclude`, then one with no usage read yet, then the one with most room below 100%. It is not made
-   * active. Null when none is left.
+   * The account of `agent` a request moves to when the active one cannot take it: the best ranked of the signed-in,
+   * enabled accounts not in `exclude`, then one with no usage read yet, then the one with most room below 100%. It is
+   * not made active. Null when none is left.
    */
-  bestOther(exclude: ReadonlySet<string>): AccountRow | null {
-    const { ranked, unread } = this.order(exclude);
-    const id = ranked[0] ?? unread[0] ?? this.spare(exclude)[0] ?? null;
+  bestOther(exclude: ReadonlySet<string>, agent: Agent = Agent.Claude): AccountRow | null {
+    const now = new Date();
+    const { ranked, unread } = this.order(exclude, now, agent);
+    const id = ranked[0] ?? unread[0] ?? this.spare(exclude, now, agent)[0] ?? null;
     return id === null ? null : this.get(id);
   }
 
@@ -1176,12 +1204,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The signed-in, enabled accounts not in `exclude` and not used up. `ranked` holds those with usage read, best first:
-   * the Smart rank when Smart usage is on, otherwise lowest 5-hour usage first. `unread` holds the rest.
+   * The signed-in, enabled accounts not in `exclude` and not used up, of `agent` or of every agent with a driver.
+   * `ranked` holds those with usage read, best first: the Smart rank when Smart usage is on, otherwise lowest 5-hour
+   * usage first. `unread` holds the rest.
    */
-  private order(exclude: ReadonlySet<string>, now = new Date()): { ranked: string[]; unread: string[] } {
+  private order(exclude: ReadonlySet<string>, now = new Date(), agent?: Agent): { ranked: string[]; unread: string[] } {
     const setting = this.setting();
-    const open = this.rows().filter(
+    const open = this.rows(agent).filter(
       (row) =>
         !exclude.has(row.id) &&
         row.signedIn &&
@@ -1241,16 +1270,19 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     });
   }
 
-  /** Claude Code's accounts in list order: the ones its runs, usage reads and switching work on. */
-  private rows(): AccountRow[] {
-    return this.store.db
-      .select()
-      .from(claudeAccounts)
-      .where(eq(claudeAccounts.agent, Agent.Claude))
-      .orderBy(asc(claudeAccounts.position))
-      .all();
+  /** Every account, of every agent, in list order. */
+  private allRows(): AccountRow[] {
+    return this.store.db.select().from(claudeAccounts).orderBy(asc(claudeAccounts.position)).all();
   }
 
+  /** The accounts of `agent`, else of every agent with a driver, in list order: the ones runs and switching work on. */
+  private rows(agent?: Agent): AccountRow[] {
+    return this.allRows().filter((row) =>
+      agent === undefined ? RUNNABLE_AGENTS.includes(row.agent) : row.agent === agent,
+    );
+  }
+
+  /** The one active account, of any agent with a driver; null before the first sign-in. */
   private activeRow(): AccountRow | null {
     const id = this.setting().active_account_id;
     return id === null ? null : this.get(id);

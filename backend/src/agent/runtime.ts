@@ -346,7 +346,12 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     driver.warm?.(session, (options) =>
-      this.newRun(session, kind, this.accounts.forRun().id, { onFinish: null, onPart: null, options, spare: null }),
+      this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session)).id, {
+        onFinish: null,
+        onPart: null,
+        options,
+        spare: null,
+      }),
     );
   }
 
@@ -1034,13 +1039,14 @@ export class AgentRuntime implements OnModuleDestroy {
         // A run rejected for a limit resumes on the next account with room, until none is left (Behavior 26). One whose
         // sign-in no longer works resumes on the next signed-in account (Behavior 26a).
         // Through CLIProxy a limit or a refused key is CLIProxy's to handle: no account switch, no account signed out.
-        // Switching moves Claude Code runs only; a Codex run ends on its account.
+        // A run moves only between its own agent's accounts. Switching moves Claude Code runs only; a Codex run ends on
+        // its account.
         const claude = this.agentOfSession(this.sessions.get(run.sessionId)) === Agent.Claude;
         const next =
           this.cliProxy.enabled() || !claude
             ? null
             : result === ErrorCode.RateLimited
-              ? await this.accounts.switchAfterRejection(tried)
+              ? await this.accounts.switchAfterRejection(tried, Agent.Claude)
               : result === ErrorCode.Unauthorized
                 ? this.accounts.signInFailed(account.id)
                 : null;
@@ -1158,7 +1164,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** Every account is used up: the run waits on whichever has room first. */
   private noteEarliestReset(run: Run): void {
-    const earliest = this.accounts.earliestReset();
+    const earliest = this.accounts.earliestReset(this.agentOfSession(this.sessions.get(run.sessionId)));
     if (earliest === null) return;
     const own = this.sessions.get(run.sessionId).runLimitResetsAt;
     if (own === null || earliest < own) this.sessions.write(run.sessionId, { runLimitResetsAt: earliest });

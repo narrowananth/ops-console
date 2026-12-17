@@ -143,6 +143,8 @@ export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
   private readonly removedListeners: ((id: string, row: SessionRow) => Promise<void> | void)[] = [];
+  /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
+  private defaultModel: (model: ModelId) => ModelId = (model) => model;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -154,7 +156,15 @@ export class SessionsService {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
   }
 
-  /** The creation step each kind's `POST /sessions` calls: settings the request leaves out come from the defaults. */
+  /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
+  useDefaultModel(pick: (model: ModelId) => ModelId): void {
+    this.defaultModel = pick;
+  }
+
+  /**
+   * The creation step each kind's `POST /sessions` calls: settings the request leaves out come from the defaults, and
+   * the model from the active account's agent.
+   */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
     const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
@@ -165,7 +175,7 @@ export class SessionsService {
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model: input.model ?? defaults.model,
+          model: input.model ?? this.defaultModel(defaults.model),
           effort: input.effort ?? defaults.effort,
           accessMode: input.access_mode ?? defaults.access_mode,
           repoId: input.repoId ?? null,

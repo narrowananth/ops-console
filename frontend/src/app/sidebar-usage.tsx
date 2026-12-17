@@ -1,4 +1,4 @@
-import { AGENT_NAME, Agent, agentOf, type ClaudeAccount, CliProxyStatus, RUNNABLE_AGENTS } from '@ops-console/shared';
+import { AGENT_NAME, Agent, type ClaudeAccount, CliProxyStatus, RUNNABLE_AGENTS } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
 import { Pill } from '../agent-runs/run-controls';
 import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
@@ -8,15 +8,7 @@ import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/us
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
-import {
-  useActivateAccount,
-  useAgentAccounts,
-  useCheckAccount,
-  useCliProxy,
-  useReadUsage,
-  useRepoSessions,
-} from '../lib/queries';
-import { useAddress } from '../lib/remember';
+import { useActivateAccount, useAgentAccounts, useCheckAccount, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { OpensBeside } from './running-tasks';
 import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
@@ -116,7 +108,7 @@ function AccountItem({
         </div>
         <div className="flex flex-none items-center gap-1.5">
           {current && (
-            <Badge tone="ok" title={`${name} runs under this account now`}>
+            <Badge tone="ok" title={`The one active account: new Sessions start on ${name} under it`}>
               ACTIVE
             </Badge>
           )}
@@ -147,7 +139,7 @@ function AccountItem({
                 proxied
                   ? PROXIED
                   : account.enabled
-                    ? `Make this ${name}'s active account. ${name} runs under it from now on.`
+                    ? `Make this the active account. New Sessions start on ${name} under it.`
                     : 'Enable this account first'
               }
               disabled={!account.enabled || proxied || activate.isPending}
@@ -394,19 +386,17 @@ function GaugeIcon() {
 /**
  * The sidebar's Agent accounts: one card in the footer, like the agent runs tray, that opens a popover beside the
  * sidebar with each agent's accounts, their usage and their actions (`AccountsPopover`). Open, the card shows the
- * initial and name of the active account of the open Session's agent (Claude Code's with no Session open), counts the
- * accounts, and draws its 5-hour and weekly windows as labelled bars; the initial and a
+ * initial and name of the one active account with its agent's badge, counts the accounts, and draws its 5-hour and
+ * weekly windows as labelled bars; the initial and a
  * bar take the accent once a window is past its mark. Collapsed, it is a gauge whose dot takes that colour. With
  * CLIProxy on, its status stands in for the bars and the actions pause.
  */
 export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const list = useAgentAccounts().data;
   const hub = useCliProxy().data?.data;
-  const [{ session: sessionId }] = useAddress('session');
-  const openSession = useRepoSessions().data?.find((one) => one.id === sessionId);
   const { open, setOpen, box, trigger, room } = useSidebarPopover();
   const hubOn = hub?.enabled ?? false;
-  // Usage, Use and switching are Claude Code's: the agents the console runs Sessions on.
+  // Usage, Use and switching are the agents' the console runs Sessions on.
   const groups: AgentAccounts[] = RUNNABLE_AGENTS.map((agent) => {
     const mine = (list?.data ?? []).filter((account) => account.agent === agent);
     const pick = list?.meta.smart_pick_by_agent[agent]?.account_id ?? null;
@@ -426,11 +416,11 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const accounts = groups.flatMap((group) => group.accounts);
   if (accounts.length === 0 && others.length === 0 && !hubOn) return null;
 
-  // The card follows the open Session's agent, the one its next run goes on.
-  const agent = openSession ? (openSession.agent ?? agentOf(openSession.model)) : Agent.Claude;
+  // The card names the one active account, whatever its agent: new Sessions start on it.
+  const active = accounts.find((account) => account.is_active && account.signed_in);
+  const agent = active?.agent ?? Agent.Claude;
   const mine = groups.find((group) => group.agent === agent)?.accounts ?? [];
   const proxied = agent === Agent.Claude && hubOn;
-  const active = mine.find((account) => account.is_active && account.signed_in);
   const connected = hub?.status === CliProxyStatus.Connected;
   // The dot takes the bars' colours: dark, and the accent once either window is past its mark.
   const hot =
@@ -487,7 +477,10 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
             </span>
             <span className="flex min-w-0 flex-1 flex-col gap-1.25">
               <span className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-semibold">{name}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="min-w-0 truncate text-[13px] leading-5 font-semibold">{name}</span>
+                  {active && !proxied && <AgentBadge agent={active.agent} compact />}
+                </span>
                 {proxied ? (
                   <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>{status}</span>
                 ) : (

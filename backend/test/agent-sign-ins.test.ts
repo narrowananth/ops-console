@@ -180,7 +180,7 @@ describe('sign-ins the console runs itself', () => {
     expect(account).toMatchObject({ agent: 'gemini', email: 'gemini@example.com' });
   });
 
-  it("leaves Claude Code's accounts, models and switching as they were", async () => {
+  it('never makes an account of an agent with no driver active, and refuses its Use', async () => {
     const { daemon } = await start();
     const claudeBefore = (await accounts(daemon)).meta.active_account_id;
     const id = await add(daemon, 'deepseek');
@@ -192,11 +192,11 @@ describe('sign-ins the console runs itself', () => {
     );
     const list = await accounts(daemon);
     expect(list.meta.active_account_id).toBe(claudeBefore);
-    expect(list.meta.active_by_agent.deepseek).toBe(id);
+    expect(list.meta.active_by_agent.deepseek).toBeNull();
+    expect(list.data.find((one: Account) => one.id === id)).toMatchObject({ signed_in: true, is_active: false });
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as { agent: string }[];
     expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
-    // Use picks the agent's own active account and leaves Claude Code's alone.
-    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).body.data).toMatchObject({ is_active: true });
+    expect((await api(daemon).post(`/agent-accounts/${id}/activate`)).status).toBe(409);
     expect((await accounts(daemon)).meta.active_account_id).toBe(claudeBefore);
   });
 

@@ -5,7 +5,7 @@ import {
   agentOf,
   type ClaudeAccount,
   Effort,
-  type Model,
+  Model,
   RUNNABLE_AGENTS,
   type SessionDefaults,
   SignInVia,
@@ -159,7 +159,7 @@ function AccountRow({
           <AgentBadge agent={account.agent} />
           {current && (
             <span
-              title={`${name} runs under this account now`}
+              title={`The one active account: new Sessions start on ${name} under it`}
               className="rounded-full bg-ok/12 px-2 py-px text-xs font-semibold text-ok"
             >
               ACTIVE
@@ -314,14 +314,14 @@ function AccountRow({
         </div>
         {!account.signing_in && (
           <div className="flex items-center gap-1.5">
-            {account.signed_in && !current && (
+            {account.signed_in && !current && runnable && (
               <Button
                 icon
                 className={ICON_BUTTON}
                 aria-label={`Use ${account.label}`}
                 title={
                   account.enabled
-                    ? `Make this ${name}'s active account. ${name} runs under it from now on.`
+                    ? `Make this the active account. New Sessions start on ${name} under it.`
                     : 'Enable this account first'
                 }
                 disabled={!account.enabled || activate.isPending}
@@ -692,23 +692,40 @@ function DefaultRow({
 }
 
 /**
- * What new Sessions start with: the agent, its model, the effort and the Access mode. The agent is the default model's;
- * picking an agent picks its first model.
+ * What new Sessions start with: the agent, its model, the effort and the Access mode. The agent is the active
+ * account's, as a new Session's is; the model the default model when it is that agent's, else the agent's own default
+ * (Sonnet, or the plan's first). Picking an agent uses its best signed-in account and picks its first model.
  */
-function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
+function DefaultsSection({
+  defaults,
+  accounts,
+  pick,
+}: {
+  defaults: SessionDefaults;
+  accounts: ClaudeAccount[];
+  pick: SmartPick | null;
+}) {
   const patch = usePatchSettings();
-  const agent = agentOf(defaults.model);
+  const activate = useActivateAccount();
+  const active = accounts.find((one) => one.is_active);
+  const agent = active?.agent ?? agentOf(defaults.model);
   const offered = useModelOptions(null, false);
   const models = offered.filter((one) => one.agent === agent);
   const named = offered.map((one) => ({ id: one.value, name: one.label }));
+  const model =
+    agentOf(defaults.model) === agent
+      ? defaults.model
+      : agent === Agent.Claude
+        ? Model.Sonnet
+        : (models.find((one) => !one.disabled)?.value ?? defaults.model);
   // A saved model the account's plan does not offer keeps its name, with a note, until another is picked.
-  const offPlan = !models.some((one) => one.value === defaults.model);
+  const offPlan = !models.some((one) => one.value === model);
   const modelOptions: DropdownOption<string>[] = offPlan
     ? [
         ...models,
         {
-          value: defaults.model,
-          label: modelFullName(defaults.model, named),
+          value: model,
+          label: modelFullName(model, named),
           description: 'Not on your plan: pick another',
           disabled: true,
         },
@@ -716,8 +733,8 @@ function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
     : models;
   const efforts = EFFORTS.filter((one) =>
     (
-      models.find((it) => it.value === defaults.model)?.efforts ??
-      MODELS.find((it) => it.value === defaults.model)?.efforts ??
+      models.find((it) => it.value === model)?.efforts ??
+      MODELS.find((it) => it.value === model)?.efforts ??
       Object.values(Effort)
     ).includes(one.value),
   );
@@ -749,9 +766,12 @@ function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
             value={agent}
             options={agentOptions}
             onChange={(next) => {
-              const first = offered.find((model) => model.agent === next && !model.disabled);
-              if (!first) return;
+              const first = offered.find((one) => one.agent === next && !one.disabled);
+              const usable = accounts.filter((one) => one.agent === next && one.signed_in && one.enabled);
+              const account = usable.find((one) => one.id === pick?.account_id) ?? usable[0];
+              if (!first || !account) return;
               const effort = first.efforts.includes(defaults.effort) ? defaults.effort : first.efforts.at(-1);
+              activate.mutate(account.id);
               save({ model: first.value as Model, ...(effort ? { effort } : {}) });
             }}
             className="w-52"
@@ -762,13 +782,13 @@ function DefaultsSection({ defaults }: { defaults: SessionDefaults }) {
           label="Default model"
           description={
             offPlan
-              ? `${modelFullName(defaults.model, named)} is not on your plan; pick another.`
+              ? `${modelFullName(model, named)} is not on your plan; pick another.`
               : 'Model new sessions start with.'
           }
         >
           <Dropdown
             label="Default model"
-            value={defaults.model as string}
+            value={model as string}
             options={modelOptions}
             onChange={(model) => save({ model: model as Model })}
             className="w-52"
@@ -836,14 +856,15 @@ export function AccountsPane() {
   }
 
   const { data: list, meta } = accounts.data;
-  // Sessions run on Claude Code's accounts only: switching, the defaults and the banners follow those.
+  // Sessions run on the accounts of agents with a driver: switching, the defaults and the banners follow those.
   const runnable = list.filter((account) => RUNNABLE_AGENTS.includes(account.agent));
   // Nothing below the accounts means anything until one account is signed in.
   const ready = runnable.some((account) => account.signed_in);
   // CLIProxy picks Claude Code's account and tracks its quota, so those accounts and their switching pause.
   const proxied = hub.data?.data.enabled ?? false;
-  const claude = list.filter((account) => account.agent === Agent.Claude);
-  const pick = claude.length > 1 ? (meta.smart_pick_by_agent[Agent.Claude] ?? null) : null;
+  // The Smart pick is one account across every agent with a driver.
+  const pick = runnable.filter((account) => account.signed_in).length > 1 ? meta.smart_pick : null;
+  const pickOf = (agent: Agent) => (list.find((one) => one.id === pick?.account_id)?.agent === agent ? pick : null);
 
   return (
     <div>
@@ -882,7 +903,7 @@ export function AccountsPane() {
                 key={agent}
                 agent={agent}
                 list={mine}
-                pick={agent === Agent.Claude ? pick : null}
+                pick={pickOf(agent)}
                 proxied={agent === Agent.Claude && proxied}
                 onLink={setLinkFor}
                 onDialog={setSignIn}
@@ -903,10 +924,10 @@ export function AccountsPane() {
             <SwitchingSection
               setting={settings.data.data.agent_accounts}
               pick={pick}
-              pickLabel={claude.find((account) => account.id === pick?.account_id)?.label}
+              pickLabel={runnable.find((account) => account.id === pick?.account_id)?.label}
             />
           </Paused>
-          <DefaultsSection defaults={settings.data.data.session_defaults} />
+          <DefaultsSection defaults={settings.data.data.session_defaults} accounts={list} pick={meta.smart_pick} />
         </>
       )}
     </div>
