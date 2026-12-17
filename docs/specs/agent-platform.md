@@ -100,7 +100,19 @@ Claude run. Phase 2 (P2) adds Codex.
   and reused in P2 for per-agent accounts, switching, the models endpoint and the Codex group's screens. Its relay
   translation, the CLIProxy-ported sign-in and ADR 0011's draft are dropped.
 
-## Not required
+## Settled later
+
+- **One active account across agents**: one account is ACTIVE at a time, whatever its agent; the others read Signed
+  in. A new Session starts on the active account's agent, with that agent's default model. Auto-switch and Smart usage
+  pick the next active account among every enabled, signed-in account of an agent with a driver, so the next new
+  Session may start on another agent. A running Session moves only between its own agent's accounts at a limit, since
+  a conversation cannot carry to another agent. Use makes any such account the active one.
+- **Integrations for every agent**: an integration signed in once serves every agent. The console's own tools reach
+  agents without in-process tools through the Console tools bridge, and an MCP server that signs in through Claude
+  Code's own OAuth is reached by other agents through the console's own sign-in for it (the Hosted bridge) wherever the
+  server lets the console register.
+
+
 
 - **File rewind on Codex**: edit and delete of a sent message are not offered for Codex Sessions.
 - **Warm start on Codex**: a Codex run starts its app-server when the message is sent.
