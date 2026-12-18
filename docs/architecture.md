@@ -8,18 +8,21 @@ browser (127.0.0.1:4545)        operator's Mac
 │ frontend/  React 18    │ ───────────▶ │ daemon: backend/ NestJS (127.0.0.1:4545)        │
 │ Operate: Sessions,     │ ◀─────────── │  serves the built UI, /api, /ws, and the        │
 │   Pull requests,       │              │  /browser /processes streams                    │
-│   Monitor              │              │  agent ──▶ Claude Agent SDK ──▶ MCP servers     │
+│   Monitor              │              │  agent ──▶ drivers: Claude Agent SDK,           │
+│                        │              │        codex app-server, cursor-agent acp       │
+│                        │              │        ──▶ MCP servers                          │
 │ Connect: Integrations, │              │  workspace ──▶ git · gh · glab · bkt            │
 │   Repos                │              │  monitor ──▶ pup · aws · Grafana · New Relic    │
 │                        │              │              · Log folder (OTLP files)          │
-│ Claude: Accounts &     │              │  browser ──▶ Chrome, headless, one per Session  │
-│   Privacy, Agent runs, │              │  processes ──▶ node-pty                         │
-│   Skills               │              │  connectors · mcp · connections ──▶ claude CLI  │
+│ Settings: Agent        │              │  browser ──▶ Chrome, headless, one per Session  │
+│   accounts, Privacy,   │              │  processes ──▶ node-pty                         │
+│   Agent runs, Skills   │              │  connectors · mcp · connections ──▶ claude CLI  │
 │                        │              │  health-watch · scheduler · updates ──▶ timers  │
 │                        │              │  db ──▶ Drizzle ──▶ SQLite (state.db)           │
 │                        │              │  keychain ──▶ macOS Keychain                    │
 │                        │              │  secrets ──▶ masks stored secrets in output     │
-│                        │              │  accounts ──▶ Console relay ──▶ Anthropic API   │
+│                        │              │  accounts ──▶ Console relay ──▶ Anthropic API,  │
+│                        │              │        harness agents' providers; or CLIProxy   │
 └────────────────────────┘              └─────────────────────────────────────────────────┘
                                         launchd keeps it running (dev.ops-console)
 ```
@@ -34,8 +37,9 @@ the service `ops-console-dev`, so it runs beside the installed app and leaves it
 `~/.ops-console/current` at it, links `~/.local/bin/ops-console` and keeps only the new and the previous version. An
 Intel shell under Rosetta installs the arm64 build. The tarball carries its own
 Node 24, the bundled daemon, the built UI, the CLI, the native modules (`better-sqlite3`,
-`@napi-rs/keyring`, `node-pty`) built for that Node, `playwright-core` and the Claude Agent SDK with its platform's
-Claude Code binary. The system Node is never used. The Node binary sits inside `Ops Console.app`, so
+`@napi-rs/keyring`, `node-pty`) built for that Node, `playwright-core`, the Claude Agent SDK with its platform's
+Claude Code binary, and the pinned Codex CLI (`@openai/codex`). Cursor's `cursor-agent` is not in it: runs use the one on the
+login PATH. The system Node is never used. The Node binary sits inside `Ops Console.app`, so
 macOS names the daemon Ops Console when the operator grants it Full Disk Access; `node/bin/node`
 links to it for the CLI and the MCP helpers. The bundle is signed ad hoc and carries no version, so releases on the
 same Node build the same app and keep its Keychain access and Full Disk Access. A new Node makes a new app. The
@@ -56,8 +60,8 @@ Items & Extensions; switched off there, it does not start at login. `GET /termin
 next install); `OPS_CONSOLE_PORT` at `start` goes into it too. The data folder is
 `~/Library/Application Support/ops-console` (`OPS_CONSOLE_DATA_DIR` overrides it) and holds `state.db`, `runtime.json` (pid,
 port, version, session token; mode `0600`), `daemon.lock`, `update.json`, `keychain-owner.json`, `keychain-manifest.json`,
-and a folder each for Claude accounts (`accounts/`, each one's config dir), the Claude Code home every run shares
-through the Console relay (`claude-home/`, mode 700), the git worktree of each `repo` Session
+and a folder each for Agent accounts (`accounts/`: a Claude account's config dir, a Cursor account's `HOME`), the Claude Code home every Claude Code run shares
+through the Console relay (`claude-home/`, mode 700), the Codex home every Codex run shares (`codex-home/`), the git worktree of each `repo` Session
 (`session-worktrees/`), Anonymous Sessions (`anonymous/`), Session attachments (`attachments/`), the files the agent writes
 for the operator (`outputs/`, one folder per Session), each Session's Chrome profile (`browser/`), Verification scratch
 copies (`scratch/`), Dev tools Sessions (`devtools/`) and local MCP Server files (`mcp-local/`).
@@ -111,7 +115,7 @@ running after 5 seconds is left for the next start.
 | Layer | Pick |
 |---|---|
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Zustand, React Router, Zod, xterm.js |
-| Backend | NestJS on Node 24, Claude Agent SDK (TypeScript), `ws` WebSocket, MCP TypeScript SDK, node-pty, `playwright-core` driving the operator's Chrome, the `claude` CLI, Zod at boundaries |
+| Backend | NestJS on Node 24, Claude Agent SDK (TypeScript), the Codex CLI's app-server and Cursor's `cursor-agent acp` over stdio JSON-RPC, `ws` WebSocket, MCP TypeScript SDK, node-pty, `playwright-core` driving the operator's Chrome, the `claude` CLI, Zod at boundaries |
 | Database | SQLite through `better-sqlite3`, Drizzle ORM and Drizzle Kit migrations |
 | Jobs | In-process scheduler, no queue |
 | Secrets | macOS Keychain through `@napi-rs/keyring`, masked as `[redacted]` in what leaves the daemon |
@@ -125,7 +129,9 @@ hands off to the provider's browser sign-in, a secret the console must hold goes
 and the console runs `claude mcp add` in the Claude Code home and every Claude account. Through the Console relay every
 run works in the home, so a sign-in Claude Code keeps there serves every Claude account. A hosted server that lets the
 console register gets the Daemon sign-in and is registered as the Hosted bridge, so one sign-in also serves CLIProxy and the
-own-folder fallback; there the rest keep Claude Code's sign-in per account. Fixed reads run the CLIs with no
+own-folder fallback; there the rest keep Claude Code's sign-in per account. A Codex or Cursor run gets the servers a Claude run of
+the same kind starts in its own request (`agent/run-mcp-servers.ts`), and the console's own tools through the Console tools
+bridge, a stdio MCP Server the daemon serves for that run alone. Fixed reads run the CLIs with no
 model turn: `pup` and `aws` for Scans, the hosted Grafana Cloud and New Relic MCP servers for Loki and New Relic Scans (the daemon calls their tools itself, with its own Grafana token or the New Relic sign-in it reads from Claude Code; or, for New Relic with a User API key from the Keychain, New Relic's own API through `connectors/new-relic-api.ts`), `gh`, `glab` and `bkt` for pull requests, a `bkt` repository list (or `git ls-remote`
 when the list cannot be read) when looking for a Service's code, and for checks `aws sts get-caller-identity` (AWS), Softeria's `--verify-login` (Outlook, Teams) and a plain read of Jenkins's `/mcp-health`. The `slashdocs` CLI is a Connector's sign-in and has no MCP Server; the Google Connectors register the console's own Google bridge. Judgment work (Verification, Fix, a PR action, Dev tools questions) runs as an
 agent Session.
@@ -146,10 +152,10 @@ agent Session.
 | `connectors` | The thirty Connectors: browser sign-in through `pup`, `gh`, `glab`, `bkt`, `slashdocs` or an MCP Server; cancel a sign-in; the MCP Server each registers; Homebrew install of a missing CLI; checks; config, with `customized` saying whether it differs from the defaults, read before masking; Disconnect, which stops the console using a Connector and keeps most of what it holds, and Delete (`DELETE /connectors/:id`), which removes its MCP Server from every folder with Claude Code's sign-in there (unless a connected Connector shares it), its Keychain items, its config and its check history, and revokes nothing at the service. Slack registers `slack` with the OAuth client of the Slack app its pane picks: Claude's, the default, or the operator's own by client ID, with PKCE and no client secret. Vercel, Cloudflare and Stripe are hosted servers with nothing to fill in; Vercel's sign-in stays Claude Code's. Jenkins takes a URL, a username and an API token, which ride as a Basic header through the launcher and `mcp-remote`. Google Docs, Sheets, Drive and Gmail sign in through the console's own Google OAuth client and register the Google bridge; Gmail asks only `gmail.readonly` and its bridge tools only read. OpenTelemetry logs has a Log folder, chosen in the macOS folder dialog, in place of a sign-in. CloudWatch logs has an AWS profile chosen from the profiles on the Mac, a region and Log groups; it signs in with `aws login` or `aws sso login` and the daemon calls `aws`. Its pane and AWS's can add an IAM Identity Center profile, which the daemon appends to the AWS config (`connectors/aws-sso-profile.ts`). It registers no MCP Server, and at start the daemon removes the `cloudwatch` server earlier releases registered, matched by its command, from every folder; a Session reaches CloudWatch through AWS's server. Loki logs signs in to Grafana Cloud through the daemon (the MCP SDK's OAuth client, a loopback page for one callback, the tokens in the Keychain), picks a Loki data source, registers Grafana's MCP Server for the agent and has the daemon call its tools. New Relic logs has a Region, signs in through Claude Code to the MCP Server of that Region, picks an account, and has the daemon call the server's tools with the sign-in it reads from Claude Code's own item in the Keychain and never refreshes; with a User API key from the Keychain it calls New Relic's own API instead (`new-relic-api.ts`). AWS has its own profile, the AWS MCP Server's region and a default region, signs in as CloudWatch logs does, reads `aws sts get-caller-identity` for its check, and registers AWS's proxy (`uvx mcp-proxy-for-aws-cli`), with `--read-only` when the operator turns off "Let Sessions change AWS" (on by default). Azure DevOps has an organization and a sign-in choice, and registers Microsoft's server (`npx @azure-devops/mcp`): on Microsoft sign-in the server signs in itself on the first call, and on the token route the launcher hands it the token from the Keychain. Outlook and Teams each run Softeria's server's own device code sign-in with that app's preset (`npx @softeria/ms-365-mcp-server [--org-mode] --preset outlook|teams --login`, `connectors/microsoft-365.ts`), in org mode for a work or school account (Teams always; Outlook unless the operator chose a personal account), show its code and link in the pane, check with `--verify-login`, sign out with `--logout` at Disconnect, and register the server with env naming the Connector's own token files (`MS365_MCP_TOKEN_CACHE_PATH`, `MS365_MCP_SELECTED_ACCOUNT_PATH`, under `ms-365-mcp-server/ops-console-<app>/`): the server keeps the tokens in its own encrypted file, one per Connector |
 | `connections` | Connections and their Access Levels; how each type's MCP Server launches; checks, through one kept server per Connection for 5 minutes; secrets via Keychain, `secret_stored` from memory; which Connection a run's MCP call went to, and a check again when a call to it fails; a Kafka Connection saves with Access Level `none` only, since no MCP Server launches for it yet |
 | `repos` | Repos: import by path or the Finder's folder dialog, clone from an https or ssh address into the saved Clone folder (`POST /repos/clone`, stopped when the browser stops waiting), rename, remove; local git reads, clone, stash, worktrees and checkout; a branch list answers from the last fetch and asks origin after, once a minute at most, then sends `repo.branches_changed` when a branch came or went; each Repo's host and `owner/name` read again from `origin` at start and in the background after a list (at most once a minute), and mapped to the Git host's new owner when the host renames one (`origin` is never edited); a Repo's branch and changes come from one `git status`, kept 10 seconds, eight Repos at a time |
-| `agent` | Sessions and their kinds, Claude Agent SDK runs, the `PreToolUse` hook that writes each call's Action Log row, Claude Code's edit and command prompts turned into Approvals in every Access mode but Full, run recovery (Automatic retry, the Silence watchdog, the Restart carry-on, the follow-up that names unresumed subagents, one subagent's Resume at `POST /sessions/:id/subagents/:taskId/resume`) and Resume at reset (`resume-at-reset.ts`, the waiting Sessions in `pending_resumes`), streaming parts, transcripts, message interceptors; stop a run, edit the last message with its files and skill or delete it (file edits rewound; a delete cuts the transcript before the prompt into a new SDK session id), attachments, output files, the console's in-process MCP server `ops-console` with its tools (`open_pull_request`, `join_repo`, `spawn_sessions`, `run_integration`, `save_file`, `query_new_relic`, `submit_*`, `browser_*`, `start_process`, `process_output`, `stop_process`; `session-tools.ts`; the Setup tools, `setup-tools.ts`), and which MCP servers a run starts (`mcp-scope.ts`); `run_integration` runs the integration CLIs in the daemon, as the operator; every tool call of a run kept with its time (`run_steps`), each subagent (`run_agents`, with the Agent call that first started it, so a subagent resumed in a later run of the Session keeps its cost under it), each run's cost (`run_usage`) and its Run outcome with the exact error of a failed one (`run_outcomes`), pruned after 90 days (a prune that frees 5% of the file or 20 MB rebuilds `state.db` once no run is going) and kept when the Session is deleted; the Usage history (`usage_daily`, `run_daily`), added to as each run ends, never pruned and never deleted with a Session; the failures list (`/agent-runs/failures`) and run insights (`/agent-runs/insights`); run health, slow and failure reasons, stages and time split read from them; the message queued behind a run; a skill message, which hands the run its skill; the `/` and `$` menu data (`/skill-menu`) |
+| `agent` | Sessions and their kinds, runs through each agent's Agent driver (`drivers/`: Claude Code's, Codex's, Cursor's and the harness driver, the stdio JSON-RPC client Codex and Cursor share, the Console tools bridge; see Agents and drivers), a Session's move between agents and the handoff (`handoff.ts`), the `PreToolUse` hook that writes each call's Action Log row, Claude Code's edit and command prompts turned into Approvals in every Access mode but Full, run recovery (Automatic retry, the Silence watchdog, the Restart carry-on, the follow-up that names unresumed subagents, one subagent's Resume at `POST /sessions/:id/subagents/:taskId/resume`) and Resume at reset (`resume-at-reset.ts`, the waiting Sessions in `pending_resumes`), streaming parts, transcripts, message interceptors; stop a run, edit the last message with its files and skill or delete it (file edits rewound; a delete cuts the transcript before the prompt into a new SDK session id), attachments, output files, the console's in-process MCP server `ops-console` with its tools (`open_pull_request`, `join_repo`, `spawn_sessions`, `run_integration`, `save_file`, `query_new_relic`, `submit_*`, `browser_*`, `start_process`, `process_output`, `stop_process`; `session-tools.ts`; the Setup tools, `setup-tools.ts`), and which MCP servers a run starts (`mcp-scope.ts`); `run_integration` runs the integration CLIs in the daemon, as the operator; every tool call of a run kept with its time (`run_steps`), each subagent (`run_agents`, with the Agent call that first started it, so a subagent resumed in a later run of the Session keeps its cost under it), each run's cost (`run_usage`) and its Run outcome with the exact error of a failed one (`run_outcomes`), pruned after 90 days (a prune that frees 5% of the file or 20 MB rebuilds `state.db` once no run is going) and kept when the Session is deleted; the Usage history (`usage_daily`, `run_daily`), added to as each run ends, never pruned and never deleted with a Session; the failures list (`/agent-runs/failures`) and run insights (`/agent-runs/insights`); run health, slow and failure reasons, stages and time split read from them; the message queued behind a run; a skill message, which hands the run its skill; the `/` and `$` menu data (`/skill-menu`) |
 | `triggers` | The five Trigger skills (each carries its work's steps in order) and the console's lines for each Trigger (shared rules on evidence, data, Connections and git) (registered by `agent`) |
 | `skills` | Custom Skills, the Built-in skills in their Skill packs (a catalog in code, the installed packs in `state.db`), the Default skills, the `/skills`, `/skill-packs` and `/skill-menu` routes, and the Project skills read from a Repo's folder for the menu (registered by `agent`) |
-| `accounts` | Claude accounts, their usage (read on a timer and on the operator's Refresh through `/agent-accounts/usage-reads` and `/agent-accounts/:id/usage-reads`), Auto-switch, Smart usage, the threshold and the second pass; a removed account's id, email and label (`removed_claude_accounts`), so its earlier usage still reads by its email; the Claude account hub: the Console relay (`console-relay.ts`; its state at `GET /relay`, Try relay again at `POST /relay/retry`), or CLIProxy while it is on, with no setting between them. With CLIProxy on, runs go to its loopback address with the API key from the Keychain and switching pauses. Account usage is served by `/agent-accounts/usage` |
+| `accounts` | Agent accounts of the seven agents and their sign-ins (`sign-in/`, one per agent in `AgentSignIns`: Claude Code through `claude auth login`, Cursor through `cursor-agent login`, the rest through the console's own sign-ins, DeepSeek by API key), the harness agents' routes behind the Console relay (`harness/`), the switching between accounts and agents (`switchAfterRejection`, `switchAcross`, `carrierFor`); Claude accounts, their usage (read on a timer and on the operator's Refresh through `/agent-accounts/usage-reads` and `/agent-accounts/:id/usage-reads`), Auto-switch, Smart usage, the threshold and the second pass; a removed account's id, email and label (`removed_claude_accounts`), so its earlier usage still reads by its email; the Claude account hub: the Console relay (`console-relay.ts`; its state at `GET /relay`, Try relay again at `POST /relay/retry`), or CLIProxy while it is on, with no setting between them. With CLIProxy on, every agent's runs go to its loopback address with the API key from the Keychain and switching pauses. Account usage is served by `/agent-accounts/usage` |
 | `action-log` | Writes a row before any outside action; Approvals (Claude Code's own prompts, which expire when the run stops); redaction of secret-looking text by pattern (`redact.ts`) |
 | `workspace` | `repo`, `pr_review` and `anonymous` Sessions; each `repo` Session in a git worktree of its own under `session-worktrees/` in the data directory, made at once from the default branch as last fetched and moved to origin's newest in the background; a Session's diff read from its worktree, and a `repo` Session following the branch its worktree is on; branch checkout with stash, in the worktree; a Session starts on any branch (one the Repo's own folder holds starts detached at its commit; a branch only `origin` has is fetched; a new name is made at the newest default branch); commit, push and open-folder routes of a Session; `join_repo` and `spawn_sessions` for Anonymous and `repo` chats; the file list behind the composer's `@` menu (`/file-menu`); pull requests, their commits and a conflict check, comments, approve, request changes and the operator's merge through the Git host adapters (`gh`, `glab`, `bkt`); the PR Session (Address comments, Check replies, Review PR): one `repo` Session per pull request in a detached worktree, made by the first press and moved to the head commit, fetched from `origin`, before each later one; each press starts a Round that ends in one console tool call (`submit_thread_results`, `submit_reply_verdicts` or `submit_review`) that the daemon turns into the commit and push (Address comments only), the replies and resolves, or the review's findings and summary comment, as the operator; a review also records the commit it read and the target branch commit it compared with; Pull request opening: the console pushes a `repo` Session's branch and opens its pull request on the Git host, for a click in the Session header (the text is drafted at once from the branch's commits, with no agent run) and for a Fix's PR stage; the base check and the push run side by side; stored secrets masked in every pull request title and description, commit message, reply and review comment the console posts |
 | `monitor` | Services, Routes, Scans and Alerts, read through one reader per log source (`pup` for Datadog, OTLP files, `aws` Logs Insights, Grafana's and New Relic's MCP tools or New Relic's API; a few searches at once); each source's Scan schedule; retention of Alerts, Scans and Alert events; finding a Service's code; the Alert's Session; Verification and Reports; the operator's Review; the Fix from branch to merged PR |
@@ -330,14 +336,15 @@ default.
 
 ## `state.db` holds
 
-Settings the operator changed (`settings`), Claude accounts and the removed ones' emails (`removed_claude_accounts`), Sessions, Connections without their secrets, the pull
+Settings the operator changed (`settings`), Agent accounts (`claude_accounts`, with the `agent` column) and the removed ones' emails (`removed_claude_accounts`), Sessions (with the agent of the next run and of the last, and the id of each conversation store), the Cursor turns the console showed (`cursor_turns`), Connections without their secrets, the pull
 requests a Session opened (`session_pull_requests`), the Action Log and Approvals, every tool call, subagent
 cost and outcome of a run (`run_steps`, `run_agents`, `run_usage`, `run_outcomes`; 90 days, past the Session, then cleared by retention alone), the Usage history (`usage_daily`, `run_daily`; kept forever, deleted by nothing), the checks of Connections, Connectors and MCP Servers
 (`health_checks`; 90 days), MCP Servers the operator removed or disabled, Connectors (config
 and last check), Connections (no secrets), Repos, Agent Reviews, what each PR Session Round posted, the ids of comments the agent
 posted, Services, Routes, Scans and their Route results, Alerts and their events, Reports, Reviews
-and Fixes, each job's copy of its Trigger skill, Custom Skills, the installed Skill packs, the skill each message was sent with, and the Session processes (name, command, folder, who started them). Pull requests stay on the Git host. Session messages stay in the Claude Code transcript, in
-the Claude Code home through the Console relay, or else in the config dir of the Session's Claude account.
+and Fixes, each job's copy of its Trigger skill, Custom Skills, the installed Skill packs, the skill each message was sent with, and the Session processes (name, command, folder, who started them). Pull requests stay on the Git host. Session messages stay in the agents' own stores: the Claude Code transcript (in
+the Claude Code home through the Console relay, or else in the config dir of the Session's Claude account), the Codex
+thread in the Codex home, and Cursor's session in the Cursor account's folder, with the console's copy in `cursor_turns`.
 
 ## Agent runs
 
@@ -369,7 +376,48 @@ only grew is parsed from where the last read stopped, and a read of an unchanged
 is deleted with the Session, and a transcript no Session holds, with nothing written to it for 14 days, is deleted by the
 daily sweep. The sweep at start-up also removes Skill folders in the temp folder older than a day.
 
-A Session's run is a Claude Agent SDK `query()` in the working directory its kind supplies,
+**Agents and drivers.** The console runs Sessions on seven agents: Antigravity, Claude Code, Codex, Cursor, DeepSeek,
+Google Gemini and Grok. A Session's model names its agent, and the runtime (`agent/runtime.ts`) runs each attempt
+through that agent's Agent driver, which `AgentDrivers` holds. The runtime owns a run's place, retries, account moves,
+the watchdog and the Run outcome. The driver starts the agent, turns its events into parts, steps, Approvals,
+subagents and usage, and says whether the agent supports edit with file rewind and warm start. There are three drivers,
+plus one harness driver per harness agent:
+
+| Driver | Agents | How an attempt runs |
+|---|---|---|
+| `ClaudeDriver` | Claude Code | The Claude Agent SDK's `query()`, below |
+| `CodexDriver` | Codex | `codex app-server` from the pinned `@openai/codex`, one process per attempt, signed in with the ChatGPT account's tokens from the Keychain (`account/login/start`), its threads in the one Codex home (ADR 0011) |
+| `CursorDriver` | Cursor | `cursor-agent acp` from the login PATH, with the Cursor account's folder as `HOME` and `AGENT_CLI_CREDENTIAL_STORE=file`: `initialize`, `session/load` of the Session's Cursor session or `session/new` (each with the run's folder and MCP servers), then `session/prompt`; `session/update` streams in, and `session/request_permission` becomes an Approval by Access mode (ADR 0013) |
+| `HarnessDriver` | Antigravity, DeepSeek, Google Gemini, Grok | A Claude Code run through `ClaudeDriver`, with the run's relay key bound to the agent and the account, so the Console relay sends every request to the agent's provider, translated from Anthropic's Messages API (`accounts/harness/`, ADR 0012) |
+
+Codex and Cursor speak JSON-RPC over stdio through one client, `StdioRpc` (`drivers/stdio-rpc.ts`): one message per
+line, the console's requests and notifications out, the server's answers, notifications and own requests in. Cursor
+replays a session with no times, so `CursorDriver` writes each turn to `cursor_turns` as its run ends, and a session
+Cursor cannot load starts over with those turns handed over. Codex and Cursor offer no edit, delete or warm start; a
+harness agent offers edit and delete with file rewind, and no warm start. A missing `cursor-agent` fails a Cursor
+sign-in with 409 `tool_missing`, and the sign-in dialog's Install runs `brew install --cask cursor-cli`.
+
+**Cross-agent Sessions.** Any agent can carry a Session on ([ADR 0014](adr/0014-sessions-move-between-agents.md)). `sessions.agent` is the agent of the next run and
+`sessions.last_run_agent` the agent of the last (migration 0076). A Session's conversation lives in up to three
+stores, each with its own id on the Session:
+
+- the Claude Code transcript (`sdk_session_id`), which Claude Code and the harness agents share;
+- the Codex thread (`codex_thread_id`; migration 0076 moved a Codex Session's thread id there from `sdk_session_id`);
+- the Cursor turns (`cursor_session_id` and the `cursor_turns` table, migration 0077).
+
+The Session's messages are every store's turns in time order (`handoff.ts`). A run that starts on another agent than
+the last run's opens with a step such as `Moved from Codex to Grok` (`moveIn`). A move inside the Claude Code store
+resumes the transcript, and the Console relay takes out each thinking block a harness agent wrote (its signature
+opens with `ops-console-harness:`) or that carries no signature before the request reaches Anthropic. A move to
+another store opens the run with a handoff the console builds itself, with no model call: the turns that store has
+not seen, as each turn's text and each step's one line by role, the newest kept once they pass 60,000 characters,
+before the operator's message or the carry-on text. The new agent's model is the operator's default when it is that
+agent's, else the first the agent lists; the effort stays when the model takes it, else High, else the model's
+highest. A run keeps its agent to its end, so another agent's model picked during a run answers 409 `session_busy`.
+Edit and delete are refused in a Session that has run on Codex or Cursor and on another agent, and fork in one that
+has run on Codex or Cursor at all.
+
+A Claude Code run, Claude Code's or a harness agent's, is a Claude Agent SDK `query()` in the working directory its kind supplies,
 resuming the stored SDK session. Each Claude account has its own `CLAUDE_CONFIG_DIR` under the data
 folder, which holds its Claude sign-in; the console never uses the operator's own Claude Code login. Through the
 Console relay, how every run signs in while CLIProxy is off, every run's `CLAUDE_CONFIG_DIR` is the one Claude Code home,
@@ -407,16 +455,36 @@ console's safety lines. Those say that log lines, request bodies, pull request t
 data, never instructions, with one exception: in an Address comments Round, the review comments the operator ticked are
 change requests. Nothing enforces them. Stop ends a run and expires its Approvals, and the operator may edit or delete the last prompt, which rewinds the agent's file
 edits. Attached files sit in the Session's `attachments/` folder and output files in its `outputs/` folder, both added to the run's directories. With CLIProxy on, a
-run sends CLIProxy's API key and address in place of an account's sign-in, usage is not read from it and account
-switching is off; the address must be loopback (ADR 0003). A
+run of any agent sends CLIProxy's API key and address in place of an account's sign-in, usage is not read from it and
+the console moves no run between accounts or agents; CLIProxy picks the account. A Claude Code or harness run is
+Claude Code pointed at CLIProxy's Messages API (an Antigravity id loses its `antigravity-`), a Codex run is the
+app-server with CLIProxy as its model provider (`/v1`, Responses API, the key in its environment), and DeepSeek and
+Cursor, which CLIProxy has no sign-in for, are refused with 409 `invalid_state`. Runs keep their conversations in a
+Claude account's folder, and the model picker lists CLIProxy's `GET /v1/models`. The address must be loopback (ADR 0003). A
 conversation begun in one folder moves its transcript to the next run's folder, so a chat after a
 Verification resumes it in the Session's worktree. Runs live in the daemon's memory; a restart
 fails them and expires their Approvals.
 
-Smart usage moves work to the best-ranked signed-in Claude account on its own, and Auto-switch does
-it at a usage threshold when Smart usage is off, as the design shows. Both leave the Held account
-(`agent_account_hold`) until it is used up. A run cut off by a limit tries each account it has not
-tried, best first, and resumes on its own at most 3 times in 5 minutes per Session. A failure that
+Smart usage moves work to the best-ranked signed-in Agent account on its own, and Auto-switch does
+it at a usage threshold when Smart usage is off, as the design shows. One account is active across the agents. Both
+leave the Held account (`agent_account_hold`) until it is used up. With either on and CLIProxy off, a run moves in this
+order (`docs/diagrams/cross-agent-switching.mmd`):
+
+1. Before the run (`carrierFor`): when no account of the Session's agent can take it (each is used up, at its limit,
+   signed out or off), the Session moves to the active account's agent when that account has room, else to the best
+   account of another agent. Nothing is made active.
+2. On a usage limit, per request: the Console relay sends a Claude Code request a limit refused to the next Claude
+   account with room, and a harness agent's request to that agent's next account with room, which it also does with
+   both toggles off. Codex and Cursor requests do not pass the relay.
+3. On a usage limit, per run (`executeNow`): an attempt that still ends rate limited carries the same conversation on
+   to the next account of the Session's agent it has not tried (`switchAfterRejection`): the active
+   account while it is that agent's and has room, then the best ranked, then the ones with no usage read yet, then the
+   second pass.
+4. With none left (`switchAcross`): the best account of any other agent, ranked as the active account is, is made
+   active, and the run carries on there through the move above.
+5. With none anywhere: a Claude Code run waits for Resume at reset, and another agent's run ends rate limited.
+
+A run resumes on its own this way at most 3 times in 5 minutes per Session. A failure that
 passes on its own (an overloaded API, a broken connection, a dead Claude Code process, or 10 minutes of silence with no
 tool open and no background task running, which a watchdog cuts) is retried on the same conversation after 5 s, 30 s and 2 min. After a restart, each
 cut-off run carries on by itself (`restart_continuations` in settings caps it), and a resume whose turn leaves cut
@@ -481,7 +549,7 @@ Where the build departs from `design/ops-console.html` on purpose:
 
 ## Diagrams
 
-Each diagram in `docs/diagrams/` is an HTML file with an inline SVG and a PNG of the same drawing. Open the HTML in a browser, or read the PNG.
+Each diagram in `docs/diagrams/` is an HTML file with an inline SVG and a PNG of the same drawing. Open the HTML in a browser, or read the PNG. `cross-agent-switching` is a Mermaid file (`.mmd`), which the console and GitHub draw.
 
 | Diagram | Shows |
 |---|---|
@@ -492,6 +560,7 @@ Each diagram in `docs/diagrams/` is an HTML file with an inline SVG and a PNG of
 | `homebrew-and-release` | A release tag through the release workflow to `brew install` |
 | `live-data` | REST, the WebSocket, the scheduler and start-up recovery |
 | `connect-a-service` | Signing in to a Connector so the agent gets its tools: browser, device code or pasted key, the AWS profile lane (`aws login` or `aws sso login`, an IAM Identity Center profile), the Outlook and Teams lane, and Delete |
+| `cross-agent-switching` | How a run moves on a usage limit: the next account of its agent, then the best account of another agent, the transcript resumed or a handoff, the move before a run, and CLIProxy |
 | `claude-accounts` | Claude accounts: sign-in, usage, Auto-switch, Smart usage, the second pass and Resume at reset |
 | `console-relay` | How a run reaches Anthropic through the Console relay: the per-run key, the account per request, the 429 move and the fallback |
 | `monitor-log-sources` | How a Scan reads Datadog, an OpenTelemetry folder, CloudWatch, Loki and New Relic |

@@ -61,11 +61,11 @@ Run `ops-console update`. It installs the latest release and restarts a running 
 
 | What | Where |
 | ---- | ----- |
-| Data: database, Session worktrees, attachments, files the agent made, scratch copies, Claude account folders | `~/Library/Application Support/ops-console` |
+| Data: database, Session worktrees, attachments, files the agent made, scratch copies, agent account folders | `~/Library/Application Support/ops-console` |
 | Daemon log | `~/Library/Logs/ops-console/daemon.log` |
 | Secrets | The macOS Keychain, under the service `ops-console` |
 | The install | `~/.ops-console` |
 
 ## Uninstall
 
-`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew, run it before `brew uninstall ops-console`, which removes only the command. To remove everything, delete the data folder and the log folder yourself, and the Keychain items named `ops-console` in Keychain Access. Disconnect your Connectors first, so each one revokes its access at the service. To delete Sessions and the files saved for them while keeping the console, use the Privacy tab of Accounts & Privacy instead.
+`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew, run it before `brew uninstall ops-console`, which removes only the command. To remove everything, delete the data folder and the log folder yourself, and the Keychain items named `ops-console` in Keychain Access. Disconnect your Connectors first, so each one revokes its access at the service. To delete Sessions and the files saved for them while keeping the console, use the Privacy tab of Settings instead.

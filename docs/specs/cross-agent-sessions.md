@@ -42,9 +42,13 @@ Session's agent has no account left.
 
 ## Settled
 
-- **Two stores, not one**: Codex's thread cannot be resumed from a Claude Code transcript or the other way, so each
-  keeps its own id: `sdk_session_id` for the Claude Code transcript, `codex_thread_id` for Codex.
+- **One store per agent family**: Codex's thread and Cursor's session cannot be resumed from a Claude Code transcript or
+  the other way, so each keeps its own id: `sdk_session_id` for the Claude Code transcript, `codex_thread_id` for
+  Codex, `cursor_session_id` for Cursor (`docs/specs/cursor-agent.md`).
 - **What a handoff holds**: text parts and each tool step's one-line summary, by role. No thinking, no tool output.
+  The console writes it from the turns it holds: no model call summarises it, so a move spends no tokens beyond the new
+  agent reading it once ([ADR 0014](../adr/0014-sessions-move-between-agents.md)).
+- **Order**: agents are listed by name, A to Z, wherever the console lists them.
 - **Who moves on a limit**: the run, between attempts, as an account switch does; a move never cuts a turn.
 
 ## Not required

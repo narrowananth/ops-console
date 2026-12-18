@@ -1,6 +1,6 @@
 # Google Docs, Sheets, Drive and Gmail
 
-Four Connectors let the agent read your Google files and mail, and edit Docs and Sheets. You sign in to Google once in Ops Console, and every Claude account you use reaches the same files, whether CLIProxy is on or off. The Google sign-in belongs to the console, not to a Claude account.
+Four Connectors let the agent read your Google files and mail, and edit Docs and Sheets. You sign in to Google once in Ops Console, and every agent and account you use reaches the same files, whether CLIProxy is on or off. The Google sign-in belongs to the console, not to an agent account.
 
 ## Connect
 
@@ -28,7 +28,7 @@ In a Session, a Google tool follows the Session's Access mode like any other too
 
 ## How it stays private
 
-The console keeps your Google refresh token in the macOS Keychain. The agent never sees it. A small helper process that Claude Code starts reads the token, gets an access token that lasts at most an hour and keeps it in memory, and makes each call to Google. Nothing goes to the project. See the [privacy policy](/privacy/).
+The console keeps your Google refresh token in the macOS Keychain. The agent never sees it. A small helper process that the agent's CLI starts reads the token, gets an access token that lasts at most an hour and keeps it in memory, and makes each call to Google. Nothing goes to the project. See the [privacy policy](/privacy/).
 
 ## Disconnect and revoke
 

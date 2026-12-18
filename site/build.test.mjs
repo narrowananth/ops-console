@@ -199,7 +199,7 @@ test('the data-flow summary in PRIVACY.md comes before the table of what leaves,
   assert.match(section, /https:\/\/opsconsole\.org\/docs\/data-flow\//);
 });
 
-test('the data-flow docs page sits between Claude accounts and Safety, and the site links it', async () => {
+test('the data-flow docs page sits between Agent accounts and Safety, and the site links it', async () => {
   const slugs = DOCS.map(({ slug }) => slug);
   const at = slugs.indexOf('data-flow');
   assert.ok(at > -1, 'DOCS lists data-flow');
@@ -308,7 +308,7 @@ test('the data-flow page puts the Log folder on the Mac and its records in a pro
   assert.match(row, /only as Samples/);
 });
 
-test('the data-flow page says the daemon calls the AWS CLI and CloudWatch events reach Anthropic only as Samples or tool output', async () => {
+test("the data-flow page says the daemon calls the AWS CLI and CloudWatch events reach the agent's provider only as Samples or tool output", async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
   const [row] = page.match(/<tr><td>AWS CLI and MCP Server<\/td>[\s\S]*?<\/tr>/) ?? [];
@@ -318,7 +318,7 @@ test('the data-flow page says the daemon calls the AWS CLI and CloudWatch events
   assert.match(row, /only as Samples in a prompt or as the agent's tool output/);
 });
 
-test('the data-flow page keeps logcli and newrelic out of the CLI group and says Loki lines and New Relic events reach Anthropic only as Samples or tool output', async () => {
+test("the data-flow page keeps logcli and newrelic out of the CLI group and says Loki lines and New Relic events reach the agent's provider only as Samples or tool output", async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
   const [cli] = page.match(/<tr><td>CLI the daemon calls<\/td>[\s\S]*?<\/tr>/) ?? [];
@@ -332,7 +332,7 @@ test('the data-flow page keeps logcli and newrelic out of the CLI group and says
   assert.match(row, /no model turn/);
   assert.match(
     row,
-    /Loki lines and New Relic events reach Anthropic only as Samples in a prompt or as the agent's tool output/,
+    /Loki lines and New Relic events reach the agent's provider only as Samples in a prompt or as the agent's tool output/,
   );
 });
 
@@ -433,7 +433,10 @@ test('the docs home lists every page under its sidebar group, and each page mark
 test('the docs name the Console relay as how runs sign in, run recovery, Full access as the default Access mode, and masked secrets', async () => {
   await build();
   const accounts = await readFile(path.join(dist, 'docs', 'claude-accounts', 'index.html'), 'utf8');
-  assert.match(accounts, /<h2 id="the-console-relay">The Console relay<\/h2>\s*<p>Every run reaches the Console relay/);
+  assert.match(
+    accounts,
+    /<h2 id="the-console-relay">The Console relay<\/h2>\s*<p>Every run of Claude Code or a harness agent reaches the Console relay/,
+  );
   assert.doesNotMatch(accounts, /Per-account folders/i, 'per-account folders is not a choice');
   const sessions = await readFile(path.join(dist, 'docs', 'sessions', 'index.html'), 'utf8');
   assert.match(sessions, /<h2 id="when-a-run-is-cut-off">/);

@@ -1,4 +1,13 @@
-import { AccessMode, AGENT_MODELS, AGENT_NAME, Agent, Effort, Model, RUNNABLE_AGENTS } from '@ops-console/shared';
+import {
+  AccessMode,
+  AGENT_MODELS,
+  AGENT_NAME,
+  AGENT_ORDER,
+  Agent,
+  Effort,
+  Model,
+  RUNNABLE_AGENTS,
+} from '@ops-console/shared';
 import type { DropdownOption } from '../components/ui/dropdown';
 import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useAgentModels } from '../lib/queries';
@@ -48,7 +57,7 @@ const option = (model: { id: string; agent: Agent; name: string; efforts?: reado
 export const MODELS: ModelOption[] = AGENT_MODELS.map(option);
 
 /** The agents in the order the pickers and Settings › Accounts show them. */
-export const AGENTS = Object.values(Agent);
+export const AGENTS = AGENT_ORDER;
 
 /** What a harness agent's account shows in place of usage bars: its provider names no usage window. */
 export const NO_WINDOWS = (name: string) => `Signed in. ${name} names no usage window to show.`;

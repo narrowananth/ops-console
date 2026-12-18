@@ -98,16 +98,13 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
   [Agent.Cursor]: [SignInVia.Browser, SignInVia.Link],
 };
 
-/** The agents the console runs Sessions on: every agent it signs accounts in for has its driver. */
-export const RUNNABLE_AGENTS: readonly Agent[] = [
-  Agent.Claude,
-  Agent.Codex,
-  Agent.Gemini,
-  Agent.Grok,
-  Agent.DeepSeek,
-  Agent.Antigravity,
-  Agent.Cursor,
-];
+/** Every agent in the order the console lists them: by name, A to Z. */
+export const AGENT_ORDER: readonly Agent[] = Object.values(Agent).sort((a, b) =>
+  AGENT_NAME[a].localeCompare(AGENT_NAME[b]),
+);
+
+/** The agents the console runs Sessions on, by name: every agent it signs accounts in for has its driver. */
+export const RUNNABLE_AGENTS: readonly Agent[] = AGENT_ORDER;
 
 /**
  * Harness agents: agents with no host protocol, whose runs are Claude Code with the Console relay sending each request

@@ -1,5 +1,6 @@
 import {
   AGENT_MODELS,
+  AGENT_ORDER,
   Agent,
   type AgentModel,
   type EditedMessage,
@@ -74,16 +75,8 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Cursor]: { edit: false, warm: false },
 };
 
-/** The agents the console has a driver for, in the order the pickers list them. */
-export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [
-  Agent.Claude,
-  Agent.Codex,
-  Agent.Gemini,
-  Agent.Grok,
-  Agent.DeepSeek,
-  Agent.Antigravity,
-  Agent.Cursor,
-];
+/** The agents the console has a driver for, in the order the pickers list them: by name. */
+export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = AGENT_ORDER;
 
 const EFFORTS = Object.values(Effort);
 

@@ -47,20 +47,20 @@ export const DOCS = [
     slug: 'google',
     title: 'Google Docs, Sheets, Drive and Gmail',
     group: 'Use the console',
-    blurb:
-      'One Google sign-in for every Claude account, what the agent may do with your files and mail, and how to revoke it.',
+    blurb: 'One Google sign-in for every agent, what the agent may do with your files and mail, and how to revoke it.',
   },
   {
     slug: 'claude-accounts',
-    title: 'Claude accounts',
+    title: 'Agent accounts',
     group: 'Use the console',
-    blurb: 'Several accounts and their usage, Auto-switch and Smart usage, the Console relay, and CLIProxy.',
+    blurb:
+      'Seven agents and their accounts, Sessions moving between agents, Auto-switch and Smart usage, the Console relay, and CLIProxy.',
   },
   {
     slug: 'data-flow',
     title: 'Data flow',
     group: 'Safety and data',
-    blurb: "What moves between your Mac, Anthropic's API and each Connector, and what your Mac keeps.",
+    blurb: "What moves between your Mac, each agent's provider and each Connector, and what your Mac keeps.",
   },
   {
     slug: 'safety',
@@ -365,7 +365,7 @@ const FOOTER = [
     links: [
       ['Overview', '/'],
       ['Monitor', '/docs/monitor/'],
-      ['Claude accounts', '/docs/claude-accounts/'],
+      ['Agent accounts', '/docs/claude-accounts/'],
       ['Connectors', '/docs/connectors/'],
       ['Safety', '/docs/safety/'],
     ],
@@ -408,7 +408,7 @@ const asset = (name) => `/assets/${name}${versions.has(name) ? `?v=${versions.ge
 
 export function layout({ title, description, url, body, bodyClass = '' }) {
   const full =
-    title === 'Ops Console' ? 'Ops Console: a local console on top of Claude Code' : `${title} · Ops Console`;
+    title === 'Ops Console' ? 'Ops Console: a local console for your coding agents' : `${title} · Ops Console`;
   const nav = NAV.map(
     ({ href, label }) =>
       `<a href="${href}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${label}</a>`,
@@ -468,7 +468,7 @@ ${body}
   <div class="wrap foot-grid">
     <div class="foot-about">
       <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
-      <p>A local console on top of Claude Code. It runs on your Mac, shows how your services are doing, and has the agent fix a failing route's code once you confirm its Report.</p>
+      <p>A local console for your coding agents. It runs on your Mac, shows how your services are doing, and has the agent fix a failing route's code once you confirm its Report.</p>
     </div>
     ${columns}
   </div>
@@ -568,7 +568,7 @@ export async function build() {
     layout({
       title: 'Ops Console',
       description:
-        'Ops Console is an open-source local console on top of Claude Code. It watches your services, and once you confirm a Report the agent fixes the code and the console opens the pull request.',
+        'Ops Console is an open-source local console for your coding agents. It watches your services, and once you confirm a Report the agent fixes the code and the console opens the pull request.',
       url: '/',
       body: home,
       bodyClass: 'home',

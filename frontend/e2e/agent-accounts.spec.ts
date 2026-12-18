@@ -362,13 +362,13 @@ test('the defaults for new sessions are the agent, its model, the effort and the
   await openMenu(page, defaults.getByRole('button', { name: 'Default agent' }));
   const agents = page.getByRole('listbox', { name: 'Default agent' });
   await expect(agents.getByRole('option')).toHaveText([
+    /Antigravity.*Sign in to an Antigravity account first/,
     /Claude Code/,
     /Codex.*Sign in to a Codex account first/,
+    /Cursor.*Sign in to a Cursor account first/,
+    /DeepSeek.*Sign in to a DeepSeek account first/,
     /Google Gemini.*Sign in to a Google Gemini account first/,
     /Grok.*Sign in to a Grok account first/,
-    /DeepSeek.*Sign in to a DeepSeek account first/,
-    /Antigravity.*Sign in to an Antigravity account first/,
-    /Cursor.*Sign in to a Cursor account first/,
   ]);
   await expect(agents.getByText(/arrives with its agent driver/)).toHaveCount(0);
   await expect(agents.getByRole('option', { name: /Codex/ })).toBeDisabled();
@@ -411,13 +411,13 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
   const grid = page.getByRole('region', { name: 'Add an account' });
   const card = grid.getByRole('button', { name: 'Add a Claude Code account' });
   await expect(grid.getByRole('listitem')).toHaveText([
+    /Antigravity\s*Browser sign-in · Sign-in link/,
     /Claude Code\s*Browser sign-in · Sign-in link/,
     /Codex\s*Browser sign-in · Sign-in link/,
+    /Cursor\s*Browser sign-in · Sign-in link/,
+    /DeepSeek\s*API key/,
     /Google Gemini\s*Browser sign-in · Sign-in link/,
     /Grok\s*Browser sign-in · Sign-in link/,
-    /DeepSeek\s*API key/,
-    /Antigravity\s*Browser sign-in · Sign-in link/,
-    /Cursor\s*Browser sign-in · Sign-in link/,
   ]);
   await expect(card).toContainText('Claude Code');
   await expect(card).toContainText('Browser sign-in · Sign-in link');
