@@ -51,7 +51,10 @@ const DEFAULTS = {
 type Urls = typeof DEFAULTS & { secret: string };
 
 function urls(endpoints: SignInEndpoints | undefined, secret: string | undefined): Urls {
-  if (!secret) throw new ClientSecretMissingError(`Google Gemini's OAuth client secret is not on this Mac`);
+  if (!secret)
+    throw new ClientSecretMissingError(
+      `Google Gemini's OAuth client secret is not on this Mac: sign the account in again to enter it`,
+    );
   return {
     authUrl: endpoint(endpoints, 'authUrl', DEFAULTS.authUrl),
     tokenUrl: endpoint(endpoints, 'tokenUrl', DEFAULTS.tokenUrl),

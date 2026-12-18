@@ -177,6 +177,31 @@ describe('Antigravity through the Claude Code harness', () => {
     expect(daemon.sdk.modelAnswers.at(-1)).toBe(429);
   });
 
+  it('says a sign-in with no client secret on this Mac needs one, and carries the run on on Claude Code', async () => {
+    const { daemon, claudeId } = await start();
+    const id = await addAntigravity(daemon, 'ag-one');
+    // Signed in before the secret was kept: its token ends, and the refresh needs a secret this Mac does not hold.
+    await daemon.app.get<Keychain>(KEYCHAIN).delete(`oauth-client:${Agent.Antigravity}`);
+    const signIns = daemon.app.get(AgentSignIns);
+    const tokens = await signIns.read(Agent.Antigravity, id);
+    if (tokens)
+      await signIns.save(Agent.Antigravity, id, { ...tokens, expires_at: new Date(Date.now() - 1000).toISOString() });
+    daemon.sdk.script({ callModel: {} });
+    daemon.sdk.script({ text: 'Claude took it.' });
+
+    expect(await converse(daemon, antigravitySession(daemon), 'hi')).toMatchObject({
+      state: 'idle',
+      agent: Agent.Claude,
+    });
+    const relay = (await api(daemon).get('/relay')).body.data as {
+      fallbacks: { account_id: string; reason: string }[];
+    };
+    expect(relay.fallbacks.find((one) => one.account_id === id)?.reason).toBe(
+      "Antigravity's OAuth client secret is not on this Mac: sign the account in again to enter it",
+    );
+    expect(claudeId).not.toBe('');
+  });
+
   it('refreshes a token Google refuses with 401 once; still refused, the account is skipped for the next', async () => {
     const { daemon, google } = await start();
     const first = await addAntigravity(daemon, 'ag-one');

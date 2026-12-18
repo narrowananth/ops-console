@@ -212,6 +212,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return account.agent === Agent.Claude ? this.accounts.configDir(account) : this.home;
   }
 
+  /** The accounts the relay skips now: their provider refused them within the cool-off (docs/specs/cross-agent-sessions.md). */
+  refusedNow(): ReadonlySet<string> {
+    return this.skipped();
+  }
+
   /** The accounts the relay skips now, as Anthropic refused them through it within the cool-off. */
   private skipped(): Set<string> {
     for (const [id, cooling] of this.cooling) if (cooling.until <= Date.now()) this.cooling.delete(id);

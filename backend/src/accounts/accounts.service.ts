@@ -1037,16 +1037,17 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /**
    * The account a Session of `agent` moves to before its run starts: when Auto-switch or Smart usage is on and no
-   * account of `agent` can take a run (each is used up, at its limit, signed out or off), the active account if it is
+   * account of `agent` can take a run (each is used up, at its limit, signed out, off, or `refused` by its provider now),
+   * the active account if it is
    * another agent's with room, else the best account of another agent; null when `agent` can run or none can take it.
    * Nothing is made active (docs/specs/cross-agent-sessions.md).
    */
-  carrierFor(agent: Agent): AccountRow | null {
+  carrierFor(agent: Agent, refused: ReadonlySet<string> = new Set()): AccountRow | null {
     if (!this.switching() || this.cliProxy.enabled()) return null;
     const now = new Date();
-    const own = this.order(new Set(), now, agent);
-    if (own.ranked.length + own.unread.length > 0 || this.spare(new Set(), now, agent).length > 0) return null;
-    const skip = new Set(this.rows(agent).map((row) => row.id));
+    const own = this.order(refused, now, agent);
+    if (own.ranked.length + own.unread.length > 0 || this.spare(refused, now, agent).length > 0) return null;
+    const skip = new Set([...refused, ...this.rows(agent).map((row) => row.id)]);
     const { ranked, unread } = this.order(skip, now);
     const open = [...ranked, ...unread];
     const active = this.activeRow();

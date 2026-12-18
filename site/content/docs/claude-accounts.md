@@ -23,12 +23,12 @@ The console runs the `cursor-agent` on your login PATH. When it is missing, the 
 Open Settings › Accounts. Add an account shows one card per agent, and a click on a card opens its sign-in options:
 
 - **Sign in in this browser.** The provider's sign-in page opens in a new tab, and the account signs in with the email and plan the provider names.
-- **Get a sign-in link.** The console shows the page to open on any device. Codex and Grok show a code to enter there. Claude Code, Google Gemini and Antigravity give you a field for the code the page shows, or the address it ended on.
+- **Get a sign-in link.** The console shows the page to open on any device. Codex and Grok show a code to enter there. Claude Code gives you a field for the code the page shows, or the address it ended on. Google Gemini and Antigravity have no link: Google's sign-in comes back to a page on this Mac, so they sign in in this browser.
 - **API key.** DeepSeek has no sign-in. Its card asks for an API key, and the console checks it with one read-only request before it keeps it.
 
 Google Gemini and Antigravity ask once for their OAuth client secret, with where Google publishes it, since this public project holds none. The console keeps it in the Keychain. Claude Code signs in through its own CLI. Cursor signs in with `cursor-agent login` in the account's own folder, which keeps that sign-in in a file there, so Cursor accounts never share one. Every other agent's tokens and keys stay in the Keychain.
 
-While a sign-in waits, its card reads Awaiting authorization. Cancel, or closing the dialog, removes an account that never signed in. When another sign-in is already waiting on the same port on this Mac, the browser sign-in fails and offers the link instead.
+While a sign-in waits, its card reads Awaiting authorization. Closing the dialog, or a click outside it, keeps the sign-in waiting in its account's row: Show link (Show sign-in for the other agents) opens it again. Delete sign-in, in the dialog or the row, stops it and removes an account that never signed in; one left waiting is removed once its link runs out. When another sign-in is already waiting on the same port on this Mac, the browser sign-in fails and offers the link instead.
 
 Each agent's accounts are listed in a group of their own, with Sign in again, Sign out, Use, Refresh, the enable switch and Remove. Claude Code and Codex accounts show their 5-hour and weekly usage. Antigravity, Cursor, DeepSeek, Google Gemini and Grok name no usage window, so their rows show none. The Usage tab of Settings shows the tokens, the estimated cost, the runs and the subagents recorded for each account, by day, by account, by kind of run and by subagent type, with the top spenders. Runs on agents other than Claude Code count in tokens, and their cost reads "—".
 
@@ -48,7 +48,7 @@ One account is active at a time, whatever its agent, and the others read Signed 
 
 ## Moving between agents
 
-A Session uses every account of its agent first. Only when none has room left, and Auto-switch or Smart usage is on, does a run that hit a limit move to the best-ranked account of another agent with room and carry on there. A Session also moves before a run starts when no account of its agent can take the run, because each is used up, at its limit, signed out or disabled. It moves to the active account's agent when that account has room, and otherwise to the best account of another agent. A run keeps its agent until it ends.
+A Session uses every account of its agent first. Only when none has room left, and Auto-switch or Smart usage is on, does a run that hit a limit move to the best-ranked account of another agent with room and carry on there. A run moves the same way when the provider refuses every account of its agent, or each is signed out. A Session also moves before a run starts when no account of its agent can take the run, because each is used up, at its limit, signed out, disabled or refused by its provider. It moves to the active account's agent when that account has room, and otherwise to the best account of another agent. A run keeps its agent until it ends.
 
 You can move a Session yourself, in any Session. The model picker has a rail of the agents you have signed in; pick another agent's model and the Session moves to that agent from its next run. While a run is going, the picker refuses another agent's model.
 

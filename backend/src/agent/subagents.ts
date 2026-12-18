@@ -42,6 +42,10 @@ export const SWITCHED_TEXT =
 export const MOVED_TEXT =
   'The agent before you ran out of tokens part-way through this turn, and you carry it on. Carry on from where it stopped.';
 
+/** A run whose agent's accounts were all refused or signed out, carried on by another agent. */
+export const REFUSED_TEXT =
+  'The agent before you could not go on with this turn: its accounts were refused. You carry it on. Carry on from where it stopped.';
+
 const CHECK_TEXT =
   'Before you or a subagent repeat a step that changes something, such as a file edit, a commit or a command that writes, check whether it already took effect.';
 

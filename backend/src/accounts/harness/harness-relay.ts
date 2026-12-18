@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
 import type { AccountRow, AccountsService } from '../accounts.service';
 import type { AgentSignIns } from '../sign-in/agent-sign-ins';
-import type { ProviderTokens } from '../sign-in/provider-sign-in';
+import { ClientSecretMissingError, type ProviderTokens } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, collectMessage, frame, isRecord, markedThinking, parseJson } from './anthropic';
 import type { HarnessRoutes } from './harness-routes';
 
@@ -69,9 +69,14 @@ export class HarnessRelay {
         return deny(response, 401, 'authentication_error', `no ${name} account is signed in and enabled`);
       }
       tried.add(account.id);
-      const tokens: ProviderTokens | null = await this.signIns.fresh(agent, account.id).catch(() => null);
+      // A sign-in that cannot be renewed says why, such as a Google client secret this Mac does not hold yet.
+      let unread = `its ${name} sign-in could not be read from the Keychain`;
+      const tokens: ProviderTokens | null = await this.signIns.fresh(agent, account.id).catch((error: unknown) => {
+        if (error instanceof ClientSecretMissingError) unread = error.message;
+        return null;
+      });
       if (tokens === null) {
-        this.hooks.skip(account, `its ${name} sign-in could not be read from the Keychain`);
+        this.hooks.skip(account, unread);
         continue;
       }
       let answer = await route.messages(request, tokens, signal);

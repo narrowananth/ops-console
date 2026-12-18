@@ -8,6 +8,7 @@ import {
   Effort,
   ErrorCode,
   FailureClass,
+  HARNESS_AGENTS,
   type Message,
   type Part,
   RunOutcome,
@@ -73,7 +74,7 @@ import {
 } from './sessions.service';
 import type { SetupTools } from './setup-tools';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
-import { type CutSubagent, carryOnText, MOVED_TEXT, SWITCHED_TEXT } from './subagents';
+import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
 import { Transcripts } from './transcripts';
 
 /** When to look for Claude Code's name for a new Session after its first run ends. */
@@ -659,7 +660,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (!kind) throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session cannot run`);
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
-    const carrier = this.accounts.carrierFor(this.agentOfSession(session));
+    const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow());
     if (carrier !== null) {
       this.moveSession(sessionId, carrier);
       return this.begin(sessionId, text, onFinish, onPart, options);
@@ -1139,7 +1140,20 @@ export class AgentRuntime implements OnModuleDestroy {
               ? this.accounts.signInFailed(account.id)
               : null;
         const limited = result === ErrorCode.RateLimited && !proxied;
-        if (limited && next === null) next = await this.accounts.switchAcross(tried, agent);
+        // Every account of the agent refused (a harness agent's, by its provider through the relay) or signed out (a
+        // Codex or Cursor run): no account of the agent can carry the run, so another agent's does, as on a limit.
+        const refusedAll =
+          !proxied &&
+          next === null &&
+          ((result === ErrorCode.UpstreamFailed &&
+            HARNESS_AGENTS.includes(agent) &&
+            !this.accounts.anyUsable(this.relay.refusedNow(), agent)) ||
+            (result === ErrorCode.Unauthorized &&
+              agent !== Agent.Claude &&
+              !this.accounts.anyUsable(new Set([...tried, ...this.relay.refusedNow()]), agent)));
+        if ((limited || refusedAll) && next === null) {
+          next = await this.accounts.switchAcross(new Set([...tried, ...this.relay.refusedNow()]), agent);
+        }
         if (limited && next === null && agent === Agent.Claude) {
           this.noteEarliestReset(run);
           allUsedUp = this.accounts.switching();
@@ -1163,7 +1177,7 @@ export class AgentRuntime implements OnModuleDestroy {
           // Another agent's store cannot resume this one's subagents by id.
           const cut = this.interruptSubagents(run);
           const carry = carryOnText(
-            MOVED_TEXT,
+            limited ? MOVED_TEXT : REFUSED_TEXT,
             runsOnClaudeCode(agent) === runsOnClaudeCode(next.agent) ? cut : [],
             true,
           );

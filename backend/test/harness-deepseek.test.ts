@@ -409,8 +409,9 @@ describe('DeepSeek through the Claude Code harness', () => {
     expect(relay.fallbacks.map((one) => one.account_id)).toEqual([first]);
   });
 
-  it('ends the run at once with DeepSeek’s reason when every account is refused, and again on the next run', async () => {
-    const { daemon, deepseek } = await start();
+  it('ends the run at once with DeepSeek’s reason when every account is refused and no other agent has room', async () => {
+    const { daemon, deepseek, claudeId } = await start();
+    await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false });
     await addDeepSeek(daemon, 'sk-ds-one');
     deepseek.broke.add('sk-ds-one');
     daemon.sdk.script({ callModel: {} });
@@ -422,6 +423,19 @@ describe('DeepSeek through the Claude Code harness', () => {
     expect((await converse(daemon, id, 'again')).state).toBe('failed');
     expect(daemon.sdk.modelAnswers).toEqual([400, 400]);
     expect(deepseek.completions().map(keyOf)).toEqual(['sk-ds-one']);
+  });
+
+  it('moves the run to Claude Code when DeepSeek refuses every account, and starts the next run there', async () => {
+    const { daemon, deepseek } = await start();
+    await addDeepSeek(daemon, 'sk-ds-one');
+    deepseek.broke.add('sk-ds-one');
+    daemon.sdk.script({ callModel: {} });
+    daemon.sdk.script({ text: 'Claude took it.' });
+    const id = deepSeekSession(daemon);
+
+    expect(await converse(daemon, id, 'hi')).toMatchObject({ state: 'idle', agent: Agent.Claude });
+    expect(daemon.sdk.calls[1]?.prompt).toMatch(/^The agent before you could not go on with this turn/);
+    expect(daemon.sdk.calls[1]?.options.resume).toBe(daemon.sdk.calls[0]?.sessionId);
   });
 
   it("lists DeepSeek's models from its /models, and the console's own when that fails", async () => {
