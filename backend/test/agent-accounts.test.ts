@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { WsEvent } from '@ops-console/shared';
+import { Model, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { type AgentDaemon, api, converse, gate, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
@@ -61,12 +61,56 @@ async function pollUsage(daemon: AgentDaemon, usage: [string, number, number][])
 const switched = (events: WsEvent[]) =>
   events.flatMap((event) => (event.event === 'account.switched' ? [event.data] : []));
 
+describe('agents', () => {
+  it("names each account's agent, and lists models only of agents with a signed-in account", async () => {
+    const fresh = await start({ signedIn: false });
+    expect((await api(fresh).get('/agent-accounts/models')).body.data).toEqual([]);
+
+    const daemon = await start();
+    const list = await accounts(daemon);
+    expect(list.data.map((one) => one.agent)).toEqual(['claude']);
+    const models = (await api(daemon).get('/agent-accounts/models')).body.data as { id: string; agent: string }[];
+    expect(models.map((one) => one.id)).toEqual([Model.Opus, Model.Sonnet, Model.Haiku, Model.Fable]);
+    expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
+  });
+
+  it('shows a Session with no agent before its first run, and what its agent supports', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const session = (await api(daemon).get(`/sessions/${id}`)).body.data;
+    expect(session).toMatchObject({ agent: null, supports: { edit: true, warm: true } });
+  });
+});
+
 describe('a fresh install', () => {
   it('has no Claude account and no active account', async () => {
     const daemon = await start({ signedIn: false });
     expect(await accounts(daemon)).toEqual({
       data: [],
-      meta: { next_cursor: null, active_account_id: null, smart_pick: null, removed: [] },
+      meta: {
+        next_cursor: null,
+        active_account_id: null,
+        smart_pick: null,
+        active_by_agent: {
+          claude: null,
+          codex: null,
+          gemini: null,
+          grok: null,
+          deepseek: null,
+          antigravity: null,
+          cursor: null,
+        },
+        smart_pick_by_agent: {
+          claude: null,
+          codex: null,
+          gemini: null,
+          grok: null,
+          deepseek: null,
+          antigravity: null,
+          cursor: null,
+        },
+        removed: [],
+      },
     });
   });
 
@@ -109,6 +153,24 @@ describe('the first account', () => {
       next_cursor: null,
       active_account_id: list.data[0]?.id,
       smart_pick: null,
+      active_by_agent: {
+        claude: list.data[0]?.id,
+        codex: null,
+        gemini: null,
+        grok: null,
+        deepseek: null,
+        antigravity: null,
+        cursor: null,
+      },
+      smart_pick_by_agent: {
+        claude: null,
+        codex: null,
+        gemini: null,
+        grok: null,
+        deepseek: null,
+        antigravity: null,
+        cursor: null,
+      },
       removed: [],
     });
   });

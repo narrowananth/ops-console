@@ -47,7 +47,7 @@ const ALERT_BATCH = 200;
 const LABELS: Record<StorageKind, string> = {
   database: 'Database',
   session_worktrees: 'Session worktrees',
-  transcripts: 'Claude transcripts',
+  transcripts: 'Agent transcripts',
   attachments: 'Attached files',
   anonymous: 'Sessions without a Repo',
   outputs: 'Files the agent made',

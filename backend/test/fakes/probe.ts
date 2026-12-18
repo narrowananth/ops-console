@@ -41,7 +41,7 @@ export class FakeProbe implements Probe {
   async one(configDir: string, server: OneServer): Promise<ProbedServer> {
     this.ones += 1;
     this.asked.push(configDir);
-    if (this.broken.has(configDir)) throw new Error('Claude did not answer');
+    if (this.broken.has(configDir)) throw new Error('The agent did not answer');
     this.afterProbe?.();
     return this.read(configDir, server.name);
   }
@@ -56,7 +56,7 @@ export class FakeProbe implements Probe {
     } finally {
       this.running -= 1;
     }
-    if (this.broken.has(configDir)) throw new Error('Claude did not answer');
+    if (this.broken.has(configDir)) throw new Error('The agent did not answer');
     this.afterProbe?.();
     const project = (await readProject(cwd)).filter(({ name }) => this.approved.has(`${configDir}\n${name}`));
     return [...(await readRegistered(configDir, cwd)), ...project].map(({ name }) => this.read(configDir, name));

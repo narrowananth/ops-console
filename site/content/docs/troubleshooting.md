@@ -102,11 +102,11 @@ The call waited 60 seconds for the Keychain and gave up. An answer that comes la
 
 The call waited 90 seconds for the Keychain handover to move its item. The handover keeps running in the background. Wait for it, then retry.
 
-### Accounts & Privacy says the handover was refused
+### Settings says the handover was refused
 
 `Handover refused: previous app failed its check`
 
-The On this machine section gives a reason, such as `it is not an app bundle` or `its bundle fails codesign --verify --strict`. The items stay with the previous version's app, so macOS may ask for the login password once per item. Fix or delete the previous version's folder under `~/.ops-console/versions`, then run `ops-console stop` and `ops-console start`. The check runs again on the start.
+The On this machine section of Settings › General gives a reason, such as `it is not an app bundle` or `its bundle fails codesign --verify --strict`. The items stay with the previous version's app, so macOS may ask for the login password once per item. Fix or delete the previous version's folder under `~/.ops-console/versions`, then run `ops-console stop` and `ops-console start`. The check runs again on the start.
 
 ## Permissions
 
@@ -114,7 +114,7 @@ The On this machine section gives a reason, such as `it is not an app bundle` or
 
 `The agent cannot read protected folders until you turn this on in System Settings.`
 
-On Accounts & Privacy, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
+In Settings › General, under On this machine, choose Open System Settings. Drag Ops Console from the Finder window into the Full Disk Access list and switch it on. Then run `ops-console stop` and `ops-console start`.
 
 ## Integrations
 
@@ -154,7 +154,7 @@ Install the MCP Server plugin on Jenkins, upgrading Jenkins first if it is older
 
 ### An integration reads `no signed-in Claude account`
 
-The Claude Code folder your runs use does not register that MCP Server. Press Reconnect on the Connector, or on the MCP Server, to add it at once. The console also adds every missing server to each folder when it starts and whenever CLIProxy turns on or off. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
+The Claude Code folder your Claude Code and harness agent runs use does not register that MCP Server. Press Reconnect on the Connector, or on the MCP Server, to add it at once. The console also adds every missing server to each folder when it starts and whenever CLIProxy turns on or off. An integration Claude Code signs in to, such as Figma or Slack, then asks for one sign-in in that folder.
 
 ## When it is not here
 

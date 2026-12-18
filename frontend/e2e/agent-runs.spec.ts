@@ -28,6 +28,8 @@ const session = (id: string, extra: Record<string, unknown> = {}) => ({
   model: 'claude-sonnet-5-5',
   effort: 'high',
   access_mode: 'supervised',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: 'r1',
   branch: `feat/${id}`,
@@ -627,6 +629,7 @@ const ACCOUNT = (id: string, email: string, extra: Record<string, unknown> = {})
   label: email,
   position: 0,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email,
@@ -653,7 +656,30 @@ async function routeLimitRun(page: Page) {
           ACCOUNT('acc1', 'dev@example.com', { is_active: true }),
           ACCOUNT('acc2', 'other@example.com', { five_hour_pct: 5 }),
         ],
-        meta: { next_cursor: null, active_account_id: 'acc1', smart_pick: null, removed: [] },
+        meta: {
+          next_cursor: null,
+          active_account_id: 'acc1',
+          smart_pick: null,
+          active_by_agent: {
+            claude: 'acc1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          removed: [],
+        },
       },
     }),
   );
@@ -816,6 +842,24 @@ const routeAccounts = (page: Page) =>
           next_cursor: null,
           active_account_id: 'acc1',
           smart_pick: null,
+          active_by_agent: {
+            claude: 'acc1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
           removed: [
             {
               id: 'gone',
@@ -929,7 +973,8 @@ test('a failed run says why up front, its failed subagent too, and the opened ru
       .filter({ hasText: new RegExp(`^${name}`) })
       .locator('dd');
   // The run ran on the second account; the Session uses the first now.
-  await expect(value('Ran on')).toHaveText('other@example.com');
+  await expect(value('Ran on')).toHaveText('other@example.comClaude Code');
+  await expect(value('Ran on').getByTitle('Claude Code')).toBeVisible();
   await expect(value('Ran on')).toHaveAttribute('title', 'The Session uses dev@example.com now.');
   await expect(value('Purpose')).toHaveText('Your message');
   await expect(value('Models used')).toHaveText('Sonnet 80% · Haiku 20%');
@@ -1397,7 +1442,7 @@ test('Insights adds up the range, every mark filters every panel, and a failed c
   await expect(region('By work')).toContainText('Your messages (chat)');
   await expect(region('Latest failures')).toContainText('in fork abcdef1');
   await expect(region('Repos')).toContainText('Deleted Sessions');
-  await expect(region('Models')).toContainText('claude-sonnet-5-5');
+  await expect(region('Models')).toContainText('Claude Sonnet 5.5');
   await expect(region('Every split')).toHaveCount(0);
 
   // A subagent row filters every panel; its chip removes it, and Esc clears them all.
@@ -1750,4 +1795,20 @@ test('an ended run has no now line', async ({ page }) => {
   await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
   await expect(page.getByTestId('timeline')).toBeVisible();
   await expect(page.getByTestId('now-line')).toHaveCount(0);
+});
+
+test('a Codex run reads its cost as "—", as Codex runs are not priced, and a Claude run still in dollars', async ({
+  page,
+}) => {
+  await routeRuns(page, [
+    run('codex', { cost_usd: 0, tokens: 12_000 }, { agent: 'codex', model: 'gpt-6-luna' }),
+    run('claude', { cost_usd: 0.42, tokens: 30_000 }),
+  ]);
+  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
+
+  const card = (name: string) =>
+    page.locator('ul > li').filter({ has: page.getByRole('link', { name: `Session · task ${name}` }) });
+  await expect(card('codex')).toContainText('12k tok · —');
+  await expect(card('codex')).not.toContainText('$0.00');
+  await expect(card('claude')).toContainText('30k tok · $0.42');
 });

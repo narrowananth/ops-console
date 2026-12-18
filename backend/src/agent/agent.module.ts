@@ -4,7 +4,9 @@ import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
+import { HarnessRoutes } from '../accounts/harness/harness-routes';
 import { RelayController } from '../accounts/relay.controller';
+import { AgentSignIns, SIGN_IN_ENDPOINTS } from '../accounts/sign-in/agent-sign-ins';
 import { USAGE_SOURCE } from '../accounts/usage-source';
 import { ActionLogController, ApprovalsController } from '../action-log/action-log.controller';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -16,6 +18,16 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
+import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
+import { AgentDrivers } from './drivers/agent-drivers';
+import { ClaudeDriver } from './drivers/claude-driver';
+import { CodexDriver } from './drivers/codex-driver';
+import { CodexModels } from './drivers/codex-models';
+import { ConsoleTools } from './drivers/console-tools';
+import { CursorDriver } from './drivers/cursor-driver';
+import { HarnessModels } from './drivers/harness-models';
+import { OperatorWaits } from './drivers/operator-waits';
+import { RunHost } from './drivers/run-host';
 import { LocalToolsNote } from './local-tools-note';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
@@ -59,11 +71,15 @@ export class AgentModule {
         SkillsController,
         SkillPacksController,
         SkillMenuController,
+        ConsoleToolsBridgeController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
         { provide: USAGE_SOURCE, useValue: config.usage },
         ...(config.relay ? [{ provide: RELAY_CONFIG, useValue: config.relay }] : []),
+        ...(config.signIns ? [{ provide: SIGN_IN_ENDPOINTS, useValue: config.signIns }] : []),
+        AgentSignIns,
+        HarnessRoutes,
         ConsoleRelay,
         RunRegistry,
         SessionKinds,
@@ -88,6 +104,16 @@ export class AgentModule {
         RunFailures,
         RunAnalytics,
         ResumeAtReset,
+        ConsoleTools,
+        ConsoleToolsBridges,
+        RunHost,
+        OperatorWaits,
+        ClaudeDriver,
+        CodexModels,
+        CodexDriver,
+        CursorDriver,
+        HarnessModels,
+        AgentDrivers,
         AgentRuntime,
         TriggersService,
         SkillsService,

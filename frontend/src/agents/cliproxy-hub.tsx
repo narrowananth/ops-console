@@ -25,8 +25,8 @@ const INPUT =
   'w-60 rounded-md border border-divider bg-card px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-accent-400';
 
 /**
- * Claude account hub: the console's own accounts, or CLIProxy. On, runs sign in to Claude through CLIProxy's API key
- * and CLIProxy picks the account and tracks the quota.
+ * CLIProxy, first on Settings › Accounts: who signs Claude Code runs in, the console's own accounts
+ * or CLIProxy. On, runs sign in to Claude through CLIProxy's API key and CLIProxy picks the account and tracks the quota.
  */
 export function CliProxyHub({ hub }: { hub: CliProxy }) {
   const patch = usePatchSettings();
@@ -46,8 +46,8 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
 
   return (
     <Section
-      title="Claude account hub"
-      sub="Who signs the agent in to Claude: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage."
+      title="CLIProxy"
+      sub="Who signs every agent in: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage. DeepSeek pauses while CLIProxy is on."
     >
       <div className="divide-y divide-line">
         {mode === 'relay' && relay && !relay.serving && relay.fallbacks.length > 0 && (

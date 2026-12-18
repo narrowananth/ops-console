@@ -14,7 +14,7 @@ root=$(cd "$(dirname "$self")/.." && pwd -P)
 export UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-16}
 case ${1:-} in
   # The helpers hold Keychain secrets: no loader variable a caller set may run code of its own beside them.
-  mcp-exec | google-mcp | hosted-mcp)
+  mcp-exec | google-mcp | hosted-mcp | console-mcp)
     unset NODE_OPTIONS NODE_PATH
     for name in $(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
     ;;
@@ -38,6 +38,11 @@ case ${1:-} in
   hosted-mcp)
     shift
     exec "$root/node/bin/node" "$root/app/hosted-mcp.js" "$@"
+    ;;
+  # The Console tools bridge: a Codex run's console tools, run by the daemon with the run's key.
+  console-mcp)
+    shift
+    exec "$root/node/bin/node" "$root/app/console-mcp.js" "$@"
     ;;
 esac
 exec "$root/node/bin/node" "$root/cli/ops-console.js" "$@"

@@ -6,7 +6,7 @@ import { checkedFor, checkedLook } from './status';
 const section = 'flex items-center gap-3 border-b border-line px-5 py-3.5';
 
 /**
- * The Claude accounts that still need a per-account sign-in another account already holds, such as one added since:
+ * The agent accounts that still need a per-account sign-in another account already holds, such as one added since:
  * the row asks for them. Empty for every other server.
  */
 export function accountsToSignIn(server: McpServer | undefined): string[] {
@@ -50,8 +50,8 @@ export function SignInSection({ server }: { server: McpServer }) {
         <div className="font-semibold">Sign-in</div>
         <div className="text-neutral-700">
           {signIn.holder === SignInHolder.Console
-            ? 'Ops Console signed in once. Every Claude account and CLIProxy use this sign-in.'
-            : 'Claude Code keeps this sign-in in each Claude account.'}
+            ? 'Ops Console signed in once. Every agent account and CLIProxy use this sign-in.'
+            : 'Claude Code keeps this sign-in in each Claude Code account.'}
         </div>
         {signIn.holder === SignInHolder.PerAccount && (
           <div className="text-neutral-700">
@@ -71,7 +71,7 @@ export function SignInSection({ server }: { server: McpServer }) {
           <div className="flex-1">
             <div className="font-semibold">Use for every account</div>
             <div className="text-xs text-neutral-700">
-              Signs in once in your browser. Every Claude account, one added later and CLIProxy use it, and switching
+              Signs in once in your browser. Every agent account, one added later and CLIProxy use it, and switching
               account keeps it.
             </div>
           </div>

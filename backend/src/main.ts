@@ -24,6 +24,7 @@ import { KeychainHandoverTracker } from './keychain/handover-state';
 import { LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineModule } from './machine/machine.module';
+import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
 import { MonitorModule } from './monitor/monitor.module';
@@ -169,7 +170,7 @@ const daemon = await startDaemon({
     HealthWatchModule.forRoot(),
     McpServersModule.forRoot({
       probe: new SdkProbe(),
-      launcher: env.OPS_CONSOLE_LAUNCHER ?? path.join(homedir(), '.ops-console', 'current', 'bin', 'ops-console'),
+      launcher: defaultLauncher(),
       hosted: {},
       claudeCredentials: new MacClaudeCredentials(),
     }),

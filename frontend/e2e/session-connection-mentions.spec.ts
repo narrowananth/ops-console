@@ -33,6 +33,8 @@ const session = (overrides: Record<string, unknown> = {}) => ({
   model: 'claude-opus-5-5',
   effort: 'medium',
   access_mode: 'full',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: null,
   branch: null,

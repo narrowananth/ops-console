@@ -11,6 +11,8 @@ import type {
   SDKPermissionDenial,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
+import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
+import { SseParser } from '../../src/accounts/harness/sse';
 import type { AgentSdk } from '../../src/agent/agent-sdk';
 
 type RateLimit = {
@@ -45,6 +47,12 @@ export type Step =
   | { signInExpired: true }
   /** Claude Code calls the API at `ANTHROPIC_BASE_URL`, when set, and ends the run as an authentication failure when it is refused. */
   | { callApi: true }
+  /**
+   * Claude Code asks the run's model at `ANTHROPIC_BASE_URL`, streamed, with a system prompt and `tools`, and runs each
+   * tool call the answer makes (its result `ok`) until an answer makes none. A refused request ends the run as Claude
+   * Code ends it: a 429 as a limit, a 401 or 403 as a failed sign-in, anything else as an API error.
+   */
+  | { callModel: { tools?: { name: string; description: string; input_schema: object }[] } }
   /** The model's API answers with an error, as Claude Code's API-error message and failed result say; the run ends. */
   | { apiError: { code: string; text: string } }
   /** Claude Code fails mid-run with no API error: an `error_during_execution` result; the run ends. */
@@ -107,6 +115,8 @@ export class FakeAgentSdk implements AgentSdk {
   /** Tool calls that ran, with the input they ran with. */
   readonly ran: { tool: string; input: Record<string, unknown> }[] = [];
   private readonly scripts: Step[][] = [];
+  /** The status of each model request a `callModel` step made. */
+  readonly modelAnswers: number[] = [];
   /** What the next runs' `init` message says about MCP servers. */
   mcpServers: { name: string; status: string }[] = [];
   /** Each `rewindFiles` call, and what the next one answers. */
@@ -374,6 +384,74 @@ export class FakeAgentSdk implements AgentSdk {
             session_id: sessionId,
           });
           return;
+        }
+      } else if ('callModel' in step) {
+        const base = options.env?.ANTHROPIC_BASE_URL;
+        if (!base) throw new Error('Claude Code has no API to call');
+        const messages: unknown[] = [{ role: 'user', content: prompt }];
+        for (let turn = 0; turn < 5; turn++) {
+          const answer = await abortable(
+            fetch(`${base}/v1/messages?beta=true`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${options.env?.ANTHROPIC_AUTH_TOKEN}`,
+                'content-type': 'application/json',
+                'anthropic-version': '2023-06-01',
+              },
+              body: JSON.stringify({
+                model: options.model,
+                max_tokens: 32_000,
+                stream: true,
+                system: [{ type: 'text', text: 'You are Claude Code.' }],
+                messages,
+                tools: step.callModel.tools ?? [],
+              }),
+            }),
+          );
+          this.modelAnswers.push(answer.status);
+          const body = await answer.text();
+          if (!answer.ok) {
+            const error =
+              answer.status === 429
+                ? 'rate_limit'
+                : answer.status === 401 || answer.status === 403
+                  ? 'authentication_failed'
+                  : 'unknown';
+            const said = `API Error: ${answer.status} ${body}`;
+            yield await assistant([{ type: 'text', text: said }], { error });
+            yield sdk({
+              type: 'result',
+              subtype: 'success',
+              is_error: true,
+              result: said,
+              permission_denials: denials,
+              session_id: sessionId,
+            });
+            return;
+          }
+          const parser = new SseParser();
+          const events = [...parser.push(body), ...parser.end()].map((event) => ({
+            event: event.event ?? '',
+            data: parseJson(event.data) as Record<string, unknown>,
+          }));
+          const message = collectMessage(events);
+          const content = message.content as { type: string; id?: string; name?: string; input?: unknown }[];
+          const usage = message.usage as Record<string, number>;
+          yield sdk({
+            type: 'assistant',
+            message: { id: message.id, role: 'assistant', model: message.model, content, usage },
+            parent_tool_use_id: null,
+            uuid: await write('assistant', content),
+            session_id: sessionId,
+          });
+          const calls = content.filter((block) => block.type === 'tool_use');
+          if (calls.length === 0) break;
+          const results = calls.map((call) => {
+            this.ran.push({ tool: String(call.name), input: call.input as Record<string, unknown> });
+            return { type: 'tool_result', tool_use_id: call.id, content: 'ok' };
+          });
+          await write('user', results);
+          messages.push({ role: 'assistant', content }, { role: 'user', content: results });
         }
       } else if ('signInExpired' in step) {
         yield await assistant(

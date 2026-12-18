@@ -1,20 +1,26 @@
 import {
   type AccountUsageReport,
+  AGENT_NAME,
+  Agent,
   accountNameOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
+  RUNNABLE_AGENTS,
   UsageRange,
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { RemovedChip } from '../agent-runs/failure-look';
-import { money, tokens } from '../agent-runs/run-look';
+import { accountCostText, money, tokens } from '../agent-runs/run-look';
 import { workLabel } from '../agent-runs/work';
+import { AgentBadge } from '../components/ui/agent-badge';
+import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
 import { DayBars } from '../components/ui/day-bars';
 import { useAccountUsage, useAgentAccounts, useCliProxy } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { AllDisabledBanner, allDisabled } from './account-switch';
+import { AGENTS } from './options';
 import { UsageBar } from './usage-bar';
 
 const RANGES = [
@@ -114,7 +120,8 @@ function Figure({ label, value, sub }: { label: string; value: string; sub: stri
   );
 }
 
-function Figures({ report }: { report: AccountUsageReport }) {
+/** `split`: the raw token kinds belong to this report's accounts; an agent's slice of the whole has no such split. */
+function Figures({ report, split = true }: { report: AccountUsageReport; split?: boolean }) {
   const { totals } = report;
   const cache = totals.tokens.cache_read + totals.tokens.cache_write;
   const perDay = totals.runs / Math.max(report.days.length, 1);
@@ -123,7 +130,11 @@ function Figures({ report }: { report: AccountUsageReport }) {
       <Figure
         label="Tokens"
         value={tokens(totals.total_tokens)}
-        sub={`in ${tokens(totals.tokens.input)} · out ${tokens(totals.tokens.output)} · cache ${tokens(cache)}`}
+        sub={
+          split
+            ? `in ${tokens(totals.tokens.input)} · out ${tokens(totals.tokens.output)} · cache ${tokens(cache)}`
+            : 'across these accounts'
+        }
       />
       <Figure label="Estimated cost" value={money(totals.cost_usd)} sub="at API prices, not billed" />
       <Figure
@@ -148,9 +159,12 @@ function DayChart({
   oneAccount,
   order,
   accountLabel,
+  partial = false,
 }: {
   report: AccountUsageReport;
   oneAccount: boolean;
+  /** An agent's slice: a day's run count covers every account, so it is left out. */
+  partial?: boolean;
   order: string[];
   accountLabel: (id: string | null) => string;
 }) {
@@ -204,7 +218,7 @@ function DayChart({
         label: dayLabel(day.date),
         short: dayLabel(day.date, long),
         total: day.cost_usd,
-        extra: [`${day.runs} runs`],
+        extra: partial ? [] : [`${day.runs} runs`],
         parts: oneAccount
           ? day.by_work.map((one) => ({
               key: one.work,
@@ -241,10 +255,13 @@ function AccountTable({
   report,
   order,
   activeId,
+  agentOfAccount,
 }: {
   report: AccountUsageReport;
   order: string[];
   activeId: string | null;
+  /** The agent an account runs; an account of an agent other than Claude Code reads "—", as its runs are not priced. */
+  agentOfAccount: (id: string | null) => Agent | null;
 }) {
   const total = report.totals.cost_usd;
   const rows = [
@@ -288,6 +305,9 @@ function AccountTable({
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <Swatch paint={accountPaint(one.account_id, order)} />
                   {one.label}
+                  {agentOfAccount(one.account_id) !== null && (
+                    <AgentBadge agent={agentOfAccount(one.account_id) ?? Agent.Claude} />
+                  )}
                   {one.removed && <RemovedChip />}
                   {one.account_id !== null && one.account_id === activeId && one.enabled && (
                     <Pill tone="ok">ACTIVE</Pill>
@@ -303,7 +323,7 @@ function AccountTable({
               </td>
               <td className={td}>{share(one.cost_usd).toFixed(0)}%</td>
               <td className={td}>{tokens(one.tokens)}</td>
-              <td className={td}>{money(one.cost_usd)}</td>
+              <td className={td}>{accountCostText(one.cost_usd, agentOfAccount(one.account_id))}</td>
               <td className={td}>{one.runs}</td>
               <td className={td}>{one.subagents}</td>
             </tr>
@@ -312,7 +332,11 @@ function AccountTable({
             <td className={td}>All accounts</td>
             <td className={td}>{total === 0 ? '0%' : '100%'}</td>
             <td className={td}>{tokens(report.totals.total_tokens)}</td>
-            <td className={td}>{money(total)}</td>
+            <td className={td}>
+              {rows.length > 0 && rows.every((one) => (agentOfAccount(one.account_id) ?? Agent.Claude) !== Agent.Claude)
+                ? '—'
+                : money(total)}
+            </td>
             <td className={td}>{report.totals.runs}</td>
             <td className={td}>{report.totals.subagents}</td>
           </tr>
@@ -339,6 +363,7 @@ function AccountHeader({ account }: { account: ClaudeAccount }) {
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <strong className="font-mono text-[13px]">{account.label}</strong>
+          <AgentBadge agent={account.agent} />
           {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
           <Pill tone={account.enabled ? 'ok' : 'off'}>{account.enabled ? 'ENABLED' : 'DISABLED'}</Pill>
         </div>
@@ -368,23 +393,59 @@ function AccountHeader({ account }: { account: ClaudeAccount }) {
   );
 }
 
-/** The Usage tab: what the agents spent on each Claude account, for a range, all accounts or one. */
+/**
+ * The all-accounts report narrowed to some accounts: their rows, each day's cost on them, and the totals they add up to.
+ * A day's work split and run count cover every account, so they are left out.
+ */
+function narrow(report: AccountUsageReport, ids: Set<string>): AccountUsageReport {
+  const mine = (id: string | null) => id !== null && ids.has(id);
+  const accounts = report.accounts.filter((one) => mine(one.account_id));
+  const add = (pick: (one: (typeof accounts)[number]) => number) => accounts.reduce((sum, one) => sum + pick(one), 0);
+  return {
+    ...report,
+    accounts,
+    days: report.days.map((day) => {
+      const by_account = day.by_account.filter((one) => mine(one.account_id));
+      return { ...day, by_account, by_work: [], cost_usd: by_account.reduce((sum, one) => sum + one.cost_usd, 0) };
+    }),
+    totals: {
+      ...report.totals,
+      total_tokens: add((one) => one.tokens),
+      cost_usd: add((one) => one.cost_usd),
+      runs: add((one) => one.runs),
+      subagents: add((one) => one.subagents),
+    },
+  };
+}
+
+/** The Usage tab: what the agents spent on each agent account, for a range, all accounts or one. */
 export function AccountUsageView({
   account,
+  agent,
   range,
   onChange,
   onOpenAccounts,
 }: {
   account: string | null;
+  /** An agent whose accounts the page is narrowed to. */
+  agent: string | null;
   range: string | null;
-  onChange: (next: { account?: string | null; range?: string | null }) => void;
+  onChange: (next: { account?: string | null; agent?: string | null; range?: string | null }) => void;
   onOpenAccounts: () => void;
 }) {
   const accounts = useAgentAccounts(true);
   const hub = useCliProxy(true);
-  const list = accounts.data?.data ?? [];
+  // Runs, and so spending, are on the agents the console runs Sessions on.
+  const list = (accounts.data?.data ?? []).filter((one) => RUNNABLE_AGENTS.includes(one.agent));
+  const all = accounts.data?.data ?? [];
+  // The agents with accounts, in `Agent` order: the filter chips.
+  const agents = AGENTS.filter((one) => all.some((it) => it.agent === one));
+  const pickedAgent = agents.find((one) => one === agent) ?? null;
   const picked =
-    account === 'none' || account === CLIPROXY_ACCOUNT_ID || list.some((one) => one.id === account) ? account : null;
+    pickedAgent === null &&
+    (account === 'none' || account === CLIPROXY_ACCOUNT_ID || list.some((one) => one.id === account))
+      ? account
+      : null;
   const current = rangeOf(range);
   const usage = useAccountUsage(current, picked);
   // Which buckets exist comes from the all-accounts read, which is the same request when it is the one shown.
@@ -394,7 +455,11 @@ export function AccountUsageView({
   const proxied = hub.data?.data.enabled ?? false;
   const sorted = ascending(list, (one) => one.label);
   const order = sorted.map((one) => one.id);
-  const report = usage.data;
+  // An agent's slice of the all-accounts report: its accounts only.
+  const report =
+    usage.data && pickedAgent !== null
+      ? narrow(usage.data, new Set(all.filter((one) => one.agent === pickedAgent).map((one) => one.id)))
+      : usage.data;
   const labelOf = (id: string | null) => accountNameOf(id, list, accounts.data?.meta.removed ?? []).name;
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
   const allTime = current === UsageRange.All;
@@ -404,32 +469,34 @@ export function AccountUsageView({
     <div>
       {allDisabled(list) && <AllDisabledBanner onOpenAccounts={onOpenAccounts} />}
       <div className="flex flex-wrap items-center gap-3">
-        <fieldset aria-label="Account" className="m-0 min-w-0 border-0 p-0 flex flex-wrap gap-1.5">
+        <fieldset aria-label="Agent" className="m-0 min-w-0 border-0 p-0 flex flex-wrap gap-1.5">
           <button
             type="button"
-            aria-pressed={picked === null}
-            onClick={() => onChange({ account: null })}
-            className={chip(picked === null)}
+            aria-pressed={picked === null && pickedAgent === null}
+            onClick={() => onChange({ account: null, agent: null })}
+            className={chip(picked === null && pickedAgent === null)}
           >
-            All accounts
+            All agents
           </button>
-          {sorted.map((one) => (
+          {agents.map((one) => (
             <button
-              key={one.id}
+              key={one}
               type="button"
-              aria-pressed={picked === one.id}
-              onClick={() => onChange({ account: one.id })}
-              className={chip(picked === one.id)}
+              aria-pressed={pickedAgent === one}
+              onClick={() => onChange({ account: null, agent: one })}
+              className={chip(pickedAgent === one)}
             >
-              <Swatch paint={accountPaint(one.id, order)} />
-              {one.label}
+              <span aria-hidden className="inline-flex">
+                <BrandIcon brand={AGENT_BRAND[one]} size="xxs" />
+              </span>
+              {AGENT_NAME[one]}
             </button>
           ))}
           {(hasProxy || picked === CLIPROXY_ACCOUNT_ID) && (
             <button
               type="button"
               aria-pressed={picked === CLIPROXY_ACCOUNT_ID}
-              onClick={() => onChange({ account: CLIPROXY_ACCOUNT_ID })}
+              onClick={() => onChange({ account: CLIPROXY_ACCOUNT_ID, agent: null })}
               className={chip(picked === CLIPROXY_ACCOUNT_ID)}
             >
               <Swatch paint={CLIPROXY_PAINT} />
@@ -440,7 +507,7 @@ export function AccountUsageView({
             <button
               type="button"
               aria-pressed={picked === 'none'}
-              onClick={() => onChange({ account: 'none' })}
+              onClick={() => onChange({ account: 'none', agent: null })}
               className={chip(picked === 'none')}
             >
               <Swatch paint={HATCHED} />
@@ -541,13 +608,24 @@ export function AccountUsageView({
       )}
       {report && report.totals.runs > 0 && (
         <>
-          <Figures report={report} />
+          <Figures report={report} split={pickedAgent === null} />
           <Block title="Cost per day" sub={picked === null ? 'stacked by account' : 'stacked by work'}>
-            <DayChart report={report} oneAccount={picked !== null} order={order} accountLabel={labelOf} />
+            <DayChart
+              report={report}
+              oneAccount={picked !== null}
+              order={order}
+              accountLabel={labelOf}
+              partial={pickedAgent !== null}
+            />
           </Block>
           {picked === null && (
             <Block title="By account" sub="who spent the credit">
-              <AccountTable report={report} order={order} activeId={accounts.data?.meta.active_account_id ?? null} />
+              <AccountTable
+                report={report}
+                order={order}
+                activeId={accounts.data?.meta.active_account_id ?? null}
+                agentOfAccount={(id) => list.find((one) => one.id === id)?.agent ?? null}
+              />
             </Block>
           )}
           <p className="mt-3 mb-0 px-1 text-xs text-neutral-700">

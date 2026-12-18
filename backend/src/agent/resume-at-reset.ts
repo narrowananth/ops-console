@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
-import { RunOutcome, type RunResume } from '@ops-console/shared';
+import { type Agent, agentOf, RunOutcome, type RunResume } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { AccountsService } from '../accounts/accounts.service';
@@ -10,6 +10,9 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { RunRegistry } from './runs';
 import type { SessionRow } from './sessions.service';
+
+/** The agent the Session runs on: its run waits for an account of that agent. */
+const agentOfRow = (row: SessionRow): Agent => row.agent ?? agentOf(row.model);
 
 /** A switch of its own that Resume at reset once had; it now follows Auto-switch and Smart usage. */
 const OLD_SWITCH = 'resume_at_reset';
@@ -44,8 +47,8 @@ const STALE_MS = 24 * 3_600_000;
 const TICK_MS = 30_000;
 
 /**
- * Resume at reset: a run that ended because every Claude account was used up starts again on its own once one has
- * room, as Play would. Through CLIProxy the console cannot see the resets, so nothing is armed.
+ * Resume at reset: a run that ended because every account of its agent was used up starts again on its own once one
+ * has room, as Play would. Through CLIProxy the console cannot see the resets, so nothing is armed.
  */
 @Injectable()
 export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
@@ -83,7 +86,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
   /** The run of `row` ended with every account used up, its limit resetting at `row.runLimitResetsAt`. */
   arm(row: SessionRow): void {
     if (!this.enabled() || this.cliProxy.enabled() || row.runLimitResetsAt === null) return;
-    const first = this.accounts.firstFree();
+    const first = this.accounts.firstFree(new Date(), agentOfRow(row));
     const account_id = first !== null && first.at <= row.runLimitResetsAt ? first.accountId : null;
     this.write({
       ...this.pending(),
@@ -145,8 +148,8 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
         continue;
       }
       await this.accounts.liveCheck();
-      if (this.accounts.roomAt(now) === null) {
-        const next = this.accounts.firstFree(now);
+      if (this.accounts.roomAt(now, agentOfRow(row)) === null) {
+        const next = this.accounts.firstFree(now, agentOfRow(row));
         if (next !== null && next.at > entry.resets_at) {
           this.write({ ...this.pending(), [sessionId]: { ...entry, resets_at: next.at, account_id: next.accountId } });
         } else this.cancel(sessionId);

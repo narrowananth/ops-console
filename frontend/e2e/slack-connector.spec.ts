@@ -90,7 +90,7 @@ test('connected through your own app, the pane says so, and a changed choice say
 
   await card(pane).getByText("Claude's app").click();
   await expect(
-    pane.getByText("Reconnect moves Slack to Claude's Slack app in every Claude account and opens Slack's sign-in."),
+    pane.getByText("Reconnect moves Slack to Claude's Slack app in every agent account and opens Slack's sign-in."),
   ).toBeVisible();
   // The typed client ID comes back with Your own app.
   await card(pane).getByText('Your own app').click();
@@ -112,7 +112,7 @@ test('signed out through your own app, the line names the button the pane shows:
   await expect(pane.getByRole('alert')).toHaveText('Incompatible auth server');
   await card(pane).getByText("Claude's app").click();
   await expect(
-    pane.getByText("Connect moves Slack to Claude's Slack app in every Claude account and opens Slack's sign-in."),
+    pane.getByText("Connect moves Slack to Claude's Slack app in every agent account and opens Slack's sign-in."),
   ).toBeVisible();
   await expect(connectButton(pane)).toHaveText('Connect');
 });

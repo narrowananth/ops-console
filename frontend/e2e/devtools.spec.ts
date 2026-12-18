@@ -32,6 +32,8 @@ const SESSION = {
   model: 'claude-opus-5-5',
   effort: 'medium',
   access_mode: 'auto',
+  agent: 'claude',
+  supports: { edit: true, warm: true },
   account_id: null,
   repo_id: null,
   branch: null,

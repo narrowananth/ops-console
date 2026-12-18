@@ -234,6 +234,7 @@ const BREW: Partial<Record<LocalToolId, string[]>> = {
   'github-mcp-server': ['install', 'github-mcp-server'],
   glab: ['install', 'glab'],
   uvx: ['install', 'uv'],
+  'cursor-agent': ['install', '--cask', 'cursor-cli'],
 };
 
 const PROBES: Record<LocalToolId, Probe> = {
@@ -281,6 +282,7 @@ const PROBES: Record<LocalToolId, Probe> = {
     ],
     hint: 'It comes with Node.js',
   },
+  'cursor-agent': { name: "Cursor's CLI (cursor-agent)", versionArgs: ['--version'] },
   brew: {
     name: 'Homebrew',
     versionArgs: ['--version'],

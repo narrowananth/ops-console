@@ -281,7 +281,7 @@ describe('listing', () => {
       ),
     ).toMatchObject({
       status: 'fail',
-      status_detail: 'operator@example.com: Claude did not answer',
+      status_detail: 'operator@example.com: The agent did not answer',
     });
   });
 });

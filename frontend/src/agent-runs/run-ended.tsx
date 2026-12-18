@@ -51,7 +51,8 @@ export function FailureBox({ failure, run }: { failure: Failure; run: AgentRun }
   const other = accounts
     .filter((one) => one.signed_in && one.id !== own?.id)
     .sort((a, b) => (a.five_hour_pct ?? 0) - (b.five_hour_pct ?? 0))[0];
-  const likely = limited && name ? failure.likely_cause.replace(/^The (Claude )?account/, name) : failure.likely_cause;
+  const likely =
+    limited && name ? failure.likely_cause.replace(/^The (Claude |agent )?account/, name) : failure.likely_cause;
   const error = [controls.resume, activate].find((one) => one.isError)?.error;
   return (
     <section className={`mb-5 rounded-xl border p-4 ${tone.box}`}>

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
 import { BranchIcon, SparkleIcon } from '../components/ui/icons';
+import { modelShortName } from '../lib/model-names';
 import { HoverCard } from '../workspace/session-hover-card';
 
 /** What a subagent's state is called wherever the console shows one. */
@@ -13,14 +14,6 @@ export const SUBAGENT_WORD: Record<SubagentStatus, string> = {
   [SubagentStatus.Stopped]: 'Stopped',
   [SubagentStatus.Interrupted]: 'Interrupted',
 };
-
-/** `claude-sonnet-5-5` as `Sonnet 5.5`; an id of another shape shows as it is. */
-function modelName(id: string): string {
-  const found = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
-  const family = found?.[1];
-  if (!found || !family) return id;
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${found[2]}.${found[3]}`;
-}
 
 /** What an interrupted subagent's state says on hover. */
 export const INTERRUPTED_HINT = 'Cut off when the run ended. Play or Retry has the agent resume it where it stopped.';
@@ -63,7 +56,7 @@ function SubagentCard({ subagent, branch }: { subagent: Subagent; branch: string
   return (
     <>
       <div className="text-[13px] leading-snug font-medium break-words">{subagent.description}</div>
-      {subagent.model && <div className="text-neutral-800">{modelName(subagent.model)}</div>}
+      {subagent.model && <div className="text-neutral-800">{modelShortName(subagent.model)}</div>}
       <SubagentStatusLine subagent={subagent} withTime />
       {branch && (
         <div className="flex min-w-0 items-center gap-2 text-neutral-800">

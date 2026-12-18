@@ -50,10 +50,32 @@ in any Repo and under the console's safety rules.
   Siqi Chen. Its patterns come from Wikipedia's "Signs of AI writing".
 - refactor is original to this repository.
 
-MIT License terms for the two MIT sources:
+MIT License terms for the MIT sources, CLIProxyAPI below included:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+CLIProxyAPI
+Copyright (c) 2025 Luis Pater; 2025.9-present Router-For.ME
+Licensed under the MIT License (https://github.com/router-for-me/CLIProxyAPI), terms above.
+
+The sign-ins of Codex, Grok and Antigravity accounts (backend/src/accounts/sign-in/) are ported to TypeScript from
+CLIProxyAPI at commit be4991ff, as are the translation between Anthropic's Messages API and OpenAI-compatible chat
+completions (backend/src/accounts/harness/openai-chat.ts), from its internal/translator/openai/claude, and the
+translation between the Messages API and OpenAI's Responses API with the Grok CLI's request headers
+(backend/src/accounts/harness/openai-responses.ts and grok-route.ts), from its internal/translator/codex/claude and
+its xAI executor, and the translation between the Messages API and Google's generateContent with Antigravity's
+request envelope and headers (backend/src/accounts/harness/google-content.ts and antigravity-route.ts), from its
+internal/translator/gemini/claude and internal/translator/antigravity/claude and its Antigravity executor.
+
+Gemini CLI
+Copyright 2025 Google LLC
+Licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+The Google Gemini sign-in (backend/src/accounts/sign-in/gemini.ts) is ported from Gemini CLI's own Google sign-in,
+@google/gemini-cli-core 0.74.0, and a Gemini run's Code Assist calls (backend/src/accounts/harness/gemini-route.ts:
+the project lookup and onboarding, the streamed chat request and its headers, the model list) follow its
+code_assist/server.js, converter.js and setup.js.

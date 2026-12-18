@@ -59,9 +59,9 @@ const REVOKE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.GoogleDrive]: GOOGLE_GRANT,
   [ConnectorId.Gmail]: GOOGLE_GRANT,
   [ConnectorId.Outlook]:
-    "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
+    "Signs the server out first, with its own sign-out command. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
   [ConnectorId.Teams]:
-    "Runs the server's --logout first. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
+    "Signs the server out first, with its own sign-out command. Remove its access in My Apps to revoke it at Microsoft. The server's own folder, ~/Library/Application Support/ms-365-mcp-server, stays.",
   [ConnectorId.Stripe]: 'Revoke the session under OAuth sessions in your Stripe user settings.',
 };
 
@@ -107,7 +107,7 @@ export function deleteText(connector: Connector, hosted: McpServer | undefined, 
   const parts = [
     // After a Disconnect the server is gone from every folder; only the row MCP servers keeps of it is left.
     server && sharedWith === null && (connector.status !== HealthStatus.Off || hosted?.registered)
-      ? `the ${server.name} MCP Server from the Claude Code home and every Claude account, with Claude Code's sign-in to it in each`
+      ? `the ${server.name} MCP Server from the Claude Code home and every Claude Code account, with Claude Code's sign-in to it in each`
       : server && sharedWith === null && hosted !== undefined
         ? `the ${server.name} row MCP servers kept after the Disconnect`
         : null,

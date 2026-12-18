@@ -30,6 +30,10 @@ export enum ErrorCode {
   DuplicateService = 'duplicate_service',
   /** A Connector signed in sees several accounts or data sources and none is picked. */
   PickRequired = 'pick_required',
+  /** The loopback port a browser sign-in needs is taken by another sign-in. */
+  PortBusy = 'port_busy',
+  /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
+  ClientSecretMissing = 'client_secret_missing',
 }
 
 export const errorBodySchema = z.object({

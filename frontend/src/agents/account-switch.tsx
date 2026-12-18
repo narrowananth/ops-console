@@ -30,7 +30,7 @@ export function AllDisabledBanner({ onOpenAccounts }: { onOpenAccounts?: () => v
       className="mb-4 flex items-center gap-3 rounded-lg border border-accent-300 bg-accent-100 px-4 py-2.5 text-xs text-accent-700"
     >
       <span className="flex-1">
-        <strong>Every Claude account is disabled.</strong> New runs fail until one is enabled.
+        <strong>Every agent account is disabled.</strong> New runs fail until one is enabled.
       </span>
       {onOpenAccounts && (
         <button

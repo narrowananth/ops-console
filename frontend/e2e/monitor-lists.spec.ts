@@ -250,6 +250,8 @@ test('a pull request row says how long ago it opened, and a Session row how long
           model: 'claude-opus-5-5',
           effort: 'medium',
           access_mode: 'auto',
+          agent: 'claude',
+          supports: { edit: true, warm: true },
           account_id: null,
           repo_id: 'r1',
           branch: 'main',

@@ -11,6 +11,7 @@ const account = (change: Record<string, unknown>) => ({
   label: 'New account',
   position: 1,
   signed_in: false,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email: null,
@@ -38,7 +39,33 @@ async function accounts(page: Page) {
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: null, smart_pick: null, removed: [] } },
+        json: {
+          data: list,
+          meta: {
+            next_cursor: null,
+            active_account_id: null,
+            smart_pick: null,
+            active_by_agent: {
+              claude: null,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+              cursor: null,
+            },
+            smart_pick_by_agent: {
+              claude: null,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+              cursor: null,
+            },
+            removed: [],
+          },
+        },
       });
     }
     sent.push({ path, body: request.postDataJSON() });
@@ -78,8 +105,12 @@ test('Add by sign-in link shows the link and signs in with the pasted code', asy
     .getByRole('link', { name: /^Settings/ })
     .click();
 
-  await expect(page.getByRole('button', { name: '+ Add in this browser' })).toBeVisible();
-  await page.getByRole('button', { name: '+ Add by sign-in link' }).click();
+  // The card scrolls into view before the click: a scroll closes a menu, and Playwright's own would land just after it.
+  const card = page.getByRole('button', { name: 'Add a Claude Code account' });
+  await card.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await card.click();
+  await page.getByRole('menuitem', { name: 'Get a sign-in link' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Sign in by link' });
   await expect(dialog).toBeVisible();
@@ -125,7 +156,33 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   const list = [account({ label: 'ops@example.com', email: 'ops@example.com', signed_in: true, is_active: true })];
   await page.route('**/api/agent-accounts**', (route) =>
     route.fulfill({
-      json: { data: list, meta: { next_cursor: null, active_account_id: 'acc-1', smart_pick: null, removed: [] } },
+      json: {
+        data: list,
+        meta: {
+          next_cursor: null,
+          active_account_id: 'acc-1',
+          smart_pick: null,
+          active_by_agent: {
+            claude: 'acc-1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          removed: [],
+        },
+      },
     }),
   );
   await page.route('**/api/cliproxy**', (route) => {
@@ -179,14 +236,18 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
     body: { cliproxy: { enabled: true, address: 'http://127.0.0.1:8317' } },
   });
   await expect(page.getByRole('status')).toHaveText(
-    'CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.',
+    "CLIProxy manages every agent's accounts and quota now. Turn off Use CLIProxy to manage them here.",
   );
   // The accounts and their switching are out of reach.
   await expect(page.locator('[inert] [aria-label="Auto-switch accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] section[aria-label="Claude Code accounts"]')).toHaveCount(1);
   await expect(page.locator('[inert] [aria-label="Use CLIProxy"]')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('CLIProxy');
-  await expect(page.getByRole('button', { name: 'Claude accounts', exact: true })).toContainText('connected');
+  // Every agent runs through CLIProxy: none of their cards adds an account here.
+  for (const agent of ['Claude Code', 'Codex', 'Google Gemini', 'Grok', 'DeepSeek', 'Antigravity']) {
+    await expect(page.getByRole('button', { name: `Add a ${agent} account` })).toBeDisabled();
+  }
+  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('CLIProxy');
+  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('connected');
 
   await page.getByLabel('CLIProxy address').fill('https://proxy.example.com');
   await expect(page.getByRole('button', { name: 'Save' }).first()).toBeDisabled();
@@ -213,7 +274,33 @@ async function listAccounts(page: Page, list: ReturnType<typeof account>[], acti
     const path = new URL(request.url()).pathname.replace('/api', '');
     if (request.method() === 'GET') {
       return route.fulfill({
-        json: { data: list, meta: { next_cursor: null, active_account_id: active, smart_pick: null, removed: [] } },
+        json: {
+          data: list,
+          meta: {
+            next_cursor: null,
+            active_account_id: active,
+            smart_pick: null,
+            active_by_agent: {
+              claude: active,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+              cursor: null,
+            },
+            smart_pick_by_agent: {
+              claude: null,
+              codex: null,
+              gemini: null,
+              grok: null,
+              deepseek: null,
+              antigravity: null,
+              cursor: null,
+            },
+            removed: [],
+          },
+        },
       });
     }
     const body = request.postDataJSON();
@@ -295,12 +382,12 @@ test('disabling the only enabled account says no account will be active, and the
   const sent = await listAccounts(page, list, 'a1');
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
 
-  await expect(page.getByText('Every Claude account is disabled.')).toHaveCount(0);
+  await expect(page.getByText('Every agent account is disabled.')).toHaveCount(0);
   await page.getByRole('switch', { name: 'Enabled ops@example.com' }).click();
   await expect(page.getByRole('alertdialog')).toContainText('No account will be active');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Disable' }).click();
   await expect.poll(() => sent.length).toBe(1);
-  await expect(page.getByRole('alert').filter({ hasText: 'Every Claude account is disabled.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' })).toBeVisible();
 });
 
 test('the switch of a signed-out account and every switch under CLIProxy are dimmed with the reason', async ({
@@ -358,8 +445,8 @@ test('an account card has text buttons above and icon buttons below, and a signe
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
 
   const sam = page.getByRole('listitem', { name: 'sam@example.com' });
-  const reLogin = await sam.getByRole('button', { name: 'Re-login' }).boundingBox();
-  const logOut = await sam.getByRole('button', { name: 'Log out' }).boundingBox();
+  const reLogin = await sam.getByRole('button', { name: 'Sign in again' }).boundingBox();
+  const logOut = await sam.getByRole('button', { name: 'Sign out' }).boundingBox();
   const lower = ['Use sam@example.com', 'Refresh sam@example.com', 'Remove sam@example.com'];
   const lowerBoxes = await Promise.all(lower.map((name) => sam.getByRole('button', { name }).boundingBox()));
   const switchBox = await sam.getByRole('switch', { name: 'Enabled sam@example.com' }).boundingBox();
@@ -382,7 +469,7 @@ test('an account card has text buttons above and icon buttons below, and a signe
   await expect(team.getByRole('switch', { name: 'Enabled team@example.com' })).toBeDisabled();
 });
 
-test('a failed usage read shows on the card, and an expired sign-in asks for Re-login', async ({ page }) => {
+test('a failed usage read shows on the card, and an expired sign-in asks to Sign in again', async ({ page }) => {
   const at = new Date(Date.now() - 2 * 60_000).toISOString();
   const list = [
     signedIn('a1', 'ops@example.com', {
@@ -400,7 +487,7 @@ test('a failed usage read shows on the card, and an expired sign-in asks for Re-
     "Couldn't read usage: usage request failed (429) · 2m ago",
   );
   const sam = page.getByRole('listitem', { name: 'sam@example.com' });
-  await expect(sam).toContainText('Sign-in expired. Re-login to read usage again · 2m ago');
+  await expect(sam).toContainText('Sign-in expired. Sign in again to read usage again · 2m ago');
   await expect(sam).not.toContainText('401');
 });
 

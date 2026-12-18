@@ -2,8 +2,10 @@ import type { RunInsightsReport } from '@ops-console/shared';
 import { accountNameOf, MAIN_AGENT_FILTER, UsageRange } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { accountText } from '../components/ui/agent-badge';
 import { Button } from '../components/ui/button';
 import { duration } from '../components/ui/elapsed';
+import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useRunInsights } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { sessionPath } from '../workspace/links';
@@ -26,7 +28,7 @@ import {
   WhoDidTheWork,
 } from './insights-panels';
 import { phraseOf, RangePicker, rangeOf } from './range-picker';
-import { money, tokens } from './run-look';
+import { costText, money, tokens } from './run-look';
 import { runKey, TopSpenders } from './top-spenders';
 import { workLabel } from './work';
 
@@ -114,7 +116,7 @@ function chipLabel(key: Dimension, filters: Filters, report: Report | undefined,
       return `Repo: ${id === 'none' ? 'No Repo' : id === 'deleted' ? 'Deleted Sessions' : (named ?? 'Removed Repo')}`;
     }
     case 'model':
-      return `Model: ${filters.model}`;
+      return `Model: ${filters.model === null ? '' : modelFullName(filters.model)}`;
     case 'agent':
       return `Subagent: ${filters.agent}`;
     case 'cell':
@@ -148,8 +150,12 @@ export function InsightsView() {
   const query = useRunInsights(range, filterParams(filters));
   const report = query.data;
   const accounts = useAgentAccounts().data;
-  const accountName = (id: string) =>
-    accountNameOf(id === 'none' ? null : id, accounts?.data ?? [], accounts?.meta.removed ?? []).name;
+  const accountName = (id: string) => {
+    const known = accounts?.data.find((one) => one.id === id);
+    return known
+      ? accountText(known)
+      : accountNameOf(id === 'none' ? null : id, accounts?.data ?? [], accounts?.meta.removed ?? []).name;
+  };
   const filtered = hasFilters(filters);
   const clear = () => setAddress(noFilters());
   const toggle = (dimension: Dimension, next: Partial<Filters>) => {
@@ -536,9 +542,9 @@ function Dashboard({
               .sort((a, b) => b.cost_usd - a.cost_usd)
               .map((one) => ({
                 key: one.model,
-                label: one.model === '' ? 'Not split by model (earlier runs)' : one.model,
+                label: one.model === '' ? 'Not split by model (earlier runs)' : modelFullName(one.model),
                 value: one.cost_usd,
-                shown: money(one.cost_usd),
+                shown: costText(one.cost_usd, one.model),
                 still: one.model === '',
                 detail: `${percent(one.cost_usd, totals.cost_usd)} · ${tokens(one.tokens)} tokens`,
               }))}

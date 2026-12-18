@@ -1,4 +1,9 @@
-# Claude Code is the integration layer
+# Each agent runs through its own driver; integrations are MCP servers and CLIs
+
+The console runs each agent through that agent's own SDK or CLI, behind an Agent driver: Claude Code through the Claude
+Agent SDK today, with room for more. The driver turns the agent's events into the console's steps, parts, Approvals and
+usage, and says which console features the agent supports; the rest of the console speaks to drivers only. Each driver hands its agent the MCP servers a run of its kind gets: the Claude driver through the servers registered in each Claude Code folder, the Codex driver through the app-server's config for the run ([ADR 0011](0011-codex-through-its-app-server.md)). Everything
+below that names Claude Code is how the Claude driver does it.
 
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
 API when the operator chooses it (below). To
@@ -101,6 +106,10 @@ console shows.
 
 ## Considered Options
 
+- **Claude Code as the only agent, other providers through it**: the console once planned to reach ChatGPT accounts by
+  translating Claude Code's requests to ChatGPT's Codex backend in the Console relay. It lost because it kept one
+  agent, the translation lost detail, and it posed as the Codex CLI against a backend that is not a public API. Each
+  agent's own SDK or CLI runs it as its maker ships it.
 - **Per-service API clients**: each would duplicate the auth and config Claude Code already holds.
 - **AWS Labs' CloudWatch MCP server, registered by CloudWatch logs** through `uvx` with the profile and region: a narrow
   set of CloudWatch tools for the agent. It lost once the AWS Connector's hosted server covered CloudWatch for Sessions:

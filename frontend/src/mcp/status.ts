@@ -21,7 +21,7 @@ export const statusGlyph: Record<HealthStatus, StatusLook> = {
   [HealthStatus.Off]: {
     glyph: '○ disabled',
     className: 'text-neutral-700',
-    tip: 'Turned off. New Claude sessions do not get it.',
+    tip: 'Turned off. New sessions do not get it.',
   },
   [HealthStatus.Checking]: {
     glyph: '◌ checking',
@@ -38,7 +38,7 @@ export function checkedFor(check: SignedInCheck): string {
 /** The status as the last Signed-in check reads it: "signed in" only once a real call worked. */
 export function checkedLook(status: HealthStatus, check: SignedInCheck | null): StatusLook {
   if (check === null) return statusGlyph[status];
-  const who = check.account === null ? 'for every Claude account' : `for ${check.account}`;
+  const who = check.account === null ? 'for every agent account' : `for ${check.account}`;
   if (status === HealthStatus.Ok && check.result === SignedInResult.SignedIn) {
     return {
       glyph: '● signed in',

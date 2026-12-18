@@ -55,7 +55,7 @@ test("Gmail is listed under Chat, says it is read only, and Connect opens Google
   await expect(pane.getByRole('textbox')).toHaveCount(0);
   const step = pane.getByRole('region', { name: 'Sign in' });
   await expect(step).toContainText(
-    'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.',
+    'Opens Google in your browser. Pick the Google account to use; every agent account uses it.',
   );
   await step.getByRole('button', { name: 'Connect', exact: true }).click();
 
@@ -75,7 +75,7 @@ test('connected shows the Google account, and Disconnect takes the access back a
   await expect(pane.getByRole('region', { name: 'Sign in' })).toContainText('Signed in as ops@example.com');
   await pane.getByRole('button', { name: 'Disconnect…' }).click();
   await expect(
-    pane.getByText('Stops the console using it and takes its access back at Google. Every Claude account loses it.'),
+    pane.getByText('Stops the console using it and takes its access back at Google. Every agent account loses it.'),
   ).toBeVisible();
   await pane.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(card).toContainText('○ not connected');

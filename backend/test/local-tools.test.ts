@@ -49,8 +49,9 @@ const PROGRAM_ANSWERS = {
   'uvx --version': 'uvx 0.13.6 (329bf9448 2026-10-26 aarch64-apple-darwin)',
   'npx --version': '11.17.0',
   'brew --version': 'Homebrew 7.0.15-119-gb7bb7b0',
+  'cursor-agent --version': '2026.12.15-99da7c2',
 };
-const PROGRAMS = ['pup', 'gh', 'github-mcp-server', 'glab', 'bkt', 'slashdocs', 'uvx', 'npx', 'brew'];
+const PROGRAMS = ['pup', 'gh', 'github-mcp-server', 'glab', 'bkt', 'slashdocs', 'uvx', 'npx', 'brew', 'cursor-agent'];
 
 describe('Local tools on this Mac', () => {
   it('lists each tool as found or not, with its version and the one fact worth showing', async () => {
@@ -642,10 +643,10 @@ describe('Local tools on this Mac', () => {
       expect(none.brewed).toEqual([]);
     });
 
-    it('takes only known ids, one to eighteen of them', async () => {
+    it('takes only known ids, one to nineteen of them', async () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
-      const tooMany = { ids: new Array(19).fill('helm') };
+      const tooMany = { ids: new Array(20).fill('helm') };
       for (const body of [
         { ids: [] },
         { ids: ['rm -rf /'] },
@@ -668,7 +669,7 @@ describe('Connector programs on this Mac', () => {
     (await api(daemon).get('/machine/local-tools')).body.data;
   const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
 
-  it('lists the nine after the nine tools, each with its version and the Connectors that use it', async () => {
+  it('lists the ten after the nine tools, each with its version and the Connectors that use it', async () => {
     const { host } = await mac(PROGRAM_ANSWERS, PROGRAMS);
     const daemon = await start(host);
     const list = await listOf(daemon);
@@ -697,6 +698,8 @@ describe('Connector programs on this Mac', () => {
       uvx: ['0.13.6', ['AWS']],
       npx: ['11.17.0', ['Render', 'Terraform', 'Jenkins', 'Azure DevOps', 'Outlook', 'Teams']],
       brew: ['7.0.15', ['GitHub', 'GitLab']],
+      // Cursor's CLI is an agent's, not a Connector's.
+      'cursor-agent': ['2026.12.15', []],
     });
   });
 

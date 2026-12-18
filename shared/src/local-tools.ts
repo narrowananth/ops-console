@@ -14,8 +14,8 @@ export const LOCAL_TOOL_IDS = [
 ] as const;
 
 /**
- * The programs a Connector runs or installs with. They are listed under On this Mac beside the Local tools, but a run is
- * not told about them and no command of them is classed.
+ * The programs a Connector or an agent runs or installs with. They are listed under On this Mac beside the Local tools,
+ * but a run is not told about them and no command of them is classed.
  */
 const CONNECTOR_PROGRAM_IDS = [
   'pup',
@@ -27,6 +27,7 @@ const CONNECTOR_PROGRAM_IDS = [
   'uvx',
   'npx',
   'brew',
+  'cursor-agent',
 ] as const;
 
 /** Every program the scan looks for: the Local tools first, then the Connector programs. */

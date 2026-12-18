@@ -37,8 +37,9 @@ function Step({ number, title, children }: { number: number; title: string; chil
 
 /**
  * A Claude account's sign-in by link: the link to open in any browser, on this Mac or someone else's computer, and a
- * box for the code Anthropic shows after the sign-in. Closing it keeps the sign-in waiting; the row's Show link opens
- * it again. Escape, Close and a click on the dimmed page close it.
+ * box for the code Anthropic shows after the sign-in. Closing it keeps the sign-in waiting in the account's row,
+ * whose Show link opens it again, until the link runs out and a new account is removed; Delete sign-in stops it now.
+ * Escape, Close and a click on the dimmed page close it.
  */
 export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount | undefined; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -130,8 +131,8 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
       ) : (
         <div className="flex flex-col gap-4 px-5 pt-3 pb-5">
           <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
-            Open the link in any browser, or send it to whoever owns the Claude account. After the sign-in, Anthropic
-            shows a code: paste it in step 2. The agent then runs on that account's Claude subscription.
+            Open the link in any browser, or send it to whoever owns the Claude Code account. After the sign-in,
+            Anthropic shows a code: paste it in step 2. The agent then runs on that account's Claude subscription.
           </p>
           <Step number={1} title="Open the sign-in link">
             {url ? (
@@ -224,7 +225,7 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
             disabled={cancel.isPending}
             onClick={() => cancel.mutate(account.id, { onSuccess: onClose })}
           >
-            Cancel sign-in
+            Delete sign-in
           </Button>
         </div>
       )}

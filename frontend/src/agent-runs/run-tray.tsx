@@ -6,10 +6,11 @@ import {
   type Subagent,
   SubagentStatus,
 } from '@ops-console/shared';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { INTERRUPTED_HINT } from '../agents/subagent-look';
 import { PopoverHeader } from '../app/sidebar-popover';
+import { AccountName } from '../components/ui/agent-badge';
 import { Elapsed } from '../components/ui/elapsed';
 import {
   useAgentAccounts,
@@ -36,7 +37,7 @@ import {
   clock,
   HEALTH,
   KIND_NAME,
-  MODEL_NAME,
+  modelName,
   PlayIcon,
   placeOf,
   titleOf,
@@ -70,7 +71,7 @@ const SUBAGENT_TONE: Record<SubagentStatus, string> = {
 
 const needsYou = (run: AgentRun) => run.running && run.health === RunHealth.NeedsYou;
 
-/** Claude Code waits to send a failed request again: `Retrying 2/10 in 4s`. */
+/** The agent waits to send a failed request again: `Retrying 2/10 in 4s`. */
 function retryLine(retry: NonNullable<AgentRun['retry']>): string {
   const seconds = Math.max(0, Math.ceil((Date.parse(retry.retry_at) - Date.now()) / 1000));
   return `Retrying ${retry.attempt}/${retry.max_retries} in ${seconds}s`;
@@ -190,13 +191,17 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
   const account = accounts.find((one) => one.id === session.account_id);
   const working = run.subagents.filter((one) => one.status === SubagentStatus.Working).length;
   const ended = !run.running && run.outcome !== null && run.outcome !== RunOutcome.Done;
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['Kind', KIND_NAME[session.kind]],
     [run.running ? 'Started' : 'Ended', clock((run.running ? run.started_at : run.finished_at) ?? session.created_at)],
     ['Access', ACCESS_NAME[session.access_mode]],
-    ['Model', MODEL_NAME[session.model]],
-    ...(account ? ([['Account', account.email ?? account.label]] as [string, string][]) : []),
-    ...(run.cost_usd !== null ? ([['Usage', usageLine(run.tokens, run.cost_usd)]] as [string, string][]) : []),
+    ['Model', modelName(session.model)],
+    ...(account
+      ? ([['Account', <AccountName key="account" account={account} compact />]] as [string, ReactNode][])
+      : []),
+    ...(run.cost_usd !== null
+      ? ([['Usage', usageLine(run.tokens, run.cost_usd, run.session.model)]] as [string, string][])
+      : []),
   ];
   return (
     <div className="mx-2.5 mb-3 flex flex-col gap-2.5">
@@ -211,7 +216,10 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
           {facts.map(([name, value]) => (
             <div key={name} className="flex gap-3">
               <dt className="w-14 flex-none text-neutral-700">{name}</dt>
-              <dd title={name === 'Usage' ? usageTip(run) : value} className="m-0 min-w-0 font-mono break-words">
+              <dd
+                title={name === 'Usage' ? usageTip(run) : typeof value === 'string' ? value : undefined}
+                className="m-0 min-w-0 font-mono break-words"
+              >
                 {value}
               </dd>
             </div>

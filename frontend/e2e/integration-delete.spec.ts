@@ -90,7 +90,7 @@ test("the row's Delete… opens the pane with the confirm naming what goes and w
   await expect(pane.getByText('Delete Render?')).toBeVisible();
   await expect(
     pane.getByText(
-      "Removes the render MCP Server from the Claude Code home and every Claude account, with Claude Code's sign-in to it in each, the API key from the Keychain and its status and check history. The next Connect starts fresh. Nothing is revoked at Render. The key stays valid at Render: delete it in the Render dashboard.",
+      "Removes the render MCP Server from the Claude Code home and every Claude Code account, with Claude Code's sign-in to it in each, the API key from the Keychain and its status and check history. The next Connect starts fresh. Nothing is revoked at Render. The key stays valid at Render: delete it in the Render dashboard.",
     ),
   ).toBeVisible();
   const sent = page.waitForRequest(
@@ -117,7 +117,7 @@ test('a connected pane shows Delete… beside Disconnect…, and the confirm say
   await pane.getByRole('button', { name: 'Delete…' }).click();
   await expect(
     pane.getByText(
-      "Removes the github MCP Server from the Claude Code home and every Claude account, with Claude Code's sign-in to it in each, the copy of your gh token its MCP Server holds from the Keychain, the org and its status and check history. The next Connect starts fresh. Nothing is revoked, and your own terminal stays signed in to gh.",
+      "Removes the github MCP Server from the Claude Code home and every Claude Code account, with Claude Code's sign-in to it in each, the copy of your gh token its MCP Server holds from the Keychain, the org and its status and check history. The next Connect starts fresh. Nothing is revoked, and your own terminal stays signed in to gh.",
     ),
   ).toBeVisible();
   await pane.getByRole('button', { name: 'Cancel' }).click();
@@ -140,5 +140,7 @@ test('Jira keeps the Atlassian server while Bitbucket uses it, and Outlook says 
   await main.getByRole('listitem', { name: 'Jira' }).getByRole('button', { name: 'Delete…' }).click();
   await expect(pane.getByText('Delete Jira?')).toBeVisible();
   await main.getByRole('listitem', { name: 'Outlook' }).getByRole('button', { name: 'Delete…' }).click();
-  await expect(pane.getByText(/Runs the server's --logout first\. .*ms-365-mcp-server, stays\./)).toBeVisible();
+  await expect(
+    pane.getByText(/Signs the server out first, with its own sign-out command\. .*ms-365-mcp-server, stays\./),
+  ).toBeVisible();
 });

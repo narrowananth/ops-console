@@ -1,10 +1,11 @@
 import {
   AccessMode,
+  Agent,
   type AgentRun,
+  agentOf,
   Effort,
   type Failure,
   FailureKind,
-  Model,
   PHASE_ORDER,
   RunHealth,
   RunOutcome,
@@ -13,6 +14,7 @@ import {
   type Session,
   SessionKind,
 } from '@ops-console/shared';
+import { modelFamily, modelFullName } from '../lib/model-names';
 import { pullRequestPath, sessionPath } from '../workspace/links';
 
 /** How each health reads on the Agent runs page: its words, and the colors every part of a card takes. */
@@ -116,15 +118,29 @@ export function money(usd: number): string {
   return `$${Math.round(usd).toLocaleString('en-US')}`;
 }
 
+/** Only Claude Code's runs are priced: every other agent's are counted in tokens, with no price behind them. */
+const unpriced = (model: string | null | undefined): boolean => !!model && agentOf(model) !== Agent.Claude;
+
+/** A run's, a model's or an agent's cost: "—" for an agent other than Claude Code, whose runs are not priced. */
+export const costText = (usd: number, model: string | null | undefined): string => (unpriced(model) ? '—' : money(usd));
+
+/** A total over rows of several models: unpriced rows add nothing, and it reads "—" only when every row is unpriced. */
+export const totalCostText = (usd: number, models: readonly (string | null | undefined)[]): string =>
+  models.length > 0 && models.every(unpriced) ? '—' : money(usd);
+
+/** An account's cost: "—" for an account of an agent other than Claude Code, whose runs are not priced. */
+export const accountCostText = (usd: number, agent: Agent | null | undefined): string =>
+  agent && agent !== Agent.Claude ? '—' : money(usd);
+
 /** `1.2M tok · $0.84`: the one way tokens and cost read together, on the page, the tray and the header. */
-export const usageLine = (tokenCount: number | null, costUsd: number | null): string =>
-  [tokenCount ? `${tokens(tokenCount)} tok` : null, costUsd !== null ? money(costUsd) : null]
+export const usageLine = (tokenCount: number | null, costUsd: number | null, model?: string | null): string =>
+  [tokenCount ? `${tokens(tokenCount)} tok` : null, costUsd !== null ? costText(costUsd, model) : null]
     .filter(Boolean)
     .join(' · ');
 
 /** The usage cell of a run, never cut short; null when the run has no usage. */
 export const usageText = (run: AgentRun): string | null =>
-  run.cost_usd === null && !run.tokens ? null : usageLine(run.tokens, run.cost_usd);
+  run.cost_usd === null && !run.tokens ? null : usageLine(run.tokens, run.cost_usd, run.session.model);
 
 const count = (n: number) => n.toLocaleString('en-US');
 
@@ -139,7 +155,7 @@ export function usageTip(run: AgentRun): string {
     `Main agent: ${kinds(usage.main.tokens)} = ${money(usage.main.cost_usd)}`,
     `Subagents: ${kinds(usage.subagents.tokens)} = ${money(usage.subagents.cost_usd)}`,
   ];
-  if (usage.models.length > 0) lines.push(`Models: ${usage.models.join(', ')}`);
+  if (usage.models.length > 0) lines.push(`Models: ${usage.models.map((id) => modelFullName(id)).join(', ')}`);
   if (usage.reported_cost_usd !== null && Math.abs(usage.reported_cost_usd - usage.total.cost_usd) >= 0.01) {
     lines.push(`The SDK reported ${money(usage.reported_cost_usd)}. The console prices the counts itself.`);
   }
@@ -216,20 +232,8 @@ export const ACCESS_NAME: Record<AccessMode, string> = {
   [AccessMode.Full]: 'Full',
 };
 
-export const MODEL_NAME: Record<Model, string> = {
-  [Model.Opus]: 'Opus',
-  [Model.Sonnet]: 'Sonnet',
-  [Model.Haiku]: 'Haiku',
-  [Model.Fable]: 'Fable',
-};
-
-/** A model id as the lists name it: its family when the console knows it, else the id. */
-export function modelName(id: string): string {
-  const family = Object.entries(MODEL_NAME).find(([model]) => model === id)?.[1];
-  if (family) return family;
-  const loose = ['opus', 'sonnet', 'haiku', 'fable'].find((word) => id.toLowerCase().includes(word));
-  return loose ? loose.replace(/^./, (c) => c.toUpperCase()) : id;
-}
+/** A model id as the lists name it: Claude's by family, any other by its short name; never the raw id. */
+export const modelName = modelFamily;
 
 export const EFFORT_NAME: Record<Effort, string> = {
   [Effort.Low]: 'Low',

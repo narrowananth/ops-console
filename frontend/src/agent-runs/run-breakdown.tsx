@@ -12,7 +12,7 @@ import {
 import { Fragment, useState } from 'react';
 import { duration } from '../components/ui/elapsed';
 import { ReasonLine } from './failure-look';
-import { legendMs, money, PHASE, PHASES, tokens } from './run-look';
+import { costText, legendMs, PHASE, PHASES, tokens } from './run-look';
 import type { RunClock } from './run-model';
 import { Heading, plural, Ring } from './run-parts';
 
@@ -191,7 +191,7 @@ export function SubagentTable({
                           : 'No token counts kept for this subagent'
                       }
                     >
-                      {used ? `${tokens(sum(used.tokens))} tok · ${money(used.cost_usd)}` : '—'}
+                      {used ? `${tokens(sum(used.tokens))} tok · ${costText(used.cost_usd, run.session.model)}` : '—'}
                     </td>
                   </tr>
                   {why && (

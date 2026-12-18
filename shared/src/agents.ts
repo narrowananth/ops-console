@@ -23,7 +23,166 @@ export enum Model {
   Sonnet = 'claude-sonnet-5-5',
   Haiku = 'claude-haiku-5-5',
   Fable = 'claude-fable-5-1',
+  GptAstra = 'gpt-6.3-astra',
+  GptSol = 'gpt-6.2-sol',
+  GptLuna = 'gpt-6-luna',
+  DeepSeekChat = 'deepseek-chat',
+  DeepSeekReasoner = 'deepseek-reasoner',
+  Grok47 = 'grok-4.7',
+  Grok47Fast = 'grok-4.7-build-fast',
+  Grok46 = 'grok-4.6',
+  Grok45 = 'grok-4.5',
+  Grok43 = 'grok-4.3',
+  GrokBuild = 'grok-build-0.1',
+  Gemini31Pro = 'gemini-3.1-pro-preview',
+  Gemini3Pro = 'gemini-3-pro-preview',
+  Gemini25Pro = 'gemini-2.5-pro',
+  Gemini35Flash = 'gemini-3.5-flash',
+  Gemini3Flash = 'gemini-3-flash-preview',
+  Gemini31FlashLite = 'gemini-3.1-flash-lite',
+  /**
+   * Antigravity's models carry `antigravity-` before the id CLIProxy names them by, so no id is both Antigravity's and
+   * Claude's, Codex's or Gemini's: the model names its agent.
+   */
+  AntigravityOpus = 'antigravity-claude-opus-5-5-high',
+  AntigravitySonnet = 'antigravity-claude-sonnet-5-5-high',
+  AntigravityArgon = 'antigravity-gemini-4-argon-high',
+  AntigravityHydrogen = 'antigravity-gemini-4-hydrogen-xhigh',
+  AntigravityFlash38 = 'antigravity-gemini-3.8-flash-high',
+  AntigravityFlash3 = 'antigravity-gemini-3-flash',
+  AntigravityGptOss = 'antigravity-gpt-oss-120b-medium',
+  /** Cursor's models carry `cursor-` before the id its CLI names them by: Cursor picks the model for `auto`. */
+  CursorAuto = 'cursor-auto',
 }
+
+/** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
+export enum Agent {
+  Claude = 'claude',
+  Codex = 'codex',
+  Gemini = 'gemini',
+  Grok = 'grok',
+  DeepSeek = 'deepseek',
+  Antigravity = 'antigravity',
+  Cursor = 'cursor',
+}
+
+/** What the console calls each agent. */
+export const AGENT_NAME: Record<Agent, string> = {
+  [Agent.Claude]: 'Claude Code',
+  [Agent.Codex]: 'Codex',
+  [Agent.Gemini]: 'Google Gemini',
+  [Agent.Grok]: 'Grok',
+  [Agent.DeepSeek]: 'DeepSeek',
+  [Agent.Antigravity]: 'Antigravity',
+  [Agent.Cursor]: 'Cursor',
+};
+
+/**
+ * How an account signs in: `browser` opens the provider's page in a browser tab on this Mac; `link` gives a page to
+ * open on any device, with a code to enter there or a code to paste back; `api_key` takes a key (DeepSeek).
+ */
+export enum SignInVia {
+  Browser = 'browser',
+  Link = 'link',
+  ApiKey = 'api_key',
+}
+
+/** How each agent's accounts sign in, in the order its card offers them. */
+export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
+  [Agent.Claude]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Codex]: [SignInVia.Browser, SignInVia.Link],
+  // Google's sign-in comes back to a page on this Mac: no link to open elsewhere.
+  [Agent.Gemini]: [SignInVia.Browser],
+  [Agent.Grok]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.DeepSeek]: [SignInVia.ApiKey],
+  [Agent.Antigravity]: [SignInVia.Browser],
+  [Agent.Cursor]: [SignInVia.Browser, SignInVia.Link],
+};
+
+/** Every agent in the order the console lists them: by name, A to Z. */
+export const AGENT_ORDER: readonly Agent[] = Object.values(Agent).sort((a, b) =>
+  AGENT_NAME[a].localeCompare(AGENT_NAME[b]),
+);
+
+/** The agents the console runs Sessions on, by name: every agent it signs accounts in for has its driver. */
+export const RUNNABLE_AGENTS: readonly Agent[] = AGENT_ORDER;
+
+/**
+ * Harness agents: agents with no host protocol, whose runs are Claude Code with the Console relay sending each request
+ * to the agent's provider (ADR 0012).
+ */
+export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent.DeepSeek, Agent.Antigravity];
+
+/** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
+export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
+
+/** Each model the console offers, with its agent and the name the pickers show. */
+export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
+  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
+  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
+  { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
+  { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
+  { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
+  { id: Model.GptSol, agent: Agent.Codex, name: 'GPT 6.2 Sol' },
+  { id: Model.GptLuna, agent: Agent.Codex, name: 'GPT 6.0 Luna' },
+  { id: Model.DeepSeekChat, agent: Agent.DeepSeek, name: 'DeepSeek Chat' },
+  { id: Model.DeepSeekReasoner, agent: Agent.DeepSeek, name: 'DeepSeek Reasoner' },
+  { id: Model.Grok47, agent: Agent.Grok, name: 'Grok 4.7' },
+  { id: Model.Grok47Fast, agent: Agent.Grok, name: 'Grok 4.7 Fast' },
+  { id: Model.Grok46, agent: Agent.Grok, name: 'Grok 4.6' },
+  { id: Model.Grok45, agent: Agent.Grok, name: 'Grok 4.5' },
+  { id: Model.Grok43, agent: Agent.Grok, name: 'Grok 4.3' },
+  { id: Model.GrokBuild, agent: Agent.Grok, name: 'Grok Build 0.1' },
+  { id: Model.Gemini31Pro, agent: Agent.Gemini, name: 'Gemini 3.1 Pro Preview' },
+  { id: Model.Gemini3Pro, agent: Agent.Gemini, name: 'Gemini 3 Pro Preview' },
+  { id: Model.Gemini25Pro, agent: Agent.Gemini, name: 'Gemini 2.5 Pro' },
+  { id: Model.Gemini35Flash, agent: Agent.Gemini, name: 'Gemini 3.5 Flash' },
+  { id: Model.Gemini3Flash, agent: Agent.Gemini, name: 'Gemini 3 Flash Preview' },
+  { id: Model.Gemini31FlashLite, agent: Agent.Gemini, name: 'Gemini 3.1 Flash Lite' },
+  { id: Model.AntigravityOpus, agent: Agent.Antigravity, name: 'Claude Opus 5.5 (High)' },
+  { id: Model.AntigravitySonnet, agent: Agent.Antigravity, name: 'Claude Sonnet 5.5 (High)' },
+  { id: Model.AntigravityArgon, agent: Agent.Antigravity, name: 'Gemini 4 Argon' },
+  { id: Model.AntigravityHydrogen, agent: Agent.Antigravity, name: 'Gemini 4 Hydrogen' },
+  { id: Model.AntigravityFlash38, agent: Agent.Antigravity, name: 'Gemini 3.8 Flash' },
+  { id: Model.AntigravityFlash3, agent: Agent.Antigravity, name: 'Gemini 3 Flash' },
+  { id: Model.AntigravityGptOss, agent: Agent.Antigravity, name: 'GPT-OSS 120B (Medium)' },
+  { id: Model.CursorAuto, agent: Agent.Cursor, name: 'Cursor Auto' },
+];
+
+/**
+ * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
+ * (`model/list`), DeepSeek's and xAI's (`GET /models`), Code Assist's for Gemini (`retrieveUserQuota`) and
+ * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it) and Cursor's (its CLI's list, each
+ * id with `cursor-` before it). No id matches two.
+ */
+const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
+  { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
+  { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
+  { pattern: /^grok-/i, agent: Agent.Grok },
+  { pattern: /^gemini-/i, agent: Agent.Gemini },
+  { pattern: /^antigravity-/i, agent: Agent.Antigravity },
+  { pattern: /^cursor-/i, agent: Agent.Cursor },
+];
+
+/** The agent a model runs on: a listed model's, the agent whose catalog has ids like it, else Claude Code. */
+export const agentOf = (model: string): Agent =>
+  AGENT_MODELS.find((one) => one.id === model)?.agent ??
+  CATALOG_IDS.find((one) => one.pattern.test(model))?.agent ??
+  Agent.Claude;
+
+/** A model id: one the console lists, or one of a provider's catalog. */
+export type ModelId = Model | (string & {});
+
+export const modelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine(
+    (id) => AGENT_MODELS.some((one) => one.id === id) || CATALOG_IDS.some((one) => one.pattern.test(id)),
+    'not a model the console runs',
+  )
+  .transform((id) => id as ModelId);
 
 export enum Effort {
   Low = 'low',
@@ -284,10 +443,14 @@ export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
   title: z.string(),
-  model: z.enum(Model),
+  model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
   account_id: z.string().nullable(),
+  /** The agent the Session runs on, fixed at its first run; null before it. */
+  agent: z.enum(Agent).nullable(),
+  /** What the Session's agent supports: edit and delete of a sent message with file rewind, and the warm start. */
+  supports: z.object({ edit: z.boolean(), warm: z.boolean() }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -541,7 +704,7 @@ export const sessionListQuerySchema = pageQuerySchema.extend({
 export const sessionPatchSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
-    model: z.enum(Model).optional(),
+    model: modelIdSchema.optional(),
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
@@ -786,6 +949,8 @@ export type UsageError = z.infer<typeof usageErrorSchema>;
 
 export const claudeAccountSchema = z.object({
   id: z.string(),
+  /** The agent the account runs. */
+  agent: z.enum(Agent),
   label: z.string(),
   position: z.number().int(),
   signed_in: z.boolean(),
@@ -810,21 +975,22 @@ export const claudeAccountSchema = z.object({
    * sign-in stops waiting. Held in memory.
    */
   sign_in_link: z.object({ url: z.string().nullable(), expires_at: z.string() }).nullable(),
+  /** A code to enter on `sign_in_link`'s page (a device code); null otherwise. Held in memory. */
+  sign_in_code: z.string().nullable().default(null),
+  /** The sign-in waits for the operator to paste the code, or the address its page ended on, back. */
+  sign_in_paste: z.boolean().default(false),
 });
 
 export type ClaudeAccount = z.infer<typeof claudeAccountSchema>;
 
-/**
- * How a Claude account signs in: `browser` opens Anthropic's page in a browser tab on this Mac; `link` gives a link
- * to open in any browser, and the code Anthropic shows there is pasted back.
- */
-export enum SignInVia {
-  Browser = 'browser',
-  Link = 'link',
-}
-
 /** `POST /agent-accounts/:id/logins` */
-export const startLoginSchema = z.object({ via: z.enum(SignInVia).default(SignInVia.Browser) });
+export const startLoginSchema = z.object({
+  via: z.enum(SignInVia).default(SignInVia.Browser),
+  /** For `api_key`. */
+  api_key: z.string().trim().min(1).max(4096).optional(),
+  /** The OAuth client secret of an agent whose sign-in takes one (Google Gemini, Antigravity); kept once it signs in. */
+  client_secret: z.string().trim().min(1).max(512).optional(),
+});
 
 /** `PATCH /agent-accounts/:id` */
 export const accountPatchSchema = z.object({ enabled: z.boolean() });
@@ -852,6 +1018,9 @@ export const accountListSchema = z.object({
     next_cursor: z.null(),
     active_account_id: z.string().nullable(),
     smart_pick: smartPickSchema.nullable(),
+    /** Each agent's active account and Smart pick; `active_account_id` and `smart_pick` are Claude Code's. */
+    active_by_agent: z.record(z.enum(Agent), z.string().nullable()),
+    smart_pick_by_agent: z.record(z.enum(Agent), smartPickSchema.nullable()),
     /** Removed accounts, by email, so the history they spent names them. */
     removed: z.array(removedClaudeAccountSchema),
   }),
@@ -870,11 +1039,25 @@ export const usageReadSchema = z.object({
 
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
-export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string() });
+/** `POST /agent-accounts`. */
+export const addAccountSchema = z.object({ agent: z.enum(Agent).default(Agent.Claude) });
+
+/** An account of an agent other than Claude Code has no command: it signs in through the console. */
+export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string().nullable() });
+
+/** `GET /agent-accounts/models`: the models a Session may pick now, for agents with a signed-in account. */
+export const agentModelSchema = z.object({
+  id: modelIdSchema,
+  agent: z.enum(Agent),
+  name: z.string(),
+  efforts: z.array(z.enum(Effort)),
+});
+
+export type AgentModel = z.infer<typeof agentModelSchema>;
 
 /** `PATCH /settings` key `session_defaults`. */
 export const sessionDefaultsSchema = z.object({
-  model: z.enum(Model),
+  model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
 });

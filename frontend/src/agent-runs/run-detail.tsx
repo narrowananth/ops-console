@@ -1,7 +1,9 @@
 import type { AgentRun, RunDetail, RunFacts, RunPurpose } from '@ops-console/shared';
 import { accountNameOf } from '@ops-console/shared';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AccountName } from '../components/ui/agent-badge';
+import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
 import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
@@ -13,11 +15,10 @@ import { FailureBox } from './run-ended';
 import {
   ACCESS_NAME,
   clock,
+  costText,
   EFFORT_NAME,
   KIND_NAME,
-  MODEL_NAME,
   modelName,
-  money,
   PURPOSE_NAME,
   tokens,
   usageText,
@@ -113,7 +114,9 @@ function mixOf(models: RunFacts['models']): { text: string; tip: string } | null
   const share = (one: RunFacts['models'][number]) => Math.round(((byCost ? one.cost_usd : one.tokens) / total) * 100);
   return {
     text: models.map((one) => `${modelName(one.model)} ${share(one)}%`).join(' · '),
-    tip: models.map((one) => `${one.model}: ${tokens(one.tokens)} tok · ${money(one.cost_usd)}`).join('\n'),
+    tip: models
+      .map((one) => `${modelFullName(one.model)}: ${tokens(one.tokens)} tok · ${costText(one.cost_usd, one.model)}`)
+      .join('\n'),
   };
 }
 
@@ -129,28 +132,31 @@ export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id
   const ranOn = facts?.account_id ?? null;
   const account = accounts.find((one) => one.id === session.account_id);
   const mix = facts ? mixOf(facts.models) : null;
-  const info: [string, string, string?][] = [
+  const ranOnAccount = accounts.find((one) => one.id === ranOn);
+  const info: [string, ReactNode, string?][] = [
     ['Kind', KIND_NAME[session.kind]],
     ['Access', ACCESS_NAME[session.access_mode]],
     ...(ranOn !== null
       ? ([
           [
             'Ran on',
-            accountNameOf(ranOn, accounts, list?.meta.removed ?? []).name,
+            ranOnAccount ? (
+              <AccountName key="ran-on" account={ranOnAccount} compact />
+            ) : (
+              accountNameOf(ranOn, accounts, list?.meta.removed ?? []).name
+            ),
             ranOn !== session.account_id && account
               ? `The Session uses ${account.email ?? account.label} now.`
               : undefined,
           ],
-        ] as [string, string, string?][])
+        ] as [string, ReactNode, string?][])
       : account
-        ? ([['Account', account.email ?? account.label, 'The account the Session uses now.']] as [
-            string,
-            string,
-            string,
-          ][])
+        ? ([
+            ['Account', <AccountName key="account" account={account} compact />, 'The account the Session uses now.'],
+          ] as [string, ReactNode, string][])
         : []),
     ['Started', run.started_at ? clock(run.started_at) : '—'],
-    ['Model', MODEL_NAME[session.model]],
+    ['Model', modelName(session.model)],
     ['Effort', EFFORT_NAME[session.effort]],
     ...(mix ? ([['Models used', mix.text, mix.tip]] as [string, string, string][]) : []),
     ...(facts?.purpose
@@ -180,7 +186,10 @@ export function RunDetailPanel({ run, repoName }: { run: AgentRun; repoName: (id
         {info.map(([name, value, tip]) => (
           <div key={name} className="flex min-w-0 gap-2">
             <dt className="w-20 flex-none text-neutral-700">{name}</dt>
-            <dd title={tip ?? value} className="m-0 min-w-0 font-mono text-text break-words max-[900px]:truncate">
+            <dd
+              title={tip ?? (typeof value === 'string' ? value : undefined)}
+              className="m-0 min-w-0 font-mono text-text break-words max-[900px]:truncate"
+            >
               {value}
             </dd>
           </div>

@@ -105,7 +105,7 @@ function useBadges(): Record<string, Badge | undefined> {
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
-  // A per-account sign-in another Claude account still lacks counts too, on its Connector or its own row.
+  // A per-account sign-in another agent account still lacks counts too, on its Connector or its own row.
   const attention =
     connectors.filter(
       (connector) =>
@@ -323,7 +323,7 @@ function SettingsItem({
   );
 }
 
-/** The left sidebar: every view, Settings, the Claude accounts' usage, the theme and collapse buttons. */
+/** The left sidebar: every view, Settings, the agent accounts' usage, the theme and collapse buttons. */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed: chosen, toggleCollapsed } = useUi();
   // A narrow window has no room for names: icons only, whatever the operator chose.

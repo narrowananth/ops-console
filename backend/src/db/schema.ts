@@ -4,6 +4,7 @@ import {
   type ActionActor,
   type ActionKind,
   ActionOutcome,
+  Agent,
   type AlertActor,
   type AlertEventKind,
   type AlertSource,
@@ -22,7 +23,7 @@ import {
   type LogSource,
   type McpScope,
   type McpTransport,
-  type Model,
+  type ModelId,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -80,6 +81,8 @@ export const claudeAccounts = sqliteTable(
   'claude_accounts',
   {
     id: text().primaryKey().notNull(),
+    /** The agent the account runs: `claude`, `codex`. */
+    agent: text().$type<Agent>().notNull().default(Agent.Claude),
     label: text().notNull(),
     /** `CLAUDE_CONFIG_DIR`: one folder per account under the data directory. Every row has one. */
     configDir: text('config_dir'),
@@ -100,6 +103,7 @@ export const claudeAccounts = sqliteTable(
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
     check('claude_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
+    index('claude_accounts_agent_idx').on(table.agent, table.position),
   ],
 );
 
@@ -109,6 +113,7 @@ export const claudeAccounts = sqliteTable(
  */
 export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
   id: text().primaryKey().notNull(),
+  agent: text().$type<Agent>().notNull().default(Agent.Claude),
   email: text(),
   label: text().notNull(),
   removedAt: text('removed_at').notNull(),
@@ -120,12 +125,21 @@ export const sessions = sqliteTable(
     id: text().primaryKey().notNull(),
     kind: text().$type<SessionKind>().notNull(),
     title: text().notNull(),
-    model: text().$type<Model>().notNull(),
+    model: text().$type<ModelId>().notNull(),
     effort: text().$type<Effort>().notNull(),
     accessMode: text('access_mode').$type<AccessMode>().notNull(),
     /** Holds the transcript; null before the first run. */
     accountId: text('account_id').references(() => claudeAccounts.id, { onDelete: 'restrict' }),
+    /** The agent of the Session's next run: its first run's, then the agent its model names; null before the first. */
+    agent: text().$type<Agent>(),
+    /** The Claude Code transcript, which Claude Code and the harness agents share. */
     sdkSessionId: text('sdk_session_id'),
+    /** The Codex thread; a Session that moves keeps both. */
+    codexThreadId: text('codex_thread_id'),
+    /** The Cursor session its ACP server resumes (docs/specs/cursor-agent.md). */
+    cursorSessionId: text('cursor_session_id'),
+    /** The agent the Session's last run went on, so the next one on another agent names the move. */
+    lastRunAgent: text('last_run_agent').$type<Agent>(),
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),
     branch: text(),
@@ -880,6 +894,28 @@ export const installedSkillPacks = sqliteTable('installed_skill_packs', {
   packId: text('pack_id').primaryKey().notNull(),
   installedAt: text('installed_at').notNull().default(nowIso),
 });
+
+/**
+ * The turns of a Session's runs on Cursor, as the console showed them when each run ended: Cursor's CLI replays a
+ * session with no times, so the console keeps its own record to show them among other agents' turns.
+ */
+export const cursorTurns = sqliteTable(
+  'cursor_turns',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    role: text().$type<'user' | 'agent'>().notNull(),
+    /** JSON array of the turn's parts. */
+    parts: text().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('cursor_turns_session_idx').on(table.sessionId, table.createdAt),
+    check('cursor_turns_role', sql`${table.role} IN ('user', 'agent')`),
+  ],
+);
 
 /**
  * The skill a Session message was sent with. The transcript keeps only the prompt the agent got, so a row holds that

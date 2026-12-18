@@ -54,7 +54,7 @@ test("a Google Connector opens Google's sign-in, waits, and Cancel stops the wai
   await expect(main.getByRole('textbox')).toHaveCount(0);
   const step = main.getByRole('region', { name: 'Sign in' });
   await expect(step).toContainText(
-    'Opens Google in your browser. Pick the Google account to use; every Claude account uses it.',
+    'Opens Google in your browser. Pick the Google account to use; every agent account uses it.',
   );
   await step.getByRole('button', { name: 'Connect', exact: true }).click();
 

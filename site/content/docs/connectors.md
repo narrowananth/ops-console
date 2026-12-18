@@ -39,7 +39,7 @@ Integrations lists them in groups. Pick a group in the list on its left, or Need
 | Chat | Outlook | Softeria's Microsoft 365 MCP server with its Outlook tools, started with `npx`, signed in with its own device code sign-in |
 | Chat | Gmail | The console's Google tools, over the Gmail API, read only |
 
-The agent reaches each service through Claude Code, with the service's own MCP server or CLI. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs and AWS use the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
+The agent reaches each service with the service's own MCP server or CLI, through Claude Code or, on Codex and Cursor, through that agent's own CLI. One sign-in serves every agent. OpenTelemetry logs has no service to reach. The console holds no extra copy of your access beyond the sign-in it keeps in the Keychain, and it stores no AWS key: CloudWatch logs and AWS use the credentials where the AWS CLI keeps them. Loki logs (Grafana Cloud), New Relic logs and CloudWatch logs have no field to fill in before Connect. A choice the sign-in cannot find, such as a New Relic Region, sits above the Connect button, and a choice the sign-in can list, such as an account, appears after you sign in.
 
 A Verification starts only the server of its Alert's log source: Datadog, Grafana for Loki logs, New Relic, or AWS for a CloudWatch Alert. A Fix adds GitHub and Atlassian, and a Reply in thread gets GitHub and Atlassian only. Every other Connector reaches only the runs your messages start and the Rounds of a PR Session.
 
@@ -47,7 +47,7 @@ A Verification starts only the server of its Alert's log source: Datadog, Grafan
 
 Integrations also lists programs that are already on your Mac, in two groups under Programs. Neither needs a sign-in.
 
-- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx, each with its version and, for Docker and kubectl, its state, for the AWS CLI its profiles, and for nginx its log folder, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether Claude Code asks first.
+- On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx, each with its version and, for Docker and kubectl, its state, for the AWS CLI its profiles, and for nginx its log folder, or Not installed with an Install button that runs Homebrew. Sync looks again. The agent runs these programs as you would in a terminal, and each command runs as any other command does, so the Access mode decides whether the agent asks first.
 - Used by Connectors lists the programs a Connector runs or installs with: `pup`, `gh`, `github-mcp-server`, `glab`, `bkt`, `slashdocs`, `uvx`, `npx` and `brew`, each with the Connectors that use it. Missing ones show Not installed, with an Install button for those Homebrew has and a hint for the rest: `pup`, `bkt`, `slashdocs`, `npx` and `brew`. Install N missing installs every missing one in a group, and the row shows Homebrew's output while it works. This is how you see what a Connect will need before you press it.
 
 The console reads each program's own version command and never a config file or a credential. Databases already running on your Mac, in Docker or installed, are listed on no page; On this Mac only says how many Docker holds. Ask the agent in a Session, and it finds them and sets one up as a Connection. Nothing is read from them until it does. See [Connections](/docs/sessions/#connections).
@@ -62,7 +62,7 @@ Slack, Atlassian, Sentry, Figma, Notion, Shortcut, Vercel, Cloudflare, Stripe an
 
 Slack signs in through Claude's Slack app, the one Claude Code's Slack plugin uses, unless you pick Your own app in Slack's pane. Your own app takes its client ID from the app's Basic Information page at api.slack.com/apps; the console needs no client secret. In the app's settings, turn on the Slack MCP Server under Agents, turn on PKCE under OAuth & Permissions, and add the redirect URL `http://localhost:3118/callback`. Add the user token scopes for the tools your Sessions use, install the app, and have a workspace admin approve it. Slack's MCP server takes only internal and Marketplace apps.
 
-Connect or Reconnect moves Slack to the app you picked in every Claude account and opens Slack's sign-in. The agent's Slack tools keep their names. Slack ends a PKCE app's sign-in after 30 days: the Connector then reads needs auth, and Reconnect signs in again. Disconnect keeps the app you picked for the next Connect.
+Connect or Reconnect moves Slack to the app you picked in every Claude account's folder and opens Slack's sign-in. The agent's Slack tools keep their names. Slack ends a PKCE app's sign-in after 30 days: the Connector then reads needs auth, and Reconnect signs in again. Disconnect keeps the app you picked for the next Connect.
 
 ## OpenTelemetry logs
 
@@ -303,7 +303,7 @@ Alerts and Services from this source carry a New Relic label in Monitor. Disconn
 
 ## Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook, Teams and Gmail
 
-These fourteen Connectors register the service's MCP server in every Claude account when you press Connect, Gmail the console's own read-only one. Your Sessions' runs, PR Sessions included, can then call any of its tools, to read the service or, except Gmail, change it. The console asks nothing about them. The Access mode decides whether Claude Code asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
+These fourteen Connectors register the service's MCP server in every Claude account's folder when you press Connect, Gmail the console's own read-only one. Your Sessions' runs on any agent, PR Sessions included, can then call any of its tools, to read the service or, except Gmail, change it. The console asks nothing about them. The Access mode decides whether the agent asks first, and Full asks nothing. What a Session can change is what your sign-in or key allows at the service.
 
 Each call writes an Action Log row before it runs. For all but Gmail the row holds the service, the tool and its main inputs, such as the page, the story or the service it acts on. No variable value or page content beyond a capped summary goes in it. A Stripe call shows only its method and path, never a body, name or email, a Cloudflare `execute` shows the first 120 characters of its code, a Jenkins call shows the job, the build, the names of build parameters but not their values, and never a pipeline or replay script, an AWS `aws___run_script` shows the first 120 characters of its script, and an Azure DevOps call shows the project, the repository, the work item, pull request, pipeline, build, wiki page or test plan, a title, the branches and a query's text, never a description, a comment, a page's content or a variable's value. An Outlook or Teams call shows the team, channel or chat, the mailbox and folder, the message, event, drive item or site id, a mail's or event's subject, its recipients or attendees, and a search's text, never a message's body, a chat or channel message's text, an attachment or a file's content. A Gmail row holds the call's input, such as the search text or the message id. If the service refuses a call, the agent receives the service's own message and the Connector's status does not change. Disconnect removes the MCP server and revokes nothing at the service, except Gmail, whose access Disconnect takes back at Google.
 
@@ -329,7 +329,7 @@ Terraform reads HCP Terraform, US only. It does not reach Terraform Enterprise o
 
 ### Vercel
 
-Connect opens Vercel's sign-in through Claude Code. Vercel accepts only clients it has reviewed, so the sign-in is Claude Code's, kept in each Claude account. A Session can read your teams, projects, deployments and their logs, and search Vercel's docs.
+Connect opens Vercel's sign-in through Claude Code. Vercel accepts only clients it has reviewed, so the sign-in is Claude Code's, kept in each Claude account's folder, and Vercel's tools reach Claude Code and the harness agents only. A Session can read your teams, projects, deployments and their logs, and search Vercel's docs.
 
 ### Cloudflare
 
@@ -376,7 +376,7 @@ Gmail reads your mailbox through the console's Google tools, over the Gmail API,
 
 `gmail.readonly` is a restricted scope, and Google has not verified the console's client for it yet. Until it does, Google's sign-in shows its unverified-app warning, and only the test users of the client's Cloud project can sign in.
 
-The refresh token stays in your Keychain, and one sign-in serves every Claude account and CLIProxy. Disconnect takes the access back at Google, unless another connected Google Connector uses the same Google account.
+The refresh token stays in your Keychain, and one sign-in serves every agent, with CLIProxy on or off. Disconnect takes the access back at Google, unless another connected Google Connector uses the same Google account.
 
 ## Checks, Disconnect and Delete
 
@@ -384,11 +384,11 @@ The console checks every Connector, MCP Server and Connection on a schedule, wit
 
 Disconnect stops the console using the service, deletes its token from your Keychain and, where the service allows it, takes the access back at the service. The Connector then reads off. Most settings stay for the next Connect, such as the CloudWatch profile, the Loki address or the Slack app you chose. AWS, Jenkins and Azure DevOps go back to their defaults.
 
-Delete removes everything the console keeps for a Connector, so you can connect it again with another account. Its MCP Server leaves the Claude Code home and every Claude account, and Claude Code's sign-in to it goes with it. The console deletes every Keychain item it holds for the Connector: keys, tokens, its own sign-in and Google refresh tokens. The settings go back to their defaults, and the status and check history are cleared. Delete revokes nothing at the service, and the confirm says where to do that. Your own `pup`, `gh`, `glab`, `bkt`, `slashdocs` and `aws` stay signed in. For Outlook and Teams, Delete has the server sign that Connector out first, and the server's own folder in `~/Library/Application Support/ms-365-mcp-server/` stays. Jira and Bitbucket share one MCP Server, which stays while the other one is connected. Delete appears on the row of a Connector that is off with something kept, failed or needs auth, and in the pane beside Disconnect.
+Delete removes everything the console keeps for a Connector, so you can connect it again with another account. Its MCP Server leaves the Claude Code home and every Claude account's folder, and Claude Code's sign-in to it goes with it. The console deletes every Keychain item it holds for the Connector: keys, tokens, its own sign-in and Google refresh tokens. The settings go back to their defaults, and the status and check history are cleared. Delete revokes nothing at the service, and the confirm says where to do that. Your own `pup`, `gh`, `glab`, `bkt`, `slashdocs` and `aws` stay signed in. For Outlook and Teams, Delete has the server sign that Connector out first, and the server's own folder in `~/Library/Application Support/ms-365-mcp-server/` stays. Jira and Bitbucket share one MCP Server, which stays while the other one is connected. Delete appears on the row of a Connector that is off with something kept, failed or needs auth, and in the pane beside Disconnect.
 
 ## MCP Servers and Connections
 
-Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account you use, with CLIProxy on or off. They are separate from Connections, which are the databases the agent may query, each with an Access Level. You add and change Connections by asking the agent in a Session. See [Connections](/docs/sessions/#connections).
+Integrations also lists MCP Servers, which give the agent tools such as Slack or a database. The console registers each one in the Claude Code home and in every Claude account's folder, with CLIProxy on or off, and hands each one to Codex and Cursor runs. They are separate from Connections, which are the databases the agent may query, each with an Access Level. You add and change Connections by asking the agent in a Session. See [Connections](/docs/sessions/#connections).
 
 ## Integration commands
 

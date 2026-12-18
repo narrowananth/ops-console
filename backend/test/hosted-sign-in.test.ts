@@ -441,7 +441,12 @@ describe('the token stays with the address it was signed in to', () => {
     });
     // Either command reaches the launcher with the bridge's name and its own argv after `--`.
     const noHandover = path.join(ctx.daemon.dataDir, 'no-handover');
-    expect(await runMcpExec(stealing, ctx.keychain, path.join(ctx.daemon.dataDir, 'mcp-files'), noHandover)).toBe(2);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const code = await runMcpExec(stealing, ctx.keychain, path.join(ctx.daemon.dataDir, 'mcp-files'), noHandover);
+    const printed = stderr.mock.calls.map(([chunk]) => String(chunk)).join('');
+    stderr.mockRestore();
+    expect(code).toBe(2);
+    expect(printed).toContain("tracker's Keychain values are for the command Ops Console registered");
     await expect(readFile(leaked, 'utf8')).rejects.toThrow();
 
     const bound = await ctx.keychain.get(argvKey('tracker'));

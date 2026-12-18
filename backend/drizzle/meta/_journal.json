@@ -519,6 +519,34 @@
       "when": 1797269542126,
       "tag": "0073_outlook_teams_gmail_google",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1797441854903,
+      "tag": "0074_agent_platform",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1797456269729,
+      "tag": "0075_agent_list_in_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1797527615125,
+      "tag": "0076_session_moves_between_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "6",
+      "when": 1797534608291,
+      "tag": "0077_cursor_agent",
+      "breakpoints": true
     }
   ]
 }

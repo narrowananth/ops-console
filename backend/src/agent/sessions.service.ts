@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
+  agentOf,
   type Effort,
   ErrorCode,
-  type Model,
+  type ModelId,
   type Page,
   type PrAction,
   RunOutcome,
@@ -25,6 +26,7 @@ import { repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { SUPPORTS } from './drivers/agent-driver';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { SessionKinds } from './session-kinds';
@@ -53,7 +55,7 @@ export type OpenedPullRequest = Session['pull_requests'][number];
 
 export type NewSession = {
   kind: SessionKind;
-  model?: Model;
+  model?: ModelId;
   effort?: Effort;
   access_mode?: AccessMode;
   repoId?: string;
@@ -75,6 +77,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     effort: row.effort,
     access_mode: row.accessMode,
     account_id: row.accountId,
+    agent: row.agent,
+    supports: SUPPORTS[row.agent ?? agentOf(row.model)],
     repo_id: row.repoId,
     branch: row.branch,
     pr_number: row.prNumber,
@@ -138,6 +142,8 @@ export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
   private readonly removedListeners: ((id: string, row: SessionRow) => Promise<void> | void)[] = [];
+  /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
+  private defaultModel: (model: ModelId) => ModelId = (model) => model;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -149,7 +155,20 @@ export class SessionsService {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
   }
 
-  /** The creation step each kind's `POST /sessions` calls: settings the request leaves out come from the defaults. */
+  /** The model the Session defaults name. */
+  defaultsModel(): ModelId {
+    return this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema).model;
+  }
+
+  /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
+  useDefaultModel(pick: (model: ModelId) => ModelId): void {
+    this.defaultModel = pick;
+  }
+
+  /**
+   * The creation step each kind's `POST /sessions` calls: settings the request leaves out come from the defaults, and
+   * the model from the active account's agent.
+   */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
     const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
@@ -160,7 +179,7 @@ export class SessionsService {
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model: input.model ?? defaults.model,
+          model: input.model ?? this.defaultModel(defaults.model),
           effort: input.effort ?? defaults.effort,
           accessMode: input.access_mode ?? defaults.access_mode,
           repoId: input.repoId ?? null,
@@ -335,10 +354,21 @@ export class SessionsService {
     // Every field is checked before any is written.
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
+    // A run keeps its agent to its end: another agent's model waits for the run to end.
+    if (patch.model !== undefined && this.runs.get(id) && agentOf(patch.model) !== (row.agent ?? agentOf(row.model))) {
+      throw new ApiError(
+        409,
+        ErrorCode.SessionBusy,
+        "the session's run is still going; pick another agent's model once it ends",
+      );
+    }
     const values = {
       ...extraRepos,
       ...(patch.title === undefined ? {} : { title: patch.title }),
-      ...(patch.model === undefined ? {} : { model: patch.model }),
+      // The Session moves to the agent the model names from its next run (docs/specs/cross-agent-sessions.md).
+      ...(patch.model === undefined
+        ? {}
+        : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
     };

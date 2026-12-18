@@ -1,4 +1,5 @@
 import {
+  type Agent,
   type AgentAccountsSetting,
   ApprovalStatus,
   type AwsSsoProfile,
@@ -6,6 +7,7 @@ import {
   accountUsageSchema,
   addedAccountSchema,
   agentAccountsSettingSchema,
+  agentModelSchema,
   agentRunSchema,
   alertDetailSchema,
   alertEventSchema,
@@ -361,7 +363,7 @@ const ACCOUNTS_IDLE_MS = 60_000;
 const cliProxyResponse = z.object({ data: cliProxySchema });
 
 /**
- * CLIProxy as the Claude account hub: on or off, its address, whether a key is saved, and how it last answered. `poll`:
+ * CLIProxy, which can sign Claude Code runs in instead of the console's own accounts: on or off, its address, whether a key is saved, and how it last answered. `poll`:
  * the page that shows it.
  */
 export function useCliProxy(poll = false) {
@@ -417,11 +419,23 @@ export function useAgentAccounts(poll = false) {
 
 const accountResponse = z.object({ data: claudeAccountSchema });
 
+/**
+ * The models a Session may pick now: each agent's, for agents with a signed-in account. Under `accounts`, so a sign-in
+ * or a removal that refetches the list refetches these too.
+ */
+export function useAgentModels() {
+  return useQuery({
+    queryKey: [...queryKeys.accounts, 'models'],
+    queryFn: () => apiGet('/agent-accounts/models', z.object({ data: z.array(agentModelSchema) })),
+    staleTime: ACCOUNTS_IDLE_MS,
+  });
+}
+
 /** Adding sends no event, so the list refetches here; checks and switches arrive over `/ws`. */
 export function useAddAccount() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => apiSend('POST', '/agent-accounts', undefined, z.object({ data: addedAccountSchema })),
+    mutationFn: (agent: Agent) => apiSend('POST', '/agent-accounts', { agent }, z.object({ data: addedAccountSchema })),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
@@ -451,8 +465,27 @@ export function useReadUsage() {
 export function useStartLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, via = SignInVia.Browser }: { id: string; via?: SignInVia }) =>
-      apiSend('POST', `/agent-accounts/${id}/logins`, { via }, accountResponse),
+    mutationFn: ({
+      id,
+      via = SignInVia.Browser,
+      apiKey,
+      clientSecret,
+    }: {
+      id: string;
+      via?: SignInVia;
+      apiKey?: string;
+      clientSecret?: string;
+    }) =>
+      apiSend(
+        'POST',
+        `/agent-accounts/${id}/logins`,
+        {
+          via,
+          ...(apiKey === undefined ? {} : { api_key: apiKey }),
+          ...(clientSecret === undefined ? {} : { client_secret: clientSecret }),
+        },
+        accountResponse,
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
@@ -492,9 +525,21 @@ export function useRemoveAccount() {
   });
 }
 
+/** Use: makes the account its agent's active one; another agent's active account is unaffected. */
 export function useActivateAccount() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/activate`, undefined, accountResponse),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
+/** Refresh for an agent the console signs in itself: reads the sign-in again, refreshing its tokens when due. */
+export function useCheckAccount() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('POST', `/agent-accounts/${id}/checks`, undefined, accountResponse),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
 
@@ -576,7 +621,7 @@ export function useDecideApproval() {
   });
 }
 
-/** The list across every Claude account; `connection.checked` over `/ws` refreshes it after each check. */
+/** The list across every agent account; `connection.checked` over `/ws` refreshes it after each check. */
 export function useMcpServers() {
   return useQuery({
     queryKey: queryKeys.mcpServers,
@@ -614,7 +659,7 @@ export function useAuthenticateMcpServer() {
   );
 }
 
-/** Use for every account: the console signs in to the server once, for every Claude account. */
+/** Use for every account: the console signs in to the server once, for every agent account. */
 export function useShareMcpServer() {
   return useMcpMutation((name: string) =>
     apiSend('POST', `/mcp-servers/${encodeURIComponent(name)}/share`, undefined, z.undefined()),

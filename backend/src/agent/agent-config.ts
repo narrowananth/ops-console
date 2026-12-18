@@ -1,6 +1,8 @@
 import type { RelayConfig } from '../accounts/console-relay';
+import type { SignInEndpointsByAgent } from '../accounts/sign-in/agent-sign-ins';
 import type { UsageSource } from '../accounts/usage-source';
 import type { AgentSdk } from './agent-sdk';
+import type { CodexCommand } from './drivers/codex-app-server';
 
 export const AGENT_CONFIG = Symbol('AGENT_CONFIG');
 
@@ -18,4 +20,12 @@ export type AgentConfig = {
   silenceMs?: number;
   /** The Console relay; left out, runs use each account's own folder unless CLIProxy is on. */
   relay?: RelayConfig;
+  /** Where each agent's console sign-in goes; each provider's own when left out. */
+  signIns?: SignInEndpointsByAgent;
+  /** What starts `codex app-server`: the pinned Codex CLI when left out; tests start a fake. */
+  codex?: CodexCommand;
+  /** What starts Cursor's CLI: `cursor-agent` on the login PATH when left out; tests start a fake. */
+  cursor?: CodexCommand;
+  /** What starts the Console tools bridge for a Codex run: `ops-console console-mcp` when left out; tests start it from source. */
+  consoleToolsBridge?: CodexCommand;
 };

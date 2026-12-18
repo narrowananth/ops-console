@@ -1,5 +1,6 @@
 import { RunHealth } from '@ops-console/shared';
 import { type KeyboardEvent, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { AgentRunsActions, RunsView } from '../agent-runs/agent-runs-view';
 import { FILTER_KEYS } from '../agent-runs/insights-filters';
 import { FailuresView } from '../agent-runs/run-failures';
@@ -12,24 +13,30 @@ import { useAddress } from '../lib/remember';
 import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
+import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { type SettingsTab, TABS } from './tabs';
 
 /** The address parts a tab can carry; moving to another tab drops all of them. */
 const PARTS = ['run', 'view', 'class', 'account', 'type', 'source', 'range', ...FILTER_KEYS] as const;
 
-/** The tab the address names. The Failures table, opened from a count anywhere, is its own tab. */
-export function tabOf(tab: string | null, view: string | null): SettingsTab {
+/**
+ * The tab the address names. The Failures table, opened from a count anywhere, is its own tab; an address with no tab
+ * that names a section of General after `#`, as the alerts pill's `/settings#notifications`, opens General.
+ */
+export function tabOf(tab: string | null, view: string | null, hash = ''): SettingsTab {
   if (view === 'failures') return 'failures';
+  if (tab === null && GENERAL_SECTIONS.includes(hash)) return 'general';
   return TABS.find((one) => one.id === tab)?.id ?? 'accounts';
 }
 
 /**
- * Settings: the Claude accounts, what they spent and what the console keeps, then the agents' runs, insights and
- * failures. The tabs sit in the same list column as the Sessions and Pull requests pages, and fold to a strip like them.
+ * Settings: the agent accounts, what they spent and what the console keeps, then the agents' runs, insights and
+ * failures, then General: the display, notifications and this Mac. The tabs sit in the same list column as the Sessions and Pull requests pages, and fold to a strip like them.
  */
 export function SettingsPage() {
   const [address, setAddress] = useAddress('tab', ...PARTS);
-  const tab = tabOf(address.tab, address.view);
+  const { hash } = useLocation();
+  const tab = tabOf(address.tab, address.view, hash);
   const [isFolded, toggleFold] = useFolded('settings');
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const accounts = useAgentAccounts(true).data?.data.length;
@@ -73,7 +80,7 @@ export function SettingsPage() {
     <ListPage
       page="settings"
       title="Settings"
-      tip="Claude accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+      tip="Agent accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
       icon={SETTINGS_ICON}
       badge={waiting}
       rail={groups.map((group) =>
@@ -135,12 +142,14 @@ export function SettingsPage() {
           {tab === 'usage' && (
             <AccountUsageView
               account={address.account}
+              agent={address.agent}
               range={address.range}
               onChange={(next) => setAddress(next, { replace: true })}
               onOpenAccounts={() => pick('accounts')}
             />
           )}
           {tab === 'privacy' && <PrivacyPane />}
+          {tab === 'general' && <GeneralPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

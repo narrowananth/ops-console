@@ -1,7 +1,7 @@
 # Ops Console
 
-A local console where an operator watches services, reviews what the Claude agent found, and has
-it fix an Alert's code once they confirm the Report.
+A local console where an operator watches services, reviews what the agent found, and has it fix an Alert's
+code once they confirm the Report.
 
 ## Language
 
@@ -12,17 +12,46 @@ The engineer using the console. They confirm a Report before its Fix starts and 
 _Avoid_: user, admin
 
 **Agent**:
-Claude running through the Claude Agent SDK on the operator's machine, with the tools and
-connections the console grants it.
-_Avoid_: bot, AI
+A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
+the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek, Antigravity
+and Cursor, and runs Sessions on each of them, every one with its Agent driver. A Session's model names its agent, and a
+Session moves to another agent when the operator picks that agent's model or its own agent has no account with room.
+_Avoid_: bot, AI, Claude (for the agent in general)
+
+**Agent driver**:
+What runs one agent for the console: it runs each attempt of a run, turns the agent's own events into steps, parts,
+Approvals and usage, and says which of the console's features the agent supports (edit with file rewind, warm start).
+The console offers a feature in a Session only where its agent's driver supports it.
+
+**Harness agent**:
+An agent with no CLI the console can drive, run on Claude Code instead: each run is Claude Code in the Claude Code home,
+and the Console relay sends its requests to the agent's provider on the agent's account, translated from Anthropic's
+API. Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration
+and the console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids
+carry `antigravity-` before Google's, so a model names its agent alone.
+_Avoid_: proxied agent, translated agent
+
+**Agent account**:
+An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
+account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek, a Cursor account for Cursor.
+Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent login` in the account's own folder; the
+others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
+the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
+
+**ChatGPT account**:
+An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
+in the Keychain; a Codex run hands them to the Codex app-server in memory.
+
+**Codex home**:
+The one Codex folder every Codex run shares, holding the Codex threads. A ChatGPT account only lends its tokens to a
+run, so a thread carries on whichever account runs it.
 
 **Claude account**:
-One Claude subscription signed in on this machine, named by its email, with its own 5-hour and
-weekly usage windows. Each is added once. The agent runs under the active one; through the Console relay each request
-goes on the account the switching rules pick at that moment.
+An Agent account on a Claude subscription. Each is added once. Claude Code runs under the active one; through the
+Console relay each request goes on the account the switching rules pick at that moment.
 
 **Disabled account**:
-A Claude account the console never starts or moves a run onto: Use, Smart usage, Auto-switch and the
+An Agent account the console never starts or moves a run onto: Use, Smart usage, Auto-switch and the
 retry after a limit all skip it. It stays signed in, and a run already going on it finishes.
 
 **Account usage**:
@@ -68,15 +97,17 @@ console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
-What signs the agent in to Claude: the Console relay, or CLIProxy while Use CLIProxy is on. No setting picks between
-them. With CLIProxy, runs send CLIProxy's API key to a CLIProxy server on this Mac, and CLIProxy picks the account and
-tracks the quota; Auto-switch and Smart usage pause.
+What signs the agents in: the Console relay and the console's own sign-ins, or CLIProxy while Use CLIProxy is on. No
+setting picks between them. With CLIProxy, every agent's runs send CLIProxy's API key to a CLIProxy server on this Mac,
+and CLIProxy picks the account and tracks the quota; every agent's accounts, Auto-switch and Smart usage pause, and
+DeepSeek, which CLIProxy has no sign-in for, does not run.
 _Avoid_: proxy mode, account manager
 
 **Console relay**:
 The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
 sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
-moves a request a usage limit refused to the next account with room. Every run then works in one Claude Code home, so an
+moves a request a usage limit refused to the next account with room. A harness agent's run has a key bound to its agent:
+its requests go to that agent's provider on the agent's accounts, never to Anthropic. Every run then works in one Claude Code home, so an
 integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
 Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
 hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account

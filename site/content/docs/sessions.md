@@ -2,6 +2,10 @@
 
 A Session is one conversation between you and the agent. It is named for its first task and runs in one Repo on one branch, or in no Repo.
 
+## Which agent runs it
+
+A new Session starts on the agent of the active account, with that agent's default model: Antigravity, Claude Code, Codex, Cursor, DeepSeek, Google Gemini or Grok. A Session does not keep its agent. The model picker has a rail of the agents you have signed in, in every Session, and picking another agent's model moves the Session there from its next run. When the agent's accounts are all used up, the Session moves to another agent with room by itself while Auto-switch or Smart usage is on. Claude Code and the harness agents pick up the same conversation; a move to or from Codex or Cursor starts with a handoff of the turns the new agent has not seen. See [Agent accounts](/docs/claude-accounts/#moving-between-agents).
+
 ## Where a Session runs
 
 Each Session works in its own git worktree under the data folder, so Sessions on different branches never share a checkout, and your own folder is never switched. When you start one, pick a Repo and a branch, or No Repo. A Session with no Repo is an Anonymous Session. It works in a folder of its own, and the agent can clone a repository into it. When you name an imported Repo, the agent joins it, and the Session becomes a Session in that Repo, on a worktree of its own. A Dev tools Session from an earlier version stays and works as it did, but a new one cannot be made.
@@ -12,7 +16,7 @@ A pull request has one Session of its own, the PR Session. Review PR, Check repl
 
 ## Access modes
 
-The Access mode is what the agent may do in a Session without asking. There are four, and each maps to a Claude Code permission mode. A new Session starts in Full access unless you pick another mode in its composer or change Default access on Accounts & Privacy.
+The Access mode is what the agent may do in a Session without asking. There are four, and each maps to a Claude Code permission mode. A new Session starts in Full access unless you pick another mode in its composer or change Default access in Settings › Accounts.
 
 | Mode | Claude Code mode | What it means |
 | ---- | ---------------- | ------------- |
@@ -21,7 +25,7 @@ The Access mode is what the agent may do in a Session without asking. There are 
 | Auto-accept edits | acceptEdits | File edits go through without asking |
 | Auto | auto | Claude Code decides what needs a yes |
 
-In Supervised, Auto-accept edits and Auto, Claude Code's own edit and command prompts reach you as Approvals to accept or refuse. The console adds no question of its own in any mode. Its own tools (`run_integration`, `join_repo`, `save_file`, `spawn_sessions`, `start_process`, `browser_evaluate` and the [setup tools](#connections)) run at once, and a write to a Connection runs when its Access Level allows it. The agent's questions wait for you in every mode. Choose the mode to suit the data and services the Session can reach. What the console still holds to is on the [Safety](/docs/safety/) page.
+In Supervised, Auto-accept edits and Auto, Claude Code's own edit and command prompts reach you as Approvals to accept or refuse. Codex and Cursor ask through the same four modes: on Codex, Supervised asks before every command and file change, Auto-accept edits before commands only, Auto only for what leaves its sandbox, and Full asks nothing and runs without the sandbox. Cursor's permission requests become Approvals as Codex's do, and Full allows them at once. The console adds no question of its own in any mode. Its own tools (`run_integration`, `join_repo`, `save_file`, `spawn_sessions`, `start_process`, `browser_evaluate` and the [setup tools](#connections)) run at once, and a write to a Connection runs when its Access Level allows it. The agent's questions wait for you in every mode. Choose the mode to suit the data and services the Session can reach. What the console still holds to is on the [Safety](/docs/safety/) page.
 
 ## What a Session can use
 
@@ -53,7 +57,7 @@ These setup tools come with the messages you send in any Session other than a PR
 
 A run that a passing failure cuts off carries on by itself. An overloaded or failing API, a broken connection or a Claude Code process that died gets an automatic retry of the same conversation after 5 seconds, 30 seconds, then 2 minutes, with its cut subagents named; after three it ends failed. A turn that heard nothing from Claude Code for 10 minutes, while no tool call is open and nothing waits on you, is cut and retried the same way.
 
-While Auto-switch or Smart usage is on, a run that a console restart cut off carries on once the daemon is up, at most 3 times in 5 minutes per Session, and the run's first step reads "Resumed after the console restarted". A run that stopped because every Claude account was used up starts again a minute after the first account resets, never through CLIProxy, and not once 24 hours have passed since that reset. A new message, a dismiss or Don't resume drops it. A subagent still working when its run ended is resumed by its id on Play, Retry or the resume after a limit, and the Running tray has a Resume for one the agent left.
+While Auto-switch or Smart usage is on, a run that a console restart cut off carries on once the daemon is up, at most 3 times in 5 minutes per Session, and the run's first step reads "Resumed after the console restarted". A Claude Code run that stopped because every account of every agent was used up starts again a minute after the first account resets, never through CLIProxy, and not once 24 hours have passed since that reset. A new message, a dismiss or Don't resume drops it. A subagent still working when its run ended is resumed by its id on Play, Retry or the resume after a limit, and the Running tray has a Resume for one the agent left.
 
 ## Pull request review
 

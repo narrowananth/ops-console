@@ -1,6 +1,6 @@
 {
   "name": "@ops-console/backend",
-  "version": "0.1.99",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "@nestjs/common": "^12.3.2",
     "@nestjs/core": "^12.3.2",
     "@nestjs/platform-express": "^12.3.2",
+    "@openai/codex": "0.178.0",
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",

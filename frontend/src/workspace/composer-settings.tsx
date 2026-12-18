@@ -1,9 +1,11 @@
-import { AccessMode, type Session } from '@ops-console/shared';
+import { AccessMode, AGENT_NAME, type Agent, agentOf, Effort, type Model, type Session } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
-import { ACCESS_MODES, EFFORTS, MODELS } from '../agents/options';
-import { BRANDS } from '../components/ui/brands';
+import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
+import { AGENT_BRAND } from '../components/ui/brand-icon';
+import { BRANDS, type Brand } from '../components/ui/brands';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
+import { modelFullName, modelShortName } from '../lib/model-names';
 import { useAgentSettings, useUpdateSession } from '../lib/queries';
 
 /** Access modes in order of trust: what each one's button shows. */
@@ -14,13 +16,16 @@ const MODE_ICON: Record<AccessMode, () => ReactElement> = {
   [AccessMode.Full]: ShieldOffIcon,
 };
 
-/** A model's name without its maker: `Sonnet 5.5`. */
-const short = (label: string) => label.replace(/^Claude /, '');
+/** A model the pickers do not offer now, as the console knows it: its efforts from its agent's own list. */
+const fallbackOf = (id: string): { efforts: readonly Effort[] } =>
+  MODELS.find((one) => one.value === id) ?? { efforts: Object.values(Effort) };
 
-function ClaudeMark() {
+/** The mark of the agent a model runs on. */
+function AgentMark({ agent }: { agent: Agent }) {
+  const brand: Brand = BRANDS[AGENT_BRAND[agent]];
   return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill={BRANDS.claude.hex} aria-hidden className="flex-none">
-      <path d={BRANDS.claude.path} />
+    <svg viewBox="0 0 24 24" width="16" height="16" fill={brand.hex} aria-hidden className="flex-none">
+      <path d={brand.path} fillRule={brand.evenodd ? 'evenodd' : undefined} />
     </svg>
   );
 }
@@ -29,7 +34,7 @@ function ClaudeMark() {
 function walk(event: KeyboardEvent<HTMLElement>, group: HTMLElement | null, before?: HTMLElement | null) {
   const keys = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'];
   if (!keys.includes(event.key) || !group) return;
-  const buttons = [...group.querySelectorAll<HTMLElement>('button')];
+  const buttons = [...group.querySelectorAll<HTMLElement>('button:not(:disabled)')];
   const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   event.preventDefault();
@@ -49,8 +54,9 @@ const DefaultTag = () => (
 );
 
 /**
- * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a search over the models, the effort
- * as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
+ * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a rail of the agents that can run
+ * Sessions and have a signed-in account (a model of another agent moves the Session there from its next run), the chosen agent's
+ * models with a search, the efforts the Session's model takes as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
 export function ComposerSettings({ session }: { session: Session }) {
@@ -65,11 +71,22 @@ export function ComposerSettings({ session }: { session: Session }) {
   const reasoning = useRef<HTMLDivElement>(null);
   const modes = useRef<HTMLDivElement>(null);
 
-  const model = MODELS.find((one) => one.value === session.model);
+  // Only agents with a driver; any of them carries the Session on (docs/specs/cross-agent-sessions.md).
+  const offered = useModelOptions(null, false);
+  const current = session.agent ?? agentOf(session.model);
+  const agents = AGENTS.filter((one) => one === current || offered.some((model) => model.agent === one));
+  const [agent, setAgent] = useState<Agent>(current);
+  const shown = agents.includes(agent) ? agent : current;
+  const rail = useRef<HTMLDivElement>(null);
+  const named = offered.map((one) => ({ id: one.value, name: one.label }));
+  const model = offered.find((one) => one.value === session.model);
+  // The efforts the Session's model takes: Claude's whole list, a GPT model's own.
+  const efforts = EFFORTS.filter((one) => (model ?? fallbackOf(session.model)).efforts.includes(one.value));
   const effort = EFFORTS.find((one) => one.value === session.effort);
   const mode = ACCESS_MODES.find((one) => one.value === session.access_mode);
   const needle = query.trim().toLowerCase();
-  const matching = needle ? MODELS.filter((one) => one.label.toLowerCase().includes(needle)) : MODELS;
+  const mine = offered.filter((one) => one.agent === shown && !one.disabled);
+  const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
 
   useEffect(() => {
@@ -83,8 +100,13 @@ export function ComposerSettings({ session }: { session: Session }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const pickModel = (value: (typeof MODELS)[number]['value']) => {
-    if (value !== session.model) update.mutate({ model: value });
+  const firstPickable = matching[0];
+  // A model that does not take the Session's effort moves it to High, or the model's nearest.
+  const pickModel = (picked: ModelOption) => {
+    if (picked.value === session.model) return;
+    const keeps = picked.efforts.includes(session.effort);
+    const next = keeps ? session.effort : picked.efforts.includes(Effort.High) ? Effort.High : picked.efforts.at(-1);
+    update.mutate({ model: picked.value as Model, ...(keeps || next === undefined ? {} : { effort: next }) });
   };
   // Typing from anywhere in the list goes to the search box.
   const typeToSearch = (event: KeyboardEvent<HTMLElement>) => {
@@ -109,7 +131,7 @@ export function ComposerSettings({ session }: { session: Session }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Model, effort and access"
-        title={`${model?.label ?? session.model}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}. A change applies from the Session's next run.`}
+        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}. A change applies from the Session's next run.`}
         onClick={() => {
           setQuery('');
           setOpen((now) => !now);
@@ -118,19 +140,52 @@ export function ComposerSettings({ session }: { session: Session }) {
           open ? 'border-divider bg-neutral-200' : 'border-transparent bg-transparent'
         }`}
       >
-        <ClaudeMark />
+        <AgentMark agent={session.agent ?? agentOf(session.model)} />
         <span className="min-w-0 truncate">
-          {model ? short(model.label) : session.model} {effort?.label ?? session.effort}
+          {modelShortName(session.model, named)} {effort?.label ?? session.effort}
         </span>
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="Model, effort and access"
-          className="absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(34rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-lg"
+          className="@container absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(40rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-lg"
         >
-          <div className="flex min-h-0 flex-1 flex-wrap content-start overflow-y-auto">
-            <div className="flex min-w-0 flex-[2_1_13rem] flex-col gap-1 p-2">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {agents.length > 1 && (
+              <div
+                ref={rail}
+                role="tablist"
+                aria-label="Agent"
+                aria-orientation="vertical"
+                onKeyDown={(event) => walk(event, rail.current)}
+                className="flex w-11 flex-none flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface/40 p-1 @[30rem]:w-36 @[30rem]:p-1.5"
+              >
+                {agents.map((one) => {
+                  const on = one === shown;
+                  return (
+                    <button
+                      key={one}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      aria-label={AGENT_NAME[one]}
+                      title={AGENT_NAME[one]}
+                      tabIndex={on ? 0 : -1}
+                      onClick={() => {
+                        setAgent(one);
+                        setQuery('');
+                      }}
+                      className={`flex w-full items-center justify-center gap-2 px-2 py-1.5 @[30rem]:justify-start text-[13px] outline-none focus-visible:bg-neutral-200 ${item(on)} ${on ? 'font-semibold' : ''}`}
+                    >
+                      <AgentMark agent={one} />
+                      <span className="hidden min-w-0 flex-1 truncate @[30rem]:inline">{AGENT_NAME[one]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
               <input
                 ref={search}
                 type="search"
@@ -143,10 +198,10 @@ export function ComposerSettings({ session }: { session: Session }) {
                 onKeyDown={(event) => {
                   if (event.key === 'ArrowDown') {
                     event.preventDefault();
-                    models.current?.querySelector<HTMLElement>('button')?.focus();
-                  } else if (event.key === 'Enter' && matching[0]) {
+                    models.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+                  } else if (event.key === 'Enter' && firstPickable) {
                     event.preventDefault();
-                    pickModel(matching[0].value);
+                    pickModel(firstPickable);
                   }
                 }}
                 className="block w-full rounded-md border border-divider bg-bg px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400"
@@ -172,12 +227,11 @@ export function ComposerSettings({ session }: { session: Session }) {
                       role="option"
                       aria-selected={selected}
                       title={one.description}
-                      onClick={() => pickModel(one.value)}
+                      onClick={() => pickModel(one)}
                       className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
                     >
-                      <ClaudeMark />
                       <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
-                        {short(one.label)}
+                        {modelShortName(one.value, named)}
                       </span>
                       {one.value === defaults?.model && <DefaultTag />}
                       <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
@@ -188,10 +242,9 @@ export function ComposerSettings({ session }: { session: Session }) {
                 })}
               </div>
             </div>
-            <div className="flex min-w-0 flex-[1_1_11rem] flex-col gap-1 p-2">
+            <div className="flex w-32 flex-none flex-col gap-1 overflow-y-auto border-l border-line p-2 @[30rem]:w-40">
               <div className="flex items-baseline justify-between gap-2 px-2.5 py-1.5 text-[13px]">
                 <span className="font-semibold text-neutral-700">Reasoning</span>
-                <span className="min-w-0 truncate text-xs text-neutral-700">{model ? short(model.label) : ''}</span>
               </div>
               <div
                 ref={reasoning}
@@ -200,7 +253,7 @@ export function ComposerSettings({ session }: { session: Session }) {
                 onKeyDown={(event) => walk(event, reasoning.current)}
                 className="flex flex-col gap-0.5"
               >
-                {EFFORTS.map((one) => {
+                {efforts.map((one) => {
                   const selected = one.value === session.effort;
                   return (
                     // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are

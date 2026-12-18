@@ -15,7 +15,7 @@ const item = (id: string, label: string, bytes: number, leftover: number | null)
 const REPORT = {
   items: [
     item('session_worktrees', 'Session worktrees', 3300 * MB, null),
-    item('transcripts', 'Claude transcripts', 1500 * MB, null),
+    item('transcripts', 'Agent transcripts', 1500 * MB, null),
     item('attachments', 'Attached files', 388 * MB, 339 * MB),
     item('anonymous', 'Sessions without a Repo', 46 * MB, 42 * MB),
     item('outputs', 'Files the agent made', 21 * MB, 2 * MB),
@@ -33,6 +33,7 @@ const account = {
   label: 'ops@example.com',
   position: 1,
   signed_in: true,
+  agent: 'claude',
   signing_in: false,
   enabled: true,
   email: 'ops@example.com',
@@ -62,7 +63,33 @@ async function open(page: Page, report: unknown = REPORT) {
   };
   await page.route('**/api/agent-accounts', (route) =>
     route.fulfill({
-      json: { data: [account], meta: { next_cursor: null, active_account_id: 'a1', smart_pick: null, removed: [] } },
+      json: {
+        data: [account],
+        meta: {
+          next_cursor: null,
+          active_account_id: 'a1',
+          smart_pick: null,
+          active_by_agent: {
+            claude: 'a1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          smart_pick_by_agent: {
+            claude: null,
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
+          removed: [],
+        },
+      },
     }),
   );
   await page.route('**/api/settings', (route) => {
@@ -119,11 +146,14 @@ test('Privacy is the third tab after Accounts and Usage, reached by the arrow ke
   await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Privacy').press('Home');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
+  // General is the last tab: ArrowUp from the first wraps to it.
   await accounts.press('ArrowUp');
+  await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'General').press('ArrowUp');
   await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Failures').press('End');
-  await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Failures').press('Home');
+  await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'General').press('Home');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
   await accounts.press('ArrowDown');
   await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');
@@ -138,6 +168,9 @@ test('Privacy is the third tab after Accounts and Usage, reached by the arrow ke
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('388 MB');
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('339 MB belong to no Session');
   await expect(list.getByRole('listitem', { name: 'Database' })).not.toContainText('belong to no Session');
+  // The transcripts are any agent's: no generic Claude wording.
+  await expect(list.getByRole('listitem', { name: 'Agent transcripts' })).toContainText('1.46 GB');
+  await expect(panel(page)).not.toContainText(/claude/i);
 });
 
 test('Clear what no Session holds asks first, then clears and says what it freed', async ({ page }) => {

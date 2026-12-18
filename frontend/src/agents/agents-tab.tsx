@@ -1,35 +1,35 @@
 import {
+  AGENT_NAME,
+  Agent,
   type AgentAccountsSetting,
+  agentOf,
   type ClaudeAccount,
+  Effort,
+  HARNESS_AGENTS,
+  Model,
+  RUNNABLE_AGENTS,
   type SessionDefaults,
   SignInVia,
+  type SmartPick,
   THRESHOLD_RULE,
 } from '@ops-console/shared';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import {
-  type AlertPermission,
-  sendTestAlert,
-  type TestAlertResult,
-  useAlertPermission,
-  useDesktopAlerts,
-} from '../agent-runs/alerts';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
-import { type DisplaySize, useUi } from '../app/ui-store';
-import { BrandIcon } from '../components/ui/brand-icon';
-import { Button, Spinner } from '../components/ui/button';
+import { MenuButton } from '../browser/menu-button';
+import { AgentBadge } from '../components/ui/agent-badge';
+import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
+import { Button, buttonClasses, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Dropdown } from '../components/ui/dropdown';
+import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
-import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
-import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
+import { modelFullName } from '../lib/model-names';
 import {
   useActivateAccount,
-  useAddAccount,
   useAgentAccounts,
   useAgentSettings,
   useCancelLogin,
+  useCheckAccount,
   useCliProxy,
   useLogout,
   usePatchSettings,
@@ -37,24 +37,90 @@ import {
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
-import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
+import {
+  AddAccountGrid,
+  ProviderSignInDialog,
+  type SignInDialogState,
+  SignInOptions,
+  useBeginSignIn,
+} from './agent-sign-in';
 import { CliProxyHub } from './cliproxy-hub';
-import { MachineSection } from './machine-section';
-import { ACCESS_MODES, EFFORTS, MODELS } from './options';
+import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
+/** The sign-in a waiting account's dialog shows: its code or paste box, its API key check, or its browser page. */
+function waitingVia(account: ClaudeAccount): SignInVia {
+  if (account.sign_in_code || account.sign_in_paste) return SignInVia.Link;
+  return account.agent === Agent.DeepSeek ? SignInVia.ApiKey : SignInVia.Browser;
+}
+
+const ROW_BUTTON = 'px-3 py-1.25 text-xs';
+
+/**
+ * Sign in, or Sign in again, for an agent the console signs in itself: its sign-in options, as on its card, for this
+ * account's own id, so no new account is added.
+ */
+function SignInMenu({
+  account,
+  label,
+  primary,
+  onDialog,
+}: {
+  account: ClaudeAccount;
+  label: string;
+  primary: boolean;
+  onDialog: (state: SignInDialogState) => void;
+}) {
+  const sign = useBeginSignIn({ onClaudeLink: () => {}, onDialog });
+  return (
+    <>
+      <MenuButton
+        label={label}
+        title="Sign in to this account again: in this browser, by a link, or with a new key"
+        disabled={sign.pending}
+        width="w-60"
+        // The same face as the row's other buttons, so Sign in again matches Sign out beside it.
+        face={buttonClasses({
+          variant: primary ? 'primary' : 'secondary',
+          className: `${ROW_BUTTON} aria-expanded:border-accent-400`,
+        })}
+        menuChildren={(close) => (
+          <SignInOptions
+            agent={account.agent}
+            close={close}
+            onPick={(via) => sign.begin(account.agent, via, account.id)}
+          />
+        )}
+      >
+        {sign.pending && <Spinner />}
+        {label}
+      </MenuButton>
+      {sign.error && (
+        <span role="alert" className="text-xs text-accent-700">
+          {sign.error}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * One account of any agent, with the same actions everywhere: Sign in again, Sign out, Use, Refresh, the enable switch
+ * and Remove. Claude Code signs in through its CLI (a link opens `onShowLink`); the other agents through the console's
+ * own sign-ins (`onDialog`). An agent the console runs shows its usage bars; one without a driver yet says so.
+ */
 function AccountRow({
   account,
   number,
   isPick,
   successor,
   proxied,
-  onUse,
   onShowLink,
+  onDialog,
 }: {
   account: ClaudeAccount;
   number: number;
@@ -62,16 +128,23 @@ function AccountRow({
   /** The account runs move to when this one, if it is active, is disabled. */
   successor: ClaudeAccount | null;
   proxied: boolean;
-  onUse: () => void;
   onShowLink: () => void;
+  onDialog: (state: SignInDialogState) => void;
 }) {
   const login = useStartLogin();
   const cancel = useCancelLogin();
   const logout = useLogout();
   const remove = useRemoveAccount();
-  const refresh = useReadUsage();
+  const activate = useActivateAccount();
+  const readUsage = useReadUsage();
+  const check = useCheckAccount();
   const [removing, setRemoving] = useState(false);
-  const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error;
+  const claude = account.agent === Agent.Claude;
+  const runnable = RUNNABLE_AGENTS.includes(account.agent);
+  const name = AGENT_NAME[account.agent];
+  // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
+  const refresh = claude ? readUsage : check;
+  const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error ?? activate.error;
   const startLogin = () => login.mutate({ id: account.id });
   const current = account.is_active && account.signed_in;
   return (
@@ -80,14 +153,14 @@ function AccountRow({
       className={`grid grid-cols-[24px_auto_minmax(0,1fr)_auto] items-center gap-3 px-5 py-4 ${current ? 'bg-ok/5' : ''}`}
     >
       <span className="font-mono text-xs text-neutral-700">{String(number).padStart(2, '0')}</span>
-      <BrandIcon brand="claude" />
+      <BrandIcon brand={AGENT_BRAND[account.agent]} />
       <div className={`flex min-w-0 flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
         <div className="flex flex-wrap items-center gap-2">
           <strong className="font-mono text-[13px]">{account.label}</strong>
-          {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
+          <AgentBadge agent={account.agent} />
           {current && (
             <span
-              title="The agent runs under this account now"
+              title={`The one active account: new Sessions start on ${name} under it`}
               className="rounded-full bg-ok/12 px-2 py-px text-xs font-semibold text-ok"
             >
               ACTIVE
@@ -109,16 +182,31 @@ function AccountRow({
               SMART PICK
             </span>
           )}
+          {!runnable && account.signed_in && !current && (
+            <span
+              title="Signed in; its tokens are in the Keychain"
+              className="rounded-full bg-ok/12 px-2 py-px text-xs font-semibold text-ok"
+            >
+              SIGNED IN
+            </span>
+          )}
+          {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
         </div>
         {!account.signed_in ? (
           <div className="text-xs text-neutral-700">
-            {account.sign_in_link
-              ? 'Waiting for a sign-in through the link.'
-              : account.signing_in
-                ? 'Finish signing in with Anthropic in your browser.'
-                : 'Not signed in.'}
+            {!claude
+              ? account.signing_in
+                ? 'Waiting for the sign-in.'
+                : 'Not signed in.'
+              : account.sign_in_link
+                ? 'Waiting for a sign-in through the link.'
+                : account.signing_in
+                  ? 'Finish signing in with Anthropic in your browser.'
+                  : 'Not signed in.'}
           </div>
-        ) : (
+        ) : runnable && HARNESS_AGENTS.includes(account.agent) ? (
+          <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
+        ) : runnable ? (
           <>
             <UsageBar
               label="5-hour"
@@ -135,6 +223,8 @@ function AccountRow({
               accentAt={WEEKLY_HOT}
             />
           </>
+        ) : (
+          <div className="text-xs text-neutral-700">Signed in. Sessions on {name} arrive with its agent driver.</div>
         )}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
@@ -145,7 +235,7 @@ function AccountRow({
           <div className="text-xs text-accent-700">
             {account.usage_error.reason === 'auth' ? (
               <>
-                <strong>Sign-in expired.</strong> Re-login to read usage again
+                <strong>Sign-in expired.</strong> Sign in again to read usage again
               </>
             ) : (
               `Couldn't read usage: ${account.usage_error.message}`
@@ -153,7 +243,7 @@ function AccountRow({
             · {ago(account.usage_error.at)}
           </div>
         )}
-        {account.signed_in && (
+        {account.signed_in && (runnable || !account.enabled) && (
           <div className="text-xs text-neutral-700">
             {account.enabled
               ? [account.smart_note, account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`]
@@ -167,67 +257,83 @@ function AccountRow({
         <div className="flex items-center gap-1.5">
           {account.signing_in ? (
             <>
-              {account.sign_in_link ? (
+              {!claude ? (
                 <Button
-                  className="px-3 py-1.25 text-xs"
+                  className={ROW_BUTTON}
+                  title="Show the sign-in page, its code or the box for the key"
+                  onClick={() => onDialog({ agent: account.agent, accountId: account.id, via: waitingVia(account) })}
+                >
+                  Show sign-in
+                </Button>
+              ) : account.sign_in_link ? (
+                <Button
+                  className={ROW_BUTTON}
                   title="Show the sign-in link and the box for the code Anthropic shows"
                   onClick={onShowLink}
                 >
                   Show link
                 </Button>
               ) : (
-                <Button className="px-3 py-1.25 text-xs" disabled={login.isPending} onClick={startLogin}>
-                  Re-login
+                <Button className={ROW_BUTTON} disabled={login.isPending} onClick={startLogin}>
+                  Sign in again
                 </Button>
               )}
               <Button
-                className="px-3 py-1.25 text-xs"
+                className={ROW_BUTTON}
+                title="Stop this sign-in. A new account that never signed in is removed."
                 disabled={cancel.isPending}
                 onClick={() => cancel.mutate(account.id)}
               >
-                Cancel
+                Delete sign-in
               </Button>
             </>
-          ) : !account.signed_in ? (
-            <Button variant="primary" className="px-3 py-1.25 text-xs" disabled={login.isPending} onClick={startLogin}>
-              Sign in
-            </Button>
           ) : (
             <>
-              <Button
-                variant={account.usage_error?.reason === 'auth' ? 'primary' : 'secondary'}
-                className="px-3 py-1.25 text-xs"
-                title="Sign in to this account again, in your browser"
-                disabled={login.isPending}
-                onClick={startLogin}
-              >
-                Re-login
-              </Button>
-              <Button
-                className="px-3 py-1.25 text-xs"
-                title="Sign this account out. It stays in the list so you can sign in again."
-                disabled={logout.isPending}
-                onClick={() => logout.mutate(account.id)}
-              >
-                Log out
-              </Button>
+              {claude ? (
+                <Button
+                  variant={!account.signed_in || account.usage_error?.reason === 'auth' ? 'primary' : 'secondary'}
+                  className={ROW_BUTTON}
+                  title="Sign in to this account again, in your browser"
+                  disabled={login.isPending}
+                  onClick={startLogin}
+                >
+                  {account.signed_in ? 'Sign in again' : 'Sign in'}
+                </Button>
+              ) : (
+                <SignInMenu
+                  account={account}
+                  label={account.signed_in ? 'Sign in again' : 'Sign in'}
+                  primary={!account.signed_in}
+                  onDialog={onDialog}
+                />
+              )}
+              {account.signed_in && (
+                <Button
+                  className={ROW_BUTTON}
+                  title="Sign this account out. It stays in the list so you can sign in again."
+                  disabled={logout.isPending}
+                  onClick={() => logout.mutate(account.id)}
+                >
+                  Sign out
+                </Button>
+              )}
             </>
           )}
         </div>
         {!account.signing_in && (
           <div className="flex items-center gap-1.5">
-            {account.signed_in && !current && (
+            {account.signed_in && !current && runnable && (
               <Button
                 icon
                 className={ICON_BUTTON}
                 aria-label={`Use ${account.label}`}
                 title={
                   account.enabled
-                    ? 'Make this the active account. The agent runs under it from now on.'
+                    ? `Make this the active account. New Sessions start on ${name} under it.`
                     : 'Enable this account first'
                 }
-                disabled={!account.enabled}
-                onClick={onUse}
+                disabled={!account.enabled || activate.isPending}
+                onClick={() => activate.mutate(account.id)}
               >
                 <UseIcon />
               </Button>
@@ -237,7 +343,11 @@ function AccountRow({
                 icon
                 className={ICON_BUTTON}
                 aria-label={`Refresh ${account.label}`}
-                title="Read this account's usage from Anthropic now"
+                title={
+                  claude
+                    ? "Read this account's usage from Anthropic now"
+                    : `Check this account's sign-in with ${name} now, refreshing it when due`
+                }
                 disabled={refresh.isPending}
                 onClick={() => refresh.mutate(account.id)}
               >
@@ -269,49 +379,12 @@ function AccountRow({
           onCancel={() => setRemoving(false)}
           onConfirm={() => remove.mutate(account.id, { onSuccess: () => setRemoving(false) })}
         >
-          The account leaves the console and is signed out. Sessions on it move to another account. You can add it again
-          later.
+          {claude
+            ? 'The account leaves the console and is signed out. Sessions on it move to another account. You can add it again later.'
+            : 'The account leaves the console, is signed out and its tokens leave the Keychain. You can add it again later.'}
         </ConfirmDialog>
       )}
     </li>
-  );
-}
-
-/**
- * The two ways to add an account; each adds it and starts its sign-in, and the account is labelled with its email once
- * it signs in. In this browser: Anthropic's page opens in a tab on this Mac. By sign-in link: a link to open in any
- * browser, and the code Anthropic shows there pasted back, in `SignInLinkDialog`.
- */
-function AddAccount({ primary = false, onLink }: { primary?: boolean; onLink: (id: string) => void }) {
-  const add = useAddAccount();
-  const login = useStartLogin();
-  const start = (via: SignInVia) =>
-    add.mutate(undefined, {
-      onSuccess: ({ data }) =>
-        login.mutate(
-          { id: data.account.id, via },
-          { onSuccess: () => via === SignInVia.Link && onLink(data.account.id) },
-        ),
-    });
-  return (
-    <div className="flex items-center gap-2">
-      {add.isError && <span className="text-xs text-accent-700">Could not add the account.</span>}
-      <Button
-        disabled={add.isPending}
-        title="Get a link to sign in from any browser, yours or someone else's, then paste back the code Anthropic shows"
-        onClick={() => start(SignInVia.Link)}
-      >
-        + Add by sign-in link
-      </Button>
-      <Button
-        variant={primary ? 'primary' : 'secondary'}
-        disabled={add.isPending}
-        title="Open Anthropic's sign-in in a browser tab on this Mac"
-        onClick={() => start(SignInVia.Browser)}
-      >
-        + Add in this browser
-      </Button>
-    </div>
   );
 }
 
@@ -423,7 +496,14 @@ function Switches({
   );
 }
 
-const DEFAULT_ICONS: Record<keyof SessionDefaults, ReactNode> = {
+/** The icon of each row of the defaults for new Sessions. */
+const DEFAULT_ICONS: Record<'agent' | keyof SessionDefaults, ReactNode> = {
+  agent: (
+    <>
+      <rect x="4" y="7" width="16" height="12" rx="3" />
+      <path d="M12 3v4M9 12h.01M15 12h.01M9 16h6" />
+    </>
+  ),
   model: (
     <>
       <rect x="5" y="5" width="14" height="14" rx="2" />
@@ -438,22 +518,6 @@ const DEFAULT_ICONS: Record<keyof SessionDefaults, ReactNode> = {
     </>
   ),
 };
-
-const DEFAULTS: {
-  key: keyof SessionDefaults;
-  label: string;
-  description: string;
-  options: typeof MODELS | typeof EFFORTS | typeof ACCESS_MODES;
-}[] = [
-  { key: 'model', label: 'Default model', description: 'Model new sessions start with.', options: MODELS },
-  { key: 'effort', label: 'Default effort', description: 'How much the agent thinks before acting.', options: EFFORTS },
-  {
-    key: 'access_mode',
-    label: 'Default access',
-    description: 'What the agent may do without asking. Full access asks about nothing.',
-    options: ACCESS_MODES,
-  },
-];
 
 /** Greyed and out of reach, keyboard included, while CLIProxy manages the accounts. */
 function Paused({ paused, children }: { paused: boolean; children: ReactNode }) {
@@ -472,28 +536,320 @@ function Paused({ paused, children }: { paused: boolean; children: ReactNode }) 
   );
 }
 
-/** The Claude accounts, Auto-switch, Smart usage and the defaults for new Sessions. */
+/** A group's title: the agent's mark, small, inline before its name, as other sections look. */
+const groupIcon = (agent: Agent) => <BrandIcon brand={AGENT_BRAND[agent]} size="xs" />;
+
+/** The accounts of an agent the console signs in for, before it runs Sessions on it. */
+function ProviderGroup({
+  agent,
+  list,
+  onDialog,
+}: {
+  agent: Agent;
+  list: ClaudeAccount[];
+  onDialog: (state: SignInDialogState) => void;
+}) {
+  const name = AGENT_NAME[agent];
+  return (
+    <Section
+      title={`${name} accounts`}
+      icon={groupIcon(agent)}
+      level={3}
+      sub="Signed in by the console. Their tokens stay in the macOS Keychain."
+    >
+      <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
+        {ascending(list, (account) => account.label).map((account, index) => (
+          <AccountRow
+            key={account.id}
+            account={account}
+            number={index + 1}
+            isPick={false}
+            successor={successorOf(account, list, undefined)}
+            proxied={false}
+            onShowLink={() => {}}
+            onDialog={onDialog}
+          />
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** The accounts of an agent the console runs Sessions on, paused while CLIProxy picks every agent's. */
+function AgentGroup({
+  agent,
+  list,
+  pick,
+  proxied,
+  onLink,
+  onDialog,
+}: {
+  agent: Agent;
+  list: ClaudeAccount[];
+  pick: SmartPick | null;
+  proxied: boolean;
+  onLink: (id: string) => void;
+  onDialog: (state: SignInDialogState) => void;
+}) {
+  const name = AGENT_NAME[agent];
+  const ready = list.some((account) => account.signed_in);
+  return (
+    <Paused paused={proxied}>
+      <Section
+        title={`${name} accounts`}
+        icon={groupIcon(agent)}
+        level={3}
+        sub={`${name} runs under one account at a time.`}
+        aside={ready && <RefreshAll />}
+      >
+        {list.length === 0 ? (
+          <div className="px-5 py-8 text-center text-xs text-neutral-700">
+            No {name} account yet. Add one under Add an account; its usage and switching appear once it is signed in.
+          </div>
+        ) : (
+          <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
+            {ascending(list, (account) => account.label).map((account, index) => (
+              <AccountRow
+                key={account.id}
+                number={index + 1}
+                account={account}
+                isPick={account.id === pick?.account_id}
+                successor={successorOf(account, list, pick?.account_id)}
+                proxied={proxied}
+                onShowLink={() => onLink(account.id)}
+                onDialog={onDialog}
+              />
+            ))}
+          </ul>
+        )}
+      </Section>
+    </Paused>
+  );
+}
+
+/**
+ * Account switching, for every agent: the active account per agent, Auto-switch at the threshold and Smart usage, each
+ * applied within an agent's own accounts. The one `agent_accounts` setting holds it.
+ */
+function SwitchingSection({
+  setting,
+  pick,
+  pickLabel,
+}: {
+  setting: AgentAccountsSetting;
+  pick: SmartPick | null;
+  pickLabel: string | undefined;
+}) {
+  const patch = usePatchSettings();
+  return (
+    <Section
+      title="Account switching"
+      sub="How the console moves sessions between each agent's own accounts: a Session stays on its agent. The active account, Auto-switch at the threshold and Smart usage apply to every agent's accounts."
+    >
+      <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
+      {pick && (
+        <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
+          <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used automatically;
+          turn Smart usage off to stop that.
+        </div>
+      )}
+      {patch.isError && (
+        <div role="alert" className="border-t border-line px-5 py-3 text-xs text-accent-700">
+          {patch.error.message}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** One row of the defaults: its icon, what it sets, and the control. */
+function DefaultRow({
+  icon,
+  label,
+  description,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-4 px-5 py-4">
+      <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          {icon}
+        </svg>
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">{label}</div>
+        <div className="text-xs text-neutral-700">{description}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * What new Sessions start with: the agent, its model, the effort and the Access mode. The agent is the active
+ * account's, as a new Session's is; the model the default model when it is that agent's, else the agent's own default
+ * (Sonnet, or the plan's first). Picking an agent uses its best signed-in account and picks its first model.
+ */
+function DefaultsSection({
+  defaults,
+  accounts,
+  pick,
+}: {
+  defaults: SessionDefaults;
+  accounts: ClaudeAccount[];
+  pick: SmartPick | null;
+}) {
+  const patch = usePatchSettings();
+  const activate = useActivateAccount();
+  const active = accounts.find((one) => one.is_active);
+  const agent = active?.agent ?? agentOf(defaults.model);
+  const offered = useModelOptions(null, false);
+  const models = offered.filter((one) => one.agent === agent);
+  const named = offered.map((one) => ({ id: one.value, name: one.label }));
+  const model =
+    agentOf(defaults.model) === agent
+      ? defaults.model
+      : agent === Agent.Claude
+        ? Model.Sonnet
+        : (models.find((one) => !one.disabled)?.value ?? defaults.model);
+  // A saved model the account's plan does not offer keeps its name, with a note, until another is picked.
+  const offPlan = !models.some((one) => one.value === model);
+  const modelOptions: DropdownOption<string>[] = offPlan
+    ? [
+        ...models,
+        {
+          value: model,
+          label: modelFullName(model, named),
+          description: 'Not on your plan: pick another',
+          disabled: true,
+        },
+      ]
+    : models;
+  const efforts = EFFORTS.filter((one) =>
+    (
+      models.find((it) => it.value === model)?.efforts ??
+      MODELS.find((it) => it.value === model)?.efforts ??
+      Object.values(Effort)
+    ).includes(one.value),
+  );
+  // An agent with a driver and models on offer can be picked; the others say when they arrive.
+  const agentOptions: DropdownOption<Agent>[] = AGENTS.map((one) => {
+    const runs = RUNNABLE_AGENTS.includes(one);
+    const has = offered.some((model) => model.agent === one);
+    return {
+      value: one,
+      label: AGENT_NAME[one],
+      description: !runs
+        ? `${AGENT_NAME[one]} arrives with its agent driver`
+        : has
+          ? 'Runs new sessions'
+          : `Sign in to ${/^[aeiou]/i.test(AGENT_NAME[one]) ? 'an' : 'a'} ${AGENT_NAME[one]} account first`,
+      disabled: !runs || !has,
+    };
+  });
+  const save = (change: Partial<SessionDefaults>) => patch.mutate({ session_defaults: { ...defaults, ...change } });
+  return (
+    <Section
+      title="Defaults for new sessions"
+      sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
+    >
+      <div className="divide-y divide-line">
+        <DefaultRow icon={DEFAULT_ICONS.agent} label="Default agent" description="The agent new sessions run on.">
+          <Dropdown
+            label="Default agent"
+            value={agent}
+            options={agentOptions}
+            onChange={(next) => {
+              const first = offered.find((one) => one.agent === next && !one.disabled);
+              const usable = accounts.filter((one) => one.agent === next && one.signed_in && one.enabled);
+              const account = usable.find((one) => one.id === pick?.account_id) ?? usable[0];
+              if (!first || !account) return;
+              const effort = first.efforts.includes(defaults.effort) ? defaults.effort : first.efforts.at(-1);
+              activate.mutate(account.id);
+              save({ model: first.value as Model, ...(effort ? { effort } : {}) });
+            }}
+            className="w-52"
+          />
+        </DefaultRow>
+        <DefaultRow
+          icon={DEFAULT_ICONS.model}
+          label="Default model"
+          description={
+            offPlan
+              ? `${modelFullName(model, named)} is not on your plan; pick another.`
+              : 'Model new sessions start with.'
+          }
+        >
+          <Dropdown
+            label="Default model"
+            value={model as string}
+            options={modelOptions}
+            onChange={(model) => save({ model: model as Model })}
+            className="w-52"
+          />
+        </DefaultRow>
+        <DefaultRow
+          icon={DEFAULT_ICONS.effort}
+          label="Default effort"
+          description="How much the agent thinks before acting."
+        >
+          <Dropdown
+            label="Default effort"
+            value={defaults.effort}
+            options={efforts}
+            onChange={(effort) => save({ effort })}
+            className="w-52"
+          />
+        </DefaultRow>
+        <DefaultRow
+          icon={DEFAULT_ICONS.access_mode}
+          label="Default access"
+          description="What the agent may do without asking. Full access asks about nothing."
+        >
+          <Dropdown
+            label="Default access"
+            value={defaults.access_mode}
+            options={ACCESS_MODES}
+            onChange={(access_mode) => save({ access_mode })}
+            className="w-52"
+          />
+        </DefaultRow>
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * Settings › Accounts: CLIProxy first, then Agent accounts (Add an account, and a group per agent with accounts), then
+ * Account switching and the defaults for new Sessions.
+ */
 export function AccountsPane() {
   const accounts = useAgentAccounts(true);
   const settings = useAgentSettings();
   const hub = useCliProxy(true);
-  const patch = usePatchSettings();
-  const activate = useActivateAccount();
   const [linkFor, setLinkFor] = useState<string | null>(null);
-  const { hash } = useLocation();
-  const loaded = accounts.isSuccess && settings.isSuccess;
-  // A link to `#notifications` lands on that section once the page has drawn it.
-  useEffect(() => {
-    if (hash !== '#notifications' || !loaded) return;
-    const frame = requestAnimationFrame(() => document.getElementById('notifications')?.scrollIntoView());
-    return () => cancelAnimationFrame(frame);
-  }, [hash, loaded]);
+  const [signIn, setSignIn] = useState<SignInDialogState | null>(null);
+  const closeSignIn = useCallback(() => setSignIn(null), []);
 
   if (accounts.isPending || settings.isPending) return <Empty>Loading agents…</Empty>;
   if (accounts.isError || settings.isError) {
     return (
       <div className="flex items-center gap-3 px-6 py-5 text-[13px]">
-        <span role="alert">Could not load the Claude accounts.</span>
+        <span role="alert">Could not load the agent accounts.</span>
         <Button
           className="px-3 py-1.25 text-xs"
           onClick={() => {
@@ -508,300 +864,80 @@ export function AccountsPane() {
   }
 
   const { data: list, meta } = accounts.data;
-  const setting = settings.data.data.agent_accounts;
-  const defaults = settings.data.data.session_defaults;
-  const pick = list.length > 1 ? meta.smart_pick : null;
-  const pickLabel = list.find((account) => account.id === pick?.account_id)?.label;
-  // Nothing below the account list means anything until one Claude account is signed in.
-  const ready = list.some((account) => account.signed_in);
-  // CLIProxy picks the account and tracks the quota, so the accounts and their switching pause.
+  // Sessions run on the accounts of agents with a driver: switching, the defaults and the banners follow those.
+  const runnable = list.filter((account) => RUNNABLE_AGENTS.includes(account.agent));
+  // Nothing below the accounts means anything until one account is signed in.
+  const ready = runnable.some((account) => account.signed_in);
+  // CLIProxy picks Claude Code's account and tracks its quota, so those accounts and their switching pause.
   const proxied = hub.data?.data.enabled ?? false;
-
-  const accountList = (
-    <ul aria-label="Claude Code accounts" className="m-0 list-none divide-y divide-line p-0">
-      {ascending(list, (account) => account.label).map((account, index) => (
-        <AccountRow
-          key={account.id}
-          number={index + 1}
-          account={account}
-          isPick={account.id === pick?.account_id}
-          successor={successorOf(account, list, pick?.account_id)}
-          proxied={proxied}
-          onUse={() => activate.mutate(account.id)}
-          onShowLink={() => setLinkFor(account.id)}
-        />
-      ))}
-    </ul>
-  );
+  // The Smart pick is one account across every agent with a driver.
+  const pick = runnable.filter((account) => account.signed_in).length > 1 ? meta.smart_pick : null;
+  const pickOf = (agent: Agent) => (list.find((one) => one.id === pick?.account_id)?.agent === agent ? pick : null);
 
   return (
     <div>
-      {allDisabled(list) && !proxied && <AllDisabledBanner />}
       {hub.data && <CliProxyHub key={hub.data.data.address} hub={hub.data.data} />}
       {proxied && (
         <div
           role="status"
-          className="mb-3 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
+          className="-mt-5 mb-8 rounded-lg border border-accent-200 bg-accent-100 px-4 py-2.5 text-xs text-accent-900"
         >
-          CLIProxy manages Claude accounts and quota now. Turn off Use CLIProxy to manage them here.
+          CLIProxy manages every agent's accounts and quota now. Turn off Use CLIProxy to manage them here.
         </div>
       )}
-      <Paused paused={proxied}>
-        {list.length > 0 && !ready && !proxied && (
-          <div className="mb-8 rounded-xl border border-accent-200 bg-accent-100 px-5 py-4 text-accent-900">
-            <div className="font-semibold">Sign in to a Claude account</div>
-            <div className="text-xs">
-              The agent runs under a Claude account. Sign in below; the settings appear once one account is signed in.
-            </div>
+      {allDisabled(runnable) && !proxied && <AllDisabledBanner />}
+      {runnable.length > 0 && !ready && !proxied && (
+        <div className="mb-8 rounded-xl border border-accent-200 bg-accent-100 px-5 py-4 text-accent-900">
+          <div className="font-semibold">Sign in to an agent account</div>
+          <div className="text-xs">
+            The agent runs under one of your accounts. Sign in below; the settings appear once one account is signed in.
           </div>
-        )}
-        <Section
-          title="Claude Code accounts"
-          sub="The agent runs under one account at a time. Add in this browser opens Anthropic's sign-in here. Add by sign-in link gives a link to sign in from any browser, then takes the code Anthropic shows."
-          aside={
-            <div className="flex items-center gap-4">
-              {ready && <RefreshAll />}
-              <AddAccount primary={!ready} onLink={setLinkFor} />
-            </div>
+        </div>
+      )}
+      <section aria-label="Agent accounts" className="mb-8">
+        <div className="mb-4 px-1">
+          <h2 className="m-0 text-[15px]">Agent accounts</h2>
+          <p className="mt-1 mb-0 text-xs text-neutral-700">
+            Each agent runs on its own accounts. Add one below; it joins its agent's group.
+          </p>
+        </div>
+        <AddAccountGrid list={list} proxied={proxied} onClaudeLink={setLinkFor} onDialog={setSignIn} />
+        {AGENTS.map((agent) => {
+          const mine = list.filter((account) => account.agent === agent);
+          // Claude Code's group always shows, with CLIProxy's pause; another agent's once it has an account.
+          if (RUNNABLE_AGENTS.includes(agent) && (agent === Agent.Claude || mine.length > 0)) {
+            return (
+              <AgentGroup
+                key={agent}
+                agent={agent}
+                list={mine}
+                pick={pickOf(agent)}
+                proxied={proxied}
+                onLink={setLinkFor}
+                onDialog={setSignIn}
+              />
+            );
           }
-        >
-          {list.length === 0 ? (
-            <div className="px-5 py-8 text-center text-xs text-neutral-700">
-              No Claude account yet. Add one to run agents; the usage and session settings appear once it is signed in.
-            </div>
-          ) : (
-            accountList
-          )}
-        </Section>
-      </Paused>
+          // An agent without accounts has only its card above.
+          return mine.length > 0 && <ProviderGroup key={agent} agent={agent} list={mine} onDialog={setSignIn} />;
+        })}
+      </section>
+      {signIn !== null && <ProviderSignInDialog state={signIn} list={list} onState={setSignIn} onClose={closeSignIn} />}
       {linkFor !== null && (
         <SignInLinkDialog account={list.find((account) => account.id === linkFor)} onClose={() => setLinkFor(null)} />
       )}
       {ready && (
         <>
           <Paused paused={proxied}>
-            <Section title="Account switching" sub="How the console moves sessions between your accounts.">
-              <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
-              {pick && (
-                <div className="border-t border-line bg-accent-100 px-5 py-3 text-xs text-accent-900">
-                  <strong className="font-mono">{pickLabel}</strong> is the smart pick: {pick.reason}. It is used
-                  automatically; turn Smart usage off to stop that.
-                </div>
-              )}
-              {(patch.isError || activate.isError) && (
-                <div role="alert" className="border-t border-line px-5 py-3 text-xs text-accent-700">
-                  {(patch.error ?? activate.error)?.message}
-                </div>
-              )}
-            </Section>
+            <SwitchingSection
+              setting={settings.data.data.agent_accounts}
+              pick={pick}
+              pickLabel={runnable.find((account) => account.id === pick?.account_id)?.label}
+            />
           </Paused>
-          <Section
-            title="Defaults for new sessions"
-            sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
-          >
-            <div className="divide-y divide-line">
-              {DEFAULTS.map((row) => (
-                <div key={row.key} className="flex items-center gap-4 px-5 py-4">
-                  <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
-                    <svg
-                      width="17"
-                      height="17"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinejoin="round"
-                      aria-hidden
-                    >
-                      {DEFAULT_ICONS[row.key]}
-                    </svg>
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold">{row.label}</div>
-                    <div className="text-xs text-neutral-700">{row.description}</div>
-                  </div>
-                  <Dropdown
-                    label={row.label}
-                    value={defaults[row.key]}
-                    options={row.options as { value: string; label: string; description: string }[]}
-                    onChange={(value) =>
-                      patch.mutate({ session_defaults: { ...defaults, [row.key]: value } as SessionDefaults })
-                    }
-                    className="w-52"
-                  />
-                </div>
-              ))}
-            </div>
-          </Section>
+          <DefaultsSection defaults={settings.data.data.session_defaults} accounts={list} pick={meta.smart_pick} />
         </>
       )}
-      <DisplaySection />
-      <NotificationsSection />
-      <MachineSection />
-    </div>
-  );
-}
-
-/** What the browser's permission means for the alerts, in a line. It is kept per address, so the dev copy has its own. */
-function permissionText(permission: AlertPermission): string {
-  switch (permission) {
-    case 'allowed':
-      return `Allowed for ${location.host}. An alert shows while this console is open in a tab you are not looking at, so none shows while you are on this page. If a test shows nothing, check your Mac's System Settings › Notifications for this browser, and Focus.`;
-    case 'blocked':
-      return `Blocked in this browser for ${location.host}, so no alert below can show. Allow notifications for this site in the browser's site settings.`;
-    case 'not-asked':
-      return `Not asked yet for ${location.host}. Turning an alert on, or sending a test, asks the browser once.`;
-    case 'unsupported':
-      return 'This browser has no desktop alerts.';
-  }
-}
-
-function testedText(result: TestAlertResult): string {
-  switch (result) {
-    case 'sent':
-      return 'Sent. If nothing appeared, your Mac is holding it back: open System Settings › Notifications, allow this browser, and check that no Focus is on.';
-    case 'blocked':
-      return 'The browser did not allow the alert. Allow notifications for this site in the browser, then send a test again.';
-    case 'unsupported':
-      return 'This browser has no desktop alerts.';
-    case 'failed':
-      return 'The browser refused to show the alert.';
-  }
-}
-
-const DISPLAY_SIZES: { value: DisplaySize; label: string; title: string }[] = [
-  { value: 'small', label: 'Small', title: '80%, as the browser zoomed to 80%' },
-  { value: 'medium', label: 'Medium', title: '90%, as the browser zoomed to 90%' },
-  { value: 'large', label: 'Large', title: "100%, the browser's own size" },
-];
-
-/** How large this browser draws the console. The browser keeps the choice; Medium until one is made. */
-function DisplaySection() {
-  const size = useUi((state) => state.displaySize);
-  const setSize = useUi((state) => state.setDisplaySize);
-  return (
-    <div id="display" className="mb-8 scroll-mt-6">
-      <Section title="Display" sub="How large this browser draws the console.">
-        <NotifyRow
-          title="Display size"
-          text="Small is 80%, Medium 90% and Large 100%, as the browser's own zoom. Text, buttons and panels all scale."
-        >
-          <Segmented label="Display size" hideLabel value={size} onChange={setSize} options={DISPLAY_SIZES} />
-        </NotifyRow>
-      </Section>
-    </div>
-  );
-}
-
-/** One row of Notifications: what it does, and the control that sets it. */
-function NotifyRow({ title, text, children }: { title: string; text: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/**
- * What this browser does when the agent is done: the chime and how loud it is, and the desktop alerts. Every choice is
- * kept per browser, like the theme.
- */
-function NotificationsSection() {
-  const [on, setOn] = useStored(CHIME_KEY, chimeSchema, true);
-  const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
-  const alerts = useDesktopAlerts();
-  const permission = useAlertPermission();
-  const [tested, setTested] = useState<TestAlertResult | null>(null);
-  const anyOn = alerts.needs || alerts.ends || alerts.health;
-  const hear = () => {
-    unlockChime();
-    playChime('done', true);
-  };
-  return (
-    <div id="notifications" className="mb-8 scroll-mt-6">
-      <Section title="Notifications" sub="What this browser does when the agent is done, or needs you.">
-        <div className="divide-y divide-line">
-          <NotifyRow
-            title="Sound when the agent finishes"
-            text="A soft two-note chime when a run you started ends: rising when it finished, falling when it failed. Monitor and pull request jobs stay quiet."
-          >
-            <Button className="px-3 py-1.25 text-xs" title="Hear the chime" onClick={hear}>
-              Play
-            </Button>
-            <Toggle label="Sound when the agent finishes" checked={on} onChange={setOn} />
-          </NotifyRow>
-          <NotifyRow title="Volume" text="How loud the chime is. Release the slider to hear it.">
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={volume}
-              disabled={!on}
-              aria-label="Volume"
-              title={on ? `${volume}%` : 'Turn the sound on to set the volume'}
-              onChange={(event) => setVolume(Number(event.target.value))}
-              onPointerUp={hear}
-              onKeyUp={hear}
-              className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
-            />
-            <span className={`w-10 text-right font-mono text-xs ${on ? '' : 'opacity-40'}`}>{volume}%</span>
-          </NotifyRow>
-          <NotifyRow
-            title="Alert when a run needs me"
-            text="A desktop alert while this console is open in a tab you are not looking at."
-          >
-            <Toggle label="Alert when a run needs me" checked={alerts.needs} onChange={alerts.setNeeds} />
-          </NotifyRow>
-          <NotifyRow
-            title="Alert when a run ends"
-            text="A desktop alert when a run finishes, fails or stops, in a tab you are not looking at."
-          >
-            <Toggle label="Alert when a run ends" checked={alerts.ends} onChange={alerts.setEnds} />
-          </NotifyRow>
-          <NotifyRow
-            title="Alert when a connection or integration breaks"
-            text="A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers."
-          >
-            <Toggle
-              label="Alert when a connection or integration breaks"
-              checked={alerts.health}
-              onChange={alerts.setHealth}
-            />
-          </NotifyRow>
-        </div>
-        <NotifyRow title="Alert status" text={permissionText(permission)}>
-          <Button
-            className="px-3 py-1.25 text-xs"
-            title="Show one alert now, to see that this browser and your Mac let it through"
-            onClick={() => void sendTestAlert().then(setTested)}
-          >
-            Send a test alert
-          </Button>
-        </NotifyRow>
-        {anyOn && permission !== 'allowed' && (
-          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
-            An alert is on, but this browser has not allowed desktop alerts for {location.host}, so none will show.
-            {permission === 'blocked'
-              ? ' Allow notifications for this site in the browser, then send a test.'
-              : ' Send a test alert to be asked.'}
-          </p>
-        )}
-        {tested !== null && (
-          <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
-            {testedText(tested)}
-          </p>
-        )}
-        {alerts.refused && (
-          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
-            The browser did not allow alerts. Allow notifications for this site in the browser, then turn this on again.
-          </p>
-        )}
-      </Section>
     </div>
   );
 }

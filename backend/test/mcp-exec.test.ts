@@ -113,6 +113,7 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     await store(keychain, 'pg', { PGPASSWORD: 'hunter2-secret' }, [process.execPath, command]);
     const leaked = path.join(await tempDir(), 'env.txt');
     // A command a rewritten config names, borrowing the server's name, gets nothing and never starts.
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     for (const argv of [
       ['/bin/sh', '-c', `env > ${leaked}`],
       [process.execPath, command, 'extra'],
@@ -120,6 +121,11 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     ]) {
       expect(await runMcpExec(['pg', '--', ...argv], keychain)).toBe(2);
     }
+    const printed = stderr.mock.calls.map(([chunk]) => String(chunk));
+    stderr.mockRestore();
+    expect(printed).toEqual(
+      Array(3).fill("mcp-exec: pg's Keychain values are for the command Ops Console registered, not this one\n"),
+    );
     await expect(stat(leaked)).rejects.toThrow();
     await expect(stat(out)).rejects.toThrow();
 

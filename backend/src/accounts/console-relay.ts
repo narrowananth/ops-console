@@ -22,13 +22,17 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import type { ConsoleRelayView } from '@ops-console/shared';
+import { Agent, type ConsoleRelayView } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
+import { HARNESS_SIGNATURE, isRecord, parseJson } from './harness/anthropic';
+import { HarnessRelay, type RelayKey } from './harness/harness-relay';
+import { HarnessRoutes } from './harness/harness-routes';
+import { AgentSignIns } from './sign-in/agent-sign-ins';
 import { USAGE_SOURCE, type UsageSource } from './usage-source';
 
 export const RELAY_CONFIG = Symbol('RELAY_CONFIG');
@@ -103,8 +107,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('relay');
   private server: Server | null = null;
   private port = 0;
-  /** Live keys, each with its Session and how many requests each account served for it. */
-  private readonly keys = new Map<string, { sessionId: string; served: Map<string, number> }>();
+  /** Live keys, each with its run's Session and agent and how many requests each account served for it. */
+  private readonly keys = new Map<string, RelayKey>();
   private readonly bySession = new Map<string, string>();
   private readonly tokens = new Map<string, { token: StoredToken; at: number }>();
   /** When Claude Code was last asked to refresh each account's token, and the token it held then. */
@@ -118,6 +122,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   private checked: ConsoleRelayView['check'] = { status: 'unchecked', detail: null, at: null };
   /** The Claude Code home every run shares while the relay is on. */
   readonly home: string;
+  /** Requests of harness agents' runs: they go to the agent's provider, translated. */
+  private readonly harness: HarnessRelay;
 
   constructor(
     @Inject(AccountsService) private readonly accounts: AccountsService,
@@ -125,9 +131,16 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(USAGE_SOURCE) private readonly usage: UsageSource,
     @Inject(DATA_DIR) dataDir: string,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
+    @Inject(AgentSignIns) signIns: AgentSignIns,
+    @Inject(HarnessRoutes) routes: HarnessRoutes,
     @Optional() @Inject(RELAY_CONFIG) private readonly config?: RelayConfig,
   ) {
     this.home = path.join(dataDir, 'claude-home');
+    this.harness = new HarnessRelay(accounts, signIns, routes, {
+      skipped: () => this.skipped(),
+      skip: (account, reason) => this.skip(account, reason),
+      skipReason: (accountId) => this.cooling.get(accountId)?.reason ?? null,
+    });
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -189,9 +202,19 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return this.on() && this.accounts.anyUsable(this.skipped());
   }
 
-  /** The Claude Code folder a Session's runs and transcripts live in: the shared home, or its account's own. */
+  /**
+   * The Claude Code folder a Session's runs and transcripts live in: the shared home, or its Claude account's own. A
+   * harness agent's runs are always in the home, and so is the transcript of a Session whose last run was Codex's.
+   */
   runDir(accountId: string): string {
-    return this.serving() ? this.home : this.accounts.configDir(this.accounts.get(accountId));
+    if (this.serving()) return this.home;
+    const account = this.accounts.get(accountId);
+    return account.agent === Agent.Claude ? this.accounts.configDir(account) : this.home;
+  }
+
+  /** The accounts the relay skips now: their provider refused them within the cool-off (docs/specs/cross-agent-sessions.md). */
+  refusedNow(): ReadonlySet<string> {
+    return this.skipped();
   }
 
   /** The accounts the relay skips now, as Anthropic refused them through it within the cool-off. */
@@ -283,18 +306,29 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * What a run's Claude Code needs to go through the relay: its address and the Session's key, which lives until the
-   * run ends. Empty while the relay is off. The home is ready before the first one is handed out.
+   * run ends. The key is bound to the run's agent: `harness`, a harness agent and the account the run starts on, or
+   * Claude. Empty for a Claude run while the relay is off; a harness run goes through it whatever the hub, while it
+   * listens. The home is ready before the first one is handed out.
    */
-  async envFor(sessionId: string): Promise<Record<string, string>> {
-    if (!this.serving()) return {};
+  async envFor(
+    sessionId: string,
+    harness: { agent: Agent; accountId: string } | null = null,
+  ): Promise<Record<string, string>> {
+    if (harness === null ? !this.serving() : !this.available()) return {};
     await this.prepareHome();
     await this.dropHomeHooks();
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
-      this.keys.set(key, { sessionId, served: new Map() });
       this.bySession.set(sessionId, key);
     }
+    const served = this.keys.get(key)?.served ?? new Map<string, number>();
+    this.keys.set(key, {
+      sessionId,
+      agent: harness?.agent ?? Agent.Claude,
+      accountId: harness?.accountId ?? null,
+      served,
+    });
     return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${this.port}`, ANTHROPIC_AUTH_TOKEN: key };
   }
 
@@ -382,11 +416,17 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (!CALLS.has(`${request.method} ${url.pathname}`)) {
       return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
     }
-    // A key handed out while the hub was the relay is no good once it is not.
-    const session = this.on() ? this.match(keyOf(request.headers)) : null;
+    // A Claude run's key handed out while the hub was the relay is no good once it is not.
+    const matched = this.match(keyOf(request.headers));
+    const session = matched !== null && (matched.agent !== Agent.Claude || this.on()) ? matched : null;
     if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
-    const body = await readCapped(request, MAX_BODY);
-    if (body === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
+    const read = await readCapped(request, MAX_BODY);
+    if (read === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
+    // A harness agent's run: its requests go to its provider, never to Anthropic.
+    if (session.agent !== Agent.Claude) {
+      return this.harness.handle(session, `${request.method} ${url.pathname}`, read, response, gone.signal);
+    }
+    const body = withoutUnsignedThinking(read);
 
     // As CLIProxy does: the request goes on the account the switching rules hold, and moves on to the next account when
     // Anthropic refuses that one's sign-in or it is at its limit, each account tried once. The run stays in the home.
@@ -464,7 +504,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The live key a request carries, in constant time; `null` for any other. */
-  private match(given: string | null): { sessionId: string; served: Map<string, number> } | null {
+  private match(given: string | null): RelayKey | null {
     if (given === null) return null;
     const asked = Buffer.from(given);
     for (const [key, session] of this.keys) {
@@ -644,4 +684,40 @@ function passOn(headers: IncomingHttpHeaders): Record<string, string | string[]>
 function replay(response: ServerResponse, answer: Answer, body: Buffer): void {
   response.writeHead(answer.status, { ...passOn(answer.headers), 'content-length': String(body.length) });
   response.end(body);
+}
+
+/** How many times `text` is in `body`. */
+function countOf(body: Buffer, text: string): number {
+  let count = 0;
+  for (let at = body.indexOf(text); at >= 0; at = body.indexOf(text, at + text.length)) count++;
+  return count;
+}
+
+/**
+ * The request with each thinking block Anthropic did not sign taken out: one a harness agent wrote (its signature opens
+ * with `HARNESS_SIGNATURE`) or one with no signature. A Session that moved from a harness agent to Claude Code has
+ * that thinking in its transcript, and Anthropic refuses it (docs/specs/cross-agent-sessions.md). A turn left with
+ * nothing keeps a placeholder text. The body is read only when such a block may be in it; else it goes as it came.
+ */
+export function withoutUnsignedThinking(body: Buffer): Buffer {
+  const maybe = body.includes(HARNESS_SIGNATURE) || countOf(body, '"type":"thinking"') > countOf(body, '"signature":"');
+  if (!maybe) return body;
+  const parsed = parseJson(body.toString('utf8'));
+  if (!isRecord(parsed) || !Array.isArray(parsed.messages)) return body;
+  let dropped = false;
+  const messages = parsed.messages.map((message: unknown) => {
+    if (!isRecord(message) || !Array.isArray(message.content)) return message;
+    const content = message.content.filter((block: unknown) => {
+      const foreign =
+        isRecord(block) &&
+        block.type === 'thinking' &&
+        (typeof block.signature !== 'string' ||
+          block.signature === '' ||
+          block.signature.startsWith(HARNESS_SIGNATURE));
+      if (foreign) dropped = true;
+      return !foreign;
+    });
+    return { ...message, content: content.length > 0 ? content : [{ type: 'text', text: '(thinking)' }] };
+  });
+  return dropped ? Buffer.from(JSON.stringify({ ...parsed, messages })) : body;
 }

@@ -173,7 +173,7 @@ export function SessionComposer({
               : 'Ask anything. @ files, $ skills, / commands, & repos'
           }
           // The first key is the operator's turn to speak: the agent can start up meanwhile.
-          onFirstKey={() => warmSession(id)}
+          onFirstKey={session.supports.warm ? () => warmSession(id) : undefined}
           onSubmit={submit}
           status={
             send.isError && (

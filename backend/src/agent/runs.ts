@@ -1,6 +1,7 @@
 import type { WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   type AccessMode,
+  type Agent,
   type AgentRun,
   type Part,
   type PrAction,
@@ -99,6 +100,10 @@ export type Run = {
   resumeTurn: boolean;
   /** The run carries on one an earlier run or attempt cut off, so its interrupted subagents may still need a resume. */
   carriesOn: boolean;
+  /** The agent the Session's last run went on, when this run goes on another: its first attempt names the move. */
+  movedFrom: Agent | null;
+  /** The agent the run goes on; a move on a limit changes it. */
+  movedTo: Agent;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
   /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */

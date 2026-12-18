@@ -238,7 +238,7 @@ export function classifyFailure(input: {
   if (outcome === RunOutcome.RateLimited) {
     return {
       kind: FailureKind.RateLimited,
-      what_happened: 'The Claude account hit its usage limit.',
+      what_happened: 'The agent account hit its usage limit.',
       likely_cause: 'The account used up its usage window. Longer runs and larger models use it fastest.',
       what_to_do:
         'Switch to another account in Settings › Accounts, or Retry after the limit resets. Work so far stays in the Session.',
@@ -250,7 +250,7 @@ export function classifyFailure(input: {
   if (outcome === RunOutcome.SignedOut) {
     return {
       kind: FailureKind.SignedOut,
-      what_happened: 'The Claude sign-in stopped working.',
+      what_happened: 'The agent account sign-in stopped working.',
       likely_cause: 'The login expired and could not refresh.',
       what_to_do: 'Sign in again in Settings › Accounts, then Retry.',
       ...none,

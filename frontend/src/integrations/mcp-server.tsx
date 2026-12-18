@@ -167,7 +167,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">Reconnect</div>
-              <div className="text-xs text-neutral-700">Checks the server again in every Claude account.</div>
+              <div className="text-xs text-neutral-700">Checks the server again in every agent account.</div>
             </div>
             <Button
               variant={server.status === HealthStatus.Fail ? 'primary' : 'secondary'}
@@ -180,9 +180,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">{server.enabled ? 'Disconnect' : 'Enable'}</div>
-              <div className="text-xs text-neutral-700">
-                Stop using it in new Claude sessions. Config and login are kept.
-              </div>
+              <div className="text-xs text-neutral-700">Stop using it in new sessions. Config and login are kept.</div>
             </div>
             <Button
               variant={server.enabled ? 'secondary' : 'primary'}
@@ -200,7 +198,7 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
             <div className="font-semibold text-accent-900">Remove {server.name}?</div>
             <div className="text-xs text-accent-900">
               Runs <span className={mono}>{`claude mcp remove "${server.name}" -s ${server.scope}`}</span>. Every Claude
-              account loses access until it is authenticated again. The server stays in the MCP servers list.
+              Code account loses access until it is authenticated again. The server stays in the MCP servers list.
             </div>
             <div className="flex gap-2">
               <Button

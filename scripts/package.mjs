@@ -47,7 +47,7 @@ if (googleId && googleSecret) {
   );
 }
 
-// Native modules and the Agent SDK with its platform binary, at the versions the backend was tested with.
+// Native modules, the Agent SDK and the Codex CLI with their platform binaries, at the versions the backend was tested with.
 const nativeVersion = async (pkg) =>
   JSON.parse(await readFile(path.join(repo, 'backend/node_modules', pkg, 'package.json'), 'utf8')).version;
 const natives = {
@@ -55,6 +55,8 @@ const natives = {
   '@napi-rs/keyring': await nativeVersion('@napi-rs/keyring'),
   'node-pty': await nativeVersion('node-pty'),
   '@anthropic-ai/claude-agent-sdk': await nativeVersion('@anthropic-ai/claude-agent-sdk'),
+  // The Codex CLI with its platform binary: Codex runs start its app-server.
+  '@openai/codex': await nativeVersion('@openai/codex'),
   // Drives the operator's own Chrome; it downloads no browser.
   'playwright-core': await nativeVersion('playwright-core'),
 };

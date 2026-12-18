@@ -1,4 +1,12 @@
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { consoleRect, consoleWindow } from '../app/ui-store';
 import { item, menu } from '../components/ui/item';
@@ -6,7 +14,8 @@ import { item, menu } from '../components/ui/item';
 /**
  * A button that opens a floating menu under it, right edge to right edge. The menu is drawn in the page body, so a
  * panel that clips or contains its contents (`overflow`, `content-visibility`, a transform) neither cuts it nor moves
- * it; a scroll or a resize closes it, as does Escape and a click outside.
+ * it; a scroll or a resize closes it, as does Escape and a click outside. Open, the first item takes the focus and the
+ * arrow keys, Home and End move it between the items.
  */
 export function MenuButton({
   label,
@@ -16,6 +25,7 @@ export function MenuButton({
   width = 'w-64',
   opens = 'down',
   icon = false,
+  face,
   children,
   menuChildren,
 }: {
@@ -27,6 +37,8 @@ export function MenuButton({
   opens?: 'up' | 'down';
   /** A bare square for an icon, in place of the bordered button. */
   icon?: boolean;
+  /** The button's own classes, in place of both looks, for a face such as a card. */
+  face?: string;
   /** The button's face. */
   children: ReactNode;
   menuChildren: (close: () => void) => ReactNode;
@@ -66,6 +78,27 @@ export function MenuButton({
     };
   }, [open]);
 
+  // The keyboard lands in the menu once it is drawn where it fits.
+  useEffect(() => {
+    if (open)
+      sheet.current?.querySelector<HTMLElement>('[role^=menuitem]:not(:disabled)')?.focus({ preventScroll: true });
+  }, [open]);
+
+  const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+    const items = [...(sheet.current?.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? [])];
+    if (!keys.includes(event.key) || items.length === 0) return;
+    event.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const to =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[to]?.focus();
+  };
+
   const toggle = () => {
     const read = trigger.current?.getBoundingClientRect();
     if (open || !read) return setPlace(null);
@@ -90,9 +123,10 @@ export function MenuButton({
         disabled={disabled}
         onClick={toggle}
         className={
-          icon
+          face ??
+          (icon
             ? `flex size-7 cursor-pointer items-center justify-center rounded-md border-0 p-0 text-neutral-700 transition-colors hover:bg-neutral-200 hover:text-text disabled:cursor-not-allowed disabled:opacity-50 ${open ? 'bg-neutral-200' : 'bg-transparent'}`
-            : `flex cursor-pointer items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs text-text transition-colors hover:border-neutral-400 disabled:cursor-not-allowed disabled:opacity-50 ${open ? 'border-accent-400' : 'border-line'}`
+            : `flex cursor-pointer items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1 text-xs text-text transition-colors hover:border-neutral-400 disabled:cursor-not-allowed disabled:opacity-50 ${open ? 'border-accent-400' : 'border-line'}`)
         }
       >
         {children}
@@ -112,6 +146,7 @@ export function MenuButton({
               aria-label={label}
               ref={sheet}
               data-menu-button
+              onKeyDown={onMenuKey}
               style={place}
               className={`fixed z-51 max-w-[calc(100vw-16px)] overflow-auto ${menu} ${width}`}
             >
