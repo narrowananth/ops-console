@@ -37,9 +37,9 @@ function Step({ number, title, children }: { number: number; title: string; chil
 
 /**
  * A Claude account's sign-in by link: the link to open in any browser, on this Mac or someone else's computer, and a
- * box for the code Anthropic shows after the sign-in. Closing it keeps an account's sign-in again waiting, and the
- * row's Show link opens it again; a new account's sign-in is cancelled, and the account removed. Escape, Close and a
- * click on the dimmed page close it.
+ * box for the code Anthropic shows after the sign-in. Closing it keeps the sign-in waiting in the account's row,
+ * whose Show link opens it again, until the link runs out and a new account is removed; Delete sign-in stops it now.
+ * Escape, Close and a click on the dimmed page close it.
  */
 export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount | undefined; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -71,12 +71,6 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
     setCopied(false);
   }, [url]);
 
-  // A new account that never signed in goes with its dialog: no row is left waiting on a sign-in no one finishes.
-  const dismiss = () => {
-    if (account?.signing_in && !account.signed_in) cancel.mutate(account.id, { onSettled: onClose });
-    else onClose();
-  };
-
   const send = () => {
     if (!account || code.trim() === '') return;
     submit.mutate({ id: account.id, code }, { onSuccess: () => setCode(''), onError: () => setCode('') });
@@ -89,10 +83,10 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
       aria-labelledby="sign-in-link-title"
       onCancel={(event) => {
         event.preventDefault();
-        dismiss();
+        onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) dismiss();
+        if (event.target === event.currentTarget) onClose();
       }}
       className="m-auto w-[min(560px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
@@ -104,7 +98,7 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
           </h2>
           {account && <div className="truncate font-mono text-xs text-neutral-700">{account.label}</div>}
         </div>
-        <Button icon className="size-8 rounded-full" aria-label="Close" onClick={dismiss}>
+        <Button icon className="size-8 rounded-full" aria-label="Close" onClick={onClose}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
             <path d="M6 6l12 12M18 6 6 18" />
           </svg>
@@ -231,7 +225,7 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
             disabled={cancel.isPending}
             onClick={() => cancel.mutate(account.id, { onSuccess: onClose })}
           >
-            Cancel sign-in
+            Delete sign-in
           </Button>
         </div>
       )}

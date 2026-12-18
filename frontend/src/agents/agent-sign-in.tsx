@@ -565,8 +565,8 @@ const TITLE: Record<SignInVia, (name: string) => string> = {
  * The sign-in dialog of an agent other than Claude Code. It follows the account in the list, which `account.updated`
  * keeps current: the page and any code while the sign-in waits, a busy port with the link offered instead, or the
  * refusal once the account is gone, or the client secret a Google sign-in needs first. It closes itself when the
- * account signs in. Cancel stops the sign-in, and the daemon removes an account that never signed in; closing does the
- * same for such an account, and leaves the sign-in again of a signed-in one waiting.
+ * account signs in. Closing leaves the sign-in waiting in the account's row, whose Show sign-in opens it again, until
+ * it runs out and the daemon removes an account that never signed in; Delete sign-in stops it now.
  */
 export function ProviderSignInDialog({
   state,
@@ -653,8 +653,6 @@ export function ProviderSignInDialog({
     if (!state.accountId) return onClose();
     cancel.mutate(state.accountId, { onSettled: onClose });
   };
-  // A new account that never signed in goes with its dialog: no row is left waiting on a sign-in no one finishes.
-  const dismiss = () => (account && !account.signed_in ? stop() : onClose());
   const link = account?.sign_in_link ?? null;
 
   let body: ReactNode;
@@ -755,10 +753,10 @@ export function ProviderSignInDialog({
       aria-labelledby="provider-sign-in-title"
       onCancel={(event) => {
         event.preventDefault();
-        dismiss();
+        onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) dismiss();
+        if (event.target === event.currentTarget) onClose();
       }}
       className="m-auto w-[min(560px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
@@ -770,7 +768,7 @@ export function ProviderSignInDialog({
           </h2>
           {account && <div className="truncate font-mono text-xs text-neutral-700">{account.label}</div>}
         </div>
-        <Button icon className="size-8 rounded-full" aria-label="Close" onClick={dismiss}>
+        <Button icon className="size-8 rounded-full" aria-label="Close" onClick={onClose}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
             <path d="M6 6l12 12M18 6 6 18" />
           </svg>
@@ -801,7 +799,7 @@ export function ProviderSignInDialog({
             disabled={cancel.isPending}
             onClick={stop}
           >
-            Cancel sign-in
+            Delete sign-in
           </Button>
         </div>
       )}

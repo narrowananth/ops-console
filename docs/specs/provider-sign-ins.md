@@ -54,8 +54,11 @@ device, with a screen that shows which are signed in and which are waiting.
   holds none. The first sign-in answers 409 `client_secret_missing` and removes the new account it was for; the
   sign-in dialog asks for the secret once, with where it is published, then adds the account and signs it in, and the
   daemon keeps the secret as `oauth-client:<agent>` once an account signs in with it.
-- **Leaving a sign-in**: closing a sign-in dialog cancels a new account's sign-in, and the daemon removes the account;
-  a signed-in account's sign-in again keeps waiting, and its row's Show link opens it again.
+- **Leaving a sign-in**: closing a sign-in dialog, or a click outside it, keeps the sign-in waiting in its account's
+  row, whose Show link (Claude Code) or Show sign-in opens it again. Delete sign-in, in the dialog or the row, stops it
+  and the daemon removes an account that never signed in; one left waiting is removed once its page or link runs out.
+- **No link for Google**: Google Gemini and Antigravity sign in in this browser only: Google's sign-in comes back to a
+  page on this Mac.
 - **Terms**: these sign-ins use each provider's public client of its own CLI or app, as CLIProxy does; `TERMS.md` says
   providers may treat that as against their terms.
 

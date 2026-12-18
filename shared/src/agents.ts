@@ -91,10 +91,11 @@ export enum SignInVia {
 export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
   [Agent.Claude]: [SignInVia.Browser, SignInVia.Link],
   [Agent.Codex]: [SignInVia.Browser, SignInVia.Link],
-  [Agent.Gemini]: [SignInVia.Browser, SignInVia.Link],
+  // Google's sign-in comes back to a page on this Mac: no link to open elsewhere.
+  [Agent.Gemini]: [SignInVia.Browser],
   [Agent.Grok]: [SignInVia.Browser, SignInVia.Link],
   [Agent.DeepSeek]: [SignInVia.ApiKey],
-  [Agent.Antigravity]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Antigravity]: [SignInVia.Browser],
   [Agent.Cursor]: [SignInVia.Browser, SignInVia.Link],
 };
 

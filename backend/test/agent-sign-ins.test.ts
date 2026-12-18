@@ -113,6 +113,16 @@ const accounts = async (daemon: AgentDaemon) => (await api(daemon).get('/agent-a
 const accountOf = async (daemon: AgentDaemon, id: string) =>
   (await accounts(daemon)).data.find((one: Account) => one.id === id) as Account | undefined;
 
+/** Google sends the browser back to the sign-in's page on this Mac, with the code and the sign-in's state. */
+async function googleBack(url: string): Promise<void> {
+  const auth = new URL(url);
+  const back = new URL(auth.searchParams.get('redirect_uri') ?? '');
+  back.hostname = '127.0.0.1';
+  back.searchParams.set('code', 'browser-code');
+  back.searchParams.set('state', auth.searchParams.get('state') ?? '');
+  expect((await fetch(back)).status).toBe(200);
+}
+
 async function add(daemon: AgentDaemon, agent: string): Promise<string> {
   const added = await api(daemon).post('/agent-accounts', { agent });
   expect(added.body.data.sign_in_command).toBeNull();
@@ -167,22 +177,25 @@ describe('sign-ins the console runs itself', () => {
     expect(keychain.values.get(`agent:codex:${id}`)).toContain('at-openai');
   });
 
-  it('takes a pasted Google code for a Gemini sign-in by link, and keeps the client secret it signed in with', async () => {
+  it('signs Gemini in through this browser only, and keeps the client secret it signed in with', async () => {
     const { daemon, keychain } = await start();
+    // Google's sign-in comes back to a page on this Mac: no link to open elsewhere.
+    const linked = await add(daemon, 'gemini');
+    expect((await api(daemon).post(`/agent-accounts/${linked}/logins`, { via: 'link' })).status).toBe(422);
     const first = await add(daemon, 'gemini');
-    const refused = await api(daemon).post(`/agent-accounts/${first}/logins`, { via: 'link' });
+    const refused = await api(daemon).post(`/agent-accounts/${first}/logins`, { via: 'browser' });
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('client_secret_missing');
     // A sign-in that never started leaves no new account behind.
     expect(await accountOf(daemon, first)).toBeUndefined();
     const id = await add(daemon, 'gemini');
     const started = await api(daemon).post(`/agent-accounts/${id}/logins`, {
-      via: 'link',
+      via: 'browser',
       client_secret: 'test-client-secret',
     });
-    expect(started.body.data).toMatchObject({ signing_in: true, sign_in_paste: true });
+    expect(started.body.data).toMatchObject({ signing_in: true, sign_in_paste: false });
     expect(started.body.data.sign_in_link.url).toContain('/google/auth');
-    await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
+    await googleBack(started.body.data.sign_in_link.url);
     const account = await until(
       () => accountOf(daemon, id),
       (one) => one?.signed_in === true,
@@ -197,8 +210,11 @@ describe('sign-ins the console runs itself', () => {
     expect(new Set(AGENT_DRIVERS_SUPPORTED)).toEqual(new Set(Object.values(Agent)));
     const { daemon } = await start();
     const id = await add(daemon, 'gemini');
-    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link', client_secret: 'test-client-secret' });
-    await api(daemon).post(`/agent-accounts/${id}/logins/code`, { code: 'pasted-code' });
+    const started = await api(daemon).post(`/agent-accounts/${id}/logins`, {
+      via: 'browser',
+      client_secret: 'test-client-secret',
+    });
+    await googleBack(started.body.data.sign_in_link.url);
     await until(
       () => accountOf(daemon, id),
       (one) => one?.signed_in === true,

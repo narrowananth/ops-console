@@ -411,12 +411,12 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
   const grid = page.getByRole('region', { name: 'Add an account' });
   const card = grid.getByRole('button', { name: 'Add a Claude Code account' });
   await expect(grid.getByRole('listitem')).toHaveText([
-    /Antigravity\s*Browser sign-in · Sign-in link/,
+    /^Antigravity\s*Browser sign-in\+$/,
     /Claude Code\s*Browser sign-in · Sign-in link/,
     /Codex\s*Browser sign-in · Sign-in link/,
     /Cursor\s*Browser sign-in · Sign-in link/,
     /DeepSeek\s*API key/,
-    /Google Gemini\s*Browser sign-in · Sign-in link/,
+    /^Google Gemini\s*Browser sign-in\+$/,
     /Grok\s*Browser sign-in · Sign-in link/,
   ]);
   await expect(card).toContainText('Claude Code');
@@ -445,7 +445,7 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
     ]);
   await expect(card).toContainText('• Awaiting authorization');
   await expect(
-    page.getByRole('listitem', { name: 'New account' }).getByRole('button', { name: 'Cancel' }),
+    page.getByRole('listitem', { name: 'New account' }).getByRole('button', { name: 'Delete sign-in' }),
   ).toBeVisible();
 });
 
@@ -459,29 +459,40 @@ test('Get a sign-in link opens the sign-in link dialog', async ({ page }) => {
   await expect(dialog.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', LINK);
   expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-claude/logins', body: { via: 'link' } });
 
-  // Closing it cancels the new account's sign-in: no row or card is left waiting.
+  // Closing it keeps the sign-in waiting in its row, whose Show link opens it again.
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toHaveCount(0);
+  expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-claude/logins', body: { via: 'link' } });
+  const row = page.getByRole('listitem', { name: 'New account' });
+  await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).toContainText('Awaiting authorization');
+  await row.getByRole('button', { name: 'Show link' }).click();
+  await expect(dialog.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', LINK);
+  await page.keyboard.press('Escape');
+
+  // Delete sign-in stops it, and the new account goes with it.
+  await row.getByRole('button', { name: 'Delete sign-in' }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-claude/logins', body: null });
-  await expect(page.getByRole('button', { name: 'Add a Claude Code account' })).not.toContainText(
-    'Awaiting authorization',
-  );
-  await expect(page.getByRole('listitem', { name: 'New account' })).toHaveCount(0);
+  await expect(row).toHaveCount(0);
 });
 
-test("closing another agent's sign-in by link cancels a new account's sign-in", async ({ page }) => {
+test("closing another agent's sign-in by link keeps it in its row until Delete sign-in", async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
 
-  await addBy(page, 'Google Gemini', 'Get a sign-in link');
-  const dialog = page.getByRole('dialog', { name: 'Sign in to Google Gemini by link' });
+  await addBy(page, 'Codex', 'Get a sign-in link');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Codex by link' });
   await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
-  await page.keyboard.press('Escape');
+  // A click on the dimmed page closes it; the sign-in waits on.
+  await page.mouse.click(5, 5);
   await expect(dialog).toHaveCount(0);
-  await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-gemini/logins', body: null });
-  await expect(page.getByRole('button', { name: 'Add a Google Gemini account' })).not.toContainText(
-    'Awaiting authorization',
-  );
+  expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-codex/logins', body: { via: 'link' } });
+  await expect(page.getByRole('button', { name: 'Add a Codex account' })).toContainText('Awaiting authorization');
+  const row = page.getByRole('listitem', { name: 'New account' });
+  await row.getByRole('button', { name: 'Show sign-in' }).click();
+  await expect(dialog.getByRole('status', { name: 'Sign-in code' })).toHaveText('WXYZ-4821');
+  await dialog.getByRole('button', { name: 'Delete sign-in' }).click();
+  await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-codex/logins', body: null });
+  await expect(row).toHaveCount(0);
 });
 
 /** Picks one of an agent's sign-in options from its card in Add an account. */
@@ -543,30 +554,22 @@ test('a Codex sign-in link shows the page and the code to enter, and Cancel stop
   await expect(dialog.getByRole('status', { name: 'Sign-in code' })).toHaveText('WXYZ-4821');
   await expect(dialog).toContainText(/ends in 1[45]:\d\d/);
   await expect(page.getByRole('button', { name: 'Add a Codex account' })).toContainText('• Awaiting authorization');
-  await dialog.getByRole('button', { name: 'Cancel sign-in' }).click();
+  await dialog.getByRole('button', { name: 'Delete sign-in' }).click();
   await expect(dialog).toHaveCount(0);
   expect(sent.at(-1)).toEqual({ path: '/agent-accounts/new-codex/logins', body: null });
   await expect(page.getByRole('region', { name: 'Codex accounts' })).toHaveCount(0);
 });
 
-test('a Google Gemini sign-in link takes the pasted code or address', async ({ page }) => {
-  const sent = await routeAccounts(page, TWO);
+test('Google Gemini and Antigravity sign in in this browser only: no sign-in link', async ({ page }) => {
+  await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
 
-  await addBy(page, 'Google Gemini', 'Get a sign-in link');
-  const dialog = page.getByRole('dialog', { name: 'Sign in to Google Gemini by link' });
-  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', GEMINI_PAGE);
-  await expect(dialog.getByRole('status', { name: 'Sign-in code' })).toHaveCount(0);
-  const box = dialog.getByLabel('Paste the code or the address the page ended on');
-  await box.fill('http://localhost:8085/oauth2callback?code=4/abc&state=s1');
-  await dialog.getByRole('button', { name: 'Submit' }).click();
-  await expect
-    .poll(() => sent.at(-1))
-    .toEqual({
-      path: '/agent-accounts/new-gemini/logins/code',
-      body: { code: 'http://localhost:8085/oauth2callback?code=4/abc&state=s1' },
-    });
-  await expect(box).toHaveValue('');
+  for (const agent of ['Google Gemini', 'Antigravity']) {
+    await openMenu(page, page.getByRole('button', { name: `Add a ${agent} account` }));
+    const menu = page.getByRole('menu', { name: `Add a ${agent} account` });
+    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser']);
+    await page.keyboard.press('Escape');
+  }
 });
 
 test("Cursor's card offers Install when its CLI is missing, then signs in", async ({ page }) => {
@@ -614,15 +617,18 @@ test('a sign-in that takes an OAuth client secret asks for it once, then signs i
   const sent = await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
 
-  await addBy(page, 'Antigravity', 'Get a sign-in link');
-  const dialog = page.getByRole('dialog', { name: 'Sign in to Antigravity by link' });
+  await addBy(page, 'Antigravity', 'Sign in in this browser');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Antigravity' });
   const secret = dialog.getByLabel('OAuth client secret');
   await secret.fill('test-client-secret');
   await dialog.getByRole('button', { name: 'Continue' }).click();
-  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute('href', CODEX_PAGE);
+  await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toHaveAttribute(
+    'href',
+    'https://auth.example.com/antigravity/authorize',
+  );
   expect(sent.at(-1)).toEqual({
     path: '/agent-accounts/new-antigravity/logins',
-    body: { via: 'link', client_secret: 'test-client-secret' },
+    body: { via: 'browser', client_secret: 'test-client-secret' },
   });
   await expect(secret).toHaveCount(0);
 });
@@ -706,6 +712,14 @@ test("every agent's rows have Claude Code's actions; a harness agent's says it n
   await row.getByRole('button', { name: 'Refresh dev@example.com' }).click();
   await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/c1/checks', body: null });
 
+  // Sign in again is a menu, yet the same button as Sign out beside it: same height and corners.
+  const again = await row.getByRole('button', { name: 'Sign in again' }).boundingBox();
+  const out = await row.getByRole('button', { name: 'Sign out' }).boundingBox();
+  expect(again?.height).toBe(out?.height);
+  const radius = (name: string) =>
+    row.getByRole('button', { name }).evaluate((one) => getComputedStyle(one).borderTopLeftRadius);
+  expect(await radius('Sign in again')).toBe(await radius('Sign out'));
+
   // Sign in again offers Codex's sign-ins for this account, without adding one.
   await openMenu(page, row.getByRole('button', { name: 'Sign in again' }));
   const menu = page.getByRole('menu', { name: 'Sign in again' });
@@ -715,7 +729,7 @@ test("every agent's rows have Claude Code's actions; a harness agent's says it n
   expect(sent.some((one) => one.path === '/agent-accounts')).toBe(false);
   const dialog = page.getByRole('dialog', { name: 'Sign in to Codex by link' });
   await expect(dialog.getByRole('status', { name: 'Sign-in code' })).toHaveText('WXYZ-4821');
-  await dialog.getByRole('button', { name: 'Cancel sign-in' }).click();
+  await dialog.getByRole('button', { name: 'Delete sign-in' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 

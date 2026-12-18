@@ -18,7 +18,7 @@ import { Section } from '../app/page';
 import { MenuButton } from '../browser/menu-button';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
-import { Button, Spinner } from '../components/ui/button';
+import { Button, buttonClasses, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
@@ -83,11 +83,11 @@ function SignInMenu({
         title="Sign in to this account again: in this browser, by a link, or with a new key"
         disabled={sign.pending}
         width="w-60"
-        face={
-          primary
-            ? 'flex cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-accent px-3 py-1.25 text-xs font-semibold text-on-fill transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50'
-            : 'flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-1.25 text-xs font-semibold text-text shadow-sm transition-colors hover:border-neutral-400 aria-expanded:border-accent-400 disabled:cursor-not-allowed disabled:opacity-50'
-        }
+        // The same face as the row's other buttons, so Sign in again matches Sign out beside it.
+        face={buttonClasses({
+          variant: primary ? 'primary' : 'secondary',
+          className: `${ROW_BUTTON} aria-expanded:border-accent-400`,
+        })}
         menuChildren={(close) => (
           <SignInOptions
             agent={account.agent}
@@ -278,8 +278,13 @@ function AccountRow({
                   Sign in again
                 </Button>
               )}
-              <Button className={ROW_BUTTON} disabled={cancel.isPending} onClick={() => cancel.mutate(account.id)}>
-                Cancel
+              <Button
+                className={ROW_BUTTON}
+                title="Stop this sign-in. A new account that never signed in is removed."
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate(account.id)}
+              >
+                Delete sign-in
               </Button>
             </>
           ) : (

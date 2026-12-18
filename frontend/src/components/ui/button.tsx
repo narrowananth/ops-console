@@ -12,19 +12,25 @@ const variants: Record<Variant, string> = {
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; icon?: boolean };
 
+/** A Button's classes, for a button another component draws, such as a menu's, so it looks the same everywhere. */
+export function buttonClasses({
+  variant = 'secondary',
+  icon = false,
+  className = '',
+}: {
+  variant?: Variant;
+  icon?: boolean;
+  className?: string;
+}): string {
+  const size = icon ? 'size-9 justify-center p-0' : 'px-4 py-2';
+  return `inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md border font-heading text-sm font-semibold transition-[background-color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none disabled:active:translate-y-0 ${variants[variant]} ${size} ${className}`;
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', icon = false, className = '', type = 'button', ...props },
   ref,
 ) {
-  const size = icon ? 'size-9 justify-center p-0' : 'px-4 py-2';
-  return (
-    <button
-      ref={ref}
-      type={type}
-      className={`inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md border font-heading text-sm font-semibold transition-[background-color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none disabled:active:translate-y-0 ${variants[variant]} ${size} ${className}`}
-      {...props}
-    />
-  );
+  return <button ref={ref} type={type} className={buttonClasses({ variant, icon, className })} {...props} />;
 });
 
 /** A small turning ring for a button whose work is still going. */
