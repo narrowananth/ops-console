@@ -246,13 +246,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   forRun(agent: Agent = Agent.Claude): AccountRow {
     // Through CLIProxy every agent's run goes on CLIProxy's accounts; the folder only keeps the conversation
-    // (docs/specs/cliproxy-every-agent.md). DeepSeek has no CLIProxy sign-in, so it waits for the hub to be off.
+    // (docs/specs/cliproxy-every-agent.md). DeepSeek and Cursor have no CLIProxy sign-in, so they wait for it to be off.
     if (this.cliProxy.enabled()) {
-      if (agent === Agent.DeepSeek) {
+      if (agent === Agent.DeepSeek || agent === Agent.Cursor) {
         throw new ApiError(
           409,
           ErrorCode.InvalidState,
-          'DeepSeek has no CLIProxy sign-in: turn off Use CLIProxy, or pick another agent',
+          `${AGENT_NAME[agent]} has no CLIProxy sign-in: turn off Use CLIProxy, or pick another agent`,
         );
       }
       this.cliProxy.assertReady();
@@ -501,7 +501,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private async startAgentLogin(account: AccountRow, via: SignInVia, given: SignInGiven): Promise<ClaudeAccount> {
     const agent = account.agent;
     if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
-    const sign = await this.signIns.start(agent, account.id, via, given).catch(async (error: unknown) => {
+    const home = account.configDir ?? undefined;
+    const sign = await this.signIns.start(agent, account.id, via, { ...given, home }).catch(async (error: unknown) => {
       // A sign-in that never started leaves no new account behind; a busy port keeps it for the link offered instead.
       if (!(error instanceof ApiError && error.code === ErrorCode.PortBusy)) await this.discardIfNew(account.id);
       throw error;
@@ -751,7 +752,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const account = this.get(id);
     if (this.signIns.handles(account.agent)) {
       this.signIns.cancel(id);
-      await this.signIns.drop(account.agent, id);
+      if (account.configDir !== null) await this.signIns.signOut(account.agent, id, account.configDir);
+      else await this.signIns.drop(account.agent, id);
       return this.check(id);
     }
     if (this.runs.onAccount(id))

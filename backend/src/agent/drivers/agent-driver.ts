@@ -71,6 +71,7 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Grok]: { edit: true, warm: false },
   [Agent.DeepSeek]: { edit: true, warm: false },
   [Agent.Antigravity]: { edit: true, warm: false },
+  [Agent.Cursor]: { edit: false, warm: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them. */
@@ -81,12 +82,15 @@ export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = [
   Agent.Grok,
   Agent.DeepSeek,
   Agent.Antigravity,
+  Agent.Cursor,
 ];
 
 const EFFORTS = Object.values(Effort);
 
 /** The efforts an agent's models take where the agent offers fewer than Claude Code. */
 export const AGENT_EFFORTS: Partial<Record<Agent, Effort[]>> = {
+  // Cursor's model id names its effort: no effort to pick.
+  [Agent.Cursor]: [Effort.Medium],
   [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
   [Agent.Grok]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.Gemini]: [Effort.Low, Effort.Medium, Effort.High],

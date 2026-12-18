@@ -10,6 +10,7 @@ export const AGENT_SHORT: Record<Agent, string> = {
   [Agent.Grok]: 'Grok',
   [Agent.DeepSeek]: 'DeepSeek',
   [Agent.Antigravity]: 'Antigravity',
+  [Agent.Cursor]: 'Cursor',
 };
 
 /**

@@ -41,8 +41,10 @@ export interface ProviderSignIn {
   /** Starts a sign-in; `api_key` takes the key as `apiKey` and resolves `done` once the key is checked. */
   start(
     mode: SignInMode,
-    options: { endpoints?: SignInEndpoints; apiKey?: string; clientSecret?: string },
+    options: { endpoints?: SignInEndpoints; apiKey?: string; clientSecret?: string; home?: string },
   ): Promise<PendingSignIn>;
+  /** Ends the account's sign-in where the provider's own CLI keeps it (Cursor's), in the account's folder `home`. */
+  signOut?(options: { endpoints?: SignInEndpoints; home: string }): Promise<void>;
   /** New tokens from the refresh token; throws `RefreshRefusedError` when the account must sign in again. */
   refresh?(
     tokens: ProviderTokens,
@@ -63,3 +65,6 @@ export class SignInCancelledError extends Error {}
  * this public repo holds no secret: the operator enters it once and the Keychain keeps it.
  */
 export class ClientSecretMissingError extends Error {}
+
+/** The provider's CLI the sign-in runs is not installed on this Mac. */
+export class ToolMissingError extends Error {}

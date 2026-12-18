@@ -13,9 +13,9 @@ _Avoid_: user, admin
 
 **Agent**:
 A coding agent the console runs on the operator's machine through its own SDK or CLI, with the tools and connections
-the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek and
-Antigravity, and runs Sessions on each of them, every one with its Agent driver. A Session's model names its agent, and
-a Session keeps the agent it first ran on.
+the console grants it. The console signs accounts in for Claude Code, Codex, Google Gemini, Grok, DeepSeek, Antigravity
+and Cursor, and runs Sessions on each of them, every one with its Agent driver. A Session's model names its agent, and a
+Session moves to another agent when the operator picks that agent's model or its own agent has no account with room.
 _Avoid_: bot, AI, Claude (for the agent in general)
 
 **Agent driver**:
@@ -33,9 +33,10 @@ _Avoid_: proxied agent, translated agent
 
 **Agent account**:
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
-account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek. Claude Code's sign in through its
-own CLI; the others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their
-tokens stay in the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
+account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek, a Cursor account for Cursor.
+Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent login` in the account's own folder; the
+others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
+the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay

@@ -19,6 +19,8 @@ const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
   [Agent.Grok]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.DeepSeek]: [Effort.Low, Effort.Medium, Effort.High],
   [Agent.Antigravity]: [Effort.Low, Effort.Medium, Effort.High],
+  // Cursor's model id names its effort (`-high`, `-thinking`): one row per model, no effort to pick.
+  [Agent.Cursor]: [Effort.Medium],
 };
 
 /**

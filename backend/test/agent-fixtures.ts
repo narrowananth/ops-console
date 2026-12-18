@@ -93,6 +93,8 @@ export async function startAgentDaemon(
     signIns?: SignInEndpointsByAgent;
     /** What starts `codex app-server`: a fake for a Codex test. */
     codex?: CodexCommand;
+    /** What starts Cursor's CLI: a fake for a Cursor test. */
+    cursor?: CodexCommand;
     /** What starts the Console tools bridge for a Codex run: from source in a test. */
     consoleToolsBridge?: CodexCommand;
   } = {},
@@ -118,6 +120,7 @@ export async function startAgentDaemon(
         ...(options.relay === undefined ? {} : { relay: options.relay }),
         ...(options.signIns === undefined ? {} : { signIns: options.signIns }),
         ...(options.codex === undefined ? {} : { codex: options.codex }),
+        ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
         ...(options.consoleToolsBridge === undefined ? {} : { consoleToolsBridge: options.consoleToolsBridge }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),

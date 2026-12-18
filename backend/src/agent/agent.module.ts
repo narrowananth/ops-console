@@ -24,6 +24,7 @@ import { ClaudeDriver } from './drivers/claude-driver';
 import { CodexDriver } from './drivers/codex-driver';
 import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
+import { CursorDriver } from './drivers/cursor-driver';
 import { HarnessModels } from './drivers/harness-models';
 import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
@@ -110,6 +111,7 @@ export class AgentModule {
         ClaudeDriver,
         CodexModels,
         CodexDriver,
+        CursorDriver,
         HarnessModels,
         AgentDrivers,
         AgentRuntime,

@@ -660,7 +660,15 @@ async function routeLimitRun(page: Page) {
           next_cursor: null,
           active_account_id: 'acc1',
           smart_pick: null,
-          active_by_agent: { claude: 'acc1', codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
+          active_by_agent: {
+            claude: 'acc1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
           smart_pick_by_agent: {
             claude: null,
             codex: null,
@@ -668,6 +676,7 @@ async function routeLimitRun(page: Page) {
             grok: null,
             deepseek: null,
             antigravity: null,
+            cursor: null,
           },
           removed: [],
         },
@@ -833,7 +842,15 @@ const routeAccounts = (page: Page) =>
           next_cursor: null,
           active_account_id: 'acc1',
           smart_pick: null,
-          active_by_agent: { claude: 'acc1', codex: null, gemini: null, grok: null, deepseek: null, antigravity: null },
+          active_by_agent: {
+            claude: 'acc1',
+            codex: null,
+            gemini: null,
+            grok: null,
+            deepseek: null,
+            antigravity: null,
+            cursor: null,
+          },
           smart_pick_by_agent: {
             claude: null,
             codex: null,
@@ -841,6 +858,7 @@ const routeAccounts = (page: Page) =>
             grok: null,
             deepseek: null,
             antigravity: null,
+            cursor: null,
           },
           removed: [
             {

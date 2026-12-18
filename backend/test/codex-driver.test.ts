@@ -288,7 +288,9 @@ describe('a Codex Session runs on the Codex app-server', () => {
     const first = messages[0]?.id ?? '';
     const edited = await api(daemon).post(`/sessions/${id}/messages/${first}/edit`, { text: 'plan again' });
     expect(edited.status).toBe(409);
-    expect(edited.body.error.message).toBe('a message of a Session that moved to or from Codex cannot be edited');
+    expect(edited.body.error.message).toBe(
+      'a message of a Session that moved to or from Codex or Cursor cannot be edited',
+    );
     const forked = await api(daemon).post(`/sessions/${id}/messages/${first}/fork`);
     expect(forked.status).toBe(409);
   });

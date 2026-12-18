@@ -1,4 +1,3 @@
-import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
@@ -23,21 +22,19 @@ import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
-import { alerts, disabledMcpServers } from '../../db/schema';
+import { alerts } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
-import { readRegistered } from '../../mcp/claude-config';
 import { defaultLauncher } from '../../mcp/launcher';
-import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { LocalToolsNote } from '../local-tools-note';
-import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { ReachableConnections } from '../reachable-connections';
+import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
 import { isOperatorChat, type Run } from '../runs';
 import { SessionKinds } from '../session-kinds';
@@ -512,62 +509,46 @@ export class CodexDriver implements AgentDriver {
   }
 
   /**
-   * The MCP servers the console registers, as one `-c mcp_servers=…` override: the servers a Claude run of this kind
-   * starts, with those the operator disabled, out of reach Connections and the run's scope left out. A stdio server
-   * keeps its launcher, which reads its secrets from the Keychain as it starts.
-   */
-  /**
-   * HTTP headers carry secrets: they reach the app-server through its environment (`env_http_headers`), never its
-   * arguments, which any process on the Mac can read.
+   * The run's MCP servers (`runMcpServers`) as one `-c mcp_servers=…` override. HTTP headers carry secrets: they reach
+   * the app-server through its environment (`env_http_headers`), never its arguments, which any process on the Mac can
+   * read.
    */
   private async mcpServers(
     run: Run,
     logSource: LogSource | null,
   ): Promise<{ config: string[]; env: Record<string, string> }> {
-    const lokiDirect =
-      (logSource === null || logSource === 'loki_logs') && lokiLogsConfig(this.store.db).route !== 'grafana_cloud';
-    const scope = mcpScope(run.purpose, logSource, lokiDirect);
-    if (scope.none) return { config: [], env: {} };
-    const denied = new Set([
-      ...this.store.db
-        .select()
-        .from(disabledMcpServers)
-        .all()
-        .map(({ name }) => name),
-      ...this.reachable.outOfReach(),
-      ...scope.withoutConnectors,
-    ]);
-    const local = path.join(this.dataDir, 'mcp-local');
-    await mkdir(local, { recursive: true });
-    const localDir = await realpath(local);
-    const folders = [this.relay.home, ...this.accounts.all().map((account) => account.configDir)];
     const servers: Record<string, Record<string, unknown>> = {};
     const env: Record<string, string> = {};
-    for (const folder of folders) {
-      for (const entry of await readRegistered(folder, localDir).catch(() => [])) {
-        // The console's own server is the bridge's name: a registered server of that name stays out.
-        if (entry.name in servers || denied.has(entry.name) || entry.name === CONSOLE_TOOLS_SERVER) continue;
-        if (entry.transport === 'stdio') {
-          servers[entry.name] = {
-            command: entry.command,
-            args: entry.args,
-            ...(entry.env && Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
-          };
-        } else if (entry.transport === 'http' && entry.url !== null) {
-          const headers: Record<string, string> = {};
-          for (const [header, value] of Object.entries(entry.headers)) {
-            const name = `OPS_CONSOLE_MCP_HEADER_${Object.keys(env).length}`;
-            env[name] = value;
-            headers[header] = name;
-          }
-          servers[entry.name] = {
-            url: entry.url,
-            ...(Object.keys(headers).length > 0 ? { env_http_headers: headers } : {}),
-          };
-        }
+    for (const entry of await runMcpServers(this.mcpSources(), run, logSource)) {
+      if (entry.transport === 'stdio') {
+        servers[entry.name] = {
+          command: entry.command,
+          args: entry.args,
+          ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+        };
+        continue;
       }
+      const headers: Record<string, string> = {};
+      for (const [header, value] of Object.entries(entry.headers)) {
+        const name = `OPS_CONSOLE_MCP_HEADER_${Object.keys(env).length}`;
+        env[name] = value;
+        headers[header] = name;
+      }
+      servers[entry.name] = {
+        url: entry.url,
+        ...(Object.keys(headers).length > 0 ? { env_http_headers: headers } : {}),
+      };
     }
     return { config: Object.keys(servers).length === 0 ? [] : [`mcp_servers=${toml(servers)}`], env };
+  }
+
+  private mcpSources(): McpSources {
+    return {
+      store: this.store,
+      dataDir: this.dataDir,
+      folders: [this.relay.home, ...this.accounts.all().map((account) => account.configDir)],
+      reachable: this.reachable,
+    };
   }
 
   /** The Alert's log source, for a Session working on one. */

@@ -1,10 +1,25 @@
-import { AGENT_NAME, AGENT_SIGN_INS, Agent, type ClaudeAccount, ErrorCode, SignInVia } from '@ops-console/shared';
+import {
+  AGENT_NAME,
+  AGENT_SIGN_INS,
+  Agent,
+  type ClaudeAccount,
+  ErrorCode,
+  type LocalToolId,
+  SignInVia,
+} from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ApiError } from '../lib/api';
-import { useAddAccount, useCancelLogin, useStartLogin, useSubmitSignInCode } from '../lib/queries';
+import {
+  useAddAccount,
+  useCancelLogin,
+  useInstallLocalTools,
+  useLocalTools,
+  useStartLogin,
+  useSubmitSignInCode,
+} from '../lib/queries';
 import { AGENTS } from './options';
 
 const MODE_NAME: Record<SignInVia, string> = {
@@ -61,6 +76,13 @@ export type SignInDialogState = {
   portBusy?: string;
   /** The sign-in takes an OAuth client secret and none is saved on this Mac yet. */
   needsSecret?: boolean;
+  /** The agent's CLI is not installed on this Mac yet (Cursor's `cursor-agent`). */
+  needsTool?: boolean;
+};
+
+/** The CLI an agent's sign-in and runs need on this Mac, which the console installs with Homebrew. */
+const AGENT_TOOL: Partial<Record<Agent, { id: LocalToolId; name: string; formula: string }>> = {
+  [Agent.Cursor]: { id: 'cursor-agent', name: 'cursor-agent', formula: 'brew install --cask cursor-cli' },
 };
 
 /**
@@ -108,6 +130,10 @@ export function useBeginSignIn({
           if (error instanceof ApiError && error.code === ErrorCode.ClientSecretMissing) {
             onDialog({ agent, accountId: accountId ?? null, via, needsSecret: true });
           }
+          // Likewise the agent's CLI: installed first, then the sign-in starts again.
+          if (error instanceof ApiError && error.code === ErrorCode.ToolMissing) {
+            onDialog({ agent, accountId: accountId ?? null, via, needsTool: true });
+          }
         },
       );
     if (accountId) return void go(accountId);
@@ -117,7 +143,10 @@ export function useBeginSignIn({
     );
   };
   const shown = (error: Error | null) =>
-    error instanceof ApiError && (error.code === ErrorCode.PortBusy || error.code === ErrorCode.ClientSecretMissing)
+    error instanceof ApiError &&
+    (error.code === ErrorCode.PortBusy ||
+      error.code === ErrorCode.ClientSecretMissing ||
+      error.code === ErrorCode.ToolMissing)
       ? null
       : error;
   const failed = add.error ?? shown(login.error);
@@ -402,6 +431,58 @@ function ClientSecretForm({ agent, onSave }: { agent: Agent; onSave: (secret: st
   );
 }
 
+/**
+ * The agent's CLI is missing: Install runs its fixed Homebrew command in the daemon, Homebrew's lines show as it
+ * works, and Sign in starts once the CLI is found. Nothing installs without the click.
+ */
+function ToolInstall({ agent, onReady }: { agent: Agent; onReady: () => void }) {
+  const tool = AGENT_TOOL[agent];
+  const tools = useLocalTools();
+  const install = useInstallLocalTools();
+  const row = tools.data?.find((one) => one.id === tool?.id);
+  if (!tool) return null;
+  const busy = install.isPending || row?.installing === true;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
+        {AGENT_NAME[agent]} signs in and runs through its own CLI, <code>{tool.name}</code>, which this Mac does not
+        have yet. Install puts it in with Homebrew (<code>{tool.formula}</code>).
+      </p>
+      {busy && (
+        <div className="flex items-center gap-2 text-xs text-neutral-700">
+          <Spinner /> {row?.output.at(-1) ?? 'Installing…'}
+        </div>
+      )}
+      {row?.install_failed && (
+        <p role="alert" className="m-0 text-xs text-accent-700">
+          {row.detail ?? 'The install failed.'}
+        </p>
+      )}
+      <div className="flex gap-2">
+        {row?.found ? (
+          <Button variant="primary" className="px-3 py-1.5 text-xs" onClick={onReady}>
+            Sign in
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            className="px-3 py-1.5 text-xs"
+            disabled={busy}
+            onClick={() => install.mutate({ ids: [tool.id] })}
+          >
+            Install
+          </Button>
+        )}
+      </div>
+      {install.error && (
+        <p role="alert" className="m-0 text-xs text-accent-700">
+          {install.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Link mode: the page to open anywhere, then the code to enter there, or the box for what to paste back. */
 function LinkSteps({ account, url }: { account: ClaudeAccount; url: string }) {
   const submit = useSubmitSignInCode();
@@ -577,7 +658,17 @@ export function ProviderSignInDialog({
   const link = account?.sign_in_link ?? null;
 
   let body: ReactNode;
-  if (state.needsSecret && (state.accountId === null || (account && !account.signing_in))) {
+  if (state.needsTool) {
+    body = (
+      <ToolInstall
+        agent={agent}
+        onReady={() => {
+          onState({ ...state, needsTool: false });
+          restart.begin(agent, via, state.accountId ?? undefined);
+        }}
+      />
+    );
+  } else if (state.needsSecret && (state.accountId === null || (account && !account.signing_in))) {
     body = <ClientSecretForm agent={agent} onSave={saveSecret} />;
   } else if (state.portBusy && account && !account.signing_in) {
     body = (

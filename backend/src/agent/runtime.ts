@@ -212,6 +212,18 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 const firstLine = (text: string, max: number) => (text.trim().split('\n')[0] ?? '').slice(0, max);
 
 /** Runs Sessions through their agents' drivers: one run per Session at a time, Sessions side by side. */
+/** Where an agent keeps a Session's conversation: Claude Code's transcript, Codex's thread or Cursor's turns. */
+type Conversation = 'claude' | 'codex' | 'cursor';
+
+const storeOf = (agent: Agent): Conversation =>
+  agent === Agent.Codex ? 'codex' : agent === Agent.Cursor ? 'cursor' : 'claude';
+
+/** The turns of every store but `own`, in time order. */
+const othersOf = (turns: Record<Conversation, Message[]>, own: Conversation): Message[] =>
+  (['claude', 'codex', 'cursor'] as const)
+    .filter((store) => store !== own)
+    .reduce<Message[]>((all, store) => inTimeOrder(turns[store], all), []);
+
 @Injectable()
 export class AgentRuntime implements OnModuleDestroy {
   private readonly logger = new Logger('agent');
@@ -591,11 +603,12 @@ export class AgentRuntime implements OnModuleDestroy {
     if (this.runs.get(session.id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
     // Codex's thread and the Claude Code transcript cannot go back together (docs/specs/cross-agent-sessions.md).
-    if (session.sdkSessionId !== null && session.codexThreadId !== null) {
+    const stores = [session.sdkSessionId, session.codexThreadId, session.cursorSessionId].filter((id) => id !== null);
+    if (stores.length > 1) {
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
-        `a message of a Session that moved to or from Codex cannot be ${verb}`,
+        `a message of a Session that moved to or from Codex or Cursor cannot be ${verb}`,
       );
     }
     const { sdkSessionId, accountId } = session;
@@ -662,9 +675,13 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = spare ? Object.assign(spare, made, { warm: spare.warm }) : made;
     this.runs.add(run);
     this.sessions.setFailure(sessionId, null);
-    if (options.fresh) this.sessions.write(sessionId, { sdkSessionId: null, codexThreadId: null });
+    if (options.fresh)
+      this.sessions.write(sessionId, { sdkSessionId: null, codexThreadId: null, cursorSessionId: null });
     const isFirst =
-      session.title === NEW_SESSION_TITLE && session.sdkSessionId === null && session.codexThreadId === null;
+      session.title === NEW_SESSION_TITLE &&
+      session.sdkSessionId === null &&
+      session.codexThreadId === null &&
+      session.cursorSessionId === null;
     const agent = this.agentOfSession(session);
     if (session.lastRunAgent !== null && session.lastRunAgent !== agent) run.movedFrom = session.lastRunAgent;
     run.movedTo = agent;
@@ -907,9 +924,9 @@ export class AgentRuntime implements OnModuleDestroy {
     const session = this.sessions.get(sessionId);
     const run = this.runs.get(sessionId);
     // A Session that moved between Codex and the other agents has turns in both stores, shown in time order.
-    const onCodex = this.agentOfSession(session) === Agent.Codex;
-    const { claude, codex } = await this.storeTurns(session, run !== undefined);
-    let messages = this.withSkills(sessionId, onCodex ? inTimeOrder(codex, claude) : inTimeOrder(claude, codex));
+    const turns = await this.storeTurns(session, run !== undefined);
+    const own = storeOf(this.agentOfSession(session));
+    let messages = this.withSkills(sessionId, inTimeOrder(turns[own], othersOf(turns, own)));
     const last = messages.at(-1);
     if (!run && session.state === SessionState.Failed && last?.role === 'agent') {
       messages = [...messages.slice(0, -1), { ...last, status: 'failed' }];
@@ -930,12 +947,16 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * The Session's turns in each store: the Claude Code transcript Claude Code and the harness agents share, and the
-   * Codex thread. `running` is whether the Session's run is going.
+   * The Session's turns in each store: the Claude Code transcript Claude Code and the harness agents share, the Codex
+   * thread and the Cursor turns. `running` is whether the Session's run is going.
    */
-  private async storeTurns(session: SessionRow, running: boolean): Promise<{ claude: Message[]; codex: Message[] }> {
+  private async storeTurns(session: SessionRow, running: boolean): Promise<Record<Conversation, Message[]>> {
     const kind = this.kinds.get(session.kind);
     const onCodex = this.agentOfSession(session) === Agent.Codex;
+    const onClaudeCode = storeOf(this.agentOfSession(session)) === 'claude';
+    const cursorDriver = this.drivers.of(Agent.Cursor);
+    const cursor =
+      session.cursorSessionId !== null && cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
     const codexDriver = this.drivers.of(Agent.Codex);
     const codex =
       session.codexThreadId !== null && codexDriver.messages
@@ -948,11 +969,15 @@ export class AgentRuntime implements OnModuleDestroy {
             session.sdkSessionId,
             kind.workingDir(session),
             await this.transcriptDir(session.sdkSessionId, session.accountId),
-            onCodex ? undefined : run?.sdkUuids,
+            onClaudeCode ? run?.sdkUuids : undefined,
             this.serverLabel,
           )
         : [];
-    return { claude: claude.map(withoutHandoff), codex: codex.map(withoutHandoff) };
+    return {
+      claude: claude.map(withoutHandoff),
+      codex: codex.map(withoutHandoff),
+      cursor: cursor.map(withoutHandoff),
+    };
   }
 
   /**
@@ -1261,16 +1286,18 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * The prompt of a run's first attempt on the agent the Session moved to from `from`: the move as a step, and when
-   * the move crosses between Codex and the agents on Claude Code, the turns the new agent has not seen before `prompt`.
+   * the move crosses between stores (Claude Code's transcript, Codex's thread, Cursor's turns), the turns the new
+   * agent's store has not seen before `prompt`.
    */
   private async moveIn(run: Run, from: Agent, prompt: string): Promise<string> {
     const session = this.sessions.get(run.sessionId);
     const to = this.agentOfSession(session);
     run.parts.push({ kind: 'step', text: `Moved from ${AGENT_NAME[from]} to ${AGENT_NAME[to]}` });
     this.output(run, run.parts.length - 1);
-    if (runsOnClaudeCode(from) === runsOnClaudeCode(to)) return prompt;
-    const { claude, codex } = await this.storeTurns(session, false);
-    const handoff = handoffText(from, to, to === Agent.Codex ? unseenTurns(codex, claude) : unseenTurns(claude, codex));
+    const own = storeOf(to);
+    if (storeOf(from) === own) return prompt;
+    const turns = await this.storeTurns(session, false);
+    const handoff = handoffText(from, to, unseenTurns(turns[own], othersOf(turns, own)));
     return handoff === null ? prompt : `${handoff}\n\n${prompt}`;
   }
 

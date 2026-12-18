@@ -67,6 +67,7 @@ async function listAccounts(
               grok: null,
               deepseek: null,
               antigravity: null,
+              cursor: null,
             },
             smart_pick_by_agent: {
               claude: pick ? { account_id: pick, reason: 'use it first' } : null,
@@ -75,6 +76,7 @@ async function listAccounts(
               grok: null,
               deepseek: null,
               antigravity: null,
+              cursor: null,
             },
             removed: [],
           },

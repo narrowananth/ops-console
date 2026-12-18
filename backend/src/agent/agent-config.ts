@@ -24,6 +24,8 @@ export type AgentConfig = {
   signIns?: SignInEndpointsByAgent;
   /** What starts `codex app-server`: the pinned Codex CLI when left out; tests start a fake. */
   codex?: CodexCommand;
+  /** What starts Cursor's CLI: `cursor-agent` on the login PATH when left out; tests start a fake. */
+  cursor?: CodexCommand;
   /** What starts the Console tools bridge for a Codex run: `ops-console console-mcp` when left out; tests start it from source. */
   consoleToolsBridge?: CodexCommand;
 };

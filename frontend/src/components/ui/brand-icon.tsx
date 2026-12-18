@@ -9,6 +9,7 @@ export const AGENT_BRAND: Record<Agent, BrandSlug> = {
   [Agent.Grok]: 'grok',
   [Agent.DeepSeek]: 'deepseek',
   [Agent.Antigravity]: 'antigravity',
+  [Agent.Cursor]: 'cursor',
 };
 
 export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {

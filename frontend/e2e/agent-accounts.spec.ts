@@ -54,7 +54,13 @@ const PORT_BUSY = 'Port 1455 is busy; close the other ChatGPT sign-in or use a c
 /** DeepSeek takes this key and refuses any other. */
 const GOOD_KEY = 'sk-deepseek-good-0123456789';
 
-const META_AGENTS = { codex: null, gemini: null, grok: null, deepseek: null, antigravity: null };
+/** Whether the mocked Mac has Cursor's CLI: the Install test puts it in. */
+let cursorInstalled = true;
+test.afterEach(() => {
+  cursorInstalled = true;
+});
+
+const META_AGENTS = { codex: null, gemini: null, grok: null, deepseek: null, antigravity: null, cursor: null };
 
 /**
  * Answers the account list, its models and CLIProxy (off) as the daemon would, and returns the requests the page sends.
@@ -154,6 +160,16 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
               )
             : list.filter((one) => one.id !== id);
         return route.fulfill({ json: { data: waiting } });
+      }
+      // Cursor's CLI is not installed until the test says so; the daemon removes the new account it was for.
+      if (agent === 'cursor' && !cursorInstalled) {
+        list = list.filter((one) => one.id !== id || one.signed_in);
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: 'tool_missing', message: "Cursor's CLI, cursor-agent, is not installed on this Mac" },
+          },
+        });
       }
       // Antigravity's sign-in takes its OAuth client secret, and none is saved on this Mac.
       if (agent === 'antigravity' && !body.client_secret) {
@@ -352,6 +368,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
     /Grok.*Sign in to a Grok account first/,
     /DeepSeek.*Sign in to a DeepSeek account first/,
     /Antigravity.*Sign in to an Antigravity account first/,
+    /Cursor.*Sign in to a Cursor account first/,
   ]);
   await expect(agents.getByText(/arrives with its agent driver/)).toHaveCount(0);
   await expect(agents.getByRole('option', { name: /Codex/ })).toBeDisabled();
@@ -372,7 +389,7 @@ test('an agent with no account shows its empty state, and its card in Add an acc
 
   const claude = page.getByRole('region', { name: 'Claude Code accounts' });
   await expect(claude).toContainText('No Claude Code account yet.');
-  await expect(page.getByRole('region', { name: 'Add an account' }).getByRole('listitem')).toHaveCount(6);
+  await expect(page.getByRole('region', { name: 'Add an account' }).getByRole('listitem')).toHaveCount(7);
   // An agent the console only signs in for has no group until it has an account.
   await expect(page.getByRole('region', { name: 'Codex accounts' })).toHaveCount(0);
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
@@ -400,6 +417,7 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
     /Grok\s*Browser sign-in · Sign-in link/,
     /DeepSeek\s*API key/,
     /Antigravity\s*Browser sign-in · Sign-in link/,
+    /Cursor\s*Browser sign-in · Sign-in link/,
   ]);
   await expect(card).toContainText('Claude Code');
   await expect(card).toContainText('Browser sign-in · Sign-in link');
@@ -549,6 +567,47 @@ test('a Google Gemini sign-in link takes the pasted code or address', async ({ p
       body: { code: 'http://localhost:8085/oauth2callback?code=4/abc&state=s1' },
     });
   await expect(box).toHaveValue('');
+});
+
+test("Cursor's card offers Install when its CLI is missing, then signs in", async ({ page }) => {
+  cursorInstalled = false;
+  const sent = await routeAccounts(page, TWO);
+  let installed = false;
+  const installs: unknown[] = [];
+  const tool = () => ({
+    id: 'cursor-agent',
+    name: "Cursor's CLI (cursor-agent)",
+    found: installed,
+    version: installed ? '2026.12.15' : null,
+    detail: null,
+    installing: false,
+    items: [],
+    kind: 'connector',
+    used_by: [],
+    installable: true,
+    hint: null,
+    output: [],
+    install_failed: false,
+  });
+  await page.route('**/api/machine/local-tools', (route) => route.fulfill({ json: { data: [tool()] } }));
+  await page.route('**/api/machine/local-tools/install', (route) => {
+    installs.push(route.request().postDataJSON());
+    installed = true;
+    cursorInstalled = true;
+    return route.fulfill({ json: { data: [tool()] } });
+  });
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+
+  await addBy(page, 'Cursor', 'Get a sign-in link');
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Cursor by link' });
+  await expect(dialog).toContainText('brew install --cask cursor-cli');
+  await dialog.getByRole('button', { name: 'Install' }).click();
+  expect(installs).toEqual([{ ids: ['cursor-agent'] }]);
+  await dialog.getByRole('button', { name: 'Sign in' }).click();
+  await expect.poll(() => sent.at(-1)).toEqual({ path: '/agent-accounts/new-cursor/logins', body: { via: 'link' } });
+  await expect(
+    page.getByRole('dialog', { name: 'Sign in to Cursor by link' }).getByRole('link', { name: 'Open sign-in page' }),
+  ).toBeVisible();
 });
 
 test('a sign-in that takes an OAuth client secret asks for it once, then signs in', async ({ page }) => {

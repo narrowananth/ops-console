@@ -30,12 +30,12 @@ export function handoffText(from: Agent, to: Agent, unseen: Message[], limit = H
     size += turn.length;
   }
   const cut = kept.length < turns.length ? ' Its oldest turns are left out here.' : '';
-  return [
-    `${HANDOFF_START}${AGENT_NAME[from]} to ${AGENT_NAME[to]}, and you carry it on. What happened on ${AGENT_NAME[from]}, which you have not seen, follows.${cut}`,
-    '<earlier-turns>',
-    kept.join('\n\n'),
-    '</earlier-turns>',
-  ].join('\n');
+  // The same agent in a new conversation: Cursor could not load the Session's earlier session.
+  const lead =
+    from === to
+      ? `${HANDOFF_START}an earlier ${AGENT_NAME[from]} session to a new one, and you carry it on. What happened there, which you have not seen, follows.${cut}`
+      : `${HANDOFF_START}${AGENT_NAME[from]} to ${AGENT_NAME[to]}, and you carry it on. What happened on ${AGENT_NAME[from]}, which you have not seen, follows.${cut}`;
+  return [lead, '<earlier-turns>', kept.join('\n\n'), '</earlier-turns>'].join('\n');
 }
 
 const HANDOFF_START = 'This Session moved from ';

@@ -181,6 +181,7 @@ describe('migration that drops the connector CHECK', () => {
         access_mode: 'full',
         agent: agentAfterMigration(rest),
         codex_thread_id: null,
+        cursor_session_id: null,
         last_run_agent: agentAfterMigration(rest),
       }),
     );
@@ -265,6 +266,7 @@ describe('migration that moves the opened pull request into a list', () => {
         access_mode: 'full',
         agent: agentAfterMigration(row),
         codex_thread_id: null,
+        cursor_session_id: null,
         last_run_agent: agentAfterMigration(row),
       })),
     );

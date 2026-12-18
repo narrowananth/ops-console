@@ -33,7 +33,8 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
     const antigravity = owner === 'antigravity';
     const own = antigravity ? `antigravity-${id}` : id;
     const agent = antigravity ? Agent.Antigravity : agentOf(own);
-    if (agent === Agent.DeepSeek || (agent === Agent.Claude && !own.startsWith('claude-'))) return [];
+    if (agent === Agent.DeepSeek || agent === Agent.Cursor || (agent === Agent.Claude && !own.startsWith('claude-')))
+      return [];
     const listed = AGENT_MODELS.find((one) => one.id === own);
     return [{ id: own, agent, name: listed?.name ?? id, efforts: AGENT_EFFORTS[agent] ?? Object.values(Effort) }];
   });

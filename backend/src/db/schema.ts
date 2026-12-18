@@ -136,6 +136,8 @@ export const sessions = sqliteTable(
     sdkSessionId: text('sdk_session_id'),
     /** The Codex thread; a Session that moves keeps both. */
     codexThreadId: text('codex_thread_id'),
+    /** The Cursor session its ACP server resumes (docs/specs/cursor-agent.md). */
+    cursorSessionId: text('cursor_session_id'),
     /** The agent the Session's last run went on, so the next one on another agent names the move. */
     lastRunAgent: text('last_run_agent').$type<Agent>(),
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
@@ -892,6 +894,28 @@ export const installedSkillPacks = sqliteTable('installed_skill_packs', {
   packId: text('pack_id').primaryKey().notNull(),
   installedAt: text('installed_at').notNull().default(nowIso),
 });
+
+/**
+ * The turns of a Session's runs on Cursor, as the console showed them when each run ended: Cursor's CLI replays a
+ * session with no times, so the console keeps its own record to show them among other agents' turns.
+ */
+export const cursorTurns = sqliteTable(
+  'cursor_turns',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    role: text().$type<'user' | 'agent'>().notNull(),
+    /** JSON array of the turn's parts. */
+    parts: text().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('cursor_turns_session_idx').on(table.sessionId, table.createdAt),
+    check('cursor_turns_role', sql`${table.role} IN ('user', 'agent')`),
+  ],
+);
 
 /**
  * The skill a Session message was sent with. The transcript keeps only the prompt the agent got, so a row holds that

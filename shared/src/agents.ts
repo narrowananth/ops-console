@@ -51,6 +51,8 @@ export enum Model {
   AntigravityFlash38 = 'antigravity-gemini-3.8-flash-high',
   AntigravityFlash3 = 'antigravity-gemini-3-flash',
   AntigravityGptOss = 'antigravity-gpt-oss-120b-medium',
+  /** Cursor's models carry `cursor-` before the id its CLI names them by: Cursor picks the model for `auto`. */
+  CursorAuto = 'cursor-auto',
 }
 
 /** A coding agent the console runs through its own SDK or CLI. A Session's model names it. */
@@ -61,6 +63,7 @@ export enum Agent {
   Grok = 'grok',
   DeepSeek = 'deepseek',
   Antigravity = 'antigravity',
+  Cursor = 'cursor',
 }
 
 /** What the console calls each agent. */
@@ -71,6 +74,7 @@ export const AGENT_NAME: Record<Agent, string> = {
   [Agent.Grok]: 'Grok',
   [Agent.DeepSeek]: 'DeepSeek',
   [Agent.Antigravity]: 'Antigravity',
+  [Agent.Cursor]: 'Cursor',
 };
 
 /**
@@ -91,6 +95,7 @@ export const AGENT_SIGN_INS: Record<Agent, readonly SignInVia[]> = {
   [Agent.Grok]: [SignInVia.Browser, SignInVia.Link],
   [Agent.DeepSeek]: [SignInVia.ApiKey],
   [Agent.Antigravity]: [SignInVia.Browser, SignInVia.Link],
+  [Agent.Cursor]: [SignInVia.Browser, SignInVia.Link],
 };
 
 /** The agents the console runs Sessions on: every agent it signs accounts in for has its driver. */
@@ -101,6 +106,7 @@ export const RUNNABLE_AGENTS: readonly Agent[] = [
   Agent.Grok,
   Agent.DeepSeek,
   Agent.Antigravity,
+  Agent.Cursor,
 ];
 
 /**
@@ -142,12 +148,14 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
   { id: Model.AntigravityFlash38, agent: Agent.Antigravity, name: 'Gemini 3.8 Flash' },
   { id: Model.AntigravityFlash3, agent: Agent.Antigravity, name: 'Gemini 3 Flash' },
   { id: Model.AntigravityGptOss, agent: Agent.Antigravity, name: 'GPT-OSS 120B (Medium)' },
+  { id: Model.CursorAuto, agent: Agent.Cursor, name: 'Cursor Auto' },
 ];
 
 /**
  * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
  * (`model/list`), DeepSeek's and xAI's (`GET /models`), Code Assist's for Gemini (`retrieveUserQuota`) and
- * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it). No id matches two.
+ * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it) and Cursor's (its CLI's list, each
+ * id with `cursor-` before it). No id matches two.
  */
 const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
   { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
@@ -155,6 +163,7 @@ const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
   { pattern: /^grok-/i, agent: Agent.Grok },
   { pattern: /^gemini-/i, agent: Agent.Gemini },
   { pattern: /^antigravity-/i, agent: Agent.Antigravity },
+  { pattern: /^cursor-/i, agent: Agent.Cursor },
 ];
 
 /** The agent a model runs on: a listed model's, the agent whose catalog has ids like it, else Claude Code. */

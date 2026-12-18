@@ -5,6 +5,7 @@ import { ApiError } from '../../common/errors';
 import { KEYCHAIN, type Keychain } from '../../keychain/keychain';
 import { ANTIGRAVITY_SIGN_IN } from './antigravity';
 import { CODEX_SIGN_IN } from './codex';
+import { CURSOR_SIGN_IN } from './cursor';
 import { DEEPSEEK_SIGN_IN } from './deepseek';
 import { GEMINI_SIGN_IN } from './gemini';
 import {
@@ -14,6 +15,7 @@ import {
   type ProviderTokens,
   RefreshRefusedError,
   type SignInEndpoints,
+  ToolMissingError,
 } from './provider-sign-in';
 import { XAI_SIGN_IN } from './xai';
 
@@ -31,6 +33,7 @@ const FLOWS: Record<ConsoleAgent, ProviderSignIn> = {
   [Agent.Grok]: XAI_SIGN_IN,
   [Agent.DeepSeek]: DEEPSEEK_SIGN_IN,
   [Agent.Antigravity]: ANTIGRAVITY_SIGN_IN,
+  [Agent.Cursor]: CURSOR_SIGN_IN,
 };
 
 /** A token this close to its end is refreshed first; providers' last an hour or more. */
@@ -52,6 +55,9 @@ const clientKeyOf = (agent: Agent) => `oauth-client:${agent}`;
 
 /** What the operator gave with a sign-in: an API key, or the OAuth client secret entered once. */
 export type SignInGiven = { apiKey?: string | undefined; clientSecret?: string | undefined };
+
+/** What a sign-in is given besides: the account's folder, where Cursor's CLI keeps its sign-in. */
+type SignInAt = SignInGiven & { home?: string };
 
 /**
  * The sign-ins the console runs itself, ported from CLIProxyAPI (Gemini from Gemini CLI): a sign-in waiting on the
@@ -83,7 +89,7 @@ export class AgentSignIns {
    * loopback port a browser sign-in needs is taken, 409 `client_secret_missing` when the agent's sign-in takes a client
    * secret and none is given or saved, and 422 for a way the agent does not sign in.
    */
-  async start(agent: ConsoleAgent, accountId: string, via: SignInVia, given: SignInGiven = {}): Promise<PendingSignIn> {
+  async start(agent: ConsoleAgent, accountId: string, via: SignInVia, given: SignInAt = {}): Promise<PendingSignIn> {
     const { apiKey } = given;
     if (!AGENT_SIGN_INS[agent].includes(via)) {
       throw new ApiError(422, ErrorCode.ValidationFailed, `${AGENT_NAME[agent]} does not sign in by ${via}`);
@@ -106,11 +112,13 @@ export class AgentSignIns {
         ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(clientSecret ? { clientSecret } : {}),
+        ...(given.home ? { home: given.home } : {}),
       });
       this.pending.set(accountId, started);
       return started;
     } catch (error) {
       if (error instanceof PortBusyError) throw new ApiError(409, ErrorCode.PortBusy, error.message);
+      if (error instanceof ToolMissingError) throw new ApiError(409, ErrorCode.ToolMissing, error.message);
       throw error;
     }
   }
@@ -171,6 +179,14 @@ export class AgentSignIns {
     const tokens = tokensSchema.safeParse(parsed).data ?? null;
     if (tokens) this.held.set(accountId, tokens);
     return tokens;
+  }
+
+  /** Signs the account out where its provider's CLI keeps the sign-in (Cursor's, in `home`), then drops its tokens. */
+  async signOut(agent: ConsoleAgent, accountId: string, home: string): Promise<void> {
+    await FLOWS[agent]
+      .signOut?.({ home, ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}) })
+      .catch(() => {});
+    await this.drop(agent, accountId);
   }
 
   async drop(agent: Agent, accountId: string): Promise<void> {
