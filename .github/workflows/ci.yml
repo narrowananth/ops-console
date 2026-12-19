@@ -47,3 +47,30 @@ jobs:
           path: frontend/test-results
           if-no-files-found: ignore
           retention-days: 14
+
+  # Linux and Windows: the CLI against its fake service managers, the installers, the type check, and the backend tests
+  # written to run on every OS. The rest of the backend suite leans on the macOS Keychain and launchd, and stays on the
+  # macOS job.
+  cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm --filter ./cli test
+      - name: Backend tests that need no macOS
+        run: >-
+          pnpm --filter ./backend exec vitest run --project daemon
+          test/platform.test.ts test/keychain-platforms.test.ts test/claude-credentials-file.test.ts
+          test/updates.test.ts

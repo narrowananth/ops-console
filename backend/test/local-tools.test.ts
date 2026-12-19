@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, type LocalTool, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type LocalToolsHost, MacHost } from '../src/machine/local-tools';
+import { type LocalToolsHost, MachineHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
 import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
@@ -229,10 +229,14 @@ describe('Local tools on this Mac', () => {
   });
 
   it('says a tool took too long in plain words, not as a failed command with its path', async () => {
-    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 150)).rejects.toThrow('took longer than 150 ms');
-    await expect(new MacHost().exec('/bin/sleep', ['5'], process.env, 1500)).rejects.toThrow('took longer than 1.5 s');
+    await expect(new MachineHost().exec('/bin/sleep', ['5'], process.env, 150)).rejects.toThrow(
+      'took longer than 150 ms',
+    );
+    await expect(new MachineHost().exec('/bin/sleep', ['5'], process.env, 1500)).rejects.toThrow(
+      'took longer than 1.5 s',
+    );
     // Any other failure keeps its own message.
-    await expect(new MacHost().exec('/bin/sh', ['-c', 'echo nope >&2; exit 3'], process.env, 5000)).rejects.toThrow(
+    await expect(new MachineHost().exec('/bin/sh', ['-c', 'echo nope >&2; exit 3'], process.env, 5000)).rejects.toThrow(
       /nope|Command failed/,
     );
   });
@@ -255,7 +259,7 @@ describe('Local tools on this Mac', () => {
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     await converse(daemon, id, 'what is running?');
     const prompt = promptOf(daemon);
-    expect(prompt).toContain('Tools on this Mac.');
+    expect(prompt).toContain('Tools on this machine.');
     expect(prompt).toContain('docker (27.1.1');
     expect(prompt).toContain('context colima');
     expect(prompt).toContain('2 contexts, current prod-cluster: prod-cluster, dev-cluster');
@@ -270,7 +274,7 @@ describe('Local tools on this Mac', () => {
     expect(body.data.every((tool: { found: boolean }) => !tool.found)).toBe(true);
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     await converse(daemon, id, 'hello');
-    expect(promptOf(daemon)).not.toContain('Tools on this Mac');
+    expect(promptOf(daemon)).not.toContain('Tools on this machine');
   });
 
   it('tells the agent the kube contexts, with no PROD mark', async () => {
@@ -586,7 +590,7 @@ describe('Local tools on this Mac', () => {
       it('hands on what Homebrew prints, out and error, as it prints it', async () => {
         const env = await brewOnPath('echo "==> Fetching $2"; echo "==> Pouring $2" >&2');
         let printed = '';
-        await new MacHost().brew(['install', 'helm'], env, (text) => {
+        await new MachineHost().brew(['install', 'helm'], env, (text) => {
           printed += text;
         });
         expect(printed).toContain('==> Fetching helm\n');
@@ -597,7 +601,7 @@ describe('Local tools on this Mac', () => {
         const failing = await brewOnPath('echo "Error: $2: no bottle available!" >&2; exit 1');
         let printed = '';
         await expect(
-          new MacHost().brew(['install', 'helm'], failing, (text) => {
+          new MachineHost().brew(['install', 'helm'], failing, (text) => {
             printed += text;
           }),
         ).rejects.toThrow('brew exited with code 1');
@@ -605,11 +609,11 @@ describe('Local tools on this Mac', () => {
 
         const empty = await tempDir('no-brew');
         await expect(
-          new MacHost().brew(['install', 'helm'], { ...process.env, PATH: empty }, () => {}),
+          new MachineHost().brew(['install', 'helm'], { ...process.env, PATH: empty }, () => {}),
         ).rejects.toThrow('Homebrew is missing');
 
         const killed = await brewOnPath('kill -KILL $$');
-        await expect(new MacHost().brew(['install', 'helm'], killed, () => {})).rejects.toThrow(
+        await expect(new MachineHost().brew(['install', 'helm'], killed, () => {})).rejects.toThrow(
           'brew stopped (signal SIGKILL)',
         );
       });
@@ -619,7 +623,7 @@ describe('Local tools on this Mac', () => {
         // `trap '' TERM` is inherited: neither brew nor its child stops on SIGTERM.
         const stuck = await brewOnPath(`trap '' TERM\nsleep 30 &\necho $! > "${pidFile}"\nwait`);
         // Long enough for a shell to start on a busy Mac, which can take most of a second.
-        await expect(new MacHost().brew(['install', 'helm'], stuck, () => {}, 3000)).rejects.toThrow(
+        await expect(new MachineHost().brew(['install', 'helm'], stuck, () => {}, 3000)).rejects.toThrow(
           'took longer than 3 s',
         );
         const child = Number(await readFile(pidFile, 'utf8'));
@@ -762,7 +766,7 @@ describe('Connector programs on this Mac', () => {
     await listOf(second);
     const other = second.createSession({ access_mode: AccessMode.Full });
     await converse(second, other, 'hello');
-    expect(promptOf(second)).not.toContain('Tools on this Mac');
+    expect(promptOf(second)).not.toContain('Tools on this machine');
   });
 
   describe('installing', () => {

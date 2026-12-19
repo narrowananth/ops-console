@@ -93,7 +93,7 @@ export function Shell() {
               element={
                 <Page
                   title="Settings"
-                  sub="Agent accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+                  sub="Agent accounts, what they spent, what this machine keeps, and the agents' runs, insights and failures"
                   width="full"
                 >
                   <Loading>

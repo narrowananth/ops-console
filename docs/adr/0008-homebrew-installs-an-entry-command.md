@@ -14,6 +14,9 @@ the first run installs the app. The Brew entry command sets `OPS_CONSOLE_NO_LINK
 link, which would otherwise shadow it and stop `brew upgrade` from reaching the app. A link made earlier, or by the app's
 own update, still works and skips the version check.
 
+The tap is macOS only. Linux installs through `install.sh` and Windows through `install.ps1`, each with the app's own
+`update`.
+
 The tap is this repository: `Formula/ops-console.rb` on `main`, tapped with the repository's URL. The release workflow
 renders the formula from a template, installs it from a local tap and runs `brew audit --strict`, `brew style` and the
 formula's test, and only then commits it to `main`. The formula carries one tarball per architecture, and a Rosetta Homebrew on an

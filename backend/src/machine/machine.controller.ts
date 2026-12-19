@@ -3,7 +3,7 @@ import type { DiskAccess, StartAtLogin } from '@ops-console/shared';
 import { DISK_ACCESS, type DiskAccessGate } from './disk-access';
 import { START_AT_LOGIN, type StartAtLoginGate } from './start-at-login';
 
-/** What the daemon needs from this Mac, shown on Settings › Accounts under On this machine. */
+/** What the daemon needs from this machine, shown on Settings › Accounts under On this machine. */
 @Controller('terminals')
 export class MachineController {
   constructor(

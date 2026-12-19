@@ -24,17 +24,26 @@ if [ "$os/$cpu" = Darwin/x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/de
   cpu=arm64
 fi
 case "$os/$cpu" in
-  Darwin/arm64) arch=arm64 ;;
-  Darwin/x86_64) arch=x64 ;;
-  *) fail "unsupported platform $os $cpu; ops-console runs on macOS on Apple silicon or Intel" ;;
+  Darwin/arm64) platform=darwin arch=arm64 ;;
+  Darwin/x86_64) platform=darwin arch=x64 ;;
+  Linux/x86_64) platform=linux arch=x64 ;;
+  Linux/aarch64 | Linux/arm64) platform=linux arch=arm64 ;;
+  *) fail "unsupported platform $os $cpu; ops-console runs on macOS (Apple silicon or Intel) and on Linux (x86_64 or arm64)" ;;
 esac
 
-# The bundled Node and its native modules are built for macOS 13.5 and later.
-macos=$(sw_vers -productVersion)
-major=$(echo "$macos" | cut -d. -f1)
-minor=$(echo "$macos.0" | cut -d. -f2)
-if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
-  fail "ops-console needs macOS 13.5 or later; this Mac runs $macos"
+if [ "$platform" = darwin ]; then
+  # The bundled Node and its native modules are built for macOS 13.5 and later.
+  macos=$(sw_vers -productVersion)
+  major=$(echo "$macos" | cut -d. -f1)
+  minor=$(echo "$macos.0" | cut -d. -f2)
+  if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
+    fail "ops-console needs macOS 13.5 or later; this Mac runs $macos"
+  fi
+else
+  # The bundled Node and its native modules link against glibc.
+  if ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; then
+    fail "unsupported platform $os $cpu with musl libc (such as Alpine); ops-console runs on glibc Linux"
+  fi
 fi
 
 if [ -n "${OPS_CONSOLE_RELEASE_URL:-}" ]; then
@@ -44,7 +53,7 @@ elif [ -n "${OPS_CONSOLE_VERSION:-}" ]; then
 else
   base=https://github.com/$repo/releases/latest/download
 fi
-tarball=ops-console-darwin-$arch.tar.gz
+tarball=ops-console-$platform-$arch.tar.gz
 
 mkdir -p "$install_dir/versions"
 work=$(mktemp -d "$install_dir/.install.XXXXXX")

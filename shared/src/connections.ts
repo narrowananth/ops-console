@@ -186,10 +186,16 @@ export const diskAccessSchema = z.object({ granted: z.boolean().nullable(), app_
 export type DiskAccess = z.infer<typeof diskAccessSchema>;
 
 /**
- * Whether the daemon starts when the operator logs in: launchd's agent for the installed app, which macOS lists under
- * App Background Activity. `on` is null off macOS; a dev build never starts at login.
+ * Whether the daemon starts when the operator logs in, from its service manager: launchd's agent for the installed app on
+ * macOS, which macOS lists under App Background Activity; the systemd user unit on Linux; the scheduled task on Windows.
+ * `on` is null where none is set up yet; a dev build never starts at login. `os` is the OS the daemon runs on, which
+ * decides what Settings shows for it.
  */
-export const startAtLoginSchema = z.object({ on: z.boolean().nullable(), dev_build: z.boolean() });
+export const startAtLoginSchema = z.object({
+  on: z.boolean().nullable(),
+  dev_build: z.boolean(),
+  os: z.enum(['darwin', 'linux', 'win32']),
+});
 
 export type StartAtLogin = z.infer<typeof startAtLoginSchema>;
 
@@ -211,4 +217,4 @@ export type KeychainHandover = z.infer<typeof keychainHandoverSchema>;
 export const KEYCHAIN_HANDOVER_MESSAGE = 'Handover refused: previous app failed its check';
 
 /** What the Keychain wait banner says. */
-export const KEYCHAIN_WAIT_MESSAGE = "Keychain is waiting for the Mac's password prompt";
+export const KEYCHAIN_WAIT_MESSAGE = 'Keychain is waiting for its password prompt';

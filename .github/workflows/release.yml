@@ -8,15 +8,44 @@ permissions:
   contents: write
 
 jobs:
+  # Chrome's DevTools frontend for the Inspector window: static files, the same for every OS, built once here with
+  # Chrome's own Linux tools and handed to each package job.
+  devtools:
+    runs-on: ubuntu-24.04
+    # The name is fixed here, on Linux: hashFiles reads a CRLF checkout on Windows and would name another artifact.
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Chrome DevTools frontend, kept per pin
+        uses: actions/cache@v5
+        with:
+          path: frontend/public/devtools-frontend
+          key: devtools-frontend-${{ hashFiles('scripts/devtools-frontend.json') }}
+      - run: node scripts/devtools-frontend.mjs
+      - id: name
+        run: echo "artifact=devtools-frontend-${{ hashFiles('scripts/devtools-frontend.json') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: frontend/public/devtools-frontend
+          include-hidden-files: true
+
   build:
+    needs: devtools
     strategy:
       matrix:
         include:
-          - arch: arm64
-            runner: macos-latest
-          - arch: x64
-            runner: macos-15-intel
-    # GitHub's macOS runner of the build's own architecture.
+          - { os: darwin, arch: arm64, runner: macos-latest, artifact: ops-console-darwin-arm64.tar.gz }
+          - { os: darwin, arch: x64, runner: macos-15-intel, artifact: ops-console-darwin-x64.tar.gz }
+          - { os: linux, arch: x64, runner: ubuntu-22.04, artifact: ops-console-linux-x64.tar.gz }
+          - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
+          - { os: win32, arch: x64, runner: windows-latest, artifact: ops-console-win32-x64.zip }
+    # GitHub's runner of the build's own OS and architecture: npm builds the native modules for it. Linux builds on
+    # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -24,18 +53,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      # node-pty ships no Linux prebuilds: npm builds it with node-gyp, which needs Python, make and a C++ compiler.
+      - name: Native module build tools
+        if: matrix.os == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3 make g++
       - run: pnpm install --frozen-lockfile
-      - name: Chrome DevTools frontend, kept per pin
-        uses: actions/cache@v5
+      - uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.devtools.outputs.artifact }}
           path: frontend/public/devtools-frontend
-          key: devtools-frontend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/devtools-frontend.json') }}
       - name: Package
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        shell: bash
         run: node scripts/package.mjs "${GITHUB_REF_NAME#v}"
       - name: Install the built tarball and run it under launchd
+        if: matrix.os == 'darwin'
         run: |
           set -eu
           mkdir release
@@ -50,13 +84,72 @@ jobs:
           ops-console stop
           code=0; ops-console status || code=$?
           test "$code" = 3
+      # A runner job has no login session, so `systemctl --user` usually reaches no user manager and `start` takes the
+      # detached path, as in a container; where one answers, the unit is used. `open` is left out: a headless runner has
+      # no desktop for xdg-open.
+      - name: Install the built tarball and run it detached
+        if: matrix.os == 'linux'
+        run: |
+          set -eu
+          mkdir release
+          cp "out/${{ matrix.artifact }}" release/
+          (cd release && sha256sum ops-console-linux-*.tar.gz > checksums.txt)
+          OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          test "$(ops-console --version)" = "${GITHUB_REF_NAME#v}"
+          ops-console start
+          ops-console status
+          ops-console stop
+          code=0; ops-console status || code=$?
+          test "$code" = 3
+      # The task runs with the user's interactive logon token, as at a desktop. A runner whose job has no interactive
+      # session leaves it unrun: Task Scheduler's last result is then 0x41303 (never ran) or 0x800710E0 (refused). In
+      # that case alone the step proves the install and the version only, and says so in a warning; any other failed
+      # start fails the release. `open` is left out: no one is at the runner's desktop.
+      - name: Install the built zip and run it under Task Scheduler
+        if: matrix.os == 'win32'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item out\${{ matrix.artifact }} release\
+          $sum = (Get-FileHash release\${{ matrix.artifact }} -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path release\checksums.txt -Value "$sum  ${{ matrix.artifact }}" -Encoding ascii
+          $env:OPS_CONSOLE_RELEASE_URL = ([Uri](Resolve-Path release).Path).AbsoluteUri
+          # Windows PowerShell 5.1, the oldest the installer supports.
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
+          $env:Path = "$env:LOCALAPPDATA\ops-console\bin;$env:Path"
+          $installed = (ops-console --version | Out-String).Trim()
+          if ($installed -ne $version) { throw "installed $installed, not $version" }
+          ops-console start
+          if ($LASTEXITCODE -ne 0) {
+            $task = schtasks /query /tn ops-console /v /fo csv | ConvertFrom-Csv | Select-Object -First 1
+            $task | Format-List
+            # Never ran (0x41303) or refused for want of a logon session (0x800710E0), as signed decimals.
+            if ([string]$task.'Last Result' -in '267011', '-2147020576') {
+              Write-Output "::warning::Task Scheduler would not run the task in this runner's session (last result $($task.'Last Result')); install and --version checked only."
+              exit 0
+            }
+            throw "ops-console start failed; the task's last result is $($task.'Last Result')"
+          }
+          ops-console status
+          if ($LASTEXITCODE -ne 0) { throw "status exited $LASTEXITCODE while running" }
+          ops-console stop
+          ops-console status
+          if ($LASTEXITCODE -ne 3) { throw "status exited $LASTEXITCODE after stop, not 3" }
+          exit 0
       - name: Daemon log
         if: failure()
-        run: cat "$HOME/Library/Logs/ops-console/daemon.log" || true
+        shell: bash
+        run: |
+          cat "$HOME/Library/Logs/ops-console/daemon.log" "$HOME/.local/state/ops-console/daemon.log" \
+            "${LOCALAPPDATA:-/nonexistent}/ops-console/logs/daemon.log" 2>/dev/null || true
       - uses: actions/upload-artifact@v6
         with:
-          name: ops-console-darwin-${{ matrix.arch }}
-          path: out/ops-console-darwin-${{ matrix.arch }}.tar.gz
+          name: ${{ matrix.artifact }}
+          path: out/${{ matrix.artifact }}
 
   publish:
     needs: build
@@ -65,15 +158,19 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: release
+          pattern: ops-console-*
           merge-multiple: true
-      - name: Attach tarballs and checksums to the release
+      # One checksums.txt over every artifact; the tap job reads only the darwin lines from it.
+      - name: Attach the artifacts and checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -eu
           cd release
-          sha256sum ops-console-darwin-*.tar.gz > checksums.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
-            ops-console-darwin-arm64.tar.gz ops-console-darwin-x64.tar.gz checksums.txt
+          files="ops-console-darwin-arm64.tar.gz ops-console-darwin-x64.tar.gz ops-console-linux-x64.tar.gz
+            ops-console-linux-arm64.tar.gz ops-console-win32-x64.zip"
+          sha256sum $files > checksums.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes $files checksums.txt
 
   # A failure here leaves the published release as it is; rerun the job.
   tap:

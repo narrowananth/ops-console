@@ -1,8 +1,8 @@
 <section class="hero">
   <div class="wrap hero-copy">
-    <a class="eyebrow" href="/releases/"><span class="eyebrow-dot" aria-hidden="true"></span>Version {{version}} · open source · macOS</a>
+    <a class="eyebrow" href="/releases/"><span class="eyebrow-dot" aria-hidden="true"></span>Version {{version}} · open source · macOS · Linux · Windows</a>
     <h1>A local console for your <span class="accent">coding agents</span>.</h1>
-    <p class="lead">Ops Console runs on your Mac and watches your services' logs. When a route fails, the agent reproduces it in a scratch copy of your code and writes a Report. Only after you confirm does it fix the code and open a pull request.</p>
+    <p class="lead">Ops Console runs on your Mac, Linux or Windows machine and watches your services' logs. When a route fails, the agent reproduces it in a scratch copy of your code and writes a Report. Only after you confirm does it fix the code and open a pull request.</p>
     <div class="terminal" data-tabs>
       <div class="terminal-bar">
         <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
@@ -10,7 +10,7 @@
           <button type="button" role="tab" id="install-tab-script" aria-controls="install-script" aria-selected="true">Installer</button>
           <button type="button" role="tab" id="install-tab-brew" aria-controls="install-brew" aria-selected="false" tabindex="-1">Homebrew</button>
         </div>
-        <span class="terminal-title">Install on macOS</span>
+        <span class="terminal-title">Install on macOS or Linux</span>
         <button class="copy" type="button" data-copy-from="tabs">Copy<span class="sr-only"> the install commands</span></button>
       </div>
       <div class="terminal-panel" role="tabpanel" id="install-script" aria-labelledby="install-tab-script" data-copy-text="curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh&#10;ops-console start&#10;ops-console open">
@@ -31,7 +31,7 @@
       <a class="button secondary" href="/docs/">Read the docs</a>
       <a class="button secondary" href="https://github.com/narrowananth/ops-console">View on GitHub</a>
     </div>
-    <p class="note">macOS 13.5 or later, on Apple silicon or Intel, with no sudo. Homebrew works too: see <a href="/docs/install/#with-homebrew">Install and update</a>.</p>
+    <p class="note">macOS 13.5 or later and Linux (x64 or arm64), with no sudo. On Windows, run <code>irm https://raw.githubusercontent.com/narrowananth/ops-console/main/install.ps1 | iex</code> in PowerShell. Homebrew works on macOS too: see <a href="/docs/install/">Install and update</a>.</p>
     <dl class="facts">
       <div><dt><span data-count="{{connector-count}}">{{connector-count}}</span></dt><dd>Connectors, each signed in once</dd></div>
       <div><dt><span data-count="5">5</span></dt><dd>log sources Monitor reads</dd></div>
@@ -236,7 +236,7 @@
       <article class="tour-panel" role="tabpanel" id="tour-integrations" aria-labelledby="tour-tab-integrations">
         <div class="tour-copy">
           <h3>Integrations</h3>
-          <p>{{connector-count}} Connectors sign in once, for every agent, and keep their tokens in the macOS Keychain. Each one has a real signed-in check.</p>
+          <p>{{connector-count}} Connectors sign in once, for every agent, and keep their tokens in your OS's secret store. Each one has a real signed-in check.</p>
           <ul class="ticks">
             <li>Docker, kubectl, Helm and the other programs already on your Mac show up beside them, with no sign-in.</li>
             <li>Connections are the databases the agent may use, each with an Access Level.</li>

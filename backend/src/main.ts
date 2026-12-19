@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
@@ -8,9 +7,10 @@ import { AgentModule } from './agent/agent.module';
 import { ClaudeAgentSdk } from './agent/agent-sdk';
 import { quietShadowedPrompt } from './agent/sdk-warnings';
 import { BrowserModule } from './browser/browser.module';
+import { machinePaths } from './common/platform';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
-import { MacClaudeCredentials } from './connectors/claude-credentials';
+import { systemClaudeCredentials } from './connectors/claude-credentials';
 import { CliConnectorTools } from './connectors/connector-tools';
 import { ConnectorsModule } from './connectors/connectors.module';
 import { LoopbackGoogleAuth } from './connectors/google-auth';
@@ -39,7 +39,7 @@ import { WorkspaceModule } from './workspace/workspace.module';
 
 quietShadowedPrompt();
 
-// Each Keychain call holds one libuv thread while the Mac waits for a password; the default pool has four.
+// Each Keychain call holds one libuv thread while the OS waits for a password; the default pool has four.
 process.env.UV_THREADPOOL_SIZE ??= '16';
 
 const env = z
@@ -57,9 +57,7 @@ const versionFile = path.join(appDir, '..', 'VERSION');
 const uiDir = path.join(appDir, 'public');
 const googleClient = readGoogleClient(env, path.join(appDir, 'google-client.json'));
 const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : 'dev';
-const dataDir = path.resolve(
-  env.OPS_CONSOLE_DATA_DIR ?? path.join(homedir(), 'Library', 'Application Support', 'ops-console'),
-);
+const dataDir = path.resolve(machinePaths().data);
 
 /**
  * An installed daemon with no list of its keys yet asks its own app for them, once, in the background: later handovers
@@ -90,14 +88,21 @@ const keychain = new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || u
 
 /**
  * An installed version takes the Keychain items over from the version before it, in the background so the daemon
- * answers at once; a Keychain call waits only for its own item. `pnpm dev` hands its items over itself.
+ * answers at once; a Keychain call waits only for its own item. `pnpm dev` hands its items over itself. Only macOS ties
+ * an item to the app that wrote it: on Linux and Windows the items belong to the user, every version reads them, and
+ * the keys this console has written since it first ran are the whole list.
  */
 function adoptOnUpdate(handover: KeychainHandoverTracker): Promise<boolean> {
-  const versionDir = path.dirname(realpathSync(appDir));
-  const self = realpathSync(process.execPath);
-  if (version === 'dev' || process.platform !== 'darwin' || !self.startsWith(`${versionDir}/`)) {
+  if (process.platform !== 'darwin') {
+    if (keychain.manifest() === null) {
+      mkdirSync(dataDir, { recursive: true });
+      keychain.confirmManifest();
+    }
     return Promise.resolve(false);
   }
+  const versionDir = path.dirname(realpathSync(appDir));
+  const self = realpathSync(process.execPath);
+  if (version === 'dev' || !self.startsWith(`${versionDir}/`)) return Promise.resolve(false);
   const log = (level: string, text: string) =>
     process.stdout.write(`${new Date().toISOString()} ${level} [keychain] ${text}\n`);
   mkdirSync(dataDir, { recursive: true });
@@ -153,7 +158,7 @@ const daemon = await startDaemon({
     AgentModule.forRoot({
       sdk: new ClaudeAgentSdk(),
       usage: new SdkUsageSource(),
-      relay: { upstream: 'https://api.anthropic.com', credentials: new MacClaudeCredentials() },
+      relay: { upstream: 'https://api.anthropic.com', credentials: systemClaudeCredentials() },
     }),
     ReposModule.forRoot(),
     WorkspaceModule.forRoot(),
@@ -172,7 +177,7 @@ const daemon = await startDaemon({
       probe: new SdkProbe(),
       launcher: defaultLauncher(),
       hosted: {},
-      claudeCredentials: new MacClaudeCredentials(),
+      claudeCredentials: systemClaudeCredentials(),
     }),
   ],
 }).catch(() => process.exit(1));

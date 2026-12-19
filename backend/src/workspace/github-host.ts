@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import {
   ErrorCode,
   PrChecks,
@@ -11,6 +9,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { execProgram } from '../common/platform';
 import { hostCliPool } from '../common/spawn-pool';
 import type {
   GitHostAdapter,
@@ -21,7 +20,7 @@ import type {
   OwnedPullRequest,
 } from './git-host';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 const PR_FIELDS = `
   number title url body state author { login } headRefName baseRefName headRefOid additions deletions createdAt

@@ -20,6 +20,7 @@ import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
+import { defaultShell } from '../common/platform';
 import { loadPty } from '../common/pty';
 import { repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -79,9 +80,12 @@ const SUPPORTED_KINDS: string[] = [SessionKind.Repo, SessionKind.Anonymous];
 /**
  * A command runs as `-c` with the login environment read earlier, or as `-ilc` (a login shell that reads the operator's
  * rc files) while that is not ready. A shell with no command is always the login shell, for the operator to type in.
+ * PowerShell on Windows reads its profile either way and takes the command after `-Command`.
  */
-export const shellArgs = (command: string, env: Env | null = null): string[] =>
-  command ? [env ? '-c' : '-ilc', command] : ['-il'];
+export const shellArgs = (command: string, env: Env | null = null, platform: string = process.platform): string[] => {
+  if (platform === 'win32') return command ? ['-NoLogo', '-Command', command] : ['-NoLogo'];
+  return command ? [env ? '-c' : '-ilc', command] : ['-il'];
+};
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences
 const ANSI = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[()][0-9A-Za-z]|\u001b[=>]/g;
@@ -371,7 +375,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private shell(): string {
-    return process.env.SHELL || '/bin/zsh';
+    return defaultShell();
   }
 
   private serversChanged(sessionId: string): void {
@@ -569,6 +573,12 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async terminate(live: Live, graceMs = STOP_GRACE_MS): Promise<void> {
     if (live.state !== ProcessState.Running) return;
     live.stopRequested = true;
+    if (process.platform === 'win32') {
+      // ConPTY's kill ends every process attached to the terminal; Windows has no hangup or process groups to send to.
+      live.pty.kill();
+      await live.exited;
+      return;
+    }
     const family = familyOf(await processTable(), live.pid);
     signal(live.pid, 'SIGHUP');
     for (const pid of family) if (pid !== live.pid) signal(pid, 'SIGTERM');

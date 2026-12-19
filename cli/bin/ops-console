@@ -17,6 +17,7 @@ case ${1:-} in
   mcp-exec | google-mcp | hosted-mcp | console-mcp)
     unset NODE_OPTIONS NODE_PATH
     for name in $(env | sed -n 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+    for name in $(env | sed -n 's/^\(LD_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
     ;;
 esac
 case ${1:-} in

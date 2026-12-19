@@ -20,7 +20,7 @@ import { useStored } from '../lib/remember';
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
 export const GENERAL_SECTIONS = ['#display', '#notifications', '#on-this-machine'];
 
-/** Settings › General: how this browser draws the console, what it does when the agent is done, and this Mac. */
+/** Settings › General: how this browser draws the console, what it does when the agent is done, and this machine. */
 export function GeneralPane() {
   const { hash } = useLocation();
   useEffect(() => {

@@ -69,7 +69,7 @@ export class HarnessRelay {
         return deny(response, 401, 'authentication_error', `no ${name} account is signed in and enabled`);
       }
       tried.add(account.id);
-      // A sign-in that cannot be renewed says why, such as a Google client secret this Mac does not hold yet.
+      // A sign-in that cannot be renewed says why, such as a Google client secret this machine does not hold yet.
       let unread = `its ${name} sign-in could not be read from the Keychain`;
       const tokens: ProviderTokens | null = await this.signIns.fresh(agent, account.id).catch((error: unknown) => {
         if (error instanceof ClientSecretMissingError) unread = error.message;

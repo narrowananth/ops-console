@@ -188,13 +188,13 @@ describe('how long `--login` waits', () => {
 
 describe("each app's own sign-in", () => {
   it('keeps the token and selected-account files of each app in a folder of its own', () => {
-    expect(microsoftTokenEnv('outlook', '/Users/operator')).toEqual({
+    expect(microsoftTokenEnv('outlook', '/Users/operator', 'darwin')).toEqual({
       MS365_MCP_TOKEN_CACHE_PATH:
         '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.token-cache.json',
       MS365_MCP_SELECTED_ACCOUNT_PATH:
         '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.selected-account.json',
     });
-    expect(microsoftTokenEnv('teams', '/Users/operator').MS365_MCP_TOKEN_CACHE_PATH).toBe(
+    expect(microsoftTokenEnv('teams', '/Users/operator', 'darwin').MS365_MCP_TOKEN_CACHE_PATH).toBe(
       '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-teams/.token-cache.json',
     );
   });

@@ -311,4 +311,68 @@ describe('ScriptInstaller', () => {
     await expect(installer.install('9.9.9')).rejects.toThrow('ops-console install: could not download');
     await removeDir(root);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'on Linux with no systemd, starts the new version through its CLI once this daemon has exited',
+    async () => {
+      const install = await tempDir();
+      const { chmod, mkdir, writeFile } = await import('node:fs/promises');
+      const { spawn } = await import('node:child_process');
+      const versionRoot = path.join(install, 'versions/1.2.3');
+      const dataDir = path.join(install, 'data');
+      await Promise.all([
+        mkdir(versionRoot, { recursive: true }),
+        mkdir(path.join(install, 'current/bin'), { recursive: true }),
+        mkdir(dataDir),
+      ]);
+      const record = path.join(install, 'started');
+      const cli = path.join(install, 'current/bin/ops-console');
+      await writeFile(cli, `#!/bin/sh\necho "$@" > "${record}"\n`);
+      await chmod(cli, 0o755);
+      // Stands in for the daemon `ops-console start` ran with no systemd: its pid is in daemon.pid.
+      const daemon = spawn('sleep', ['30']);
+      await writeFile(path.join(dataDir, 'daemon.pid'), `${daemon.pid}\n`);
+      let stopped = false;
+      const installer = new ScriptInstaller(versionRoot, {
+        platform: 'linux',
+        env: { ...process.env, OPS_CONSOLE_DATA_DIR: dataDir },
+        pid: daemon.pid,
+        stop: () => {
+          stopped = true;
+          daemon.kill();
+        },
+      });
+
+      installer.restart();
+
+      const deadline = Date.now() + 5000;
+      let started = '';
+      while (!started && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        started = await readFile(record, 'utf8').catch(() => '');
+      }
+      expect(stopped).toBe(true);
+      expect(started.trim()).toBe('start');
+      await removeDir(install);
+    },
+  );
+
+  it('leaves the restart to the service manager when the daemon runs under one', async () => {
+    const root = await tempDir();
+    let stops = 0;
+    const installer = new ScriptInstaller(root, {
+      platform: 'linux',
+      env: { OPS_CONSOLE_DATA_DIR: root },
+      pid: 999_999,
+      stop: () => {
+        stops += 1;
+      },
+    });
+
+    installer.restart();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+
+    expect(stops).toBe(1);
+    await removeDir(root);
+  });
 });

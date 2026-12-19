@@ -6,9 +6,9 @@ Fixes for the failures people hit between install and a first run. Each entry gi
 
 ### The installer says the platform is unsupported
 
-`ops-console install: unsupported platform <os> <cpu>; ops-console runs on macOS on Apple silicon or Intel`
+`ops-console install: unsupported platform <os> <cpu>`
 
-Ops Console runs on macOS only. Install it on a Mac.
+Ops Console runs on macOS (Apple silicon or Intel), Linux with glibc on x64 or arm64, and Windows on x64. Alpine and other musl Linux, and Windows on Arm, are not built.
 
 ### The installer says the Mac is too old
 
@@ -159,3 +159,9 @@ The Claude Code folder your Claude Code and harness agent runs use does not regi
 ## When it is not here
 
 Run `ops-console status`, copy the last lines of `~/Library/Logs/ops-console/daemon.log`, and note the version from `ops-console --version`. Open an issue on the [issue tracker](https://github.com/narrowananth/ops-console/issues) with them. The repo is public, so remove secrets, connection strings and customer data from the log first.
+
+### Linux says no secret store is running
+
+`keychain_unavailable`
+
+Ops Console keeps passwords in the Secret Service, which GNOME Keyring or KWallet provide. A desktop session runs one; a server or a container usually doesn't. Install and start one (on Ubuntu, `gnome-keyring`), then save the password again. The console never writes a password to a plain file instead.

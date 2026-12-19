@@ -211,7 +211,7 @@ export function IntegrationsTab() {
             ))}
             <div className={categoryLabel}>Programs</div>
             <Category
-              label="On this Mac"
+              label="On this machine"
               count={tools.data ? macTools : null}
               active={picked === MAC}
               onPick={() => pick(MAC)}

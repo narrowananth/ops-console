@@ -75,7 +75,7 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
     id: 'general',
     group: 'Console',
     label: 'General',
-    sub: 'display, notifications, this Mac',
+    sub: 'display, notifications, this machine',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />

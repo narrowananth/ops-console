@@ -14,7 +14,8 @@ const render = async (input: Record<string, string>) => {
 const arm = 'a'.repeat(64);
 const intel = 'b'.repeat(64);
 
-describe('the rendered formula', () => {
+// Homebrew is macOS only.
+describe.runIf(process.platform === 'darwin')('the rendered formula', () => {
   it('names the release version, both tarball URLs and both sha256 values', async () => {
     const formula = await render({ version: '2.3.4', sha256Arm64: arm, sha256X64: intel });
 

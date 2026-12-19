@@ -146,7 +146,7 @@ function endpoints(config: Record<string, unknown>): { host: string; port: numbe
   });
 }
 
-/** The databases found on this Mac, kept in memory: scanned on the first read after the daemon starts and on Rescan. */
+/** The databases found on this machine, kept in memory: scanned on the first read after the daemon starts and on Rescan. */
 @Injectable()
 export class LocalDatabasesService {
   private scanned: { at: string; found: Found[] } | null = null;

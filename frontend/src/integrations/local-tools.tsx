@@ -192,13 +192,13 @@ function SectionMessages({ state }: { state: ReturnType<typeof useProgramGroup> 
   );
 }
 
-/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
+/** On this machine: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
 export function LocalTools() {
   const state = useProgramGroup('tool');
   const { tools, install, group, busy } = state;
   return (
-    <section aria-label="On this Mac">
-      <GroupHeader title="On this Mac" sub="Programs already on your Mac. Nothing to sign in to.">
+    <section aria-label="On this machine">
+      <GroupHeader title="On this machine" sub="Programs already on this machine. Nothing to sign in to.">
         <SectionButtons state={state} />
       </GroupHeader>
       <SectionMessages state={state} />
@@ -209,7 +209,7 @@ export function LocalTools() {
       ) : (
         <>
           <ul
-            aria-label="On this Mac"
+            aria-label="On this machine"
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
             {group.map((tool) => (

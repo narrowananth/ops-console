@@ -167,7 +167,7 @@ async function routeAccounts(page: Page, start: ReturnType<typeof account>[], bu
         return route.fulfill({
           status: 409,
           json: {
-            error: { code: 'tool_missing', message: "Cursor's CLI, cursor-agent, is not installed on this Mac" },
+            error: { code: 'tool_missing', message: "Cursor's CLI, cursor-agent, is not installed on this machine" },
           },
         });
       }

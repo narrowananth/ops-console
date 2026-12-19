@@ -1,0 +1,3 @@
+#!/bin/sh
+# `sw_vers -productVersion`: the macOS version install.sh checks, whatever machine runs the tests.
+echo "${FAKE_SW_VERS:-15.0}"

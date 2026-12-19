@@ -1,12 +1,11 @@
-import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConnectorId, GitHost, HealthStatus } from '@ops-console/shared';
 import { eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { mapLimit } from '../common/map-limit';
+import { execProgram } from '../common/platform';
 import { asBackground, hostCliPool } from '../common/spawn-pool';
 import { connectors, repos, routes, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -14,7 +13,7 @@ import { GIT, Git } from '../repos/git';
 import { ReposService } from '../repos/repos.service';
 import { parseJson, type ServiceRow } from './mappers';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 export const CODE_HOSTS = Symbol('CODE_HOSTS');
 

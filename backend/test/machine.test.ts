@@ -32,7 +32,7 @@ class FakeDiskAccess implements DiskAccessGate {
 
 /** launchd's agent as the operator switches it under App Background Activity; tests never open System Settings. */
 class FakeStartAtLogin implements StartAtLoginGate {
-  state: StartAtLogin = { on: false, dev_build: false };
+  state: StartAtLogin = { on: false, dev_build: false, os: 'darwin' };
   opened = 0;
 
   async check(): Promise<StartAtLogin> {
@@ -65,14 +65,14 @@ describe('what the daemon needs from this Mac', () => {
     const daemon = await start({ startAtLogin });
     const before = await api(daemon).get('/terminals/start-at-login');
     expect(before.status).toBe(200);
-    expect(before.body.data).toEqual({ on: false, dev_build: false });
+    expect(before.body.data).toEqual({ on: false, dev_build: false, os: 'darwin' });
 
     expect((await api(daemon).post('/terminals/start-at-login/settings')).status).toBe(204);
     expect(startAtLogin.opened).toBe(1);
 
-    startAtLogin.state = { on: true, dev_build: false };
+    startAtLogin.state = { on: true, dev_build: false, os: 'darwin' };
     const after = await api(daemon).get('/terminals/start-at-login');
-    expect(after.body.data).toEqual({ on: true, dev_build: false });
+    expect(after.body.data).toEqual({ on: true, dev_build: false, os: 'darwin' });
   });
 
   it('no longer serves a Run sandbox check', async () => {

@@ -1,4 +1,4 @@
-/** Whether a link points at a page on this Mac: `localhost`, `127.0.0.1`, `[::1]` or a `*.localhost` name over http(s). */
+/** Whether a link points at a page on this machine: `localhost`, `127.0.0.1`, `[::1]` or a `*.localhost` name over http(s). */
 export function isLoopbackUrl(text: string): boolean {
   let url: URL;
   try {

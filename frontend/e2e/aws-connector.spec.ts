@@ -147,7 +147,7 @@ test('a profile brings its own region, the server region follows it when it is o
 
 test('with no AWS profile on this Mac the pane says so and Connect waits', async ({ page }) => {
   const { pane } = await openPane(page, aws(), 'Connect', []);
-  await expect(pane.getByText(/No AWS profile on this Mac\./)).toBeVisible();
+  await expect(pane.getByText(/No AWS profile on this machine\./)).toBeVisible();
   await expect(connectButton(pane)).toBeDisabled();
 });
 

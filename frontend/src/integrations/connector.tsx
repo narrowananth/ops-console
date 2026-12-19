@@ -84,9 +84,9 @@ function connectorStatus(connector: Connector): StatusLook {
 /** What Disconnect says for a Connector that reads logs. */
 const DISCONNECT: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Outlook]:
-    'Signs the Outlook server out on this Mac. Teams stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
+    'Signs the Outlook server out on this machine. Teams stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
   [ConnectorId.Teams]:
-    'Signs the Teams server out on this Mac. Outlook stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
+    'Signs the Teams server out on this machine. Outlook stays signed in. Remove its access in My Apps to revoke it at Microsoft.',
   [ConnectorId.AzureDevOps]:
     "Stops Sessions using Azure DevOps and removes Microsoft's MCP Server, the organization, and the personal access token from the Keychain if one is held. A token stays valid at Azure DevOps: revoke it in User settings › Personal access tokens. A Microsoft sign-in the server kept stays where the server keeps it.",
   [ConnectorId.OtelLogs]: 'Stops the console reading the Log folder. The folder and its files stay as they are.',
@@ -171,8 +171,8 @@ const DISCONNECT_TITLE: Partial<Record<ConnectorId, string>> = {
   [ConnectorId.Jenkins]: 'Stop Sessions using Jenkins and remove its MCP Server and API token. Asks first.',
   [ConnectorId.Aws]: "Stop Sessions using AWS and remove AWS's MCP Server. Asks first.",
   [ConnectorId.AzureDevOps]: 'Stop Sessions using Azure DevOps and remove its MCP Server and any token. Asks first.',
-  [ConnectorId.Outlook]: 'Sign the Outlook server out on this Mac and remove it. Asks first.',
-  [ConnectorId.Teams]: 'Sign the Teams server out on this Mac and remove it. Asks first.',
+  [ConnectorId.Outlook]: 'Sign the Outlook server out on this machine and remove it. Asks first.',
+  [ConnectorId.Teams]: 'Sign the Teams server out on this machine and remove it. Asks first.',
 };
 
 /** One Connector: Connect, Reconnect, Disconnect or Delete. Nothing else is set here. */

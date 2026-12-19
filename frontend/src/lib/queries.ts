@@ -459,7 +459,7 @@ export function useReadUsage() {
 }
 
 /**
- * Starts the account's sign-in: in a browser tab on this Mac, or by a link to open in any browser. `account.updated`
+ * Starts the account's sign-in: in a browser tab on this machine, or by a link to open in any browser. `account.updated`
  * arrives over `/ws` when the link is ready and when the account is checked.
  */
 export function useStartLogin() {
@@ -765,7 +765,7 @@ export function usePickables(id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs
   });
 }
 
-/** The AWS profiles on this Mac, for CloudWatch's picker. */
+/** The AWS profiles on this machine, for CloudWatch's picker. */
 export function useAwsProfiles() {
   return useQuery({
     queryKey: queryKeys.awsProfiles,
@@ -877,7 +877,7 @@ export function useOpenLoginItemsSettings() {
 
 const LOCAL_TOOLS_INSTALL_POLL_MS = 3000;
 
-/** The command line tools this Mac has set up, found on the login PATH; read again every 3 seconds while one installs. */
+/** The command line tools this machine has set up, found on the login PATH; read again every 3 seconds while one installs. */
 export function useLocalTools() {
   return useQuery({
     queryKey: queryKeys.localTools,
@@ -912,7 +912,7 @@ export function useInstallLocalTools() {
   });
 }
 
-/** The databases found on this Mac that are not Connections yet, ignored ones included (each says so). Read once. */
+/** The databases found on this machine that are not Connections yet, ignored ones included (each says so). Read once. */
 export function useFoundDatabases() {
   return useQuery({
     queryKey: queryKeys.foundDatabases,
@@ -2247,7 +2247,7 @@ export function useProcessAction(sessionId: string) {
   });
 }
 
-/** What the console keeps on this Mac, measured when asked: the Privacy tab reads it when it opens and after each cleanup. */
+/** What the console keeps on this machine, measured when asked: the Privacy tab reads it when it opens and after each cleanup. */
 export function useStorage() {
   return useQuery({
     queryKey: queryKeys.privacyStorage,

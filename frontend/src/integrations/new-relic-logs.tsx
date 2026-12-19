@@ -82,7 +82,7 @@ export function NewRelicStep({ connector, pending, cancelling, onConnect, onCanc
           </label>
           <p className="m-0 text-xs text-neutral-700">
             Needs a User API key with read access to the account's logs: not an ingest or browser key. The Region above
-            applies. The console keeps the key in the macOS Keychain and never shows it again.
+            applies. The console keeps the key in the Keychain and never shows it again.
           </p>
           <div>
             <Button

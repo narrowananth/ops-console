@@ -717,21 +717,31 @@ _Avoid_: audit trail, history
 
 ### Console
 
+**Service manager**:
+What keeps the installed daemon running and starts it at login: launchd on macOS, the systemd user manager on Linux and
+Task Scheduler on Windows. `ops-console start` and `stop` act through it. On Linux with no systemd user manager the
+daemon runs as a plain background process until logout.
+
 **Start at login**:
-launchd starting the installed console when the operator logs in, and again if it stops. macOS lists it as Ops
-Console under App Background Activity. A dev build never starts at login.
+The Service manager starting the installed console when the operator logs in, and again if it stops. macOS lists it as
+Ops Console under App Background Activity. A dev build never starts at login.
+
+**Keychain**:
+The OS secret store the console keeps its secrets in: the login Keychain on macOS, the Secret Service (GNOME Keyring or
+KWallet) on Linux and Credential Manager on Windows.
+_Avoid_: vault, secret file
 
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped
 daemon missed. It opens once the port listens and runs two tasks at a time.
 
 **Keychain wait**:
-A Keychain call the Mac has not answered, usually because it waits for the login password. The console shows it after
+A Keychain call the OS has not answered, usually because it waits for the login password. The console shows it after
 10 seconds and fails the call after 60.
 
 **Keychain handover**:
 The first start of a new version taking the Keychain items from the previous version's app, so macOS does not ask for the
-login password once per item.
+login password once per item. macOS only: on Linux and Windows the items belong to the user.
 
 **Handover refusal**:
 The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Privacy,

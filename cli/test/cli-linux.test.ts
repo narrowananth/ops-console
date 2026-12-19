@@ -1,0 +1,163 @@
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { cleanup, freePort, HOST_ARCH, install, type Machine, machine, makeRelease, opsConsole } from './helpers';
+
+// The CLI picks its service manager from the OS it runs on; this is the Linux suite, cli.test.ts the Mac's.
+const onLinux = process.platform === 'linux';
+
+let release: string;
+let nextRelease: string;
+const machines: Machine[] = [];
+
+beforeAll(async () => {
+  if (!onLinux) return;
+  [release, nextRelease] = await Promise.all([
+    makeRelease('1.0.0', HOST_ARCH, 'linux'),
+    makeRelease('1.1.0', HOST_ARCH, 'linux'),
+  ]);
+});
+
+afterEach(async () => {
+  for (const m of machines.splice(0)) await cleanup(m);
+});
+
+async function installed(env: NodeJS.ProcessEnv = {}): Promise<Machine> {
+  const m = await machine(release, await freePort());
+  Object.assign(m.env, { FAKE_UNAME_S: 'Linux', FAKE_UNAME_M: process.arch === 'arm64' ? 'aarch64' : 'x86_64' }, env);
+  machines.push(m);
+  expect((await install(m)).code).toBe(0);
+  return m;
+}
+
+const unitFile = (m: Machine) => path.join(m.home, '.config/systemd/user/ops-console.service');
+const runtime = async (m: Machine) => JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));
+
+describe.runIf(onLinux)('on Linux with a systemd user manager', () => {
+  it('writes the unit, enables and starts it, and returns once the daemon answers', async () => {
+    const m = await installed();
+
+    const result = await opsConsole(m, 'start');
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/running on http:\/\/127\.0\.0\.1:\d+/);
+    expect(result.stdout).not.toContain('login');
+    expect(await m.calls()).toEqual(expect.arrayContaining(['--user enable ops-console.service']));
+    expect(await readFile(unitFile(m), 'utf8')).toContain(path.join(m.installDir, 'current/app/main.js'));
+    expect(await readFile(m.logFile, 'utf8')).toContain('started 1.0.0');
+    expect((await opsConsole(m, 'status')).code).toBe(0);
+  });
+
+  it('stops and disables the unit, and status then says stopped', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+
+    expect((await opsConsole(m, 'stop')).code).toBe(0);
+
+    expect(await m.calls()).toEqual(
+      expect.arrayContaining(['--user stop ops-console.service', '--user disable ops-console.service']),
+    );
+    const after = await opsConsole(m, 'status');
+    expect(after.code).toBe(3);
+    expect(after.stdout.trim()).toBe('stopped');
+  });
+
+  it('restarts a running daemon on the new version after update', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+
+    m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
+    const result = await opsConsole(m, 'update');
+
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect((await opsConsole(m, 'status')).stdout).toMatch(/version\s+1\.1\.0/);
+  });
+
+  it('removes the unit, the install and the link on uninstall, and keeps data and logs', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+
+    const result = await opsConsole(m, 'uninstall');
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(m.dataDir);
+    await expect(stat(unitFile(m))).rejects.toThrow(/ENOENT/);
+    await expect(stat(m.installDir)).rejects.toThrow(/ENOENT/);
+    await expect(stat(path.join(m.home, '.local/bin/ops-console'))).rejects.toThrow(/ENOENT/);
+    expect((await stat(path.join(m.dataDir, 'state.db'))).isFile()).toBe(true);
+    expect((await stat(m.logFile)).isFile()).toBe(true);
+  });
+});
+
+describe.runIf(onLinux)('on Linux with no systemd user manager', () => {
+  it('runs the daemon on its own, says it will not start at login, and stop ends it', async () => {
+    const m = await installed({ FAKE_SYSTEMCTL_NO_MANAGER: '1' });
+
+    const started = await opsConsole(m, 'start');
+
+    expect(started.code).toBe(0);
+    expect(started.stdout).toMatch(/running on http:\/\/127\.0\.0\.1:\d+/);
+    expect(started.stdout).toContain('will not start at login');
+    await expect(stat(unitFile(m))).rejects.toThrow(/ENOENT/);
+    const { pid } = await runtime(m);
+    expect(Number(await readFile(path.join(m.dataDir, 'daemon.pid'), 'utf8'))).toBe(pid);
+
+    expect((await opsConsole(m, 'stop')).code).toBe(0);
+
+    expect((await opsConsole(m, 'status')).code).toBe(3);
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it('starts the new version in place of the old one on update', async () => {
+    const m = await installed({ FAKE_SYSTEMCTL_NO_MANAGER: '1' });
+    await opsConsole(m, 'start');
+    const before = (await runtime(m)).pid;
+
+    m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
+    expect((await opsConsole(m, 'update')).code).toBe(0);
+
+    expect((await opsConsole(m, 'status')).stdout).toMatch(/version\s+1\.1\.0/);
+    expect(() => process.kill(before, 0)).toThrow();
+  });
+
+  it('leaves alone a process that took over the pid of a daemon gone since', async () => {
+    const m = await installed({ FAKE_SYSTEMCTL_NO_MANAGER: '1' });
+    const stranger = spawn('sleep', ['30']);
+    await mkdir(m.dataDir, { recursive: true });
+    await writeFile(path.join(m.dataDir, 'daemon.pid'), `${stranger.pid}\n`);
+
+    expect((await opsConsole(m, 'stop')).code).toBe(0);
+
+    expect(stranger.exitCode).toBeNull();
+    stranger.kill();
+  });
+});
+
+describe.runIf(onLinux)('ops-console open on Linux', () => {
+  it('opens the console URL with xdg-open, the token never shown', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+    const { token } = await runtime(m);
+
+    const result = await opsConsole(m, 'open');
+
+    expect(result.code).toBe(0);
+    expect(await m.opened()).toEqual([`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    expect(result.stdout).not.toContain(token);
+  });
+
+  it('runs the browser program named with the URL', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+    const { token } = await runtime(m);
+
+    const result = await opsConsole(m, 'open', 'firefox');
+
+    expect(result.code).toBe(0);
+    const deadline = Date.now() + 5000;
+    while ((await m.opened()).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    expect(await m.opened()).toEqual([`firefox http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    expect(result.stdout).toContain('in firefox');
+  });
+});

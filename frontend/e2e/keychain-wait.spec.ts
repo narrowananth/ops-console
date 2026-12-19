@@ -4,7 +4,7 @@ import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-const MESSAGE = "Keychain is waiting for the Mac's password prompt";
+const MESSAGE = 'Keychain is waiting for its password prompt';
 const SINCE = '2026-11-04T09:30:00.000Z';
 
 test('a Keychain wait shows a banner on every page until it ends', async ({ page }) => {
@@ -23,7 +23,7 @@ test('a Keychain wait shows a banner on every page until it ends', async ({ page
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const banner = page.getByRole('alert', { name: 'Keychain wait' });
   await expect(banner).toContainText(MESSAGE);
-  await expect(banner).toContainText('Answer it on the Mac.');
+  await expect(banner).toContainText('Answer it on this machine.');
 
   // It follows the operator to the other pages.
   await page.getByRole('navigation').getByRole('link', { name: 'Repos' }).click();

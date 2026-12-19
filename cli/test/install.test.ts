@@ -8,6 +8,7 @@ let release110: string;
 let release120: string;
 
 beforeAll(async () => {
+  if (process.platform === 'win32') return;
   [release100, release110, release120] = await Promise.all([
     makeRelease('1.0.0'),
     makeRelease('1.1.0'),
@@ -17,7 +18,8 @@ beforeAll(async () => {
 
 const fileUrl = (dir: string) => ({ OPS_CONSOLE_RELEASE_URL: `file://${dir}` });
 
-describe('install.sh', () => {
+// install.sh runs under sh; Windows installs through install.ps1.
+describe.skipIf(process.platform === 'win32')('install.sh', () => {
   it('installs a checked release under the home folder and links the command', async () => {
     const m = await machine(release100, 0);
     const result = await install(m);
@@ -98,7 +100,40 @@ describe('install.sh', () => {
   });
 
   it.each([
-    ['Linux', 'x86_64'],
+    ['x86_64', 'x64'],
+    ['aarch64', 'arm64'],
+  ])('installs the linux-%s build on Linux %s', async (cpu, arch) => {
+    const linux = await makeRelease('1.0.0', arch as 'x64' | 'arm64', 'linux');
+    const m = await machine(linux, 0);
+    const result = await install(m, { FAKE_UNAME_S: 'Linux', FAKE_UNAME_M: cpu });
+
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain(`Downloading ops-console-linux-${arch}.tar.gz`);
+    expect(await readlink(path.join(m.installDir, 'current'))).toBe('versions/1.0.0');
+    expect((await opsConsole(m, '--version')).stdout.trim()).toBe('1.0.0');
+  });
+
+  it('refuses Linux with musl libc, naming it', async () => {
+    const linux = await makeRelease('1.0.0', 'x64', 'linux');
+    const m = await machine(linux, 0);
+    const result = await install(m, { FAKE_UNAME_S: 'Linux', FAKE_UNAME_M: 'x86_64', FAKE_LDD_MUSL: '1' });
+
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain('musl');
+    await expect(readdir(path.join(m.installDir, 'versions'))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('refuses a Mac older than macOS 13.5, naming its version', async () => {
+    const m = await machine(release100, 0);
+    const result = await install(m, { FAKE_SW_VERS: '13.4.1' });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain('13.4.1');
+  });
+
+  it.each([
+    ['Linux', 'riscv64'],
+    ['Linux', 'armv7l'],
+    ['FreeBSD', 'amd64'],
     ['Darwin', 'i386'],
   ])('refuses %s %s, naming the platform', async (os, cpu) => {
     const m = await machine(release100, 0);

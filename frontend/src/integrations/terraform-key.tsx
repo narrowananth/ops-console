@@ -28,7 +28,7 @@ export function TerraformStep({ connector, pending, cancelling, onConnect, onCan
         <a href={TOKEN_PAGE} target="_blank" rel="noreferrer" className="underline">
           Create a user or team API token in HCP Terraform
         </a>
-        . The console keeps it in the macOS Keychain and never shows it again.
+        . The console keeps it in the Keychain and never shows it again.
         {connected && ' Reconnect uses the token it holds; paste a new token to replace it.'}
       </p>
       {connector.status_detail && !waiting && (

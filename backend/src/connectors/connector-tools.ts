@@ -1,12 +1,12 @@
-import { type ChildProcess, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import type { ChildProcess } from 'node:child_process';
 import { type AwsProfile, type AwsSsoProfile, ErrorCode } from '@ops-console/shared';
 import { z } from 'zod';
 import { LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
 import { ApiError } from '../common/errors';
+import { execProgram, findOnPath, openExternal } from '../common/platform';
 import { appendSsoProfile, awsConfigFile } from './aws-sso-profile';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 const INSTALL_TIMEOUT_MS = 10 * 60_000;
 /** `bkt api /user` answers in under a second; one that has not by now is not going to. */
@@ -361,16 +361,11 @@ export class CliConnectorTools implements ConnectorTools {
   }
 
   async openPage(url: string): Promise<void> {
-    await run('open', [url]);
+    await openExternal(url);
   }
 
   async installed(command: string): Promise<boolean> {
-    try {
-      await run('/bin/sh', ['-c', 'command -v "$1"', 'sh', command]);
-      return true;
-    } catch {
-      return false;
-    }
+    return findOnPath(command) !== null;
   }
 
   async install(formulas: string[]): Promise<void> {

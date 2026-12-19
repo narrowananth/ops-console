@@ -535,7 +535,7 @@ export function AccountUsageView({
 
       {allTime && report && (
         <p className="mt-2 mb-0 px-1 text-xs text-neutral-700">
-          Usage history is kept on this Mac for as long as Ops Console runs here, since {sinceLabel(report.from)}.
+          Usage history is kept on this machine for as long as Ops Console runs here, since {sinceLabel(report.from)}.
           Deleting Sessions never removes it.
         </p>
       )}

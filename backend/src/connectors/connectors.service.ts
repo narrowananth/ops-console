@@ -1,4 +1,5 @@
 import { opendir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
@@ -91,6 +92,7 @@ import {
   Microsoft365Down,
   type MicrosoftApp,
   microsoftTokenEnv,
+  microsoftTokenRoot,
 } from './microsoft-365';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
@@ -454,7 +456,7 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /**
    * What Disconnect and Delete both do first: a sign-in still waiting stops, and Outlook's or Teams's server signs out on
-   * this Mac. False when that sign-out failed.
+   * this machine. False when that sign-out failed.
    */
   private async stopUsing(id: ConnectorId): Promise<boolean> {
     this.signIns.get(id)?.abort();
@@ -525,7 +527,7 @@ export class ConnectorsService implements OnModuleDestroy {
   private async prepareCloudWatch(input: ConnectInput): Promise<boolean> {
     await this.requireTools(['aws']);
     const stored = cloudWatchLogsConfig(this.store.db);
-    // With no profile on this Mac, the sign-in creates `default`.
+    // With no profile on this machine, the sign-in creates `default`.
     const profile = input.profile?.trim() || stored.profile || 'default';
     const region =
       input.region?.trim() ||
@@ -1053,7 +1055,7 @@ export class ConnectorsService implements OnModuleDestroy {
         if (client === null) {
           throw new ApiError(409, ErrorCode.InvalidState, 'Google sign-in is not set up in this build');
         }
-        // Google's account chooser and consent screen, in the operator's browser; the code comes back to this Mac.
+        // Google's account chooser and consent screen, in the operator's browser; the code comes back to this machine.
         const signedIn = await this.google
           .signIn(GOOGLE_SCOPES[id] as string[], signal, (url) => {
             onPrompt({ code: null, url });
@@ -1365,7 +1367,7 @@ export class ConnectorsService implements OnModuleDestroy {
     });
   }
 
-  /** For the picker: the AWS profiles on this Mac. */
+  /** For the picker: the AWS profiles on this machine. */
   async awsProfileList(): Promise<AwsProfile[]> {
     await this.requireTools(['aws']);
     return this.tools.awsProfiles();
@@ -1441,6 +1443,10 @@ export class ConnectorsService implements OnModuleDestroy {
     const present = await Promise.all(commands.map((command) => this.tools.installed(command)));
     const missing = commands.filter((_, index) => !present[index]);
     if (missing.length === 0) return;
+    // Homebrew installs only on macOS; elsewhere the operator installs the command.
+    if (process.platform !== 'darwin') {
+      throw new ApiError(409, ErrorCode.InvalidState, `${missing[0]} is not installed: install it, then Connect again`);
+    }
     if (!(await this.tools.installed('brew'))) {
       throw new ApiError(
         409,
@@ -2035,9 +2041,13 @@ const OWN_KEYS: Partial<Record<ConnectorId, string[]>> = {
   [ConnectorId.NewRelicLogs]: [NEW_RELIC_KEY],
 };
 
+/** A folder under the home folder as `~/…`, as a POSIX shell takes it. */
+const shownFolder = (folder: string): string =>
+  process.platform !== 'win32' && folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder;
+
 /** What an Outlook or Teams Connector reads when its server could not sign out. */
 const signInKept = (id: ConnectorId): string =>
-  `The server could not sign out, so its saved sign-in may remain on this Mac. Delete ${CONNECTOR_NAMES[id]}'s folder ops-console-${microsoftApp(id)} under ~/Library/Application Support/ms-365-mcp-server to clear it.`;
+  `The server could not sign out, so its saved sign-in may remain on this machine. Delete ${CONNECTOR_NAMES[id]}'s folder ops-console-${microsoftApp(id)} under ${shownFolder(microsoftTokenRoot())} to clear it.`;
 
 /** Signed in as the email `--verify-login` names. */
 const microsoftReading = (email: string | null): Reading => ({

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { execProgram } from '../common/platform';
 import { output } from './command';
 
 export type ProcessEntry = { pid: number; ppid: number; pgid: number; command: string };
@@ -10,6 +12,8 @@ let last: { at: number; table: Promise<ProcessEntry[]> } | null = null;
  * reads fresh (the default).
  */
 export function processTable(maxAgeMs = 0): Promise<ProcessEntry[]> {
+  // Windows has no `ps`: no process is found there.
+  if (process.platform === 'win32') return Promise.resolve([]);
   if (last && Date.now() - last.at <= maxAgeMs) return last.table;
   const table = output('ps', ['-axo', 'pid=,ppid=,pgid=,comm=']).then((text) =>
     text.split('\n').flatMap((line) => {
@@ -76,4 +80,31 @@ export function signal(pid: number, name: NodeJS.Signals): void {
   } catch {
     // Already gone.
   }
+}
+
+/** One process and the command line it was started with. */
+export type CommandLine = { pid: number; command: string };
+
+const cimSchema = z.array(z.object({ ProcessId: z.number().int(), CommandLine: z.string().nullable() }));
+/** Windows has no `ps`: CIM lists every process with its command line, as JSON. Fixed text, no input in it. */
+const CIM_SCRIPT =
+  'ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine)';
+
+/** Every process's command line: `ps` on macOS and Linux, CIM through PowerShell on Windows. */
+export async function commandLines(platform: string = process.platform): Promise<CommandLine[]> {
+  if (platform === 'win32') {
+    const { stdout } = await execProgram('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', CIM_SCRIPT], {
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    return cimSchema
+      .parse(JSON.parse(stdout))
+      .flatMap((entry) => (entry.CommandLine ? [{ pid: entry.ProcessId, command: entry.CommandLine }] : []));
+  }
+  const { stdout } = await execProgram('ps', ['-axo', 'pid=,command='], { maxBuffer: 20_000_000 });
+  return stdout.split('\n').flatMap((line) => {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+    return match ? [{ pid: Number(match[1]), command: match[2] ?? '' }] : [];
+  });
 }

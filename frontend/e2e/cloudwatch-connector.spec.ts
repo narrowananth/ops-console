@@ -139,7 +139,7 @@ test('with no AWS profile on this Mac the pane says Connect creates default, and
 }) => {
   await routeProfiles(page, []);
   const { pane } = await openPane(page, cloudwatch(), 'Connect');
-  await expect(pane.getByText(/No AWS profile on this Mac\. Connect creates `default`\./)).toBeVisible();
+  await expect(pane.getByText(/No AWS profile on this machine\. Connect creates `default`\./)).toBeVisible();
   await expect(connectButton(pane)).toBeDisabled();
   await choose(page, pane, 'Region', 'eu-central-1');
   const sent = sentConnect(page);

@@ -7,7 +7,11 @@ let release100: string;
 let release110: string;
 const machines: Machine[] = [];
 
+// Homebrew is macOS only.
+const onMac = process.platform === 'darwin';
+
 beforeAll(async () => {
+  if (!onMac) return;
   [release100, release110] = await Promise.all([makeRelease('1.0.0'), makeRelease('1.1.0')]);
 });
 
@@ -24,7 +28,7 @@ async function mac(): Promise<Machine> {
 const installedVersion = async (m: Machine) =>
   (await readFile(path.join(m.installDir, 'current/VERSION'), 'utf8').catch(() => '')).trim();
 
-describe('the Brew entry command', () => {
+describe.runIf(onMac)('the Brew entry command', () => {
   it('installs the formula version on first run, then runs the typed command with its exit code', async () => {
     const m = await mac();
     const cellar = await makeCellar(release100, '1.0.0');

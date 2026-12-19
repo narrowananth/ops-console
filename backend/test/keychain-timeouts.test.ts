@@ -117,7 +117,7 @@ describe('Keychain call limits', () => {
     const failed = pending.catch((error: unknown) => error as Error);
     await vi.advanceTimersByTimeAsync(60_000);
     const error = (await failed) as Error;
-    expect(error.message).toBe("Keychain is waiting for the Mac's password prompt");
+    expect(error.message).toBe('Keychain is waiting for its password prompt');
     expect(error.message).not.toContain('hunter2');
     expect(error.message).not.toContain('connection:1');
   });

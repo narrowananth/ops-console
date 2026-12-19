@@ -281,8 +281,8 @@ function ChromeMissing({ request }: { request: OpenRequest | null }) {
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 bg-card px-8 text-center">
       <h4 className="m-0 text-base font-semibold">Google Chrome is needed</h4>
       <p className="m-0 max-w-sm text-[13px] text-neutral-700">
-        The console runs pages in the Chrome installed on this Mac. Install it, or set OPS_CONSOLE_CHROME_PATH. Links
-        still open in your browser.
+        The console runs pages in the Chrome installed on this machine. Install it, or set OPS_CONSOLE_CHROME_PATH.
+        Links still open in your browser.
       </p>
       {request && (
         <a href={request.url} target="_blank" rel="noreferrer" className="text-[13px] text-info">

@@ -424,7 +424,7 @@ test('All time shows the Usage history, says since when, and links to 90 days of
   await open(page, '&range=all');
   await expect.poll(() => asked.at(-1)).toBe('all|null');
   await expect(
-    page.getByText('Usage history is kept on this Mac for as long as Ops Console runs here, since Sat 31 Oct'),
+    page.getByText('Usage history is kept on this machine for as long as Ops Console runs here, since Sat 31 Oct'),
   ).toBeVisible();
   await expect(page.getByText('Deleting Sessions never removes it.')).toBeVisible();
   for (const block of ['Cost per day', 'By account']) {
@@ -437,7 +437,7 @@ test('All time shows the Usage history, says since when, and links to 90 days of
   await page.getByRole('button', { name: '90 days' }).click();
   await expect(page).toHaveURL(/range=90d/);
   await expect.poll(() => asked.at(-1)).toBe('90d|null');
-  await expect(page.getByText('Usage history is kept on this Mac')).toHaveCount(0);
+  await expect(page.getByText('Usage history is kept on this machine')).toHaveCount(0);
 });
 
 test('Not attributed has its own chip when the all-accounts read has that bucket, and picking it shows it', async ({

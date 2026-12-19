@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
+import { execProgram } from '../common/platform';
 
 /** Runs `npm <args>` and resolves with its stdout. Tests pass a fake. */
 export type NpmRunner = (args: string[]) => Promise<string>;
@@ -26,7 +25,7 @@ const POLL_MS = 100;
 const NPM_TIMEOUT_MS = 10 * 60 * 1000;
 const NPM_ENV = { npm_config_update_notifier: 'false', npm_config_fund: 'false' };
 
-const run = promisify(execFile);
+const run = execProgram;
 const realNpm: NpmRunner = async (args) =>
   (
     await run('npm', args, {
@@ -100,6 +99,9 @@ export class NpmPackages {
       const bin = await binOf(current.dir, parsed.name);
       if (!bin) return plain;
       if (this.deps.now() - current.checkedAt >= REFRESH_MS) this.refreshLater(parsed.name, root);
+      // Windows runs no script by its first line: the bundled Node runs it.
+      if (process.platform === 'win32')
+        return { command: process.execPath, args: [bin, ...parsed.rest], dir: current.dir };
       return { command: bin, args: parsed.rest, dir: current.dir };
     } catch {
       // No npm, no network with nothing installed, or a lock that stayed held: start as before.

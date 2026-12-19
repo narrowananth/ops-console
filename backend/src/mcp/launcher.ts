@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { findOnPath, machinePaths, spawnProgram } from '../common/platform';
 import { HANDOVER_FLAG, waitForHandover } from '../keychain/handover';
 import { HANDOVER_LIMIT_MS, type Keychain } from '../keychain/keychain';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from './npm-packages';
@@ -54,10 +54,70 @@ function withoutLoaderVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 const LAUNCHER_COMMAND = 'mcp-exec';
+/** The console's own commands a registration or a run starts. */
+const HELPERS = [LAUNCHER_COMMAND, 'google-mcp', 'hosted-mcp', 'console-mcp'] as const;
+export type Helper = (typeof HELPERS)[number];
 
-/** The `ops-console` command the console registers its servers with: `OPS_CONSOLE_LAUNCHER`, else the installed one. */
-export function defaultLauncher(): string {
-  return process.env.OPS_CONSOLE_LAUNCHER || path.join(homedir(), '.ops-console', 'current', 'bin', 'ops-console');
+/**
+ * The command the console registers its servers with: `OPS_CONSOLE_LAUNCHER`, else the installed `ops-console`. On
+ * Windows the installed version's own `node.exe`, which runs each helper's script: Claude Code and Codex start a
+ * registered command with no shell, and only cmd.exe runs `ops-console.cmd`.
+ */
+export function defaultLauncher(
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (env.OPS_CONSOLE_LAUNCHER) return env.OPS_CONSOLE_LAUNCHER;
+  const current = path.join(machinePaths(platform, home, env).install, 'current');
+  if (platform === 'win32') return path.win32.join(current, 'node', 'node.exe');
+  return path.posix.join(current, 'bin', 'ops-console');
+}
+
+/** A launcher that is the bundled `node.exe`: a helper is then `<version>\app\<helper>.js`, run by it. */
+const runsScripts = (launcher: string): boolean => /(^|[\\/])node\.exe$/i.test(launcher);
+
+const helperScript = (launcher: string, helper: Helper): string =>
+  path.win32.join(path.win32.dirname(path.win32.dirname(launcher)), 'app', `${helper}.js`);
+
+/** The argv that starts the console's `helper` with `args` through `launcher`. */
+export function helperArgv(launcher: string, helper: Helper, args: string[]): [string, string[]] {
+  return [launcher, [runsScripts(launcher) ? helperScript(launcher, helper) : helper, ...args]];
+}
+
+/** The helper an argv starts through `launcher`, with the helper's own args; null for any other command. */
+function helperOf(launcher: string, command: string, args: string[]): { helper: string; args: string[] } | null {
+  const [first, ...rest] = args;
+  if (command !== launcher || first === undefined) return null;
+  if (!runsScripts(launcher)) return { helper: first, args: rest };
+  const helper = HELPERS.find((name) => helperScript(launcher, name).toLowerCase() === first.toLowerCase());
+  return helper === undefined ? null : { helper, args: rest };
+}
+
+/** A helper's name as `ops-console <helper>` takes it, or null for a word that names none. */
+export const helperNamed = (word: string): Helper | null => HELPERS.find((name) => name === word) ?? null;
+
+/**
+ * A registered stdio command as Claude Code starts it with no shell. On Windows a `.cmd` or `.bat` command, such as
+ * `npx`, goes through `cmd /c`, as Claude Code's docs advise; elsewhere it is as given.
+ */
+export function shellFree(
+  command: string,
+  args: string[],
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): [string, string[]] {
+  if (platform !== 'win32') return [command, args];
+  const found = /[\\/]/.test(command) ? command : findOnPath(command, platform, env);
+  return found !== null && /\.(cmd|bat)$/i.test(found) ? ['cmd', ['/c', command, ...args]] : [command, args];
+}
+
+/** The command a `cmd /c` registration runs; any other command as it is. */
+export function withoutCmd(command: string, args: string[]): { command: string; args: string[] } {
+  const [flag, inner, ...rest] = args;
+  return /^cmd(\.exe)?$/i.test(command) && flag?.toLowerCase() === '/c' && inner !== undefined
+    ? { command: inner, args: rest }
+    : { command, args };
 }
 
 /**
@@ -71,9 +131,7 @@ export const FILES_DIR = '{{files}}';
 
 /** The data folder, where the daemon keeps `runtime.json`. */
 function dataDir(): string {
-  return path.resolve(
-    process.env.OPS_CONSOLE_DATA_DIR ?? path.join(homedir(), 'Library', 'Application Support', 'ops-console'),
-  );
+  return path.resolve(machinePaths().data);
 }
 
 /**
@@ -126,18 +184,24 @@ export async function materialize(
 
 /** The argv `claude mcp add` registers for a stdio server whose env vars the console holds. */
 export function launcherArgv(launcher: string, name: string, command: string, args: string[]): [string, string[]] {
-  return [launcher, [LAUNCHER_COMMAND, name, '--', command, ...args]];
+  return helperArgv(launcher, LAUNCHER_COMMAND, [name, '--', command, ...args]);
 }
 
-/** The server's own command, with the launcher prefix removed; `null` for a command that is not a launcher call. */
+/**
+ * The server's own command, with the launcher prefix removed; `null` for a command that is not a launcher call. A
+ * helper it runs through the launcher reads as `<launcher> <helper> …` whichever way the OS starts it.
+ */
 export function unwrapLauncher(
   launcher: string,
   command: string,
   args: string[],
 ): { name: string; command: string; args: string[] } | null {
-  if (command !== launcher || args[0] !== LAUNCHER_COMMAND || args[2] !== '--') return null;
-  if (args[1] === undefined || args[3] === undefined) return null;
-  return { name: args[1], command: args[3], args: args.slice(4) };
+  const exec = helperOf(launcher, command, args);
+  if (exec?.helper !== LAUNCHER_COMMAND || exec.args[1] !== '--') return null;
+  const [name, , inner, ...rest] = exec.args;
+  if (name === undefined || inner === undefined) return null;
+  const helper = helperOf(launcher, inner, rest);
+  return { name, command: inner, args: helper ? [helper.helper, ...helper.args] : rest };
 }
 
 /**
@@ -191,7 +255,7 @@ async function start(
   env: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stderr: string; ms: number }> {
   const began = Date.now();
-  const child = spawn(command, args, { stdio: ['inherit', 'inherit', 'pipe'], env });
+  const child = spawnProgram(command, args, { stdio: ['inherit', 'inherit', 'pipe'], env });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
     process.stderr.write(chunk);

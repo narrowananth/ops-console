@@ -3,7 +3,7 @@ import { type LocalTool, localToolInstallSchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
 import { LocalToolsService } from './local-tools';
 
-/** The command line tools the Mac already has, shown on Integrations under On this Mac. */
+/** The command line tools the Mac already has, shown on Integrations under On this machine. */
 @Controller('machine/local-tools')
 export class LocalToolsController {
   constructor(@Inject(LocalToolsService) private readonly tools: LocalToolsService) {}

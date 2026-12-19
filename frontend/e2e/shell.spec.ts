@@ -108,7 +108,7 @@ test('a daemon that is no app reads off · dev build, with nothing to open', asy
 
 test('Start at login shows in the On this machine section, after Notifications', async ({ page }) => {
   await page.route('**/api/terminals/start-at-login', (route) =>
-    route.fulfill({ json: { data: { on: true, dev_build: false } } }),
+    route.fulfill({ json: { data: { on: true, dev_build: false, os: 'darwin' } } }),
   );
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const main = page.getByRole('main');
@@ -117,6 +117,26 @@ test('Start at login shows in the On this machine section, after Notifications',
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toBeVisible();
   const headings = await main.getByRole('heading', { level: 2 }).allTextContents();
   expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
+});
+
+test('off macOS, On this machine has no Full Disk Access and Start at login opens no System Settings', async ({
+  page,
+}) => {
+  await page.route('**/api/terminals/disk-access', (route) =>
+    route.fulfill({ json: { data: { granted: null, app_path: null } } }),
+  );
+  await page.route('**/api/terminals/start-at-login', (route) =>
+    route.fulfill({ json: { data: { on: false, dev_build: false, os: 'linux' } } }),
+  );
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  const main = page.getByRole('main');
+  const login = main.getByRole('listitem', { name: 'Start at login' });
+  await expect(login).toContainText('systemd starts it when you log in.');
+  await expect(login).toContainText('Run ops-console start to start it at login again.');
+  await expect(login.getByRole('button', { name: 'Check again' })).toBeVisible();
+  await expect(login.getByRole('button', { name: 'Open Login Items' })).toHaveCount(0);
+  await expect(main.getByRole('listitem', { name: 'Full Disk Access' })).toHaveCount(0);
+  await expect(main.getByRole('listitem', { name: 'Keychain' })).not.toContainText('macOS');
 });
 
 test('General leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({

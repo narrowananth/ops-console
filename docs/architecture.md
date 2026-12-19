@@ -3,7 +3,7 @@
 ## Shape
 
 ```
-browser (127.0.0.1:4545)        operator's Mac
+browser (127.0.0.1:4545)        operator's machine
 ┌────────────────────────┐  REST + WS   ┌─────────────────────────────────────────────────┐
 │ frontend/  React 18    │ ───────────▶ │ daemon: backend/ NestJS (127.0.0.1:4545)        │
 │ Operate: Sessions,     │ ◀─────────── │  serves the built UI, /api, /ws, and the        │
@@ -19,12 +19,13 @@ browser (127.0.0.1:4545)        operator's Mac
 │   Agent runs, Skills   │              │  connectors · mcp · connections ──▶ claude CLI  │
 │                        │              │  health-watch · scheduler · updates ──▶ timers  │
 │                        │              │  db ──▶ Drizzle ──▶ SQLite (state.db)           │
-│                        │              │  keychain ──▶ macOS Keychain                    │
+│                        │              │  keychain ──▶ OS secret store                   │
 │                        │              │  secrets ──▶ masks stored secrets in output     │
 │                        │              │  accounts ──▶ Console relay ──▶ Anthropic API,  │
 │                        │              │        harness agents' providers; or CLIProxy   │
 └────────────────────────┘              └─────────────────────────────────────────────────┘
-                                        launchd keeps it running (dev.ops-console)
+                                        Service manager keeps it running:
+                                        launchd · systemd --user · Task Scheduler
 ```
 
 One port serves everything. In development Vite serves the UI on 4555 and proxies `/api`, `/ws`, `/terminals`,
@@ -32,6 +33,9 @@ One port serves everything. In development Vite serves the UI on 4555 and proxie
 the service `ops-console-dev`, so it runs beside the installed app and leaves its data alone.
 
 ## Install and run
+
+The console runs on macOS, Linux (glibc, x64 and arm64) and Windows (x64). What follows describes macOS; the section
+after it, Linux and Windows, lists what differs there.
 
 `install.sh` refuses macOS older than 13.5. It puts a release tarball in `~/.ops-console/versions/<version>`, points
 `~/.ops-console/current` at it, links `~/.local/bin/ops-console` and keeps only the new and the previous version. An
@@ -110,6 +114,30 @@ start-up recovery, opens the port, starts the scheduler, opens the start-up queu
 provider's `onModuleDestroy` took; Probes and `claude` calls under way are aborted, and a registration or sign-in still
 running after 5 seconds is left for the next start.
 
+
+## Linux and Windows
+
+The same tarball layout, built per OS by `scripts/package.mjs`: Linux carries Node's plain `node/bin/node`, Windows
+`node\node.exe`, and neither has an app bundle. The folders come from `consolePaths` in `shared`:
+
+| | Install | Data | Logs |
+|---|---|---|---|
+| macOS | `~/.ops-console` | `~/Library/Application Support/ops-console` | `~/Library/Logs/ops-console` |
+| Linux | `~/.ops-console` | `$XDG_DATA_HOME/ops-console` | `$XDG_STATE_HOME/ops-console` |
+| Windows | `%LOCALAPPDATA%\ops-console` | `…\ops-console\data` | `…\ops-console\logs` |
+
+`install.sh` installs on Linux as on macOS and refuses musl. `install.ps1` installs on Windows: it checks the zip against
+`checksums.txt`, points the `current` directory junction at the new version (a symlink needs Developer Mode) and adds
+`bin\ops-console.cmd` to the user's PATH. On Linux, `ops-console start` writes and enables a systemd user unit
+(`ops-console.service`, `Restart=always`); with no user manager it runs the daemon detached and keeps its pid in the data
+folder. On Windows it registers a Task Scheduler task `ops-console` that runs at logon, hidden, and restarts on failure.
+`GET /terminals/start-at-login` reads the unit's or the task's enabled state.
+
+Secrets go through the same `@napi-rs/keyring` adapter to the Secret Service or Credential Manager (ADR 0004); there is
+no Keychain handover, no `codesign` and no Full Disk Access. Claude Code's sign-ins are read from `.credentials.json` in
+its config folder. Links open with `xdg-open` or Windows' URL handler, Choose folder uses `zenity` or `kdialog`, or
+PowerShell's folder dialog, and Terminals default to bash on Linux and `pwsh` (else Windows PowerShell) on Windows.
+
 ## Stack
 
 | Layer | Pick |
@@ -118,7 +146,7 @@ running after 5 seconds is left for the next start.
 | Backend | NestJS on Node 24, Claude Agent SDK (TypeScript), the Codex CLI's app-server and Cursor's `cursor-agent acp` over stdio JSON-RPC, `ws` WebSocket, MCP TypeScript SDK, node-pty, `playwright-core` driving the operator's Chrome, the `claude` CLI, Zod at boundaries |
 | Database | SQLite through `better-sqlite3`, Drizzle ORM and Drizzle Kit migrations |
 | Jobs | In-process scheduler, no queue |
-| Secrets | macOS Keychain through `@napi-rs/keyring`, masked as `[redacted]` in what leaves the daemon |
+| Secrets | The OS secret store (macOS Keychain, Secret Service, Credential Manager) through `@napi-rs/keyring`, masked as `[redacted]` in what leaves the daemon |
 | Tests | Vitest, Playwright, Supertest |
 | Tooling | pnpm workspaces, Node 24 via mise, Biome for lint and format, esbuild for the daemon and CLI bundles, tsx for development |
 

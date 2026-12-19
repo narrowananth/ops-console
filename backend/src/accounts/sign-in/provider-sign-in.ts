@@ -1,4 +1,4 @@
-/** How an account signs in: in this Mac's browser, by a link opened on any device, or with an API key. */
+/** How an account signs in: in this machine's browser, by a link opened on any device, or with an API key. */
 export type SignInMode = 'browser' | 'link' | 'api_key';
 
 /** What a sign-in leaves for the console to keep in the Keychain. Secrets live only here and in memory. */
@@ -61,10 +61,10 @@ export class SignInExpiredError extends Error {}
 export class SignInCancelledError extends Error {}
 
 /**
- * The sign-in's OAuth client secret is not on this Mac yet. Google's clients for Gemini and Antigravity carry one, and
+ * The sign-in's OAuth client secret is not on this machine yet. Google's clients for Gemini and Antigravity carry one, and
  * this public repo holds no secret: the operator enters it once and the Keychain keeps it.
  */
 export class ClientSecretMissingError extends Error {}
 
-/** The provider's CLI the sign-in runs is not installed on this Mac. */
+/** The provider's CLI the sign-in runs is not installed on this machine. */
 export class ToolMissingError extends Error {}

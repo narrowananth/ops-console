@@ -10,7 +10,7 @@ import { asksPick, PickStep } from './pick-step';
 import { ChoiceCard, type ConnectPane, SignInStep } from './sign-in-step';
 
 const NOTES = {
-  local: 'Local reads a Loki or Grafana on this Mac, usually one in Docker.',
+  local: 'Local reads a Loki or Grafana on this machine, usually one in Docker.',
   prod: 'Prod reads production: Grafana Cloud, a Grafana you host, or a Loki you host.',
 };
 
@@ -171,7 +171,7 @@ function DirectLoki({ connector, setup, pending, onConnect }: SetupPane) {
       </label>
       <SecretField
         label="Token (optional)"
-        note={`Sent as a Bearer token. The console keeps it in the macOS Keychain and never shows it again.${connected ? ' Leave it blank to keep the one it holds.' : ''}`}
+        note={`Sent as a Bearer token. The console keeps it in the Keychain and never shows it again.${connected ? ' Leave it blank to keep the one it holds.' : ''}`}
         value={token}
         onChange={setToken}
       />
@@ -238,7 +238,7 @@ function SelfHostedGrafana({
       </label>
       <SecretField
         label="Service account token"
-        note={`A service account with the Viewer role. The console keeps the token in the macOS Keychain and never shows it again.${held ? ' Leave it blank to keep the one it holds.' : ''}`}
+        note={`A service account with the Viewer role. The console keeps the token in the Keychain and never shows it again.${held ? ' Leave it blank to keep the one it holds.' : ''}`}
         value={token}
         onChange={setToken}
       />

@@ -47,7 +47,7 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
   return (
     <Section
       title="CLIProxy"
-      sub="Who signs every agent in: this console's accounts below, or a CLIProxy server on this Mac that holds the accounts and spreads the usage. DeepSeek pauses while CLIProxy is on."
+      sub="Who signs every agent in: this console's accounts below, or a CLIProxy server on this machine that holds the accounts and spreads the usage. DeepSeek pauses while CLIProxy is on."
     >
       <div className="divide-y divide-line">
         {mode === 'relay' && relay && !relay.serving && relay.fallbacks.length > 0 && (
@@ -101,7 +101,7 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
           <div className="flex-1">
             <div className="font-semibold">Address</div>
             <div className="text-xs text-neutral-700">
-              Where CLIProxy listens. Only an address on this Mac: the agent's prompts and code go there.
+              Where CLIProxy listens. Only an address on this machine: the agent's prompts and code go there.
             </div>
           </div>
           <input
@@ -114,7 +114,7 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
           <Button
             className="px-3 py-1.25 text-xs"
             disabled={!addressOk || address.trim() === hub.address || patch.isPending}
-            title={addressOk ? undefined : 'An address on this Mac, such as http://127.0.0.1:8317'}
+            title={addressOk ? undefined : 'An address on this machine, such as http://127.0.0.1:8317'}
             onClick={() => patch.mutate({ cliproxy: { enabled: hub.enabled, address: address.trim() } })}
           >
             Save
@@ -124,8 +124,8 @@ export function CliProxyHub({ hub }: { hub: CliProxy }) {
           <div className="flex-1">
             <div className="font-semibold">API key</div>
             <div className="text-xs text-neutral-700">
-              One of the keys in CLIProxy's <code className="font-mono">access.api-keys</code>. Kept in the macOS
-              Keychain; it never comes back to this page.
+              One of the keys in CLIProxy's <code className="font-mono">access.api-keys</code>. Kept in the Keychain; it
+              never comes back to this page.
             </div>
           </div>
           <input

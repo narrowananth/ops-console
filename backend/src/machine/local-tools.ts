@@ -1,6 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { access, constants, stat } from 'node:fs/promises';
-import path from 'node:path';
+import { stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import {
@@ -15,6 +14,7 @@ import {
 } from '@ops-console/shared';
 import { LocalToolsNote } from '../agent/local-tools-note';
 import { ApiError, validationFailed } from '../common/errors';
+import { defaultShell, execProgram, findOnPath } from '../common/platform';
 import { STORE, type Store } from '../db/store';
 
 const run = promisify(execFile);
@@ -75,7 +75,7 @@ export interface Listener {
   address: string;
 }
 
-/** What a scan needs from the Mac: the PATH of the operator's login shell, and a way to run a tool. Tests pass fakes. */
+/** What a scan needs from the machine: the PATH of the operator's login shell, and a way to run a tool. Tests pass fakes. */
 export interface LocalToolsHost {
   /** The PATH a terminal of the operator has, which the daemon's own, from launchd, does not. */
   loginPath(): Promise<string>;
@@ -84,7 +84,7 @@ export interface LocalToolsHost {
   brew(args: string[], env: NodeJS.ProcessEnv, onOutput: (text: string) => void): Promise<void>;
   /** The programs listening on TCP ports; empty when it cannot be read. */
   listeners(): Promise<Listener[]>;
-  /** Where Homebrew's nginx keeps its logs, Apple silicon's folder first. */
+  /** Where nginx keeps its logs: Homebrew's folders on macOS, Apple silicon's first; `/var/log/nginx` on Linux. */
   nginxLogFolders: readonly string[];
 }
 
@@ -105,14 +105,46 @@ export function parseListeners(text: string): Listener[] {
   return found;
 }
 
-/** Reads the PATH from the operator's login shell, as their terminal builds it. */
-export class MacHost implements LocalToolsHost {
-  readonly nginxLogFolders = ['/opt/homebrew/var/log/nginx', '/usr/local/var/log/nginx'];
+/** Where each OS keeps its tools beyond the login PATH. Windows installers put theirs under Program Files. */
+function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[] {
+  if (platform === 'linux') return ['/usr/local/bin', '/usr/bin'];
+  if (platform !== 'win32') return [];
+  const programs = env.ProgramFiles || 'C:\\Program Files';
+  return [
+    'Docker\\Docker\\resources\\bin',
+    'Amazon\\AWSCLIV2',
+    'Microsoft SDKs\\Azure\\CLI2\\wbin',
+    'GitHub CLI',
+    'Git\\cmd',
+    'nodejs',
+  ].map((folder) => `${programs}\\${folder}`);
+}
 
+/** Reads the PATH from the operator's login shell, as their terminal builds it, and the OS's usual tool folders. */
+export class MachineHost implements LocalToolsHost {
+  readonly nginxLogFolders: readonly string[];
+
+  constructor(private readonly platform: string = process.platform) {
+    this.nginxLogFolders =
+      platform === 'darwin'
+        ? ['/opt/homebrew/var/log/nginx', '/usr/local/var/log/nginx']
+        : platform === 'linux'
+          ? ['/var/log/nginx']
+          : [];
+  }
+
+  /** Windows has no login shell to ask: its PATH comes whole from the user's environment. */
   async loginPath(): Promise<string> {
-    const shell = process.env.SHELL || '/bin/zsh';
+    const windows = this.platform === 'win32';
+    const login = windows ? (process.env.PATH ?? '') : await this.shellPath();
+    const separator = windows ? ';' : ':';
+    const folders = [...login.split(separator), ...usualFolders(this.platform, process.env)].filter(Boolean);
+    return [...new Set(folders)].join(separator);
+  }
+
+  private async shellPath(): Promise<string> {
     try {
-      const { stdout } = await run(shell, ['-ilc', 'printf "\\n__PATH__%s__PATH__\\n" "$PATH"'], {
+      const { stdout } = await run(defaultShell(this.platform), ['-ilc', 'printf "\\n__PATH__%s__PATH__\\n" "$PATH"'], {
         timeout: CHECK_MS,
       });
       return /__PATH__(.*)__PATH__/.exec(stdout)?.[1] || (process.env.PATH ?? '');
@@ -123,7 +155,7 @@ export class MacHost implements LocalToolsHost {
 
   async exec(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = CHECK_MS): Promise<string> {
     try {
-      const { stdout, stderr } = await run(file, args, { env, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
+      const { stdout, stderr } = await execProgram(file, args, { env, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
       return `${stdout}${stderr}`;
     } catch (error) {
       // A tool that ran out of time reads as that, not as "Command failed" with the tool's path.
@@ -169,10 +201,15 @@ export class MacHost implements LocalToolsHost {
     });
   }
 
+  /** From `lsof`, which Windows lacks: there none is found. */
   async listeners(): Promise<Listener[]> {
+    if (this.platform === 'win32') return [];
     const args = ['+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn'];
     try {
-      const { stdout } = await run('/usr/sbin/lsof', args, { timeout: CHECK_MS, maxBuffer: 10 * 1024 * 1024 });
+      const { stdout } = await run(this.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof', args, {
+        timeout: CHECK_MS,
+        maxBuffer: 10 * 1024 * 1024,
+      });
       return parseListeners(stdout);
     } catch {
       return [];
@@ -180,17 +217,9 @@ export class MacHost implements LocalToolsHost {
   }
 }
 
+/** `command` in a folder of `searchPath`, with Windows' program endings tried there. */
 export async function onPath(command: string, searchPath: string): Promise<string | null> {
-  for (const dir of searchPath.split(path.delimiter).filter(Boolean)) {
-    const candidate = path.join(dir, command);
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Not in this folder.
-    }
-  }
-  return null;
+  return findOnPath(command, process.platform, { PATH: searchPath, PATHEXT: process.env.PATHEXT });
 }
 
 const firstLine = (text: string) =>
@@ -477,6 +506,13 @@ export class LocalToolsService implements OnApplicationBootstrap {
       (id) => !this.installing.has(id) && !current.find((tool) => tool.id === id)?.found,
     );
     if (todo.length === 0) return current;
+    if (process.platform !== 'darwin') {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        'The console installs tools with Homebrew, on macOS only: install it yourself',
+      );
+    }
     if (!(await this.scanner.hasHomebrew())) throw new ApiError(409, ErrorCode.InvalidState, HOMEBREW_MISSING);
     for (const id of todo) {
       this.installing.add(id);
@@ -596,5 +632,5 @@ function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
     }
     return `${tool.id} (${facts.filter(Boolean).join('; ')})`;
   };
-  return `Tools on this Mac. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
+  return `Tools on this machine. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
 }

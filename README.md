@@ -1,6 +1,6 @@
 # ops-console
 
-Ops Console is a local web app on top of Claude Code. It runs on your Mac, shows how your services are doing, and
+Ops Console is a local web app on top of Claude Code. It runs on your computer (macOS, Linux or Windows), shows how your services are doing, and
 lets a Claude agent work on your code and tools. The agent reproduces a failing route and writes a report. You read
 it. Only after you confirm does the agent fix the code and open a pull request. It is for developers who own services
 in production and want an agent to investigate failures and fix them.
@@ -32,7 +32,7 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   sources besides Datadog, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook and Teams), each with a real signed-in check. CloudWatch logs has no MCP Server: the daemon reads it with the `aws` CLI, and Sessions reach CloudWatch through the AWS Connector. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks, and a Session that used a failing Connection says so.
 - **Set up from a Session.** Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from
-  what it finds in your files, other apps' Keychain items and the databases running on your Mac. Accounts & Privacy
+  what it finds in your files, other apps' Keychain items (macOS) and the databases running on your machine. Accounts & Privacy
   shows whether Full Disk Access and Start at login work.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
   made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
@@ -49,17 +49,21 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
 - **As you.** A run's commands run as you, as in your own terminal, and nothing in a run blocks or asks on the console's
   account ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)). The Access mode is Full by default; pick
   Supervised, Auto-accept edits or Auto to have Claude Code ask before edits and commands.
-- **Secrets are masked.** A password or key the console keeps in the macOS Keychain shows as `[redacted]` on every page,
+- **Secrets are masked.** A password or key the console keeps in the OS secret store shows as `[redacted]` on every page,
   in the transcript, the logs, Terminals output and the text the console posts to a Git host
   ([ADR 0004](docs/adr/0004-secrets-in-keychain.md)).
 - **The console pushes.** It pushes branches, opens pull requests and posts replies with your git access, and records
   what it pushed ([ADR 0002](docs/adr/0002-console-pushes-and-opens-pull-requests.md)).
-- **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the macOS Keychain. The
+- **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the OS secret store. The
   agent's requests go from your Mac to Anthropic; nothing goes to a server the project runs.
 
 ## Install
 
-On macOS 13.5 or later, on Apple silicon or Intel, with no sudo:
+Ops Console runs on macOS 13.5 or later (Apple silicon or Intel), on Linux with glibc (x64 or arm64; Ubuntu 22.04 or
+later is the reference) and on Windows 10 1809 or later (x64). The UI is the same web page in any browser. Neither
+installer needs sudo or an administrator.
+
+macOS and Linux:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh
@@ -67,9 +71,17 @@ ops-console start
 ops-console open
 ```
 
+Windows, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/narrowananth/ops-console/main/install.ps1 | iex
+ops-console start
+ops-console open
+```
+
 `OPS_CONSOLE_VERSION=<version>` installs a given release instead of the latest.
 
-With Homebrew instead:
+On macOS, with Homebrew instead:
 
 ```
 brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console
@@ -86,13 +98,18 @@ Homebrew installs the `ops-console` command. The first command you run installs 
 `brew upgrade` brings the app up to the formula's version on the next command. `ops-console update` still installs the
 newest release. `brew uninstall` removes only the command: run `ops-console uninstall` first to remove the app.
 
-launchd starts the console at login and again if it stops. macOS lists it as Ops Console under System Settings ›
-General › Login Items & Extensions › App Background Activity; keep it switched on there. Several browsers can use
+The OS's Service manager starts the console at login and again if it stops: launchd on macOS, a systemd user unit
+(`ops-console.service`) on Linux and a Task Scheduler task (`ops-console`) on Windows. macOS lists it as Ops Console
+under System Settings › General › Login Items & Extensions › App Background Activity; keep it switched on there. On
+Linux without a systemd user manager, such as in a container, `start` runs it in the background until logout.
+
+Secrets go to the OS's secret store: the login Keychain on macOS, GNOME Keyring or KWallet (the Secret Service) on
+Linux, and Credential Manager on Windows. On Linux one of those has to be running before you save a password. Several browsers can use
 it at once: `ops-console open "Google Chrome"` signs in a browser other than the default.
 
 | Command | What |
 |---|---|
-| `ops-console start` | Start the daemon under launchd and keep it running |
+| `ops-console start` | Start the daemon under the Service manager and keep it running |
 | `ops-console stop` | Stop it until the next `start` |
 | `ops-console status` | Running or stopped, with pid, version, port and health |
 | `ops-console open [app]` | Open the console signed in, in the default browser or the browser app named |
@@ -109,7 +126,7 @@ it at once: `ops-console open "Google Chrome"` signs in a browser other than the
 | `backend/` | NestJS daemon: API, WebSocket, agent runtime, terminals, scheduled jobs; SQLite store |
 | `cli/` | The `ops-console` command |
 | `shared/` | Zod schemas and types both sides import: REST bodies, WebSocket events |
-| `install.sh` | The installer |
+| `install.sh`, `install.ps1` | The installers: macOS and Linux, Windows |
 | `Formula/` | The Homebrew formula, which the release workflow commits |
 | `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |

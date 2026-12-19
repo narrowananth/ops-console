@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// Stands in for Windows' schtasks: `/create /xml` reads the task the CLI wrote (UTF-16), `/run` does what the task's
+// wscript and daemon.vbs would, running daemon.cmd's own lines: its `set` variables, its `cd /d` and its command with
+// output appended to the log. `/end` ends the daemon and waits. State lives in $FAKE_SCHTASKS_STATE; every call is
+// appended to calls.log.
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const state = process.env.FAKE_SCHTASKS_STATE;
+mkdirSync(state, { recursive: true });
+const args = process.argv.slice(2);
+appendFileSync(path.join(state, 'calls.log'), `${args.join(' ')}\n`);
+const taskFile = path.join(state, 'task.json');
+const pidFile = path.join(state, 'pid');
+const task = () => (existsSync(taskFile) ? JSON.parse(readFileSync(taskFile, 'utf8')) : null);
+const save = (value) => writeFileSync(taskFile, JSON.stringify(value));
+const fail = (message) => {
+  console.error(`ERROR: ${message}`);
+  process.exit(1);
+};
+const utf16 = (file) => {
+  const bytes = readFileSync(file);
+  if (bytes[0] !== 0xff || bytes[1] !== 0xfe) fail(`${file} is not UTF-16 with a byte-order mark.`);
+  return bytes.subarray(2).toString('utf16le');
+};
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const flag = (name) => args[args.indexOf(name) + 1];
+
+/** Runs daemon.cmd as cmd would: `set "NAME=value"`, `cd /d "dir"`, then `"program" "arg" >> "log" 2>&1`. */
+const runCmd = (file) => {
+  const env = {};
+  let cwd = process.cwd();
+  let command = null;
+  for (const line of readFileSync(file, 'utf8').split('\r\n')) {
+    const literal = (text) => text.replaceAll('%%', '%');
+    const set = /^set "([^=]+)=(.*)"$/.exec(line);
+    const cd = /^cd \/d "(.*)"$/.exec(line);
+    const run = /^(".*") >> "(.*)" 2>&1$/.exec(line);
+    if (set) env[set[1]] = literal(set[2]);
+    else if (cd) cwd = literal(cd[1]);
+    else if (run) command = { words: [...run[1].matchAll(/"([^"]*)"/g)].map((m) => literal(m[1])), log: literal(run[2]) };
+  }
+  if (!command) fail(`${file} runs nothing.`);
+  const out = openSync(command.log, 'a');
+  const child = spawn(command.words[0], command.words.slice(1), {
+    cwd,
+    env: { ...env, HOME: process.env.HOME },
+    stdio: ['ignore', out, out],
+    detached: true,
+  });
+  writeFileSync(pidFile, String(child.pid));
+  child.unref();
+};
+
+const command = args[0]?.toLowerCase();
+const current = task();
+if (command === '/create') {
+  const xml = utf16(flag('/xml'));
+  const vbs = /<Arguments>\/\/B \/\/NoLogo "([^"]+)"<\/Arguments>/.exec(xml)?.[1];
+  if (!vbs || !xml.includes('<LogonTrigger>')) fail('The task XML is malformed.');
+  if (current && !args.includes('/f')) fail('Cannot create a file when that file already exists.');
+  save({ vbs, enabled: /<Enabled>true<\/Enabled>/.test(xml) });
+  console.log(`SUCCESS: The scheduled task "${flag('/tn')}" has successfully been created.`);
+} else if (!current) {
+  fail('The system cannot find the file specified.');
+} else if (command === '/run') {
+  if (!current.enabled) fail('The task is disabled.');
+  const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : null;
+  if (pid === null || !alive(pid)) {
+    // daemon.vbs: shell.Run """<daemon.cmd>""", 0, True
+    const cmd = /shell\.Run """(.+)""", 0, True/.exec(utf16(current.vbs))?.[1];
+    if (!cmd) fail(`${current.vbs} runs no batch file.`);
+    runCmd(cmd);
+  }
+  console.log(`SUCCESS: Attempted to run the scheduled task "${flag('/tn')}".`);
+} else if (command === '/end') {
+  const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : null;
+  if (pid !== null && alive(pid)) {
+    process.kill(pid, 'SIGTERM');
+    while (alive(pid)) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  rmSync(pidFile, { force: true });
+} else if (command === '/change') {
+  save({ ...current, enabled: args.includes('/enable') });
+} else if (command === '/delete') {
+  rmSync(taskFile, { force: true });
+} else if (command === '/query') {
+  console.log(current.enabled ? 'Ready' : 'Disabled');
+} else {
+  fail(`fake schtasks: unsupported ${args.join(' ')}`);
+}

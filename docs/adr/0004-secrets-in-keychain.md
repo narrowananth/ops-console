@@ -1,4 +1,4 @@
-# Secrets in the Keychain, masked wherever shown
+# Secrets in the OS secret store, masked wherever shown
 
 A password or credential the console stores in the Keychain is never shown in plain text. Wherever it would reach the
 operator, on a page, in the transcript, in a tool's output, in the Action Log, in the Terminals dock's output, in a log
@@ -12,7 +12,13 @@ the value runs, and only what is shown changes. It is the one rule the console h
 Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts and
 `state.db`) are not masked.
 
-Connection passwords, tokens and service-account keys live in the macOS Keychain under the service
+The console keeps secrets in the OS's own secret store, through one adapter on `@napi-rs/keyring`, and calls it the
+Keychain on every OS: the login Keychain on macOS, the Secret Service (GNOME Keyring or KWallet) on Linux and Credential
+Manager on Windows. Credential Manager holds at most 2,560 bytes an item, so on Windows a longer value is split across
+`<key>`, `<key>#1`, `<key>#2` and on, read back whole and deleted together. A Linux machine with no Secret Service running
+refuses to store a secret with `keychain_unavailable`; the console writes no plain-file copy in its place.
+
+Connection passwords, tokens and service-account keys live in the Keychain under the service
 `ops-console`, keyed `connection:<id>`; an MCP Server's env vars are keyed `mcp:<name>`, and beside them `mcp-argv:<name>` holds the exact command the console
 registered for that server, the only one the launcher hands the values to, the GitHub
 Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenkins Connector's `Authorization` header with its API token, the Azure DevOps Connector's personal access token on its token route, and each Google Connector's client and refresh token included; the Loki logs Connector's own Grafana sign-in, the client the console registered and its tokens, is one item keyed
@@ -21,6 +27,9 @@ Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenki
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
 `connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
+
+The handover below is macOS only. On Linux and Windows an item belongs to the user, not to an app, so a new version
+reads it with no handover and no prompt.
 
 Each ad hoc release is a new app, and macOS asks for the login password once per Keychain item an app did not
 create. The previous version's app hands its items over when a new version first starts, and the daemon's reads wait
@@ -40,6 +49,10 @@ account's folder>`, for the Claude sign-in (`claudeAiOauth`) it sends that accou
 token in memory, never writes the item, and has Claude Code refresh a token near its end by reading the account's usage
 under the account's folder. The relay keys it hands runs are made per run, kept in memory only, and refused once the run
 ends; they reach nothing but the relay.
+
+On Linux and Windows Claude Code keeps these sign-ins in `.credentials.json` in its config folder (`~/.claude`, or the
+account's folder) rather than in a store item, and the console reads that file the same way: read only, held in memory
+for the call, never refreshed.
 
 The daemon reads items it did not create: Claude Code's own, `Claude Code-credentials`, or through the Console relay the
 Claude Code home's (named the same way from the home's folder), for the access token Claude Code stored for New Relic's
@@ -62,7 +75,8 @@ so a run can read the copy while the server runs.
 
 A server that signs in by itself keeps its own sign-in, and the console stores nothing for it. Softeria's Microsoft 365
 server, which the Outlook and Teams Connectors each register, runs its own device code sign-in and keeps the tokens in an
-encrypted file (AES-256-GCM). Each Connector has its own file, in `~/Library/Application Support/ms-365-mcp-server/ops-console-outlook/`
+encrypted file (AES-256-GCM). Each Connector has its own file, in `ms-365-mcp-server/ops-console-outlook/` under the OS's app settings folder (`~/Library/Application Support` on macOS,
+`$XDG_CONFIG_HOME` on Linux, `%APPDATA%` on Windows)
 or `ops-console-teams/`, named to the server by `MS365_MCP_TOKEN_CACHE_PATH` and `MS365_MCP_SELECTED_ACCOUNT_PATH` in its
 env, so signing one out leaves the other signed in. Only the file's 32-byte key sits in the login Keychain, in an item
 the server owns and both share. `keytar` is optional for the server: when it does
@@ -101,3 +115,8 @@ file, so that file is the one copy that stays current. A run's commands can read
   through New Relic's API with no CLI.
 - **A New Relic token of the console's own**: New Relic's server takes a client registered for known MCP hosts, so the
   console could not sign in itself. It reads the one Claude Code stored.
+- **A plain file of secrets where no Secret Service runs on Linux**: lets the console run on a headless machine, but any
+  process of the user reads the file and backups carry it, the same reason files lost above. The operator starts GNOME
+  Keyring or KWallet instead.
+- **One secret store of the console's own on every OS**, such as an encrypted file with a master password: the same
+  code everywhere, but a password to type at every start, and a key the console would have to keep somewhere safe anyway.

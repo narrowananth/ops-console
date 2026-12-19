@@ -1,4 +1,4 @@
-import { KEYCHAIN_HANDOVER_MESSAGE, KEYCHAIN_WAIT_MESSAGE } from '@ops-console/shared';
+import { KEYCHAIN_HANDOVER_MESSAGE, KEYCHAIN_WAIT_MESSAGE, type StartAtLogin } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
@@ -36,15 +36,35 @@ function Row({
   );
 }
 
-/** What macOS lets the console do: one row each with where it stands. */
+/** The OS the daemon runs on, from Start at login; macOS until it is read, as most consoles run there. */
+function useDaemonOs(): DaemonOs {
+  return useStartAtLogin().data?.os ?? 'darwin';
+}
+
+type DaemonOs = StartAtLogin['os'];
+
+/** What each OS calls the service manager and the secret store. */
+const SERVICE_MANAGER: Record<DaemonOs, string> = { darwin: 'launchd', linux: 'systemd', win32: 'Task Scheduler' };
+const SECRET_STORE: Record<DaemonOs, string> = {
+  darwin: 'the login Keychain',
+  linux: 'the Secret Service (GNOME Keyring or KWallet)',
+  win32: 'Credential Manager',
+};
+
+/** What the OS lets the console do: one row each with where it stands. */
 export function MachineSection() {
+  const os = useDaemonOs();
+  const mac = os === 'darwin';
   return (
     <div id="on-this-machine" className="scroll-mt-6">
-      <Section title="On this machine" sub="What macOS lets the console do.">
+      <Section
+        title="On this machine"
+        sub={mac ? 'What macOS lets the console do.' : 'What this machine lets the console do.'}
+      >
         <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
           <DiskAccessRow />
-          <StartAtLoginRow />
-          <KeychainRow />
+          <StartAtLoginRow os={os} />
+          <KeychainRow os={os} />
         </ul>
       </Section>
     </div>
@@ -105,10 +125,12 @@ function DiskAccessRow() {
 }
 
 /**
- * Whether launchd starts the daemon at login, as macOS shows it under App Background Activity. Only the installed app
- * does; `pnpm dev` runs the console while it runs.
+ * Whether the service manager starts the daemon at login. On macOS that is launchd, which macOS shows under App
+ * Background Activity; only the installed app starts there, as `pnpm dev` runs the console while it runs. Elsewhere it is
+ * the systemd unit or the scheduled task `ops-console start` writes, with no settings pane to open.
  */
-function StartAtLoginRow() {
+function StartAtLoginRow({ os }: { os: DaemonOs }) {
+  const mac = os === 'darwin';
   const login = useStartAtLogin();
   const openSettings = useOpenLoginItemsSettings();
   const state = login.data;
@@ -132,26 +154,34 @@ function StartAtLoginRow() {
         };
   return (
     <Row name="Start at login" pill={pill}>
-      <span className="text-neutral-700">Runs in the background. macOS lists it under App Background Activity.</span>
+      <span className="text-neutral-700">
+        {mac
+          ? 'Runs in the background. macOS lists it under App Background Activity.'
+          : `Runs in the background. ${SERVICE_MANAGER[os]} starts it when you log in.`}
+      </span>
       {!state.dev_build && !state.on && (
         <span className="text-neutral-700">
-          Switch Ops Console on under App Background Activity in Login Items, then run <code>ops-console start</code>.
+          {mac ? 'Switch Ops Console on under App Background Activity in Login Items, then run ' : 'Run '}
+          <code>ops-console start</code>
+          {mac ? '.' : ' to start it at login again.'}
         </span>
       )}
-      {!state.dev_build && (
+      {!state.dev_build && (mac || !state.on) && (
         <div className="flex gap-2">
-          <Button
-            variant={state.on ? 'secondary' : 'primary'}
-            className="px-3 py-1.25 text-xs"
-            title="Opens System Settings at Login Items & Extensions"
-            onClick={() => openSettings.mutate()}
-          >
-            Open Login Items
-          </Button>
+          {mac && (
+            <Button
+              variant={state.on ? 'secondary' : 'primary'}
+              className="px-3 py-1.25 text-xs"
+              title="Opens System Settings at Login Items & Extensions"
+              onClick={() => openSettings.mutate()}
+            >
+              Open Login Items
+            </Button>
+          )}
           {!state.on && (
             <Button
               className="px-3 py-1.25 text-xs"
-              title="Read it again after you change it in System Settings"
+              title={mac ? 'Read it again after you change it in System Settings' : 'Read it again'}
               disabled={login.isFetching}
               onClick={() => login.refetch()}
             >
@@ -169,8 +199,12 @@ function StartAtLoginRow() {
   );
 }
 
-/** macOS asks before each saved password; a question left unanswered holds up the runs that need it. */
-function KeychainRow() {
+/**
+ * macOS asks before each saved password; a question left unanswered holds up the runs that need it. The Secret Service
+ * and Credential Manager hand them over without asking.
+ */
+function KeychainRow({ os }: { os: DaemonOs }) {
+  const mac = os === 'darwin';
   const read = useKeychainWait();
   const handover = useKeychainHandover();
   const refused = handover.data?.refused === true;
@@ -179,16 +213,22 @@ function KeychainRow() {
   const waiting = wait?.waiting === true;
   const since = wait?.since ? new Date(wait.since).toLocaleTimeString([], { timeStyle: 'short' }) : null;
   const pill = {
-    glyph: read.isPending ? '… checking' : waiting ? `◐ waiting since ${since}` : '◐ asks each time',
+    glyph: read.isPending ? '… checking' : waiting ? `◐ waiting since ${since}` : mac ? '◐ asks each time' : '● ready',
     className: waiting ? 'bg-accent-100 text-accent-700' : 'bg-neutral-200 text-neutral-700',
     tip: waiting
-      ? 'The Mac is asking for the login password. Runs that need a secret fail if it stays unanswered.'
-      : 'macOS asks each time the console reads a saved password.',
+      ? `${mac ? 'The Mac' : SECRET_STORE[os]} is asking for a password. Runs that need a secret fail if it stays unanswered.`
+      : mac
+        ? 'macOS asks each time the console reads a saved password.'
+        : `The console reads saved passwords from ${SECRET_STORE[os]}.`,
   };
   return (
     <Row name="Keychain" pill={pill}>
       <span className="text-neutral-700">
-        {waiting ? `${KEYCHAIN_WAIT_MESSAGE}. Answer it on the Mac.` : 'macOS asks before each saved password.'}
+        {waiting
+          ? `${KEYCHAIN_WAIT_MESSAGE}. Answer it on this machine.`
+          : mac
+            ? 'macOS asks before each saved password.'
+            : `Saved passwords live in ${SECRET_STORE[os]}.`}
       </span>
       {refused && (
         <div role="alert" aria-label="Keychain handover" className="flex flex-col gap-0.5 text-accent-700">

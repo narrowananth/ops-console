@@ -9,7 +9,11 @@ let release: string;
 let nextRelease: string;
 const machines: Machine[] = [];
 
+// The launchd suite; cli-linux.test.ts drives the same commands under systemd.
+const onMac = process.platform === 'darwin';
+
 beforeAll(async () => {
+  if (!onMac) return;
   [release, nextRelease] = await Promise.all([makeRelease('1.0.0'), makeRelease('1.1.0')]);
 });
 
@@ -26,7 +30,7 @@ async function installed(): Promise<Machine> {
 
 const uid = process.getuid?.();
 
-describe('ops-console start', () => {
+describe.runIf(onMac)('ops-console start', () => {
   it('writes a KeepAlive plist pointing at current, bootstraps it and returns once healthy', async () => {
     const m = await installed();
     const result = await opsConsole(m, 'start');
@@ -76,7 +80,7 @@ describe('ops-console start', () => {
   });
 });
 
-describe('ops-console stop and status', () => {
+describe.runIf(onMac)('ops-console stop and status', () => {
   it('reports pid, version, port and health while running, and exits 3 once stopped', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
@@ -102,7 +106,7 @@ describe('ops-console stop and status', () => {
   });
 });
 
-describe('ops-console open', () => {
+describe.runIf(onMac)('ops-console open', () => {
   it('opens the console URL with the token from the runtime file', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
@@ -137,7 +141,7 @@ describe('ops-console open', () => {
   });
 });
 
-describe('ops-console logs', () => {
+describe.runIf(onMac)('ops-console logs', () => {
   it('follows the daemon log', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
@@ -158,7 +162,7 @@ describe('ops-console logs', () => {
   });
 });
 
-describe('ops-console update', () => {
+describe.runIf(onMac)('ops-console update', () => {
   it('installs the latest release and restarts a running daemon on it', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
@@ -193,7 +197,7 @@ describe('ops-console update', () => {
   });
 });
 
-describe('ops-console uninstall', () => {
+describe.runIf(onMac)('ops-console uninstall', () => {
   it('stops the daemon, removes the install, plist and link, and keeps data and logs', async () => {
     const m = await installed();
     await opsConsole(m, 'start');

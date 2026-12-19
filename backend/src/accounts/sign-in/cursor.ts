@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
 import { type CursorCommand, cursorEnv, findCursorAgent } from '../../agent/drivers/cursor-cli';
+import { spawnProgram } from '../../common/platform';
 import {
   type PendingSignIn,
   type ProviderSignIn,
@@ -21,7 +21,7 @@ async function cliOf(endpoints: SignInEndpoints | undefined): Promise<CursorComm
   return findCursorAgent();
 }
 
-const missing = () => new ToolMissingError("Cursor's CLI, cursor-agent, is not installed on this Mac");
+const missing = () => new ToolMissingError("Cursor's CLI, cursor-agent, is not installed on this machine");
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal's colour codes and hyperlink wrappers
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]|\u001b\]8;[^\u0007\u001b]*(\u0007|\u001b\\)/g;
@@ -36,7 +36,7 @@ const addressIn = (text: string): string | null =>
 /** What `cursor-agent <args>` printed, in the account's folder; rejects when it fails. */
 function runCli(cli: CursorCommand, args: string[], home: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cli.command, [...cli.args, ...args], {
+    const child = spawnProgram(cli.command, [...cli.args, ...args], {
       env: { ...process.env, ...cursorEnv(home) },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: CLI_MS,
@@ -83,7 +83,7 @@ export const CURSOR_SIGN_IN: ProviderSignIn = {
     if (cli === null) throw missing();
     const home = options.home;
     if (home === undefined) throw new Error('a Cursor sign-in needs its account folder');
-    const child = spawn(cli.command, [...cli.args, 'login'], {
+    const child = spawnProgram(cli.command, [...cli.args, 'login'], {
       env: { ...process.env, ...cursorEnv(home), NO_OPEN_BROWSER: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

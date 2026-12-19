@@ -1,11 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
 import { ErrorCode, type McpOAuthClient } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { execProgram, programCommand, spawnProgram } from '../common/platform';
 import { loadPty } from '../common/pty';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 export const CLAUDE_CLI = Symbol('CLAUDE_CLI');
 
@@ -148,7 +147,10 @@ export class ClaudeCli {
     const env = Object.fromEntries(
       Object.entries(claudeEnv(configDir)).filter((entry): entry is [string, string] => entry[1] !== undefined),
     );
-    const login = pty.spawn(this.bin, ['mcp', 'login', name], { cols: 120, rows: 30, env });
+    const command = programCommand(this.bin, ['mcp', 'login', name], process.platform, env);
+    // node-pty quotes an argument list itself; a cmd.exe line, already escaped, goes as one string.
+    const args = command.windowsVerbatimArguments ? command.args.join(' ') : command.args;
+    const login = pty.spawn(command.file, args, { cols: 120, rows: 30, env });
     const stop = () => login.kill();
     const timer = setTimeout(stop, LOGIN_TIMEOUT_MS);
     signal.addEventListener('abort', stop, { once: true });
@@ -176,7 +178,7 @@ export class ClaudeCli {
 
   /**
    * Starts Anthropic's sign-in. It ends when someone finishes it, or on `signal` or the timeout. With `openBrowser`
-   * the CLI opens a browser tab on this Mac. Without it, the sign-in goes through the link the CLI prints, which
+   * the CLI opens a browser tab on this machine. Without it, the sign-in goes through the link the CLI prints, which
    * works in any browser. Anthropic then shows a one-time code that goes back to the CLI through `sendCode`.
    */
   authLogin(
@@ -186,7 +188,7 @@ export class ClaudeCli {
   ): AuthLogin {
     // The CLI runs `$BROWSER <url>` in place of `open`; `true` does nothing.
     const env = openBrowser ? claudeEnv(configDir) : { ...claudeEnv(configDir), BROWSER: 'true' };
-    const child = spawn(this.bin, ['auth', 'login', '--claudeai'], { env, signal, timeout: timeoutMs });
+    const child = spawnProgram(this.bin, ['auth', 'login', '--claudeai'], { env, signal, timeout: timeoutMs });
     child.on('error', () => {});
     child.stdin.on('error', () => {});
     // Only a sign-in through the link takes a pasted code.

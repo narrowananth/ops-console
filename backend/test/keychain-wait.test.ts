@@ -13,7 +13,7 @@ import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeProbe } from './fakes/probe';
 
-const MESSAGE = "Keychain is waiting for the Mac's password prompt";
+const MESSAGE = 'Keychain is waiting for its password prompt';
 
 /** The login Keychain, answering from memory until `hang` is set; then the Mac waits for a password nobody types. */
 class PromptingKeychain {

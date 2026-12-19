@@ -204,6 +204,12 @@ export class SecurityCliKeychain implements LocalKeychain {
   }
 
   private check(): void {
-    if (process.platform !== 'darwin') throw new ApiError(409, ErrorCode.InvalidState, 'the Keychain is macOS only');
+    if (process.platform !== 'darwin') {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        "Reading other apps' passwords from the Keychain works only on macOS: ask for the secret with request_secret",
+      );
+    }
   }
 }

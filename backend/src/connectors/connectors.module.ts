@@ -1,8 +1,8 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { CONNECTOR_SERVERS, ConnectorId } from '@ops-console/shared';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
-import { FOLDER_PICKER, type FolderPicker, MacFolderPicker } from '../repos/folder-picker';
-import { CLAUDE_CREDENTIALS, type ClaudeCredentials, MacClaudeCredentials } from './claude-credentials';
+import { FOLDER_PICKER, type FolderPicker, SystemFolderPicker } from '../repos/folder-picker';
+import { CLAUDE_CREDENTIALS, type ClaudeCredentials, systemClaudeCredentials } from './claude-credentials';
 import { CONNECTOR_TOOLS, type ConnectorTools } from './connector-tools';
 import { ConnectorsController } from './connectors.controller';
 import { ConnectorsService } from './connectors.service';
@@ -45,9 +45,9 @@ export class ConnectorsModule {
               config.grafanaSignInMs,
             ),
         },
-        { provide: CLAUDE_CREDENTIALS, useValue: config.claudeCredentials ?? new MacClaudeCredentials() },
+        { provide: CLAUDE_CREDENTIALS, useValue: config.claudeCredentials ?? systemClaudeCredentials() },
         { provide: HOSTED_HOSTS, useValue: hosts },
-        { provide: FOLDER_PICKER, useValue: config.folderPicker ?? new MacFolderPicker() },
+        { provide: FOLDER_PICKER, useValue: config.folderPicker ?? new SystemFolderPicker() },
         { provide: MICROSOFT_365, useValue: config.microsoft365 ?? new NpxMicrosoft365() },
         HostedServers,
         ConnectorsService,

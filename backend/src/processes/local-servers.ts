@@ -63,6 +63,8 @@ export class LsofScanner implements LocalServerScanner {
   }
 
   private async read(maxAgeMs: number): Promise<ListeningServer[]> {
+    // Windows has no `lsof`, and no way to read another process's folder: no server is found there.
+    if (process.platform === 'win32') return [];
     const listeners = parseListeners(await output('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn']));
     const byPort = new Map<number, (typeof listeners)[number]>();
     for (const listener of listeners) {

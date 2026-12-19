@@ -40,13 +40,13 @@ function optionTitle(agent: Agent, via: SignInVia): string {
   if (agent === Agent.Claude) {
     return via === SignInVia.Link
       ? "Get a link to sign in from any browser, yours or someone else's, then paste back the code Anthropic shows"
-      : "Open Anthropic's sign-in in a browser tab on this Mac";
+      : "Open Anthropic's sign-in in a browser tab on this machine";
   }
   switch (via) {
     case SignInVia.Browser:
       return `Open ${name}'s sign-in page in a new tab of this browser`;
     case SignInVia.Link:
-      return `Get ${name}'s sign-in page to open on any device, this Mac or another`;
+      return `Get ${name}'s sign-in page to open on any device, this machine or another`;
     case SignInVia.ApiKey:
       return `Save an API key from ${name}'s platform; the console checks it once before keeping it`;
   }
@@ -74,13 +74,13 @@ export type SignInDialogState = {
   via: SignInVia;
   /** The browser sign-in found its loopback port taken: the daemon's message. */
   portBusy?: string;
-  /** The sign-in takes an OAuth client secret and none is saved on this Mac yet. */
+  /** The sign-in takes an OAuth client secret and none is saved on this machine yet. */
   needsSecret?: boolean;
-  /** The agent's CLI is not installed on this Mac yet (Cursor's `cursor-agent`). */
+  /** The agent's CLI is not installed on this machine yet (Cursor's `cursor-agent`). */
   needsTool?: boolean;
 };
 
-/** The CLI an agent's sign-in and runs need on this Mac, which the console installs with Homebrew. */
+/** The CLI an agent's sign-in and runs need on this machine, which the console installs with Homebrew. */
 const AGENT_TOOL: Partial<Record<Agent, { id: LocalToolId; name: string; formula: string }>> = {
   [Agent.Cursor]: { id: 'cursor-agent', name: 'cursor-agent', formula: 'brew install --cask cursor-cli' },
 };
@@ -344,7 +344,7 @@ function ApiKeyForm({ agent, onSave }: { agent: Agent; onSave: (key: string) => 
     >
       <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
         {AGENT_NAME[agent]} has no sign-in: the console runs on an API key. It checks the key with one read-only
-        request, then keeps it in the macOS Keychain. It never comes back to this page.
+        request, then keeps it in the Keychain. It never comes back to this page.
       </p>
       <div className="flex gap-2">
         <input
@@ -392,8 +392,8 @@ function ClientSecretForm({ agent, onSave }: { agent: Agent; onSave: (secret: st
     >
       <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
         {AGENT_NAME[agent]} signs in with Google through a published OAuth client, and Google wants its client secret
-        too. Enter it once: the console keeps it in the macOS Keychain after the first sign-in and uses it for every
-        sign-in after.{source && ` It is in ${source.where}.`}
+        too. Enter it once: the console keeps it in the Keychain after the first sign-in and uses it for every sign-in
+        after.{source && ` It is in ${source.where}.`}
       </p>
       <div className="flex gap-2">
         <input
@@ -445,7 +445,7 @@ function ToolInstall({ agent, onReady }: { agent: Agent; onReady: () => void }) 
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
-        {AGENT_NAME[agent]} signs in and runs through its own CLI, <code>{tool.name}</code>, which this Mac does not
+        {AGENT_NAME[agent]} signs in and runs through its own CLI, <code>{tool.name}</code>, which this machine does not
         have yet. Install puts it in with Homebrew (<code>{tool.formula}</code>).
       </p>
       {busy && (
@@ -490,7 +490,7 @@ function LinkSteps({ account, url }: { account: ClaudeAccount; url: string }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <div className="text-[13px] font-semibold">Open the sign-in page, on this Mac or any device</div>
+        <div className="text-[13px] font-semibold">Open the sign-in page, on this machine or any device</div>
         <CopyRow label="Copy the address" value={url}>
           <Address url={url} />
         </CopyRow>
@@ -675,7 +675,7 @@ export function ProviderSignInDialog({
           {state.portBusy}
         </p>
         <p className="m-0 text-[13px] text-neutral-700">
-          A sign-in link works without that port: open its page on this Mac or any device.
+          A sign-in link works without that port: open its page on this machine or any device.
         </p>
         <Button
           variant="primary"
@@ -735,8 +735,8 @@ export function ProviderSignInDialog({
     body = (
       <div className="flex flex-col gap-3">
         <p className="m-0 text-[13px] leading-relaxed text-neutral-700">
-          Open {name}'s sign-in page in this browser and finish there. The page comes back to this Mac, and the account
-          signs in.
+          Open {name}'s sign-in page in this browser and finish there. The page comes back to this machine, and the
+          account signs in.
         </p>
         <OpenPage url={link.url}>Open sign-in page</OpenPage>
       </div>

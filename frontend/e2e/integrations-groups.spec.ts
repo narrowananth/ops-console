@@ -134,7 +134,7 @@ test('groups show their Connectors, the Mac and the added servers, each category
     ['Code & tickets', 2],
     ['Logs & monitoring', 2],
     ['Chat', 1],
-    ['On this Mac', 2],
+    ['On this machine', 2],
     ['Other MCP servers', 1],
   ] as const) {
     await expect(categories.getByRole('button', { name: `${label} ${count}`, exact: true })).toBeVisible();
@@ -146,7 +146,7 @@ test('groups show their Connectors, the Mac and the added servers, each category
   await expect(main.getByRole('list', { name: 'Code & tickets' }).getByRole('listitem')).toHaveCount(2);
   await expect(main.getByRole('list', { name: 'Logs & monitoring' }).getByRole('listitem')).toHaveCount(2);
   await expect(main.getByRole('list', { name: 'Chat' }).getByRole('listitem', { name: 'Slack' })).toBeVisible();
-  await expect(main.getByRole('list', { name: 'On this Mac' }).getByRole('listitem')).toHaveCount(2);
+  await expect(main.getByRole('list', { name: 'On this machine' }).getByRole('listitem')).toHaveCount(2);
   // A Connector's server is its card, not a card of its own.
   await expect(main.getByRole('list', { name: 'Other MCP servers' }).getByRole('listitem')).toHaveText([/fetch/]);
 });
@@ -158,10 +158,10 @@ test('picking a category shows only its group, and All shows every group again',
   await expect(page).toHaveURL(/group=logs/);
   await expect(main.getByRole('list', { name: 'Logs & monitoring' })).toBeVisible();
   await expect(main.getByRole('list', { name: 'Code & tickets' })).toHaveCount(0);
-  await expect(main.getByRole('list', { name: 'On this Mac' })).toHaveCount(0);
+  await expect(main.getByRole('list', { name: 'On this machine' })).toHaveCount(0);
 
-  await categories.getByRole('button', { name: /^On this Mac/ }).click();
-  await expect(main.getByRole('list', { name: 'On this Mac' })).toBeVisible();
+  await categories.getByRole('button', { name: /^On this machine/ }).click();
+  await expect(main.getByRole('list', { name: 'On this machine' })).toBeVisible();
   await expect(main.getByRole('list', { name: 'Logs & monitoring' })).toHaveCount(0);
 
   await categories.getByRole('button', { name: 'All', exact: true }).click();

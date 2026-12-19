@@ -35,8 +35,19 @@ const MARK = '__OPS_CONSOLE_ENV__';
 const CAPTURE_TIMEOUT_MS = 15_000;
 const MAX_ENTRIES = 32;
 
-/** What a shell gets from the daemon before its rc files run; the shell adds PATH and the rest. */
-export function baseEnv(shell: string): Env {
+/** The daemon's whole environment: on Windows, where there is no login shell, a shell starts from that. */
+function plainEnv(): Env {
+  const env: Env = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  return env;
+}
+
+/**
+ * What a shell gets from the daemon before its rc files run; the shell adds PATH and the rest. Windows has no login
+ * shell to build them, so there it gets the daemon's environment, which the user's own already is.
+ */
+export function baseEnv(shell: string, platform: string = process.platform): Env {
+  if (platform === 'win32') return { ...plainEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   const env: Env = { SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const key of ['HOME', 'USER', 'LOGNAME', 'LANG']) {
     const value = process.env[key];
@@ -108,8 +119,12 @@ export class LoginEnv {
   private readonly entries = new Map<string, Entry>();
   private readonly reading = new Map<string, Promise<void>>();
 
-  /** The environment for a command in `folder`, or null while it is being read: the caller runs the login shell itself. */
-  async get(shell: string, folder: string): Promise<Env | null> {
+  /**
+   * The environment for a command in `folder`, or null while it is being read: the caller runs the login shell itself.
+   * On Windows, with no POSIX shell to read it from, the daemon's own environment at once.
+   */
+  async get(shell: string, folder: string, platform: string = process.platform): Promise<Env | null> {
+    if (platform === 'win32') return plainEnv();
     const key = `${shell}\0${folder}`;
     const stamp = await signature(folder);
     const entry = this.entries.get(key);

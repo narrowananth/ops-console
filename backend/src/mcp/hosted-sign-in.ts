@@ -63,7 +63,7 @@ const REFUSING = new Set(['invalid_client_metadata', 'unapproved_software_statem
 /** A callback `error` that says the server will not take the console's client. */
 const REFUSED_AT_CALLBACK = new Set(['unauthorized_client', 'invalid_client']);
 
-/** A sign-in page the browser may open: https anywhere, or http on this Mac. */
+/** A sign-in page the browser may open: https anywhere, or http on this machine. */
 export function openable(page: string): boolean {
   try {
     const url = new URL(page);
@@ -194,7 +194,7 @@ const base64url = (data: Buffer) => data.toString('base64url');
 
 /**
  * One Daemon sign-in to a hosted MCP server, kept in one Keychain item (ADR 0004): the client the console registered,
- * its tokens and the address they belong to. The sign-in runs the MCP SDK's OAuth client to a loopback page on this Mac
+ * its tokens and the address they belong to. The sign-in runs the MCP SDK's OAuth client to a loopback page on this machine
  * that lives for one callback (ADR 0003). The daemon is the only writer of the item: every refresh goes through
  * `accessToken`, one at a time, so a refresh token the server rotates is never spent twice.
  */

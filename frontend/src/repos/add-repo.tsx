@@ -36,7 +36,7 @@ function Tile({ icon, title, hint, children }: { icon: ReactNode; title: string;
   );
 }
 
-/** The top folder of a git repository on this Mac, picked in the Finder's dialog. */
+/** The top folder of a git repository on this machine, picked in the Finder's dialog. */
 function LocalFolderTile() {
   const importRepo = useImportRepo();
   const pick = usePickFolder();
@@ -49,7 +49,7 @@ function LocalFolderTile() {
   return (
     <Tile icon={<FolderIcon size={18} />} title="Local folder">
       <p className="m-0 text-xs leading-relaxed text-neutral-700">
-        The top folder of a git repository on this Mac. Hold{' '}
+        The top folder of a git repository on this machine. Hold{' '}
         <kbd className="rounded border border-b-2 border-divider bg-card px-1.5 font-mono text-[11px]">⌘</kbd> to pick
         several at once. Sessions then run in it, on its branches.
       </p>
@@ -225,7 +225,7 @@ function GitUrlTile() {
                 type="button"
                 onClick={chooseFolder}
                 disabled={cloning || pick.isPending}
-                title="Every clone goes here. Saved on this Mac: it stays after restarts and updates until you change it. Click to choose another folder."
+                title="Every clone goes here. Saved on this machine: it stays after restarts and updates until you change it. Click to choose another folder."
                 className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-l-lg border-0 bg-transparent px-3 py-1 font-mono text-xs text-text hover:bg-neutral-200 disabled:cursor-default"
               >
                 <FolderIcon size={14} />
@@ -314,13 +314,13 @@ function GitUrlTile() {
   );
 }
 
-/** The two ways to bring a repository in: a folder already on this Mac, or an address on a Git host. */
+/** The two ways to bring a repository in: a folder already on this machine, or an address on a Git host. */
 export function AddRepo() {
   return (
     <section aria-label="Add a repo" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="m-0 text-[15px] font-extrabold tracking-tight">Add a repo</h2>
-        <p className="m-0 text-xs text-neutral-700">A folder on this Mac, or an address on a Git host</p>
+        <p className="m-0 text-xs text-neutral-700">A folder on this machine, or an address on a Git host</p>
       </div>
       <div className="grid gap-4 lg:grid-cols-[5fr_7fr]">
         <LocalFolderTile />
