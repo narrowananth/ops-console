@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isConsolePort } from '../browser/addresses';
+import { type Listener, procCwd, readListeners } from '../common/listeners';
 import { output } from './command';
 import { processTable } from './process-tree';
 
@@ -63,8 +64,7 @@ export class LsofScanner implements LocalServerScanner {
   }
 
   private async read(maxAgeMs: number): Promise<ListeningServer[]> {
-    // Windows has no `lsof`, and no way to read another process's folder: no server is found there.
-    if (process.platform === 'win32') return [];
+    if (process.platform !== 'darwin') return this.readElsewhere(maxAgeMs);
     const listeners = parseListeners(await output('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn']));
     const byPort = new Map<number, (typeof listeners)[number]>();
     for (const listener of listeners) {
@@ -86,5 +86,31 @@ export class LsofScanner implements LocalServerScanner {
       process: names.get(listener.pid) || listener.command,
       folder: cwds.get(listener.pid) ?? '',
     }));
+  }
+
+  /**
+   * Linux and Windows: the listeners from `ss` or `Get-NetTCPConnection`. On Linux each folder comes from `/proc`;
+   * Windows shows no other process's folder, so there a server is the Session's through the process tree only.
+   */
+  private async readElsewhere(maxAgeMs: number): Promise<ListeningServer[]> {
+    const byPort = new Map<number, Listener>();
+    // A machine with neither `ss` nor `lsof`, such as a bare container, lists no server.
+    for (const listener of await readListeners().catch(() => [])) {
+      // A socket the OS does not say the owner of is no Session's.
+      if (listener.pid === 0) continue;
+      const loopback = LOOPBACK_HOSTS.has(listener.address) || listener.address.startsWith('127.');
+      if (loopback && !isConsolePort(listener.port) && !byPort.has(listener.port)) byPort.set(listener.port, listener);
+    }
+    if (byPort.size === 0) return [];
+    const table = await processTable(maxAgeMs).catch(() => []);
+    const names = new Map(table.map((entry) => [entry.pid, path.basename(entry.command)]));
+    return Promise.all(
+      [...byPort.entries()].map(async ([port, listener]) => ({
+        port,
+        pid: listener.pid,
+        process: names.get(listener.pid) || listener.command,
+        folder: process.platform === 'linux' ? await procCwd(listener.pid) : '',
+      })),
+    );
   }
 }

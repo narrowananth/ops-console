@@ -1,6 +1,6 @@
 #!/bin/sh
-# The ops-console command Homebrew installs. It installs the formula's version of the app into ~/.ops-console, then
-# runs the installed command.
+# The ops-console command Homebrew installs, on macOS and on Linux. It installs the formula's version of the app into
+# ~/.ops-console, then runs the installed command.
 set -eu
 self=$0
 while [ -L "$self" ]; do
@@ -34,7 +34,7 @@ fi
 
 if [ -n "$check" ] && { [ -z "$installed" ] || newer "$formula_version" "$installed"; }; then
   # The install script picks the arm64 build in a Rosetta shell, but an Intel Homebrew on an Apple silicon Mac holds
-  # the x64 tarball.
+  # the x64 tarball. Only a Mac's formula holds a darwin tarball, so Linux never reaches this.
   if ls "$release"/ops-console-darwin-x64.tar.gz >/dev/null 2>&1 && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
     say "this Homebrew is the Intel one; install the native Homebrew in /opt/homebrew and run brew install again"
     exit 1

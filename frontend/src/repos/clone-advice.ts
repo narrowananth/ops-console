@@ -8,10 +8,10 @@ export function cloneAdvice(message: string): string | null {
       message,
     )
   ) {
-    return 'That repository is private and git has no saved login for it. Set up a git credential helper (macOS Keychain) and clone once from a terminal, or use the SSH address.';
+    return 'That repository is private and git has no saved login for it. Set up a git credential helper (the Keychain on macOS, Git Credential Manager on Windows, libsecret on Linux) and clone once from a terminal, or use the SSH address.';
   }
   if (/publickey|host key verification failed|could not read from remote repository/i.test(message)) {
-    return 'Your Mac’s SSH key is not allowed on that repository, or ssh has no key loaded. Try ssh -T git@host in a terminal, or use the HTTPS address if a credential helper is set up.';
+    return 'This machine’s SSH key is not allowed on that repository, or ssh has no key loaded. Try ssh -T git@host in a terminal, or use the HTTPS address if a credential helper is set up.';
   }
   if (/could not create (work tree )?dir|leading directories|no such file or directory/i.test(message)) {
     return 'The clone folder is not reachable, for example a drive that is not plugged in. Plug it in, or choose another folder: the new one is saved in its place.';

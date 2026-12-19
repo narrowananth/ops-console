@@ -408,3 +408,17 @@ test('the side tab has On this Mac with the nine tools and Used by Connectors wi
   await expect(page.getByRole('region', { name: 'On this machine' })).toBeVisible();
   await expect(programsSection(page)).toBeVisible();
 });
+
+test('on Linux with no Homebrew, a tool says to install Homebrew instead of an Install button, and Install missing leaves it out', async ({
+  page,
+}) => {
+  const linux = list({ docker: {}, helm: {}, aws: {}, gcloud: {}, az: {}, nginx: {}, tofu: {} }).map((tool) =>
+    tool.id === 'kubectl' || tool.id === 'terraform'
+      ? { ...tool, installable: false, hint: 'Install Homebrew on Linux from brew.sh, then Install' }
+      : tool,
+  );
+  const { section, row } = await openIntegrations(page, () => linux);
+  await expect(row('kubectl')).toContainText('Install Homebrew on Linux from brew.sh, then Install');
+  await expect(row('kubectl').getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: /^Install \d+ missing$/ })).toHaveCount(0);
+});

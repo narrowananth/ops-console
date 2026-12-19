@@ -185,13 +185,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Render the formula
+      # The formula carries the macOS and Linux tarballs; the Scoop manifest, Windows' equivalent, the zip.
+      - name: Render the formula and the Scoop manifest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt
           node scripts/homebrew/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console.rb
+          node scripts/scoop/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console.json
       - name: Check the formula from a local tap before it reaches main
         run: |
           set -eu
@@ -207,18 +209,19 @@ jobs:
         with:
           ref: main
           path: main
-      - name: Commit the formula to main
+      - name: Commit the formula and the Scoop manifest to main
         run: |
           set -eu
-          mkdir -p main/Formula
+          mkdir -p main/Formula main/bucket
           cp ops-console.rb main/Formula/ops-console.rb
+          cp ops-console.json main/bucket/ops-console.json
           cd main
-          git add Formula/ops-console.rb
+          git add Formula/ops-console.rb bucket/ops-console.json
           if git diff --cached --quiet; then
-            echo "Formula/ops-console.rb already holds ${GITHUB_REF_NAME}"
+            echo "Formula/ops-console.rb and bucket/ops-console.json already hold ${GITHUB_REF_NAME}"
             exit 0
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "Chore: ops-console formula ${GITHUB_REF_NAME#v}"
+            commit -m "Chore: ops-console formula and Scoop manifest ${GITHUB_REF_NAME#v}"
           git pull --rebase origin main
           git push origin HEAD:main

@@ -8,6 +8,7 @@ import {
   useKeychainWait,
   useOpenDiskAccessSettings,
   useOpenLoginItemsSettings,
+  useSetStartAtLogin,
   useStartAtLogin,
 } from '../lib/queries';
 
@@ -133,6 +134,7 @@ function StartAtLoginRow({ os }: { os: DaemonOs }) {
   const mac = os === 'darwin';
   const login = useStartAtLogin();
   const openSettings = useOpenLoginItemsSettings();
+  const turn = useSetStartAtLogin();
   const state = login.data;
   if (!state || state.on === null) return null;
   const pill = state.dev_build
@@ -159,14 +161,29 @@ function StartAtLoginRow({ os }: { os: DaemonOs }) {
           ? 'Runs in the background. macOS lists it under App Background Activity.'
           : `Runs in the background. ${SERVICE_MANAGER[os]} starts it when you log in.`}
       </span>
-      {!state.dev_build && !state.on && (
+      {mac && !state.dev_build && !state.on && (
         <span className="text-neutral-700">
-          {mac ? 'Switch Ops Console on under App Background Activity in Login Items, then run ' : 'Run '}
-          <code>ops-console start</code>
-          {mac ? '.' : ' to start it at login again.'}
+          Switch Ops Console on under App Background Activity in Login Items, then run <code>ops-console start</code>.
         </span>
       )}
-      {!state.dev_build && (mac || !state.on) && (
+      {!mac && (
+        <div className="flex gap-2">
+          <Button
+            variant={state.on ? 'secondary' : 'primary'}
+            className="px-3 py-1.25 text-xs"
+            title={
+              state.on
+                ? 'The console keeps running now and does not start at your next login'
+                : 'The console starts at your next login, and again if it stops'
+            }
+            disabled={turn.isPending}
+            onClick={() => turn.mutate(!state.on)}
+          >
+            {state.on ? 'Turn off' : 'Turn on'}
+          </Button>
+        </div>
+      )}
+      {mac && !state.dev_build && (
         <div className="flex gap-2">
           {mac && (
             <Button
@@ -181,7 +198,7 @@ function StartAtLoginRow({ os }: { os: DaemonOs }) {
           {!state.on && (
             <Button
               className="px-3 py-1.25 text-xs"
-              title={mac ? 'Read it again after you change it in System Settings' : 'Read it again'}
+              title="Read it again after you change it in System Settings"
               disabled={login.isFetching}
               onClick={() => login.refetch()}
             >
@@ -190,9 +207,9 @@ function StartAtLoginRow({ os }: { os: DaemonOs }) {
           )}
         </div>
       )}
-      {openSettings.error && (
+      {(openSettings.error ?? turn.error) && (
         <div role="alert" className="text-accent-700">
-          {openSettings.error.message}
+          {(openSettings.error ?? turn.error)?.message}
         </div>
       )}
     </Row>

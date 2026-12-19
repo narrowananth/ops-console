@@ -1,3 +1,4 @@
+import type { StartAtLogin } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -15,6 +16,7 @@ import { Button } from '../components/ui/button';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
+import { useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
@@ -37,11 +39,26 @@ export function GeneralPane() {
   );
 }
 
+type DaemonOs = StartAtLogin['os'];
+
+/** Where each OS lets the operator allow a browser's notifications, and what it calls holding them back. */
+const OS_NOTIFICATIONS: Record<DaemonOs, { settings: string; quiet: string; system: string }> = {
+  darwin: { settings: "your Mac's System Settings › Notifications", quiet: 'Focus', system: 'your Mac' },
+  linux: {
+    settings:
+      "your desktop's notification settings (Settings › Notifications in GNOME, System Settings › Notifications in KDE)",
+    quiet: 'Do Not Disturb',
+    system: 'your desktop',
+  },
+  win32: { settings: 'Windows Settings › System › Notifications', quiet: 'Do not disturb', system: 'Windows' },
+};
+
 /** What the browser's permission means for the alerts, in a line. It is kept per address, so the dev copy has its own. */
-function permissionText(permission: AlertPermission): string {
+function permissionText(permission: AlertPermission, os: DaemonOs): string {
+  const { settings, quiet } = OS_NOTIFICATIONS[os];
   switch (permission) {
     case 'allowed':
-      return `Allowed for ${location.host}. An alert shows while this console is open in a tab you are not looking at, so none shows while you are on this page. If a test shows nothing, check your Mac's System Settings › Notifications for this browser, and Focus.`;
+      return `Allowed for ${location.host}. An alert shows while this console is open in a tab you are not looking at, so none shows while you are on this page. If a test shows nothing, check ${settings} for this browser, and ${quiet}.`;
     case 'blocked':
       return `Blocked in this browser for ${location.host}, so no alert below can show. Allow notifications for this site in the browser's site settings.`;
     case 'not-asked':
@@ -51,10 +68,11 @@ function permissionText(permission: AlertPermission): string {
   }
 }
 
-function testedText(result: TestAlertResult): string {
+function testedText(result: TestAlertResult, os: DaemonOs): string {
+  const { settings, quiet, system } = OS_NOTIFICATIONS[os];
   switch (result) {
     case 'sent':
-      return 'Sent. If nothing appeared, your Mac is holding it back: open System Settings › Notifications, allow this browser, and check that no Focus is on.';
+      return `Sent. If nothing appeared, ${system} is holding it back: open ${settings}, allow this browser, and check that ${quiet} is off.`;
     case 'blocked':
       return 'The browser did not allow the alert. Allow notifications for this site in the browser, then send a test again.';
     case 'unsupported':
@@ -110,6 +128,8 @@ function NotificationsSection() {
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
   const alerts = useDesktopAlerts();
   const permission = useAlertPermission();
+  // The browser runs on the daemon's machine (ADR 0003); macOS until it is read.
+  const os = useStartAtLogin().data?.os ?? 'darwin';
   const [tested, setTested] = useState<TestAlertResult | null>(null);
   const anyOn = alerts.needs || alerts.ends || alerts.health;
   const hear = () => {
@@ -169,7 +189,7 @@ function NotificationsSection() {
             />
           </NotifyRow>
         </div>
-        <NotifyRow title="Alert status" text={permissionText(permission)}>
+        <NotifyRow title="Alert status" text={permissionText(permission, os)}>
           <Button
             className="px-3 py-1.25 text-xs"
             title="Show one alert now, to see that this browser and your Mac let it through"
@@ -188,7 +208,7 @@ function NotificationsSection() {
         )}
         {tested !== null && (
           <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
-            {testedText(tested)}
+            {testedText(tested, os)}
           </p>
         )}
         {alerts.refused && (

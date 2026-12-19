@@ -16,7 +16,7 @@ function hold(ms: number): void {
 }
 
 describe('the stall warning', () => {
-  it('warns of a stall while the Mac was awake', async () => {
+  it('warns of a stall while the machine was awake', async () => {
     const warned: string[] = [];
     stops.push(watchLoopLag((message) => warned.push(message), { everyMs: 1_000, lastSleep: async () => null }));
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -50,5 +50,28 @@ describe('the stall warning', () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(warned).toEqual([]);
+  });
+
+  it('says nothing on any OS when the wall clock ran ahead of the monotonic one, as it does through a sleep', async () => {
+    const warned: string[] = [];
+    let checked = 0;
+    // Each read of the wall clock after the first is two seconds on: a sleep the monotonic clock did not count.
+    let reads = 0;
+    const wall = () => Date.now() + (reads++ > 0 ? 2_000 : 0);
+    stops.push(
+      watchLoopLag((message) => warned.push(message), {
+        everyMs: 1_000,
+        lastSleep: async () => {
+          checked += 1;
+          return null;
+        },
+        clocks: { wall, monotonic: () => performance.now() },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    hold(400);
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    expect(warned).toEqual([]);
+    expect(checked).toBe(0);
   });
 });

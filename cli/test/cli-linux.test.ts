@@ -49,6 +49,30 @@ describe.runIf(onLinux)('on Linux with a systemd user manager', () => {
     expect((await opsConsole(m, 'status')).code).toBe(0);
   });
 
+  it("hands the desktop session's display and bus to the user manager, so the daemon reaches the desktop", async () => {
+    const m = await installed({ DISPLAY: ':1', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' });
+    delete m.env.WAYLAND_DISPLAY;
+    delete m.env.XAUTHORITY;
+
+    expect((await opsConsole(m, 'start')).code).toBe(0);
+
+    const jobEnv = JSON.parse(await readFile(path.join(m.home, '.fake-systemctl/job-env.json'), 'utf8'));
+    expect(jobEnv).toMatchObject({ DISPLAY: ':1', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' });
+    expect(jobEnv).not.toHaveProperty('XAUTHORITY');
+  });
+
+  it('imports the session again when update restarts the unit', async () => {
+    const m = await installed({ DISPLAY: ':1' });
+    await opsConsole(m, 'start');
+    m.env.DISPLAY = ':2';
+
+    m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
+    expect((await opsConsole(m, 'update')).code).toBe(0);
+
+    const jobEnv = JSON.parse(await readFile(path.join(m.home, '.fake-systemctl/job-env.json'), 'utf8'));
+    expect(jobEnv.DISPLAY).toBe(':2');
+  });
+
   it('stops and disables the unit, and status then says stopped', async () => {
     const m = await installed();
     await opsConsole(m, 'start');

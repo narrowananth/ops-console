@@ -27,6 +27,7 @@ import {
   HealthStatus,
   isGoogleConnector,
   jenkinsServer,
+  type LocalToolId,
   type LogGroupPick,
   type LogSetup,
   type McpServer,
@@ -50,6 +51,8 @@ import { StartupRecovery } from '../common/recovery';
 import { connectors, healthChecks, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
+import { MachineHost, onPath } from '../machine/local-tools';
+import { installRoute } from '../machine/package-manager';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import {
@@ -1438,14 +1441,35 @@ export class ConnectorsService implements OnModuleDestroy {
     else await this.check(id);
   }
 
-  /** Installs each command not on the PATH from Homebrew; its formula has the command's name. */
-  private async installMissing(commands: string[]): Promise<void> {
+  /**
+   * Installs each command not on the PATH: from Homebrew on macOS, where its formula has the command's name; on Linux and
+   * Windows by the route Integrations uses for the same program (Homebrew on Linux, winget, or its own release).
+   */
+  private async installMissing(commands: LocalToolId[]): Promise<void> {
     const present = await Promise.all(commands.map((command) => this.tools.installed(command)));
     const missing = commands.filter((_, index) => !present[index]);
     if (missing.length === 0) return;
-    // Homebrew installs only on macOS; elsewhere the operator installs the command.
     if (process.platform !== 'darwin') {
-      throw new ApiError(409, ErrorCode.InvalidState, `${missing[0]} is not installed: install it, then Connect again`);
+      const host = new MachineHost();
+      const searchPath = await host.loginPath();
+      const brew = (await onPath('brew', searchPath)) !== null;
+      for (const command of missing) {
+        const route = installRoute(command, process.platform, brew);
+        if (route.kind === 'manual') {
+          throw new ApiError(
+            409,
+            ErrorCode.InvalidState,
+            `${command} is not installed: ${route.hint}, then Connect again`,
+          );
+        }
+        try {
+          await host.install(route, { ...process.env, PATH: searchPath }, () => {});
+        } catch (error) {
+          const why = error instanceof Error ? error.message.split('\n')[0] : 'it failed';
+          throw new ApiError(502, ErrorCode.UpstreamFailed, `Installing ${command} failed: ${why}`);
+        }
+      }
+      return;
     }
     if (!(await this.tools.installed('brew'))) {
       throw new ApiError(

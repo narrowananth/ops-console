@@ -199,6 +199,11 @@ export const startAtLoginSchema = z.object({
 
 export type StartAtLogin = z.infer<typeof startAtLoginSchema>;
 
+/** Turns starting at login on or off, on Linux and Windows. */
+export const startAtLoginChangeSchema = z.object({ on: z.boolean() });
+
+export type StartAtLoginChange = z.infer<typeof startAtLoginChangeSchema>;
+
 /** The Keychain wait: `waiting` once a call has been pending past 10 seconds; `since` is when the oldest began. */
 export const keychainWaitSchema = z.object({
   waiting: z.boolean(),

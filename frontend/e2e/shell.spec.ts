@@ -119,24 +119,35 @@ test('Start at login shows in the On this machine section, after Notifications',
   expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
 });
 
-test('off macOS, On this machine has no Full Disk Access and Start at login opens no System Settings', async ({
+test('off macOS, On this machine has no Full Disk Access, and Start at login turns on and off in place', async ({
   page,
 }) => {
   await page.route('**/api/terminals/disk-access', (route) =>
     route.fulfill({ json: { data: { granted: null, app_path: null } } }),
   );
-  await page.route('**/api/terminals/start-at-login', (route) =>
-    route.fulfill({ json: { data: { on: false, dev_build: false, os: 'linux' } } }),
-  );
+  const asked: unknown[] = [];
+  let on = false;
+  await page.route('**/api/terminals/start-at-login', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as { on: boolean };
+      asked.push(body);
+      on = body.on;
+    }
+    await route.fulfill({ json: { data: { on, dev_build: false, os: 'linux' } } });
+  });
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const main = page.getByRole('main');
   const login = main.getByRole('listitem', { name: 'Start at login' });
   await expect(login).toContainText('systemd starts it when you log in.');
-  await expect(login).toContainText('Run ops-console start to start it at login again.');
-  await expect(login.getByRole('button', { name: 'Check again' })).toBeVisible();
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toHaveCount(0);
   await expect(main.getByRole('listitem', { name: 'Full Disk Access' })).toHaveCount(0);
   await expect(main.getByRole('listitem', { name: 'Keychain' })).not.toContainText('macOS');
+
+  await login.getByRole('button', { name: 'Turn on' }).click();
+  await expect(login).toContainText('● on');
+  await login.getByRole('button', { name: 'Turn off' }).click();
+  await expect(login).toContainText('✕ off');
+  expect(asked).toEqual([{ on: true }, { on: false }]);
 });
 
 test('General leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({

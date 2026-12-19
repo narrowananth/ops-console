@@ -19,6 +19,7 @@ async function makeWindowsRelease(version: string): Promise<string> {
   for (const file of ['ops-console.cmd', 'ops-console-helper.mjs']) {
     await cp(path.join(REPO, 'cli/bin', file), path.join(stage, 'bin', file));
   }
+  await cp(path.join(REPO, 'scripts/scoop/entry.ps1'), path.join(stage, 'scoop-entry.ps1'));
   await mkdir(path.join(stage, 'node'));
   await cp(process.execPath, path.join(stage, 'node/node.exe'));
   await mkdir(path.join(stage, 'cli'));
@@ -119,6 +120,32 @@ describe.runIf(onWindows).each(['powershell', 'pwsh'])('install.ps1 under %s', (
 
     expect((await readdir(path.join(m.installDir, 'versions'))).sort()).toEqual(['1.1.0', '1.2.0']);
     expect(await currentTarget(m)).toBe('1.2.0');
+  });
+
+  it("installs through the Scoop manifest's installer script and entry command on first run", async () => {
+    const m = await machine(release100);
+    const sum = (await readFile(path.join(release100, 'checksums.txt'), 'utf8')).split(' ')[0] ?? '';
+    const { renderManifest } = (await import(path.join(REPO, 'scripts/scoop/render.mjs'))) as {
+      renderManifest(input: { version: string; sha256: string }): string;
+    };
+    const manifest = JSON.parse(renderManifest({ version: '1.0.0', sha256: sum }));
+    // What Scoop does: the download under its `#/` name in the app folder, then the installer script with $dir set.
+    const dir = await tempDir('scoop-app-');
+    await cp(path.join(release100, ZIP), path.join(dir, 'ops-console.download'));
+    const installer = await run(
+      shell,
+      ['-NoProfile', '-Command', `$dir = $env:SCOOP_DIR\n${manifest.installer.script.join('\n')}`],
+      { ...process.env, SCOOP_DIR: dir },
+    );
+    expect(installer.code, installer.stderr).toBe(0);
+
+    const env = { ...m.env, OPS_CONSOLE_RELEASE_URL: '', OPS_CONSOLE_NO_LINK: '' };
+    const entry = path.join(dir, manifest.bin);
+    const result = await run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', entry, '--version'], env);
+
+    expect(result.stderr).toContain('ops-console: installing 1.0.0');
+    expect(result.stdout.trim().split(/\r?\n/).pop()).toBe('1.0.0');
+    expect(await currentTarget(m)).toBe('1.0.0');
   });
 
   // Writes the runner's own user PATH, then puts it back.

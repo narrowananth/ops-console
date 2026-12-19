@@ -81,7 +81,7 @@ ops-console open
 
 `OPS_CONSOLE_VERSION=<version>` installs a given release instead of the latest.
 
-On macOS, with Homebrew instead:
+On macOS or Linux, with Homebrew instead:
 
 ```
 brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console
@@ -97,6 +97,18 @@ ask for it: skip that line.
 Homebrew installs the `ops-console` command. The first command you run installs the app into `~/.ops-console`, and
 `brew upgrade` brings the app up to the formula's version on the next command. `ops-console update` still installs the
 newest release. `brew uninstall` removes only the command: run `ops-console uninstall` first to remove the app.
+
+On Windows, with Scoop instead:
+
+```
+scoop bucket add ops-console https://github.com/narrowananth/ops-console
+scoop install ops-console
+ops-console start
+ops-console open
+```
+
+Scoop works the same way: the first command installs the app into `%LOCALAPPDATA%\ops-console`, `scoop update` brings
+it up to the manifest's version on the next command, and `scoop uninstall` removes only the command.
 
 The OS's Service manager starts the console at login and again if it stops: launchd on macOS, a systemd user unit
 (`ops-console.service`) on Linux and a Task Scheduler task (`ops-console`) on Windows. macOS lists it as Ops Console
@@ -127,8 +139,8 @@ it at once: `ops-console open "Google Chrome"` signs in a browser other than the
 | `cli/` | The `ops-console` command |
 | `shared/` | Zod schemas and types both sides import: REST bodies, WebSocket events |
 | `install.sh`, `install.ps1` | The installers: macOS and Linux, Windows |
-| `Formula/` | The Homebrew formula, which the release workflow commits |
-| `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and the DevTools build |
+| `Formula/`, `bucket/` | The Homebrew formula and the Scoop manifest, which the release workflow commits |
+| `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and Scoop manifest renders, and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |
 | `design/` | Claude Design export |
 | `docs/` | Architecture, ADRs, diagrams, specs |

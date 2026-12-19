@@ -39,6 +39,8 @@ const MAX_OUTPUT_LINES = 500;
 /** Claude Code's own process: a port it listens on serves no page. */
 const AGENT_PROCESS = 'claude';
 const LISTEN_POLL_MS = 500;
+/** Each read on Windows starts PowerShell, which costs far more than `lsof`: it polls less often. */
+const WINDOWS_LISTEN_POLL_MS = 2500;
 const LISTEN_WATCH_MS = 30_000;
 /** A scan or process table this old is reused by a read. */
 const SCAN_CACHE_MS = 1500;
@@ -413,9 +415,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async watchListening(row: ProcessRow, live: Live): Promise<void> {
     const until = Date.now() + LISTEN_WATCH_MS;
     while (Date.now() < until && !this.stopped) {
-      await new Promise((resolve) => setTimeout(resolve, LISTEN_POLL_MS).unref());
+      const windows = process.platform === 'win32';
+      await new Promise((resolve) => setTimeout(resolve, windows ? WINDOWS_LISTEN_POLL_MS : LISTEN_POLL_MS).unref());
       if (this.live.get(row.id) !== live || live.state !== ProcessState.Running) return;
-      const listening = await this.scanner.scan().catch(() => []);
+      // On Windows a reading the panel just took serves here too, so a poll starts no PowerShell of its own.
+      const listening = await this.scanner.scan(windows ? SCAN_CACHE_MS : 0).catch(() => []);
       const family = familyOf(await processTable(SCAN_CACHE_MS).catch(() => []), live.pid);
       if (listening.some((server) => family.has(server.pid))) {
         this.serversChanged(row.sessionId);
@@ -574,8 +578,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     if (live.state !== ProcessState.Running) return;
     live.stopRequested = true;
     if (process.platform === 'win32') {
-      // ConPTY's kill ends every process attached to the terminal; Windows has no hangup or process groups to send to.
+      // Windows has no hangup or process groups. ConPTY's kill ends what is attached to the terminal; a child that left
+      // it, such as one started detached, is found by its parent in the CIM table and ended too.
+      const family = familyOf(await processTable().catch(() => []), live.pid);
       live.pty.kill();
+      for (const pid of family) if (pid !== live.pid) signal(pid, 'SIGKILL');
       await live.exited;
       return;
     }

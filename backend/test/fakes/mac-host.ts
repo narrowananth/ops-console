@@ -29,9 +29,11 @@ export async function mac(
   const host: LocalToolsHost = {
     loginPath: async () => bin,
     nginxLogFolders,
-    brew: async (args, _env, onOutput) => {
-      brewed.push(args);
-      await brew(bin, args, onOutput);
+    platform: 'darwin',
+    install: async (route, _env, onOutput) => {
+      if (route.kind !== 'brew') throw new Error(`a Mac installs with Homebrew, not ${route.kind}`);
+      brewed.push(route.args);
+      await brew(bin, route.args, onOutput);
     },
     listeners: async () => {
       if (listening instanceof Error) throw listening;

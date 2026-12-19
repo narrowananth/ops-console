@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { ErrorCode } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
 import { findOnPath } from '../common/platform';
+import { powershellEnv } from '../processes/powershell';
 
 const exec = promisify(execFile);
 
@@ -128,7 +129,7 @@ export class SystemFolderPicker implements FolderPicker {
       const out = await this.run(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-STA', '-Command', WINDOWS_SCRIPT],
-        { ...this.env, [PROMPT_VAR]: prompt },
+        { ...powershellEnv(this.env), [PROMPT_VAR]: prompt },
       );
       return paths(out);
     } catch {

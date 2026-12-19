@@ -737,7 +737,7 @@ export function useSwitchLogSetup() {
   });
 }
 
-/** Opens the macOS folder dialog for the Log folder. The path is not stored; Connect sends it. Null when cancelled. */
+/** Opens the OS's folder dialog for the Log folder. The path is not stored; Connect sends it. Null when cancelled. */
 export function usePickLogFolder() {
   return useMutation({
     mutationFn: () =>
@@ -866,6 +866,16 @@ export function useStartAtLogin() {
     queryKey: queryKeys.startAtLogin,
     queryFn: () => apiGet('/terminals/start-at-login', z.object({ data: startAtLoginSchema })).then((r) => r.data),
     refetchOnWindowFocus: 'always',
+  });
+}
+
+/** Turns starting at login on or off on Linux and Windows; the answer is the new state. */
+export function useSetStartAtLogin() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) =>
+      apiSend('PUT', '/terminals/start-at-login', { on }, z.object({ data: startAtLoginSchema })).then((r) => r.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.startAtLogin, state),
   });
 }
 

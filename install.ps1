@@ -39,6 +39,19 @@
     $base = "https://github.com/$repo/releases/latest/download"
   }
 
+  # .NET rather than Get-FileHash and Expand-Archive: those are script modules, which Windows PowerShell started from
+  # pwsh cannot load, since it inherits pwsh's PSModulePath.
+  function Get-Sha256([string]$file) {
+    $stream = [IO.File]::OpenRead($file)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+      return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+    } finally {
+      $sha.Dispose()
+      $stream.Dispose()
+    }
+  }
+
   function Get-ReleaseFile([string]$name, [string]$destination) {
     $url = "$base/$name"
     try {
@@ -65,12 +78,12 @@
     Get-ReleaseFile 'checksums.txt' (Join-Path $work 'checksums.txt')
 
     $expected = $null
-    foreach ($line in Get-Content -LiteralPath (Join-Path $work 'checksums.txt')) {
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $work 'checksums.txt'))) {
       $fields = $line.Trim() -split '\s+'
       if ($fields.Count -eq 2 -and $fields[1] -eq $zip) { $expected = $fields[0].ToLowerInvariant() }
     }
     if (-not $expected) { Fail "checksums.txt has no entry for $zip" }
-    $actual = (Get-FileHash -LiteralPath (Join-Path $work $zip) -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = Get-Sha256 (Join-Path $work $zip)
     if ($expected -ne $actual) { Fail "checksum mismatch for $zip; nothing was installed" }
 
     $unpacked = Join-Path $work 'unpacked'
@@ -81,10 +94,11 @@
       & $tar -xf (Join-Path $work $zip) -C $unpacked
       if ($LASTEXITCODE -ne 0) { Fail "could not unpack $zip" }
     } else {
-      Expand-Archive -LiteralPath (Join-Path $work $zip) -DestinationPath $unpacked
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $work $zip), $unpacked)
     }
     $versionFile = Join-Path $unpacked 'VERSION'
-    $version = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim() } else { '' }
+    $version = if (Test-Path -LiteralPath $versionFile) { [IO.File]::ReadAllText($versionFile).Trim() } else { '' }
     if (-not $version) { Fail "$zip has no VERSION" }
 
     $current = Join-Path $installDir 'current'

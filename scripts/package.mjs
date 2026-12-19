@@ -41,6 +41,8 @@ await writeFile(path.join(stage, 'VERSION'), `${version}\n`);
 const entries = windows ? ['ops-console.cmd', 'ops-console-helper.mjs'] : ['ops-console'];
 const installer = windows ? 'install.ps1' : 'install.sh';
 await cp(path.join(repo, installer), path.join(stage, installer));
+// The Scoop manifest's installer script takes its entry command from the zip Scoop checked.
+if (windows) await cp(path.join(repo, 'scripts/scoop/entry.ps1'), path.join(stage, 'scoop-entry.ps1'));
 await mkdir(path.join(stage, 'bin'));
 for (const entry of entries) await cp(path.join(repo, 'cli/bin', entry), path.join(stage, 'bin', entry));
 await cp(path.join(repo, 'cli/dist'), path.join(stage, 'cli'), { recursive: true });

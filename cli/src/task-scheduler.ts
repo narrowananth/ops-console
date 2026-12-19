@@ -4,6 +4,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { type DaemonSpec, daemonSpec } from './daemon-spec';
 import { SERVICE_FILE, SERVICE_NAME } from './paths';
+import { powershellEnv } from './powershell';
 import type { ServiceManager, ServiceResult } from './service';
 
 const xmlEscape = (text: string) =>
@@ -110,7 +111,7 @@ function endDaemon(spec: DaemonSpec): void {
     'Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:OPS_CONSOLE_DAEMON) } | ' +
     'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
   spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, OPS_CONSOLE_DAEMON: spec.args[0] ?? '' },
+    env: powershellEnv({ OPS_CONSOLE_DAEMON: spec.args[0] ?? '' }),
     stdio: 'ignore',
     windowsHide: true,
   });

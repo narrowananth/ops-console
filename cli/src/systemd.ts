@@ -7,6 +7,7 @@ import { PID_FILE, SERVICE_FILE, SERVICE_NAME } from './paths';
 import { alive, exited, type ServiceManager, type ServiceResult } from './service';
 
 const UNIT = `${SERVICE_NAME}.service`;
+const SESSION_VARIABLES = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'];
 /** The daemon ends itself 20 seconds into a stop; past this it is killed. */
 const STOP_TIMEOUT_MS = 25_000;
 
@@ -57,8 +58,12 @@ async function load(): Promise<ServiceResult> {
   if (!hasUserManager()) return startDetached(spec);
   await mkdir(path.dirname(SERVICE_FILE), { recursive: true });
   await writeFile(SERVICE_FILE, systemdUnit(spec));
+  // The user manager starts at login, often before the desktop: without these the daemon's folder dialog, opener and
+  // Secret Service find no display and no session bus. Only what this shell has set is imported.
+  const session = SESSION_VARIABLES.filter((name) => process.env[name]);
+  const importSession = session.length > 0 ? [['import-environment', ...session]] : [];
   // `restart` starts a stopped unit and replaces a running one, so a wedged daemon does not survive a start.
-  for (const args of [['daemon-reload'], ['enable', UNIT], ['restart', UNIT]]) {
+  for (const args of [...importSession, ['daemon-reload'], ['enable', UNIT], ['restart', UNIT]]) {
     const result = systemctl(...args);
     if (!result.ok) return result;
   }

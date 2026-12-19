@@ -7,6 +7,7 @@ import { runningDaemon } from './daemon';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import { BIN_LINK, DATA_DIR, INSTALL_DIR, LOG_DIR, LOG_FILE, PLATFORM, VERSION_ROOT } from './paths';
+import { powershellEnv } from './powershell';
 import type { ServiceManager } from './service';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
@@ -138,7 +139,8 @@ function logs(): Promise<number> {
 
 async function update(): Promise<number> {
   const before = await runningDaemon();
-  const env = { ...process.env };
+  // The installer takes the latest release; PSModulePath goes for Windows PowerShell's sake, and means nothing to sh.
+  const env = powershellEnv();
   delete env.OPS_CONSOLE_VERSION;
   const [command, ...args] =
     PLATFORM === 'win32'
@@ -192,7 +194,7 @@ function removeLater(targets: string[]): void {
     '$env:OPS_CONSOLE_REMOVE.Split([char]10) | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue }; ' +
     'if (-not (Get-ChildItem -LiteralPath $env:OPS_CONSOLE_INSTALL -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $env:OPS_CONSOLE_INSTALL -Force -ErrorAction SilentlyContinue }';
   spawn('powershell', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], {
-    env: { ...process.env, OPS_CONSOLE_REMOVE: targets.join('\n'), OPS_CONSOLE_INSTALL: INSTALL_DIR },
+    env: powershellEnv({ OPS_CONSOLE_REMOVE: targets.join('\n'), OPS_CONSOLE_INSTALL: INSTALL_DIR }),
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
@@ -212,7 +214,7 @@ function removeFromUserPath(binDir: string): void {
     '}',
   ].join('\n');
   spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, OPS_CONSOLE_BIN: binDir },
+    env: powershellEnv({ OPS_CONSOLE_BIN: binDir }),
     stdio: 'ignore',
     windowsHide: true,
   });

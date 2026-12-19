@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { codexBinary, pinnedCodex } from '../src/agent/drivers/codex-app-server';
@@ -14,6 +15,7 @@ import {
   openExternal,
   programCommand,
 } from '../src/common/platform';
+import { pathWithUsualFolders } from '../src/machine/local-tools';
 import { ServiceStartAtLogin } from '../src/machine/start-at-login';
 import { defaultLauncher, helperArgv, launcherArgv, shellFree, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
 import { LoginEnv } from '../src/processes/login-env';
@@ -165,6 +167,32 @@ describe('the folder dialog off macOS', () => {
     await program(bin, 'powershell.exe', 'exit 0');
     expect(await picker.pick()).toEqual([]);
   });
+
+  it("starts Windows' folder dialog without a pwsh PSModulePath, which would break Windows PowerShell's modules", async () => {
+    const bin = await tempDir('dialog-');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell parameter expansion in the fake program
+    await program(bin, 'powershell.exe', 'printf "C:\\\\%s\\\\" "${PSModulePath:-none}"');
+    const picker = new SystemFolderPicker('win32', { PATH: bin, PSModulePath: 'C:\\pwsh\\Modules' });
+    expect(await picker.pick()).toEqual(['C:\\none']);
+  });
+});
+
+describe('PATH of the daemon', () => {
+  it("adds the user's bin folder and Homebrew on Linux after the PATH it started with, once each", () => {
+    const home = os.homedir();
+    const linux = pathWithUsualFolders('linux', { PATH: `/usr/bin:${home}/.local/bin` })?.split(':') ?? [];
+    expect(linux.slice(0, 2)).toEqual(['/usr/bin', `${home}/.local/bin`]);
+    expect(linux).toContain('/home/linuxbrew/.linuxbrew/bin');
+    expect(linux.filter((entry) => entry === `${home}/.local/bin`)).toHaveLength(1);
+  });
+
+  it("adds winget's links and the console's bin folder on Windows, and leaves macOS's login PATH alone", () => {
+    const local = 'C:\\Users\\op\\AppData\\Local';
+    const windows = pathWithUsualFolders('win32', { PATH: 'C:\\Windows', LOCALAPPDATA: local })?.split(';') ?? [];
+    expect(windows[0]).toBe('C:\\Windows');
+    expect(windows).toContain(`${local}\\Microsoft\\WinGet\\Links`);
+    expect(pathWithUsualFolders('darwin', { PATH: '/usr/bin' })).toBe('/usr/bin');
+  });
 });
 
 describe('Start at login off macOS', () => {
@@ -271,7 +299,7 @@ describe("a CLI's PATH and the setup agent's places, by OS", () => {
     expect(Object.keys(env)).not.toContain('OPS_CONSOLE_TOKEN');
   });
 
-  it("points the agent at each OS's DBeaver file, and reads other apps' Keychain items only on macOS", () => {
+  it("points the agent at each OS's DBeaver file and password store", () => {
     expect(setupInstructions('darwin')).toContain(
       '~/Library/DBeaverData/workspace6/General/.dbeaver/data-sources.json',
     );
@@ -279,10 +307,11 @@ describe("a CLI's PATH and the setup agent's places, by OS", () => {
     const linux = setupInstructions('linux');
     expect(linux).toContain('~/.local/share/DBeaverData/workspace6/General/.dbeaver/data-sources.json');
     expect(linux).not.toContain('~/Library');
-    expect(linux).toContain('read only the macOS Keychain and fail on this machine');
-    expect(setupInstructions('win32')).toContain(
-      '%APPDATA%\\DBeaverData\\workspace6\\General\\.dbeaver\\data-sources.json',
-    );
+    expect(linux).toContain('keep passwords in the Secret Service (GNOME Keyring or KWallet)');
+    expect(linux).not.toContain('macOS');
+    const windows = setupInstructions('win32');
+    expect(windows).toContain('%APPDATA%\\DBeaverData\\workspace6\\General\\.dbeaver\\data-sources.json');
+    expect(windows).toContain('keep passwords in Windows Credential Manager');
   });
 });
 

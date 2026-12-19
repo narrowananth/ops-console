@@ -75,13 +75,16 @@ The CLI has `start` (waits 15 seconds for the daemon), `stop` (unloads and disab
 logins until the next `start`), `status` (exit code 3 when stopped), `open [app]`, `logs`, `update`, `uninstall` (keeps
 data and logs) and `--version`.
 
-Homebrew installs only the Brew entry command (`scripts/homebrew/entry.sh`, [ADR 0008](adr/0008-homebrew-installs-an-entry-command.md)):
+Homebrew, on macOS and Linux, installs only the Brew entry command (`scripts/homebrew/entry.sh`, [ADR 0008](adr/0008-homebrew-installs-an-entry-command.md)):
 the formula keeps the release tarball, its checksum and `install.sh` in its Cellar, and the first command, or the first
 after `brew upgrade` brings a newer formula, runs that `install.sh` with `OPS_CONSOLE_NO_LINK` into `~/.ops-console`, and restarts a running daemon on the new version.
-A tag `v*` runs `release.yml`: `build` packages one tarball per architecture on an arm64 and an Intel runner and starts
-each under launchd, `publish` attaches both with `checksums.txt` to a GitHub release, and the
-`tap` job renders the formula (`scripts/homebrew/render.mjs`), checks it from a local tap and commits it
-to `Formula/ops-console.rb` on `main`, which is the tap.
+Scoop does the same on Windows: the manifest keeps the zip unextracted, its installer script lays out the release folder,
+and the entry command (`scripts/scoop/entry.ps1`, shipped in the zip as `scoop-entry.ps1`) runs `install.ps1` from it.
+A tag `v*` runs `release.yml`: `devtools` builds the DevTools frontend once, `build` packages and smoke-tests each
+artifact on its own OS's runner (macOS arm64 and Intel, Ubuntu 22.04 x64 and arm64, Windows x64), `publish` attaches all
+five with one `checksums.txt` to a GitHub release, and the `tap` job renders the formula (`scripts/homebrew/render.mjs`)
+and the Scoop manifest (`scripts/scoop/render.mjs`), checks the formula from a local tap and commits both to `main`:
+`Formula/ops-console.rb`, which is the tap, and `bucket/ops-console.json`, which is the bucket.
 
 To try an install before a release, `pnpm build`, `pnpm package` and a `checksums.txt` beside the tarball in `out/`,
 then `OPS_CONSOLE_RELEASE_URL=file://<repo>/out sh install.sh`. It replaces the installed app, since both use

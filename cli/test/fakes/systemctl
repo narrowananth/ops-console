@@ -20,6 +20,9 @@ if (args[0] !== '--user') {
 }
 const [command, unit] = args.slice(1);
 const pidFile = path.join(state, 'pid');
+// The manager's own environment, which `import-environment` adds to and every unit it starts inherits.
+const managerEnvFile = path.join(state, 'environment.json');
+const managerEnv = () => (existsSync(managerEnvFile) ? JSON.parse(readFileSync(managerEnvFile, 'utf8')) : {});
 const enabledFile = path.join(state, 'enabled');
 const unitDir = path.join(process.env.HOME, '.config/systemd/user');
 
@@ -60,9 +63,11 @@ const startJob = (file) => {
   }
   const log = value('StandardOutput')[0].replace(/^append:/, '').replaceAll('%%', '%');
   const out = openSync(log, 'a');
-  // Like the user manager: the unit's variables and the user's HOME, nothing of the caller's shell.
+  // Like the user manager: its own environment, the unit's variables and the user's HOME, nothing of the caller's shell.
+  const jobEnv = { HOME: process.env.HOME, ...managerEnv(), ...env };
+  writeFileSync(path.join(state, 'job-env.json'), JSON.stringify(jobEnv));
   const child = spawn(program, programArgs, {
-    env: { HOME: process.env.HOME, ...env },
+    env: jobEnv,
     stdio: ['ignore', out, out],
     detached: true,
   });
@@ -72,6 +77,11 @@ const startJob = (file) => {
 
 if (command === 'show-environment' || command === 'daemon-reload') {
   process.exit(0);
+} else if (command === 'import-environment') {
+  // Takes each named variable's value from systemctl's own environment.
+  const names = args.slice(2);
+  const imported = Object.fromEntries(names.filter((n) => n in process.env).map((n) => [n, process.env[n]]));
+  writeFileSync(managerEnvFile, JSON.stringify({ ...managerEnv(), ...imported }));
 } else if (command === 'enable') {
   writeFileSync(enabledFile, unit);
 } else if (command === 'disable') {

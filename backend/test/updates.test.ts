@@ -297,20 +297,26 @@ async function writeRecord(dataDir: string, record: { version: string; pending: 
 }
 
 describe('ScriptInstaller', () => {
-  it("runs the installed version's install.sh for the version asked, and says why it failed", async () => {
-    const root = await tempDir();
-    const { writeFile } = await import('node:fs/promises');
-    await writeFile(
-      path.join(root, 'install.sh'),
-      `echo "$OPS_CONSOLE_VERSION" > "${root}/asked"\n[ "$OPS_CONSOLE_VERSION" = 9.9.9 ] && { echo "ops-console install: could not download" >&2; exit 1; }\nexit 0\n`,
-    );
-    const installer = new ScriptInstaller(root);
+  // install.sh is the POSIX installer; Windows runs install.ps1.
+  it.skipIf(process.platform === 'win32')(
+    "runs the installed version's install.sh for the version asked, with no PSModulePath, and says why it failed",
+    async () => {
+      const root = await tempDir();
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(
+        path.join(root, 'install.sh'),
+        `echo "$OPS_CONSOLE_VERSION" > "${root}/asked"\necho "\${PSModulePath-none}" > "${root}/module-path"\n[ "$OPS_CONSOLE_VERSION" = 9.9.9 ] && { echo "ops-console install: could not download" >&2; exit 1; }\nexit 0\n`,
+      );
+      // A daemon pwsh started carries pwsh's module path, which Windows PowerShell must not inherit.
+      const installer = new ScriptInstaller(root, { env: { ...process.env, PSModulePath: 'C:\\pwsh\\Modules' } });
 
-    await installer.install('1.2.4');
-    expect((await readFile(path.join(root, 'asked'), 'utf8')).trim()).toBe('1.2.4');
-    await expect(installer.install('9.9.9')).rejects.toThrow('ops-console install: could not download');
-    await removeDir(root);
-  });
+      await installer.install('1.2.4');
+      expect((await readFile(path.join(root, 'asked'), 'utf8')).trim()).toBe('1.2.4');
+      expect((await readFile(path.join(root, 'module-path'), 'utf8')).trim()).toBe('none');
+      await expect(installer.install('9.9.9')).rejects.toThrow('ops-console install: could not download');
+      await removeDir(root);
+    },
+  );
 
   it.skipIf(process.platform === 'win32')(
     'on Linux with no systemd, starts the new version through its CLI once this daemon has exited',

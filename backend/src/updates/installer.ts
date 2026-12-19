@@ -12,6 +12,16 @@ export interface Installer {
   restart(): void;
 }
 
+/**
+ * The installer's environment: the version asked for, and no PSModulePath. Windows PowerShell 5.1 started by a daemon
+ * that pwsh launched would inherit pwsh's module path and load none of its own modules; sh ignores it.
+ */
+function installerEnv(base: NodeJS.ProcessEnv, version: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, OPS_CONSOLE_VERSION: version };
+  for (const name of Object.keys(env)) if (name.toLowerCase() === 'psmodulepath') delete env[name];
+  return env;
+}
+
 type InstallerOptions = {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
@@ -59,7 +69,7 @@ export class ScriptInstaller implements Installer {
         : ['sh', path.join(this.versionRoot, 'install.sh')];
     return new Promise((resolve, reject) => {
       const child = spawn(command ?? '', args, {
-        env: { ...this.env, OPS_CONSOLE_VERSION: version },
+        env: installerEnv(this.env, version),
         stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
       });

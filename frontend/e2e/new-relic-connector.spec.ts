@@ -82,7 +82,7 @@ test('New Relic logs is not connected at first: only the Region is asked, US by 
   await expect(pane.getByRole('radio', { name: 'JP' })).not.toBeChecked();
   await expect(pane.getByRole('textbox')).toHaveCount(0);
   await expect(pane.getByLabel('API key')).toHaveCount(0);
-  await expect(pane.getByText(/macOS may ask for this Mac's login password once/)).toBeVisible();
+  await expect(pane.getByText(/On a Mac, macOS may ask for the login password once/)).toBeVisible();
   await expect(pane.getByText(/administrator has disabled access/)).toBeVisible();
   await expect(pane.getByText(/New Relic MCP Server in Feature Control Manager/)).toBeVisible();
   await expect(connectButton(pane)).toBeEnabled();

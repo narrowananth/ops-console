@@ -32,7 +32,7 @@ A shell running under Rosetta on an Apple silicon Mac installs the Apple silicon
 
 If the installer or `ops-console start` fails, see [Troubleshooting](/docs/troubleshooting/).
 
-### With Homebrew (macOS)
+### With Homebrew (macOS and Linux)
 
 ```
 brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console
@@ -44,7 +44,18 @@ ops-console open
 
 Current Homebrew refuses a formula from a tap you have not trusted. If `brew trust` is not found, your Homebrew does not ask for it: skip that line.
 
-Homebrew installs only the `ops-console` command. The first command you run installs the app into `~/.ops-console`, from the release Homebrew already downloaded and checked. After `brew upgrade`, the next command other than `update` or `uninstall` installs the new version when yours is older, and restarts a running console. It never installs an older version over a newer one, so `ops-console update` and the console's own update keep working. Homebrew needs to be the native one for your Mac: on Apple silicon that is the one in `/opt/homebrew`.
+Homebrew installs only the `ops-console` command. The first command you run installs the app into `~/.ops-console`, from the release Homebrew already downloaded and checked. After `brew upgrade`, the next command other than `update` or `uninstall` installs the new version when yours is older, and restarts a running console. It never installs an older version over a newer one, so `ops-console update` and the console's own update keep working. On a Mac, Homebrew needs to be the native one: on Apple silicon that is the one in `/opt/homebrew`.
+
+### With Scoop (Windows)
+
+```
+scoop bucket add ops-console https://github.com/narrowananth/ops-console
+scoop install ops-console
+ops-console start
+ops-console open
+```
+
+Scoop installs only the `ops-console` command, as Homebrew does. The first command you run installs the app into `%LOCALAPPDATA%\ops-console` from the zip Scoop already downloaded and checked, and after `scoop update` the next command installs the newer version and restarts a running console. Run `ops-console uninstall` before `scoop uninstall ops-console`, which removes only the command.
 
 ## Start at login
 
@@ -82,4 +93,4 @@ Run `ops-console update`. It installs the latest release and restarts a running 
 
 ## Uninstall
 
-`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew, run it before `brew uninstall ops-console`, which removes only the command. To remove everything, delete the data folder and the log folder yourself, and the items named `ops-console` in your secret store: Keychain Access on macOS, Seahorse or KWallet Manager on Linux, Credential Manager on Windows. Disconnect your Connectors first, so each one revokes its access at the service. To delete Sessions and the files saved for them while keeping the console, use the Privacy tab of Settings instead.
+`ops-console uninstall` removes the install and leaves your data and logs. If you installed with Homebrew or Scoop, run it before `brew uninstall ops-console` or `scoop uninstall ops-console`, which remove only the command. To remove everything, delete the data folder and the log folder yourself, and the items named `ops-console` in your secret store: Keychain Access on macOS, Seahorse or KWallet Manager on Linux, Credential Manager on Windows. Disconnect your Connectors first, so each one revokes its access at the service. To delete Sessions and the files saved for them while keeping the console, use the Privacy tab of Settings instead.

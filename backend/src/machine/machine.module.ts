@@ -1,4 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { ActionLogService } from '../action-log/action-log.service';
 import { DISK_ACCESS, type DiskAccessGate, MacDiskAccess } from './disk-access';
 import { LOCAL_DATABASES_ENV, LocalDatabasesScanner, LocalDatabasesService } from './local-databases';
 import { LocalDatabasesController } from './local-databases.controller';
@@ -25,6 +26,7 @@ export class MachineModule {
         { provide: START_AT_LOGIN, useValue: options.startAtLogin ?? new ServiceStartAtLogin() },
         { provide: LOCAL_TOOLS_ENV, useValue: new LocalToolsScanner(localTools) },
         LocalToolsService,
+        ActionLogService,
         { provide: LOCAL_DATABASES_ENV, useValue: new LocalDatabasesScanner(localTools) },
         LocalDatabasesService,
       ],

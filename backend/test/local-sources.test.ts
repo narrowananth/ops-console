@@ -39,13 +39,17 @@ describe('the setup read tools', () => {
     expect((await listLocalDir('~/.ops-console')).entries.map((entry) => entry.name)).toContain('secrets');
   });
 
-  it('a read macOS refuses tells the operator to turn on Full Disk Access', async () => {
+  it('a refused read tells the operator to turn on Full Disk Access on macOS, and names the permission elsewhere', async () => {
     const shut = path.join(home, 'shut');
     mkdirSync(shut);
     writeFileSync(path.join(shut, 'inside.txt'), 'x');
     chmodSync(shut, 0o000);
     try {
-      const refusal = { message: expect.stringContaining('Full Disk Access under Settings › Accounts') };
+      const words =
+        process.platform === 'darwin'
+          ? 'Full Disk Access under Settings › Accounts'
+          : "the operator's account cannot read it";
+      const refusal = { message: expect.stringContaining(words) };
       await expect(listLocalDir(shut)).rejects.toMatchObject(refusal);
       await expect(readLocalFile(path.join(shut, 'inside.txt'), keep)).rejects.toMatchObject(refusal);
     } finally {

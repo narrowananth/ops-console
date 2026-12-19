@@ -1,5 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import {
@@ -14,8 +16,20 @@ import {
 } from '@ops-console/shared';
 import { LocalToolsNote } from '../agent/local-tools-note';
 import { ApiError, validationFailed } from '../common/errors';
-import { defaultShell, execProgram, findOnPath } from '../common/platform';
+import { readListeners } from '../common/listeners';
+import { defaultShell, execProgram, findOnPath, killTree, spawnProgram } from '../common/platform';
 import { STORE, type Store } from '../db/store';
+import { powershell } from '../processes/powershell';
+import {
+  download,
+  type InstallRoute,
+  installRelease,
+  installRoute,
+  USER_PATH_SCRIPT,
+  userBinDir,
+  wingetInstall,
+} from './package-manager';
+import { registryPath } from './windows-path';
 
 const run = promisify(execFile);
 
@@ -28,6 +42,8 @@ const INSTALL_MS = 10 * 60_000;
 const OUTPUT_LINES = 8;
 const OUTPUT_LINE_CHARS = 300;
 const HOMEBREW_MISSING = 'Homebrew is missing: install it from brew.sh, then try again';
+const NPM_MISSING = 'npm is missing: install Node.js from nodejs.org, then try again';
+const WINGET_MISSING = 'winget is missing: install App Installer from the Microsoft Store, then try again';
 
 /** How long a process group has to stop after SIGTERM before SIGKILL, and again after SIGKILL. */
 const STOP_GRACE_MS = 2_000;
@@ -80,8 +96,13 @@ export interface LocalToolsHost {
   /** The PATH a terminal of the operator has, which the daemon's own, from launchd, does not. */
   loginPath(): Promise<string>;
   exec: Exec;
-  /** Runs `brew <args>`, handing on what it prints as it prints it; rejects when it fails, is missing or runs too long. */
-  brew(args: string[], env: NodeJS.ProcessEnv, onOutput: (text: string) => void): Promise<void>;
+  /** The OS the tools are on, which picks each program's install route. */
+  platform: string;
+  /**
+   * Installs a program by its route (`brew`, `winget` or the program's own release), handing on what it prints as it
+   * prints it; rejects when it fails, the package manager is missing, or it runs too long.
+   */
+  install(route: InstallRoute, env: NodeJS.ProcessEnv, onOutput: (text: string) => void): Promise<void>;
   /** The programs listening on TCP ports; empty when it cannot be read. */
   listeners(): Promise<Listener[]>;
   /** Where nginx keeps its logs: Homebrew's folders on macOS, Apple silicon's first; `/var/log/nginx` on Linux. */
@@ -106,25 +127,42 @@ export function parseListeners(text: string): Listener[] {
 }
 
 /** Where each OS keeps its tools beyond the login PATH. Windows installers put theirs under Program Files. */
-function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[] {
-  if (platform === 'linux') return ['/usr/local/bin', '/usr/bin'];
+export function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[] {
+  const home = os.homedir();
+  // Homebrew on Linux, and the user's bin folder the console installs a release into.
+  if (platform === 'linux') {
+    return [
+      '/usr/local/bin',
+      '/usr/bin',
+      '/home/linuxbrew/.linuxbrew/bin',
+      path.join(home, '.linuxbrew', 'bin'),
+      userBinDir(platform),
+    ];
+  }
   if (platform !== 'win32') return [];
   const programs = env.ProgramFiles || 'C:\\Program Files';
+  const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   return [
-    'Docker\\Docker\\resources\\bin',
-    'Amazon\\AWSCLIV2',
-    'Microsoft SDKs\\Azure\\CLI2\\wbin',
-    'GitHub CLI',
-    'Git\\cmd',
-    'nodejs',
-  ].map((folder) => `${programs}\\${folder}`);
+    ...[
+      'Docker\\Docker\\resources\\bin',
+      'Amazon\\AWSCLIV2',
+      'Microsoft SDKs\\Azure\\CLI2\\wbin',
+      'GitHub CLI',
+      'Git\\cmd',
+      'nodejs',
+    ].map((folder) => `${programs}\\${folder}`),
+    // winget's links to the portable packages it installs, and gcloud's per-user install.
+    `${local}\\Microsoft\\WinGet\\Links`,
+    `${local}\\Google\\Cloud SDK\\google-cloud-sdk\\bin`,
+    userBinDir(platform, home, env),
+  ];
 }
 
 /** Reads the PATH from the operator's login shell, as their terminal builds it, and the OS's usual tool folders. */
 export class MachineHost implements LocalToolsHost {
   readonly nginxLogFolders: readonly string[];
 
-  constructor(private readonly platform: string = process.platform) {
+  constructor(readonly platform: string = process.platform) {
     this.nginxLogFolders =
       platform === 'darwin'
         ? ['/opt/homebrew/var/log/nginx', '/usr/local/var/log/nginx']
@@ -133,10 +171,13 @@ export class MachineHost implements LocalToolsHost {
           : [];
   }
 
-  /** Windows has no login shell to ask: its PATH comes whole from the user's environment. */
+  /**
+   * Windows has no login shell to ask: its PATH is the registry's as it is now, so a program installed since the daemon
+   * started is found, then the daemon's own.
+   */
   async loginPath(): Promise<string> {
     const windows = this.platform === 'win32';
-    const login = windows ? (process.env.PATH ?? '') : await this.shellPath();
+    const login = windows ? `${await registryPath()};${process.env.PATH ?? ''}` : await this.shellPath();
     const separator = windows ? ';' : ':';
     const folders = [...login.split(separator), ...usualFolders(this.platform, process.env)].filter(Boolean);
     return [...new Set(folders)].join(separator);
@@ -164,25 +205,84 @@ export class MachineHost implements LocalToolsHost {
     }
   }
 
+  async install(route: InstallRoute, env: NodeJS.ProcessEnv, onOutput: (text: string) => void): Promise<void> {
+    await this.installBy(route, env, onOutput);
+    // What the install added to Windows' PATH reaches the commands the daemon starts from now on.
+    if (this.platform === 'win32')
+      process.env.PATH = pathWithUsualFolders('win32', { ...process.env, PATH: await this.loginPath() });
+  }
+
+  private async installBy(
+    route: InstallRoute,
+    env: NodeJS.ProcessEnv,
+    onOutput: (text: string) => void,
+  ): Promise<void> {
+    if (route.kind === 'brew') return this.brew(route.args, env, onOutput);
+    if (route.kind === 'winget') {
+      return wingetInstall(
+        route.id,
+        (file, args, out) => this.stream(file, args, env, out, INSTALL_MS, WINGET_MISSING),
+        onOutput,
+      );
+    }
+    if (route.kind === 'npm') {
+      return this.stream('npm', ['install', '--global', route.pkg], env, onOutput, INSTALL_MS, NPM_MISSING);
+    }
+    if (route.kind === 'release') {
+      const binDir = userBinDir(this.platform);
+      await installRelease(route.release, { platform: this.platform, arch: process.arch, binDir, download, onOutput });
+      // The tools folder goes on the user's PATH once, so a terminal opened later finds what is in it too.
+      if (this.platform === 'win32') await powershell(USER_PATH_SCRIPT, 30_000, { OPS_CONSOLE_TOOLS_DIR: binDir });
+      return;
+    }
+    throw new Error(route.hint);
+  }
+
   brew(
     args: string[],
     env: NodeJS.ProcessEnv,
     onOutput: (text: string) => void,
     timeoutMs = INSTALL_MS,
   ): Promise<void> {
+    return this.stream(
+      'brew',
+      args,
+      { ...env, HOMEBREW_NO_AUTO_UPDATE: '1', NONINTERACTIVE: '1' },
+      onOutput,
+      timeoutMs,
+      HOMEBREW_MISSING,
+    );
+  }
+
+  /** Runs a package manager, handing on what it prints; `missing` is what a missing one reads as. */
+  private stream(
+    file: string,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    onOutput: (text: string) => void,
+    timeoutMs: number,
+    missing: string,
+  ): Promise<void> {
+    const windows = this.platform === 'win32';
+    const name = path.basename(file);
     return new Promise((resolve, reject) => {
-      // Its own process group, so running out of time stops what it started (a download, a build) as well.
-      const child = spawn('brew', args, {
-        env: { ...env, HOMEBREW_NO_AUTO_UPDATE: '1', NONINTERACTIVE: '1' },
+      // Its own process group, so running out of time stops what it started (a download, a build) as well. Windows has
+      // no groups: the tree is ended with taskkill.
+      const child = spawnProgram(file, args, {
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        detached: true,
+        detached: !windows,
+        windowsHide: true,
       });
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
         const group = child.pid;
         if (group === undefined) return;
-        void stopGroup(group).then(() => reject(new Error(took(timeoutMs))));
+        if (windows) {
+          killTree(group, 'SIGKILL');
+          reject(new Error(took(timeoutMs)));
+        } else void stopGroup(group).then(() => reject(new Error(took(timeoutMs))));
       }, timeoutMs);
       for (const stream of [child.stdout, child.stderr]) {
         stream.setEncoding('utf8');
@@ -190,23 +290,23 @@ export class MachineHost implements LocalToolsHost {
       }
       child.once('error', (error: NodeJS.ErrnoException) => {
         clearTimeout(timer);
-        reject(error.code === 'ENOENT' ? new Error(HOMEBREW_MISSING) : error);
+        reject(error.code === 'ENOENT' ? new Error(missing) : error);
       });
       child.once('close', (code, signal) => {
         clearTimeout(timer);
         if (timedOut) return;
         if (code === 0) resolve();
-        else reject(new Error(signal ? `brew stopped (signal ${signal})` : `brew exited with code ${code}`));
+        else reject(new Error(signal ? `${name} stopped (signal ${signal})` : `${name} exited with code ${code}`));
       });
     });
   }
 
-  /** From `lsof`, which Windows lacks: there none is found. */
+  /** From `lsof` on macOS; from `ss` (or `lsof`) on Linux and `Get-NetTCPConnection` on Windows. */
   async listeners(): Promise<Listener[]> {
-    if (this.platform === 'win32') return [];
+    if (this.platform !== 'darwin') return readListeners(this.platform).catch(() => []);
     const args = ['+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn'];
     try {
-      const { stdout } = await run(this.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof', args, {
+      const { stdout } = await run('/usr/sbin/lsof', args, {
         timeout: CHECK_MS,
         maxBuffer: 10 * 1024 * 1024,
       });
@@ -241,29 +341,6 @@ type Probe = {
   limitMs?: number;
   /** The Connectors that run or install with it; none for a Local tool. */
   usedBy?: ConnectorId[];
-  /** Where to get it, for a program Homebrew cannot install from here. */
-  hint?: string;
-};
-
-/**
- * What `brew` installs for each program: fixed, so no text from a request reaches a command. Homebrew's own list has no
- * Terraform. A program with no entry cannot be installed from the console; its probe says where to get it.
- */
-const BREW: Partial<Record<LocalToolId, string[]>> = {
-  docker: ['install', 'docker', 'colima'],
-  kubectl: ['install', 'kubernetes-cli'],
-  helm: ['install', 'helm'],
-  terraform: ['install', 'hashicorp/tap/terraform'],
-  tofu: ['install', 'opentofu'],
-  aws: ['install', 'awscli'],
-  gcloud: ['install', '--cask', 'gcloud-cli'],
-  az: ['install', 'azure-cli'],
-  nginx: ['install', 'nginx'],
-  gh: ['install', 'gh'],
-  'github-mcp-server': ['install', 'github-mcp-server'],
-  glab: ['install', 'glab'],
-  uvx: ['install', 'uv'],
-  'cursor-agent': ['install', '--cask', 'cursor-cli'],
 };
 
 const PROBES: Record<LocalToolId, Probe> = {
@@ -280,7 +357,6 @@ const PROBES: Record<LocalToolId, Probe> = {
     name: 'Datadog pup',
     versionArgs: ['--version'],
     usedBy: [ConnectorId.Datadog],
-    hint: 'Get it from github.com/datadog-labs/pup',
   },
   gh: { name: 'GitHub CLI', versionArgs: ['--version'], usedBy: [ConnectorId.Github] },
   'github-mcp-server': { name: 'GitHub MCP server', versionArgs: ['--version'], usedBy: [ConnectorId.Github] },
@@ -289,13 +365,11 @@ const PROBES: Record<LocalToolId, Probe> = {
     name: 'Bitbucket CLI',
     versionArgs: ['--version'],
     usedBy: [ConnectorId.Bitbucket],
-    hint: 'Get it from github.com/avivsinai/bitbucket-cli',
   },
   slashdocs: {
     name: 'slashdocs CLI',
     versionArgs: ['version'],
     usedBy: [ConnectorId.Slashdocs],
-    hint: 'Install the slashdocs CLI',
   },
   uvx: { name: 'uv (uvx)', versionArgs: ['--version'], usedBy: [ConnectorId.Aws] },
   npx: {
@@ -309,23 +383,21 @@ const PROBES: Record<LocalToolId, Probe> = {
       ConnectorId.Outlook,
       ConnectorId.Teams,
     ],
-    hint: 'It comes with Node.js',
   },
   'cursor-agent': { name: "Cursor's CLI (cursor-agent)", versionArgs: ['--version'] },
   brew: {
     name: 'Homebrew',
     versionArgs: ['--version'],
     usedBy: [ConnectorId.Github, ConnectorId.Gitlab],
-    hint: 'Install Homebrew from brew.sh',
   },
 };
 
 const isTool = (id: LocalToolId) => (LOCAL_TOOL_IDS as readonly string[]).includes(id);
 
-/** A program's row before anything is known about it. */
-function blank(id: LocalToolId, found: boolean): LocalTool {
+/** A program's row before anything is known about it; `route` is how this OS installs it. */
+function blank(id: LocalToolId, found: boolean, route: InstallRoute): LocalTool {
   const probe = PROBES[id];
-  const installable = BREW[id] !== undefined;
+  const installable = route.kind !== 'manual';
   return {
     id,
     name: probe.name,
@@ -337,7 +409,7 @@ function blank(id: LocalToolId, found: boolean): LocalTool {
     kind: isTool(id) ? 'tool' : 'connector',
     used_by: (probe.usedBy ?? []).map((connector) => CONNECTOR_NAMES[connector]),
     installable,
-    hint: installable ? null : (probe.hint ?? null),
+    hint: route.kind === 'manual' ? route.hint : null,
     output: [],
     install_failed: false,
   };
@@ -366,18 +438,23 @@ const reason = (error: unknown) =>
 export class LocalToolsScanner {
   constructor(private readonly host: LocalToolsHost) {}
 
-  /** Installs one tool with Homebrew, found on the login PATH, handing on what it prints; rejects when it fails. */
+  /** How this OS installs `id`, with Homebrew as the login PATH finds it now. */
+  async route(id: LocalToolId): Promise<InstallRoute> {
+    return installRoute(id, this.host.platform, await this.hasHomebrew());
+  }
+
+  /** Installs one tool by its route, with the login PATH, handing on what it prints; rejects when it fails. */
   async install(id: LocalToolId, onOutput: (text: string) => void): Promise<void> {
-    const formula = BREW[id];
-    if (formula === undefined) throw new Error(`${PROBES[id].name} has no Homebrew command`);
     const searchPath = await this.host.loginPath();
-    await this.host.brew(formula, { ...process.env, PATH: searchPath }, onOutput);
+    const route = installRoute(id, this.host.platform, (await onPath('brew', searchPath)) !== null);
+    await this.host.install(route, { ...process.env, PATH: searchPath }, onOutput);
   }
 
   /** Looks at one program again, on the login PATH as it is now. */
   async probe(id: LocalToolId): Promise<LocalTool> {
     const searchPath = await this.host.loginPath();
-    return this.one(id, searchPath, { ...process.env, PATH: searchPath });
+    const brew = (await onPath('brew', searchPath)) !== null;
+    return this.one(id, searchPath, { ...process.env, PATH: searchPath }, brew);
   }
 
   async hasHomebrew(): Promise<boolean> {
@@ -387,15 +464,17 @@ export class LocalToolsScanner {
   async scan(): Promise<LocalTool[]> {
     const searchPath = await this.host.loginPath();
     const env = { ...process.env, PATH: searchPath };
-    return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env)));
+    const brew = (await onPath('brew', searchPath)) !== null;
+    return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env, brew)));
   }
 
-  private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv): Promise<LocalTool> {
+  private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv, brew: boolean): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);
-    if (!bin) return blank(id, false);
-    const tool = blank(id, true);
+    const route = installRoute(id, this.host.platform, brew);
+    if (!bin) return blank(id, false, route);
+    const tool = blank(id, true, route);
     try {
       tool.version = version(await this.host.exec(bin, probe.versionArgs, env, limit));
     } catch (error) {
@@ -496,24 +575,21 @@ export class LocalToolsService implements OnApplicationBootstrap {
    * while an install runs queues behind it. The operator's click is the approval; the commands are fixed per tool.
    */
   async install(ids: LocalToolId[]): Promise<LocalTool[]> {
-    const unsupported = ids.find((id) => BREW[id] === undefined);
-    if (unsupported !== undefined) {
-      const { name, hint } = PROBES[unsupported];
-      throw validationFailed(`${name} cannot be installed from the console. ${hint ?? ''}`.trim());
+    const routes = await Promise.all(ids.map(async (id) => ({ id, route: await this.scanner.route(id) })));
+    for (const { id, route } of routes) {
+      if (route.kind === 'manual') {
+        throw validationFailed(`${PROBES[id].name} cannot be installed from the console. ${route.hint}`);
+      }
     }
     const current = await this.list();
     const todo = [...new Set(ids)].filter(
       (id) => !this.installing.has(id) && !current.find((tool) => tool.id === id)?.found,
     );
     if (todo.length === 0) return current;
-    if (process.platform !== 'darwin') {
-      throw new ApiError(
-        409,
-        ErrorCode.InvalidState,
-        'The console installs tools with Homebrew, on macOS only: install it yourself',
-      );
+    // On macOS Homebrew is the only route, as it always was.
+    if (routes.some(({ route }) => route.kind === 'brew') && !(await this.scanner.hasHomebrew())) {
+      throw new ApiError(409, ErrorCode.InvalidState, HOMEBREW_MISSING);
     }
-    if (!(await this.scanner.hasHomebrew())) throw new ApiError(409, ErrorCode.InvalidState, HOMEBREW_MISSING);
     for (const id of todo) {
       this.installing.add(id);
       this.failed.delete(id);
@@ -633,4 +709,16 @@ function noteOf(tools: LocalTool[], kubeContexts: boolean): string {
     return `${tool.id} (${facts.filter(Boolean).join('; ')})`;
   };
   return `Tools on this machine. ${found.map(describe).join(', ')}. They run with the operator's own logins, as in their terminal. Read a cluster or a container before you change it, and say which context a kubectl command will use.`;
+}
+
+/**
+ * `env.PATH` with the OS's usual tool folders after it, so a program the console installed into one of them runs by
+ * name. The systemd user manager and Task Scheduler start the daemon with a PATH that lacks them. macOS's comes from
+ * the login shell already.
+ */
+export function pathWithUsualFolders(platform: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (platform === 'darwin') return env.PATH;
+  const separator = platform === 'win32' ? ';' : ':';
+  const current = (env.PATH ?? '').split(separator).filter(Boolean);
+  return [...new Set([...current, ...usualFolders(platform, env)])].join(separator);
 }

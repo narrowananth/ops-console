@@ -84,7 +84,7 @@ export type TestAlertResult = 'sent' | 'blocked' | 'unsupported' | 'failed';
 
 /**
  * Shows one alert now, whatever tab is in front and whatever is switched on, asking the browser first when it has not
- * been asked. It proves the page and the browser agree; whether the system shows it is up to macOS. A click on it
+ * been asked. It proves the page and the browser agree; whether the system shows it is up to the OS. A click on it
  * only brings the tab to the front.
  */
 export async function sendTestAlert(): Promise<TestAlertResult> {

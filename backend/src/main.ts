@@ -23,6 +23,7 @@ import { HandoverGate } from './keychain/handover-gate';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
+import { pathWithUsualFolders } from './machine/local-tools';
 import { MachineModule } from './machine/machine.module';
 import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
@@ -41,6 +42,9 @@ quietShadowedPrompt();
 
 // Each Keychain call holds one libuv thread while the OS waits for a password; the default pool has four.
 process.env.UV_THREADPOOL_SIZE ??= '16';
+// Tools the console installs into the user's bin folder run by name in every process the daemon starts.
+const toolPath = pathWithUsualFolders(process.platform, process.env);
+if (toolPath !== undefined) process.env.PATH = toolPath;
 
 const env = z
   .object({

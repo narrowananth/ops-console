@@ -23,6 +23,13 @@ export interface StartAtLoginGate {
   check(): Promise<StartAtLogin>;
   /** Opens Login Items & Extensions in System Settings; nothing off macOS. */
   openSettings(): Promise<void>;
+  /**
+   * The command that turns starting at login on or off: the systemd unit's or the scheduled task's. Null on macOS,
+   * where the operator switches it in Login Items, and where nothing is set up yet to switch.
+   */
+  switchCommand(on: boolean): Promise<string[] | null>;
+  /** Runs `switchCommand(on)`; rejects when the service manager refuses. */
+  turn(on: boolean): Promise<void>;
 }
 
 /** Runs a service manager command and answers what it printed; rejects when it exits with an error. */
@@ -58,6 +65,25 @@ export class ServiceStartAtLogin implements StartAtLoginGate {
   async openSettings(): Promise<void> {
     if (this.host.platform !== 'darwin') return;
     await this.host.run('open', [SETTINGS_URL]);
+  }
+
+  /**
+   * `systemctl --user enable` or `disable` on Linux, `schtasks /change /enable` or `/disable` on Windows. Neither starts
+   * or stops the daemon that is running now: only the next login changes.
+   */
+  async switchCommand(on: boolean): Promise<string[] | null> {
+    const { on: now } = await this.check();
+    if (now === null) return null;
+    if (this.host.platform === 'linux') return ['systemctl', '--user', on ? 'enable' : 'disable', UNIT];
+    if (this.host.platform === 'win32') return ['schtasks', '/change', '/tn', TASK, on ? '/enable' : '/disable'];
+    return null;
+  }
+
+  async turn(on: boolean): Promise<void> {
+    const command = await this.switchCommand(on);
+    if (command === null) throw new Error('Start at login has nothing to switch here');
+    const [file = '', ...args] = command;
+    await this.host.run(file, args);
   }
 
   /** `ops-console stop` disables the label, so it stays stopped across logins until the next start. */
