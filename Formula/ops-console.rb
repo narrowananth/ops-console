@@ -3,24 +3,36 @@ class OpsConsole < Formula
   homepage "https://opsconsole.org"
   license "MIT"
 
-  depends_on :macos
-
   on_macos do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v1.2.0/ops-console-darwin-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-darwin-arm64.tar.gz",
           using: :nounzip
-      sha256 "ca9ddb5eb1f681cb102cc331ca1812a5f879b94bf30ee97b5210b56685156efc"
+      sha256 "3d6d836af9708f1f0b6db029a36bc0542acdc0a08f12aa58adfb075dfcc2b5cf"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v1.2.0/ops-console-darwin-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-darwin-x64.tar.gz",
           using: :nounzip
-      sha256 "df4504e57b717b92cb1082b5c92c1c6bf65f30821597bdb74879674d2ca0f558"
+      sha256 "5f4c74c3ba4ca2cec9fbb41c79877c3f8ea1b1484d590ad5c4ca08aec493e407"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-linux-arm64.tar.gz",
+          using: :nounzip
+      sha256 "de3f750737036809cffc3e8f3bbc6c702f5b35e71d9b190a79ef4ec6c491f188"
+    end
+
+    on_intel do
+      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-linux-x64.tar.gz",
+          using: :nounzip
+      sha256 "8ff5314f0119f8982361689df2faf843b4f1759cca9d9f5e31fe3efbc3f62b04"
     end
   end
 
   def install
-    tarball = Dir["ops-console-darwin-*.tar.gz"].first
+    tarball = Dir["ops-console-*.tar.gz"].first
     release = libexec/"release"
     release.install tarball
     # install.sh reads the release folder: the tarball, its checksum line and the script itself.
@@ -30,8 +42,8 @@ class OpsConsole < Formula
     (libexec/"VERSION").write "#{version}\n"
     (bin/"ops-console").write <<~'ENTRY'
       #!/bin/sh
-      # The ops-console command Homebrew installs. It installs the formula's version of the app into ~/.ops-console, then
-      # runs the installed command.
+      # The ops-console command Homebrew installs, on macOS and on Linux. It installs the formula's version of the app into
+      # ~/.ops-console, then runs the installed command.
       set -eu
       self=$0
       while [ -L "$self" ]; do
@@ -65,7 +77,7 @@ class OpsConsole < Formula
 
       if [ -n "$check" ] && { [ -z "$installed" ] || newer "$formula_version" "$installed"; }; then
         # The install script picks the arm64 build in a Rosetta shell, but an Intel Homebrew on an Apple silicon Mac holds
-        # the x64 tarball.
+        # the x64 tarball. Only a Mac's formula holds a darwin tarball, so Linux never reaches this.
         if ls "$release"/ops-console-darwin-x64.tar.gz >/dev/null 2>&1 && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
           say "this Homebrew is the Intel one; install the native Homebrew in /opt/homebrew and run brew install again"
           exit 1
