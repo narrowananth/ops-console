@@ -14,6 +14,7 @@ import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
+import { KeybindingsPane } from './keybindings-pane';
 import { type SettingsTab, TABS } from './tabs';
 
 /** The address parts a tab can carry; moving to another tab drops all of them. */
@@ -150,6 +151,7 @@ export function SettingsPage() {
           )}
           {tab === 'privacy' && <PrivacyPane />}
           {tab === 'general' && <GeneralPane />}
+          {tab === 'keybindings' && <KeybindingsPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

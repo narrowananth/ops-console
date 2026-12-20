@@ -18,6 +18,7 @@ import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevtoolsModule } from './devtools/devtools.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
+import { KeybindingsModule } from './keybindings/keybindings.module';
 import { adoptKeychainItems, HandoverRefused, otherVersionApps } from './keychain/handover';
 import { HandoverGate } from './keychain/handover-gate';
 import { KeychainHandoverTracker } from './keychain/handover-state';
@@ -161,6 +162,7 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
+    KeybindingsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),

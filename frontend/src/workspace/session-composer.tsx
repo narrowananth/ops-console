@@ -117,7 +117,7 @@ export function SessionComposer({
   };
 
   return (
-    <div className="flex flex-col gap-2 px-6 pb-4">
+    <div data-focus-area="composer" data-composer data-empty={empty} className="flex flex-col gap-2 px-6 pb-4">
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
       <ConnectionTrouble messages={messages} />

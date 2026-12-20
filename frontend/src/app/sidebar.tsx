@@ -1,7 +1,8 @@
 import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { item } from '../components/ui/item';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
   useAgentAccounts,
   useAgentRuns,
@@ -334,21 +335,20 @@ export function Sidebar() {
   const groups = [...new Set(PAGES.map((page) => page.group))];
   // Each link goes back to its page's last address; moving re-reads them.
   useLocation();
-  // `[` collapses or expands the sidebar, outside a text field.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.key !== '[' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      if (target?.closest('.xterm') || narrow) return;
-      toggleCollapsed();
-      setTip(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [toggleCollapsed, narrow]);
+  const sidebarKey = useShortcutLabel('sidebar.toggle');
+  // A narrow window shows icons only, whatever the shortcut says.
+  useCommand(
+    'sidebar.toggle',
+    narrow
+      ? null
+      : () => {
+          toggleCollapsed();
+          setTip(null);
+        },
+  );
   return (
     <aside
+      data-focus-area="sidebar"
       className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
         collapsed ? 'w-17' : 'w-62'
       }`}
@@ -424,8 +424,7 @@ export function Sidebar() {
                 setTip(null);
               }}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-keyshortcuts="["
-              title={collapsed ? 'Expand sidebar  [' : 'Collapse sidebar  ['}
+              title={`${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}${sidebarKey ? `  ${sidebarKey}` : ''}`}
               className={footButton}
             >
               {collapsed ? '⟩' : '⟨ Collapse'}
