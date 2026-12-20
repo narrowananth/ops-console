@@ -672,6 +672,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       enableFileCheckpointing: true,
       env: {
         ...claudeEnv(configDir),
+        // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+        ...(await this.accounts.envFor(account)),
         ...(harness === null
           ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
           : this.cliProxy.enabled()

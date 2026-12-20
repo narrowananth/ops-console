@@ -42,7 +42,8 @@ export class HarnessModels {
     const key = createHash('sha256').update(tokens.access_token).digest('hex');
     const kept = this.kept.get(account.id);
     if (kept && kept.key === key && Date.now() - kept.at < LIST_TTL_MS) return kept.models;
-    const read = await within(route.models(tokens, AbortSignal.timeout(CATALOG_WAIT_MS)), CATALOG_WAIT_MS);
+    const waitMs = this.accounts.checkWaitMs(account, CATALOG_WAIT_MS);
+    const read = await within(route.models(tokens, AbortSignal.timeout(waitMs)), waitMs);
     if (read === null || read.length === 0) {
       this.logger.debug(`models of "${account.label}" not read; listing the console's own`);
       return fallback;

@@ -14,6 +14,8 @@ log({
   command,
   store: process.env.AGENT_CLI_CREDENTIAL_STORE ?? null,
   gitConfig: process.env.GIT_CONFIG_GLOBAL ?? null,
+  probe: process.env.ACCOUNT_PROBE ?? null,
+  via: process.env.VIA_PROGRAM ?? null,
 });
 
 if (command === 'login') {
@@ -25,6 +27,8 @@ if (command === 'login') {
     process.exit(0);
   }, 20);
 } else if (command === 'status') {
+  // `.fake-cursor/slow` holds the answer, for a Check timeout.
+  if (existsSync(path.join(state, 'slow'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000);
   const auth = path.join(state, 'auth.json');
   if (!existsSync(auth)) {
     process.stdout.write('Not logged in\n');
@@ -125,6 +129,8 @@ function acp() {
       }
       return send({ id, result: null });
     }
+    if (method === 'session/set_model' && String(params?.modelId).startsWith('refused'))
+      return send({ id, error: { code: -32602, message: `unknown model ${params.modelId}` } });
     if (method === 'session/set_model') return send({ id, result: {} });
     if (method === 'session/prompt') return void play(id, params);
     if (method === 'session/cancel') return;

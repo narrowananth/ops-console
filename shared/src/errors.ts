@@ -45,6 +45,12 @@ export enum ErrorCode {
   TailscaleUnavailable = 'tailscale_unavailable',
   /** A Masked field sent from a Paired device over plain HTTP. */
   SecretNeedsHttps = 'secret_needs_https',
+  /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
+  InvalidProgram = 'invalid_program',
+  /** An account's Environment names a variable the console sets itself. */
+  ReservedVariable = 'reserved_variable',
+  /** A Custom model id that is already one of the agent's models. */
+  ModelExists = 'model_exists',
 }
 
 export const errorBodySchema = z.object({

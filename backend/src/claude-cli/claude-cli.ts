@@ -54,6 +54,12 @@ export type ConfigDir = string | null;
 
 export const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
+/**
+ * What an Agent account adds to a `claude` it runs as: its Environment, set over the daemon's and under the config
+ * dir, and its Check timeout for `auth status` (docs/specs/agent-instances.md).
+ */
+export type AccountRun = { env?: Record<string, string>; timeoutMs?: number };
+
 /** A sign-in started by `authLogin`. */
 export type AuthLogin = {
   /** The page to sign in on, from any browser; rejects when the sign-in ends before the CLI prints it. */
@@ -79,6 +85,12 @@ export function claudeEnv(configDir: ConfigDir): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
   for (const name of ENV_CREDENTIALS) delete env[name];
   return env;
+}
+
+/** `claudeEnv` with an account's own variables over the daemon's; the config dir stays the account's. */
+export function accountEnv(configDir: ConfigDir, own: Record<string, string>): NodeJS.ProcessEnv {
+  const env = claudeEnv(configDir);
+  return Object.keys(own).length === 0 ? env : { ...env, ...own, ...(configDir === null ? {} : { CLAUDE_CONFIG_DIR: configDir }) };
 }
 
 /** `claude mcp get` joins args with spaces, so an arg holding a space comes back split. */
@@ -169,9 +181,9 @@ export class ClaudeCli {
     await this.exec(['mcp', 'logout', name], 'mcp logout', { configDir });
   }
 
-  async authStatus(configDir: ConfigDir): Promise<AuthStatus> {
+  async authStatus(configDir: ConfigDir, account: AccountRun = {}): Promise<AuthStatus> {
     // Signed out exits 1, with the same JSON on stdout.
-    const output = await this.exec(['auth', 'status', '--json'], 'auth status', { configDir }, [0, 1]);
+    const output = await this.exec(['auth', 'status', '--json'], 'auth status', { configDir }, [0, 1], account);
     const status = authStatusSchema.parse(JSON.parse(output));
     return { signedIn: status.loggedIn, email: status.email ?? null, plan: status.subscriptionType ?? null };
   }
@@ -184,10 +196,11 @@ export class ClaudeCli {
   authLogin(
     configDir: ConfigDir,
     signal: AbortSignal,
-    { openBrowser, timeoutMs }: { openBrowser: boolean; timeoutMs: number },
+    { openBrowser, timeoutMs, env: own = {} }: { openBrowser: boolean; timeoutMs: number; env?: Record<string, string> },
   ): AuthLogin {
     // The CLI runs `$BROWSER <url>` in place of `open`; `true` does nothing.
-    const env = openBrowser ? claudeEnv(configDir) : { ...claudeEnv(configDir), BROWSER: 'true' };
+    const base = accountEnv(configDir, own);
+    const env = openBrowser ? base : { ...base, BROWSER: 'true' };
     const child = spawnProgram(this.bin, ['auth', 'login', '--claudeai'], { env, signal, timeout: timeoutMs });
     child.on('error', () => {});
     child.stdin.on('error', () => {});
@@ -222,8 +235,8 @@ export class ClaudeCli {
     };
   }
 
-  async authLogout(configDir: ConfigDir): Promise<void> {
-    await this.exec(['auth', 'logout'], 'auth logout', { configDir });
+  async authLogout(configDir: ConfigDir, account: AccountRun = {}): Promise<void> {
+    await this.exec(['auth', 'logout'], 'auth logout', { configDir }, [0], account);
   }
 
   /** Errors name the subcommand only: arguments and output may hold secrets. */
@@ -232,18 +245,27 @@ export class ClaudeCli {
     subcommand: string,
     { configDir, cwd }: McpTarget,
     exitCodes = [0],
+    account: AccountRun = {},
   ): Promise<string> {
     try {
       const { stdout } = await run(this.bin, args, {
         maxBuffer: 10 * 1024 * 1024,
-        env: claudeEnv(configDir),
+        env: accountEnv(configDir, account.env ?? {}),
         cwd,
         signal: this.stopping.signal,
+        ...(account.timeoutMs === undefined ? {} : { timeout: account.timeoutMs }),
       });
       return stdout;
     } catch (error) {
-      const { code, stdout } = error as { code?: unknown; stdout?: unknown };
+      const { code, stdout, killed } = error as { code?: unknown; stdout?: unknown; killed?: unknown };
       if (typeof code === 'number' && exitCodes.includes(code) && typeof stdout === 'string') return stdout;
+      if (killed === true && account.timeoutMs !== undefined && !this.stopping.signal.aborted) {
+        throw new ApiError(
+          504,
+          ErrorCode.UpstreamFailed,
+          `\`claude ${subcommand}\` did not answer within ${account.timeoutMs / 1000} s`,
+        );
+      }
       throw new ApiError(502, ErrorCode.UpstreamFailed, `\`claude ${subcommand}\` failed (${String(code)})`);
     }
   }

@@ -55,7 +55,8 @@ export class HarnessRelay {
       return;
     }
 
-    const tried = new Set<string>();
+    // A request on a Custom model goes only on the accounts that list it.
+    const tried = this.accounts.notServing(typeof request.model === 'string' ? request.model : undefined);
     let limitedUntil: number | null = null;
     let refused: string | null = null;
     for (let account = this.pick(key, tried); ; account = this.pick(key, tried)) {

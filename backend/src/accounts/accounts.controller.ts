@@ -1,9 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put } from '@nestjs/common';
 import {
   AGENT_MODELS,
   Agent,
   type AgentModel,
+  accountModelsPutSchema,
   accountPatchSchema,
+  accountVariableNameSchema,
+  accountVariablePutSchema,
   addAccountSchema,
   agentOf,
   type ClaudeAccount,
@@ -20,10 +23,12 @@ import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
+import { AccountSettingsStore } from './account-settings';
 import { AccountsService } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
 
 const idParams = z.object({ id: z.string().min(1) });
+const variableParams = z.object({ id: z.string().min(1), name: accountVariableNameSchema });
 
 /**
  * CLIProxy's models as the pickers list them: each under the agent whose ids it has, Antigravity's (owned by
@@ -50,6 +55,7 @@ export class AccountsController {
     @Inject(CodexModels) private readonly codexModels: CodexModels,
     @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
+    @Inject(AccountSettingsStore) private readonly settings: AccountSettingsStore,
   ) {}
 
   @Get()
@@ -63,9 +69,21 @@ export class AccountsController {
    */
   @Get('models')
   async models(): Promise<{ data: AgentModel[] }> {
-    // Through CLIProxy, the models its accounts serve, for every agent that runs through it.
-    if (this.cliProxy.enabled()) return { data: proxiedModels(await this.cliProxy.models()) };
-    const signedIn = new Set(this.accounts.list().data.flatMap((one) => (one.signed_in ? [one.agent] : [])));
+    const custom = this.settings.customModels();
+    const customById = new Map(custom.map((one) => [one.id, one]));
+    const marked = (models: AgentModel[]): AgentModel[] =>
+      models.map((one) => {
+        const listed = customById.get(one.id);
+        return listed
+          ? { ...one, custom: true, account_ids: listed.accountIds }
+          : { ...one, custom: false, account_ids: null };
+      });
+    // Through CLIProxy, the models its accounts serve, for every agent that runs through it: a Custom model shows only
+    // when CLIProxy names it.
+    if (this.cliProxy.enabled()) return { data: marked(proxiedModels(await this.cliProxy.models())) };
+    const accounts = this.accounts.list().data;
+    const signedIn = new Set(accounts.flatMap((one) => (one.signed_in ? [one.agent] : [])));
+    const signedInIds = new Set(accounts.flatMap((one) => (one.signed_in ? [one.id] : [])));
     const lists = await Promise.all(
       AGENT_DRIVERS_SUPPORTED.filter((agent) => signedIn.has(agent)).map((agent) =>
         agent === Agent.Codex
@@ -75,7 +93,16 @@ export class AccountsController {
             : modelsOf(agent),
       ),
     );
-    return { data: lists.flat() };
+    const listed = marked(lists.flat());
+    const ids = new Set(listed.map((one) => one.id));
+    // Each Custom model a signed-in account lists, under its agent, after the agent's own.
+    const added = custom.flatMap((one): AgentModel[] =>
+      ids.has(one.id) || !one.accountIds.some((id) => signedInIds.has(id))
+        ? []
+        : [{ id: one.id, agent: one.agent, name: one.name, efforts: one.efforts, custom: true, account_ids: one.accountIds }],
+    );
+    const order = (agent: Agent) => AGENT_DRIVERS_SUPPORTED.indexOf(agent);
+    return { data: [...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent)) };
   }
 
   @Post()
@@ -86,9 +113,37 @@ export class AccountsController {
 
   @Patch(':id')
   @HttpCode(200)
-  setEnabled(@Param() params: unknown, @Body() body: unknown): { data: ClaudeAccount } {
-    const { enabled } = parseInput(accountPatchSchema, body, 'body');
-    return { data: this.accounts.setEnabled(parseInput(idParams, params, 'params').id, enabled) };
+  async patch(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
+    const patch = parseInput(accountPatchSchema, body, 'body');
+    return { data: await this.accounts.patch(parseInput(idParams, params, 'params').id, patch) };
+  }
+
+  /** Creates or replaces one Environment variable of the account; a secret's value goes to the Keychain. */
+  @Put(':id/variables/:name')
+  @HttpCode(200)
+  async putVariable(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
+    const { id, name } = parseInput(variableParams, params, 'params');
+    const { value, secret } = parseInput(accountVariablePutSchema, body, 'body');
+    await this.settings.putVariable(this.accounts.get(id), name, value, secret);
+    return { data: this.accounts.settingsChanged(id) };
+  }
+
+  @Delete(':id/variables/:name')
+  @HttpCode(204)
+  async deleteVariable(@Param() params: unknown): Promise<void> {
+    const { id, name } = parseInput(variableParams, params, 'params');
+    await this.settings.deleteVariable(this.accounts.get(id), name);
+    this.accounts.settingsChanged(id);
+  }
+
+  /** Replaces the account's Custom models. */
+  @Put(':id/models')
+  @HttpCode(200)
+  putModels(@Param() params: unknown, @Body() body: unknown): { data: ClaudeAccount } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { models } = parseInput(accountModelsPutSchema, body, 'body');
+    this.settings.putModels(this.accounts.get(id), models);
+    return { data: this.accounts.settingsChanged(id) };
   }
 
   @Post(':id/checks')

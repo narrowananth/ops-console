@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AccountsController } from '../accounts/accounts.controller';
+import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
@@ -95,6 +96,7 @@ export class AgentModule {
         ActionLogService,
         ApprovalsService,
         AccountsService,
+        AccountSettingsStore,
         CliProxyService,
         SessionsService,
         RunStepsLog,
@@ -137,6 +139,7 @@ export class AgentModule {
         AgentRuntime,
         SessionLifecycle,
         AccountsService,
+        AccountSettingsStore,
         TriggersService,
         SkillsService,
       ],

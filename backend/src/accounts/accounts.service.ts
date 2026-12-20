@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
+  type AccountSettings,
   AGENT_NAME,
   Agent,
   type AgentAccountsSetting,
@@ -9,6 +10,7 @@ import {
   agentOf,
   CLIPROXY_ACCOUNT_ID,
   type ClaudeAccount,
+  EMPTY_ACCOUNT_SETTINGS,
   ErrorCode,
   Model,
   type ModelId,
@@ -25,7 +27,7 @@ import { modelsOf } from '../agent/drivers/agent-driver';
 import { RunRegistry } from '../agent/runs';
 import { emitSessionUpdated, SessionsService } from '../agent/sessions.service';
 import { Transcripts } from '../agent/transcripts';
-import { type AuthLogin, CLAUDE_CLI, type ClaudeCli, LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
+import { type AccountRun, type AuthLogin, CLAUDE_CLI, type ClaudeCli, LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
@@ -33,10 +35,15 @@ import { claudeAccounts, nowIso, removedClaudeAccounts, sessions } from '../db/s
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { AccountSettingsStore } from './account-settings';
 import { CliProxyService } from './cliproxy.service';
 import { AgentSignIns, type SignInGiven } from './sign-in/agent-sign-ins';
+import type { AccountCli } from './sign-in/provider-sign-in';
 import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedUp } from './smart-rank';
-import { USAGE_SOURCE, type UsageReading, type UsageSource, usageFailure } from './usage-source';
+import { USAGE_SOURCE, USAGE_TIMEOUT_MS, type UsageReading, type UsageSource, usageFailure } from './usage-source';
+
+/** `PATCH /agent-accounts/:id`: what the operator may change on an account. */
+export type AccountPatch = { enabled?: boolean; program?: string | null; check_timeout_s?: number | null };
 
 const AGENT_ACCOUNTS = 'agent_accounts';
 
@@ -174,6 +181,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(AgentSignIns) private readonly signIns: AgentSignIns,
     @Inject(SessionsService) sessionsService: SessionsService,
+    @Inject(AccountSettingsStore) private readonly accountSettings: AccountSettingsStore,
   ) {
     registry.register({
       key: AGENT_ACCOUNTS,
@@ -223,9 +231,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return row;
   }
 
-  /** The Claude Code account its runs go under: the active account when it is Claude Code's, else its best one. */
-  active(): AccountRow {
-    const row = this.runAccount(Agent.Claude);
+  /**
+   * The Claude Code account its runs go under: the active account when it is Claude Code's, else its best one. A run on
+   * a Custom model (`model`) goes only on an account that lists it.
+   */
+  active(model?: string): AccountRow {
+    const row = this.runAccount(Agent.Claude, this.accountSettings.notServing(model));
     if (!row) {
       const claude = this.rows(Agent.Claude);
       throw new ApiError(
@@ -244,7 +255,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * CLIProxy a Claude Code run's need not be signed in: CLIProxy signs the run in, and the account only lends its
    * folder, which holds the conversations and the MCP servers.
    */
-  forRun(agent: Agent = Agent.Claude): AccountRow {
+  forRun(agent: Agent = Agent.Claude, model?: string): AccountRow {
     // Through CLIProxy every agent's run goes on CLIProxy's accounts; the folder only keeps the conversation
     // (docs/specs/cliproxy-every-agent.md). DeepSeek and Cursor have no CLIProxy sign-in, so they wait for it to be off.
     if (this.cliProxy.enabled()) {
@@ -266,8 +277,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       }
       return row;
     }
-    if (agent === Agent.Claude) return this.active();
-    const row = this.runAccount(agent);
+    if (agent === Agent.Claude) return this.active(model);
+    const row = this.runAccount(agent, this.accountSettings.notServing(model));
     if (!row) {
       throw new ApiError(
         409,
@@ -354,6 +365,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const now = new Date();
     const active = this.activeRow();
     const { ranked, notes } = smartRank(rows.map(usageOf), setting.threshold, now);
+    const settings = this.accountSettings.all();
     const top = ranked[0];
     const smartPick =
       setting.smart_usage && top
@@ -366,11 +378,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       data: this.allRows().map((row) =>
         RUNNABLE_AGENTS.includes(row.agent)
           ? {
-              ...this.view(row, now),
+              ...this.view(row, now, settings.get(row.id)),
               is_active: row.id === active?.id,
               ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
             }
-          : { ...this.view(row, now), is_active: false },
+          : { ...this.view(row, now, settings.get(row.id)), is_active: false },
       ),
       meta: {
         next_cursor: null,
@@ -470,7 +482,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const abort = new AbortController();
     const byLink = via === SignInVia.Link;
     const timeoutMs = byLink ? LINK_LOGIN_TIMEOUT_MS : LOGIN_TIMEOUT_MS;
-    const cli = this.claude.authLogin(this.configDir(account), abort.signal, { openBrowser: !byLink, timeoutMs });
+    const cli = this.claude.authLogin(this.configDir(account), abort.signal, {
+      openBrowser: !byLink,
+      timeoutMs,
+      env: await this.accountSettings.envFor(account),
+    });
     const login: Login = {
       abort,
       cli,
@@ -502,7 +518,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const agent = account.agent;
     if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
     const home = account.configDir ?? undefined;
-    const sign = await this.signIns.start(agent, account.id, via, { ...given, home }).catch(async (error: unknown) => {
+    const run = await this.cliRun(account);
+    const sign = await this.signIns.start(agent, account.id, via, { ...given, home, account: run }).catch(async (error: unknown) => {
       // A sign-in that never started leaves no new account behind; a busy port keeps it for the link offered instead.
       if (!(error instanceof ApiError && error.code === ErrorCode.PortBusy)) await this.discardIfNew(account.id);
       throw error;
@@ -606,7 +623,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   async check(id: string, readAfter = true): Promise<ClaudeAccount> {
     const before = this.get(id);
     if (this.signIns.handles(before.agent)) return this.checkAgent(before);
-    const status = await this.claude.authStatus(this.configDir(before));
+    const status = await this.claude.authStatus(this.configDir(before), await this.claudeRun(before));
     const same = (a: string | null, b: string | null) =>
       a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
     // A Claude account is added once: an account that signs in as one already signed in elsewhere is signed out again.
@@ -658,7 +675,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * the twin signed in there were the twin's.
    */
   private async rejectTwin(account: AccountRow, email: string): Promise<never> {
-    await this.claude.authLogout(this.configDir(account));
+    await this.claude.authLogout(this.configDir(account), await this.claudeRun(account));
     this.store.write((tx, emit) => {
       const row = tx
         .update(claudeAccounts)
@@ -752,14 +769,15 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const account = this.get(id);
     if (this.signIns.handles(account.agent)) {
       this.signIns.cancel(id);
-      if (account.configDir !== null) await this.signIns.signOut(account.agent, id, account.configDir);
+      if (account.configDir !== null)
+        await this.signIns.signOut(account.agent, id, account.configDir, await this.cliRun(account));
       else await this.signIns.drop(account.agent, id);
       return this.check(id);
     }
     if (this.runs.onAccount(id))
       throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
     this.logins.get(id)?.abort.abort();
-    await this.claude.authLogout(this.configDir(account));
+    await this.claude.authLogout(this.configDir(account), await this.claudeRun(account));
     return this.check(id);
   }
 
@@ -768,6 +786,25 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * active account hands over to the account Auto-switch would pick, else any enabled signed-in one, else none.
    * Enabling with no account active makes this one active, so runs can start again.
    */
+  /**
+   * The operator's changes to an account: Enable or Disable, and its Program and Check timeout. A setting takes effect
+   * at the account's next run, sign-in or check; a process already running keeps what it started with.
+   */
+  async patch(id: string, body: AccountPatch): Promise<ClaudeAccount> {
+    const account = this.get(id);
+    if (body.program !== undefined) await this.accountSettings.setProgram(account, body.program);
+    if (body.check_timeout_s !== undefined) this.accountSettings.setCheckTimeout(account, body.check_timeout_s);
+    if (body.enabled !== undefined) return this.setEnabled(id, body.enabled);
+    this.emitCurrent(id);
+    return this.one(id);
+  }
+
+  /** A change to the account's Environment or Custom models: the pages read the account again. */
+  settingsChanged(id: string): ClaudeAccount {
+    this.emitCurrent(id);
+    return this.one(id);
+  }
+
   setEnabled(id: string, enabled: boolean): ClaudeAccount {
     if (this.cliProxy.enabled()) throw new ApiError(409, ErrorCode.InvalidState, 'CLIProxy picks the account');
     const account = this.get(id);
@@ -926,7 +963,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       asked++;
       this.usageReadAt.set(row.id, Date.now());
       try {
-        const reading = await this.lockedRead(row.id, () => this.usageSource.read(this.configDir(row)));
+        const run = await this.claudeRun(row, USAGE_TIMEOUT_MS);
+        const reading = await this.lockedRead(row.id, () => this.usageSource.read(this.configDir(row), run));
         if (!reading) continue;
         // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
         if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {
@@ -1005,8 +1043,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * first, so a limit stored before a reset does not count. Moving makes the account active with reason
    * `rate_limited` while the active one is `agent`'s; an active account of another agent stays.
    */
-  async switchAfterRejection(tried: ReadonlySet<string>, agent: Agent = Agent.Claude): Promise<AccountRow | null> {
+  async switchAfterRejection(
+    given: ReadonlySet<string>,
+    agent: Agent = Agent.Claude,
+    model?: string,
+  ): Promise<AccountRow | null> {
     if (!this.switching()) return null;
+    // A run on a Custom model moves only among the accounts that list it.
+    const tried = new Set([...given, ...this.accountSettings.notServing(model)]);
     await this.liveCheck(tried);
     const { ranked, unread } = this.order(tried, new Date(), agent);
     // Every account is past the threshold: the second pass spends what each has left.
@@ -1042,8 +1086,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * another agent's with room, else the best account of another agent; null when `agent` can run or none can take it.
    * Nothing is made active (docs/specs/cross-agent-sessions.md).
    */
-  carrierFor(agent: Agent, refused: ReadonlySet<string> = new Set()): AccountRow | null {
+  carrierFor(agent: Agent, given: ReadonlySet<string> = new Set(), model?: string): AccountRow | null {
     if (!this.switching() || this.cliProxy.enabled()) return null;
+    const refused = new Set([...given, ...this.accountSettings.notServing(model)]);
     const now = new Date();
     const own = this.order(refused, now, agent);
     if (own.ranked.length + own.unread.length > 0 || this.spare(refused, now, agent).length > 0) return null;
@@ -1096,7 +1141,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * role to the account Auto-switch would pick, else any signed-in one, with reason `sign_in_failed`, and returns the
    * account of the same agent to resume on, or `null`.
    */
-  signInFailed(accountId: string): AccountRow | null {
+  signInFailed(accountId: string, model?: string): AccountRow | null {
     const { agent } = this.get(accountId);
     this.store.write((tx, emit) => {
       const row = tx
@@ -1114,7 +1159,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       if (next) this.switchTo(next, SwitchReason.SignInFailed);
       else this.clearActive();
     }
-    return this.runAccount(agent, new Set([accountId]));
+    return this.runAccount(agent, new Set([accountId, ...this.accountSettings.notServing(model)]));
   }
 
   /**
@@ -1128,6 +1173,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
       this.signIns.cancel(id);
       this.handOver(id);
+      await this.accountSettings.drop(id);
       this.store.write((tx, emit) => {
         // Its Sessions keep their conversation; their next run goes on the agent's best account.
         const updated = tx
@@ -1160,8 +1206,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         await this.transcripts.copy(session.sdkSessionId, this.configDir(account), this.configDir(target));
       }
     }
-    if (account.signedIn) await this.claude.authLogout(this.configDir(account));
+    if (account.signedIn) await this.claude.authLogout(this.configDir(account), await this.claudeRun(account));
     this.handOver(id);
+    await this.accountSettings.drop(id);
     this.store.write((tx, emit) => {
       const updated = tx
         .update(sessions)
@@ -1262,8 +1309,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** Whether any account of `agent` not in `exclude` is signed in and enabled, used up or not. */
-  anyUsable(exclude: ReadonlySet<string>, agent: Agent = Agent.Claude): boolean {
-    return this.rows(agent).some((row) => !exclude.has(row.id) && row.signedIn && row.enabled);
+  anyUsable(exclude: ReadonlySet<string>, agent: Agent = Agent.Claude, model?: string): boolean {
+    const skip = this.accountSettings.notServing(model);
+    return this.rows(agent).some((row) => !exclude.has(row.id) && !skip.has(row.id) && row.signedIn && row.enabled);
   }
 
   /**
@@ -1369,9 +1417,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return id === null ? null : this.get(id);
   }
 
-  private view(row: AccountRow, now: Date): Omit<ClaudeAccount, 'is_active' | 'smart_note'> {
+  private view(
+    row: AccountRow,
+    now: Date,
+    settings: AccountSettings = EMPTY_ACCOUNT_SETTINGS,
+  ): Omit<ClaudeAccount, 'is_active' | 'smart_note'> {
     const waiting = this.signIns.waiting(row.id);
     return {
+      settings,
       id: row.id,
       agent: row.agent,
       label: row.label,
@@ -1392,6 +1445,46 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       usage_error: this.usageErrors.get(row.id) ?? null,
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
+    };
+  }
+
+  /** The account's Environment for a process starting now: every agent's run process gets it over the daemon's. */
+  envFor(account: AccountRow): Promise<Record<string, string>> {
+    return this.accountSettings.envFor(account);
+  }
+
+  /** How long a check of the account waits: its Check timeout, else `fallbackMs`. */
+  checkWaitMs(account: AccountRow, fallbackMs: number): number {
+    return this.accountSettings.timeoutMs(account, fallbackMs);
+  }
+
+  /** For a Custom model, the accounts of its agent that do not list it: a request on it never goes on one of those. */
+  notServing(model: string | undefined): Set<string> {
+    return this.accountSettings.notServing(model);
+  }
+
+  /** Whether any account lists a Custom model. */
+  anyCustomModel(): boolean {
+    return this.accountSettings.anyCustom();
+  }
+
+  /** Whether an account lists `model` as a Custom model. */
+  isCustomModel(model: string): boolean {
+    return this.accountSettings.isCustom(model);
+  }
+
+  /** What a `claude` run as the account adds: its Environment, and its Check timeout, else `fallbackMs`. */
+  private async claudeRun(account: AccountRow, fallbackMs?: number): Promise<AccountRun> {
+    const timeoutMs = account.checkTimeoutS === null ? fallbackMs : account.checkTimeoutS * 1000;
+    return { env: await this.accountSettings.envFor(account), ...(timeoutMs === undefined ? {} : { timeoutMs }) };
+  }
+
+  /** What the provider CLI a sign-in runs as the account adds: its Program, Environment and Check timeout. */
+  private async cliRun(account: AccountRow): Promise<AccountCli> {
+    return {
+      program: account.program,
+      env: await this.accountSettings.envFor(account),
+      ...(account.checkTimeoutS === null ? {} : { timeoutMs: account.checkTimeoutS * 1000 }),
     };
   }
 
