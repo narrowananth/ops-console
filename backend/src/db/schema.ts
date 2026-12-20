@@ -974,6 +974,33 @@ export const cursorTurns = sqliteTable(
 );
 
 /**
+ * A Session's Turn checkpoints: its folder after each turn as a commit under `refs/ops-console/checkpoints/<session>/<n>`
+ * in the folder's repository. Ordinal 0 is the folder before the first turn.
+ */
+export const sessionCheckpoints = sqliteTable(
+  'session_checkpoints',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    ordinal: integer().notNull(),
+    /** The prompt turn `ordinal` began with, as the agent's store names it; null for 0. */
+    messageId: text('message_id'),
+    status: text().$type<'ready' | 'missing'>().notNull(),
+    /** Null when `missing`. */
+    commitSha: text('commit_sha'),
+    /** JSON `[{ path, additions, deletions }]` against checkpoint `ordinal - 1`. */
+    files: text().notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('session_checkpoints_ordinal').on(table.sessionId, table.ordinal),
+    check('session_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
+  ],
+);
+
+/**
  * The skill a Session message was sent with. The transcript keeps only the prompt the agent got, so a row holds that
  * prompt to find its message again, and the text the operator typed to show in its place.
  */
