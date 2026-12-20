@@ -325,46 +325,119 @@ describe('Action Log', () => {
 });
 
 describe("the agent's questions", () => {
-  it('wait for the operator, whose next message answers them', async () => {
+  const branch = {
+    question: 'Which branch should the fix go on?',
+    header: 'Branch',
+    multiSelect: false,
+    options: [
+      { label: 'main', description: 'Straight to main' },
+      { label: 'fix/webhook', description: 'A new branch' },
+    ],
+  };
+  const stores = {
+    question: 'Which stores?',
+    header: 'Stores',
+    multiSelect: true,
+    options: [
+      { label: 'store-a', description: '' },
+      { label: 'store-b', description: '' },
+    ],
+  };
+
+  async function asked(daemon: AgentDaemon, id: string) {
+    const list = await until(
+      async () => (await api(daemon).get(`/sessions/${id}/questions`)).body.data,
+      (data) => data.length === 1,
+      'an open question',
+    );
+    return list[0];
+  }
+
+  it('wait in the question panel in every Access mode, and each question gets its own answer', async () => {
+    for (const mode of [AccessMode.Full, AccessMode.Supervised]) {
+      const daemon = await start();
+      const { events } = await listen(daemon);
+      const id = daemon.createSession({ access_mode: mode });
+      daemon.sdk.script({ tool: 'AskUserQuestion', input: { questions: [branch, stores] } }, { text: 'On it.' });
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'Fix it' });
+
+      await stateOf(daemon, id, 'waiting_input');
+      const request = await asked(daemon, id);
+      expect(request).toEqual({
+        request_id: expect.any(String),
+        asked_at: expect.any(String),
+        questions: [
+          {
+            id: branch.question,
+            header: 'Branch',
+            text: branch.question,
+            multi_select: false,
+            secret: false,
+            options: branch.options,
+          },
+          {
+            id: stores.question,
+            header: 'Stores',
+            text: stores.question,
+            multi_select: true,
+            secret: false,
+            options: stores.options,
+          },
+        ],
+      });
+      const messages = await api(daemon).get(`/sessions/${id}/messages`);
+      expect(messages.body.data.at(-1).parts.map((part: { kind: string }) => part.kind)).toEqual([
+        'question',
+        'question',
+      ]);
+      expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
+
+      // A typed message no longer answers: the run is still going.
+      expect((await api(daemon).post(`/sessions/${id}/messages`, { text: 'fix/webhook' })).status).toBe(409);
+      // Every question needs its own answer.
+      const missing = await api(daemon).post(`/sessions/${id}/questions/${request.request_id}`, {
+        answers: { [branch.question]: ['fix/webhook'] },
+      });
+      expect(missing.status).toBe(400);
+      expect(missing.body.error.code).toBe('validation_failed');
+
+      const answered = await api(daemon).post(`/sessions/${id}/questions/${request.request_id}`, {
+        answers: { [branch.question]: [' fix/webhook '], [stores.question]: ['store-a', 'store-b'] },
+      });
+      expect(answered.status).toBe(204);
+      await stateOf(daemon, id, 'idle');
+      expect(daemon.sdk.ran).toEqual([
+        {
+          tool: 'AskUserQuestion',
+          input: {
+            questions: [branch, stores],
+            answers: { [branch.question]: 'fix/webhook', [stores.question]: 'store-a, store-b' },
+          },
+        },
+      ]);
+      expect((await api(daemon).get(`/sessions/${id}/questions`)).body.data).toEqual([]);
+      expect(of(events, 'question.asked')).toEqual([{ session_id: id, request_id: request.request_id }]);
+      expect(of(events, 'question.settled')).toEqual([{ session_id: id, request_id: request.request_id }]);
+      // Answered once: a second answer finds nothing.
+      const again = await api(daemon).post(`/sessions/${id}/questions/${request.request_id}`, {
+        answers: { [branch.question]: ['main'], [stores.question]: [] },
+      });
+      expect(again.status).toBe(404);
+    }
+  });
+
+  it('can be dismissed without an answer, and the agent carries on', async () => {
     const daemon = await start();
     const id = daemon.createSession();
-    const question = {
-      question: 'Which branch should the fix go on?',
-      header: 'Branch',
-      multiSelect: false,
-      options: [
-        { label: 'main', description: 'Straight to main' },
-        { label: 'fix/webhook', description: 'A new branch' },
-      ],
-    };
-    daemon.sdk.script({ tool: 'AskUserQuestion', input: { questions: [question] } }, { text: 'On it.' });
+    daemon.sdk.script({ tool: 'AskUserQuestion', input: { questions: [branch] } }, { text: 'Going with main.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'Fix it' });
+    const request = await asked(daemon, id);
 
-    await stateOf(daemon, id, 'waiting_input');
-    const messages = await api(daemon).get(`/sessions/${id}/messages`);
-    expect(messages.body.data.at(-1).parts).toEqual([
-      {
-        kind: 'question',
-        text: 'Which branch should the fix go on?',
-        header: 'Branch',
-        multi_select: false,
-        options: [
-          { label: 'main', description: 'Straight to main' },
-          { label: 'fix/webhook', description: 'A new branch' },
-        ],
-      },
-    ]);
-    expect((await api(daemon).get('/approvals')).body.data).toEqual([]);
-
-    const answered = await api(daemon).post(`/sessions/${id}/messages`, { text: 'fix/webhook' });
-    expect(answered.status).toBe(202);
+    expect((await api(daemon).delete(`/sessions/${id}/questions/${request.request_id}`)).status).toBe(204);
     await stateOf(daemon, id, 'idle');
-    expect(daemon.sdk.ran).toEqual([
-      {
-        tool: 'AskUserQuestion',
-        input: { questions: [question], answers: { 'Which branch should the fix go on?': 'fix/webhook' } },
-      },
-    ]);
+    expect(daemon.sdk.ran).toEqual([]);
+    const reply = (await api(daemon).get(`/sessions/${id}/messages`)).body.data.at(-1);
+    expect(reply.parts.at(-1)).toEqual({ kind: 'text', text: 'Going with main.' });
   });
 });
 

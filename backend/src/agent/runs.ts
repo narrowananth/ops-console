@@ -5,12 +5,17 @@ import {
   type AgentRun,
   type Part,
   type PrAction,
+  type QuestionAnswers,
+  type QuestionRequest,
   RunPurpose,
   type SkillCopy,
   type Subagent,
   type TokenCounts,
 } from '@ops-console/shared';
 import type { RunError } from './run-failure';
+
+/** An Agent question the run waits on. `settle` ends it with the answers, or with null when it is dismissed or the run ends. */
+export type OpenQuestion = { request: QuestionRequest; settle: (answers: QuestionAnswers | null) => void };
 
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
 export type Run = {
@@ -51,8 +56,8 @@ export type Run = {
    * cut a JSON answer whose string holds a fenced block of its own.
    */
   said: string[];
-  /** Set while the agent waits for the operator's answer to its question. */
-  answer: ((text: string) => void) | null;
+  /** The Agent questions the run waits on, by request id, oldest first. */
+  questions: Map<string, OpenQuestion>;
   /** Approvals the run waits on. */
   waits: number;
   createdAt: string;

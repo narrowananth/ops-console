@@ -257,12 +257,12 @@ async function playTurn(threadId, turnId, steps, input) {
         previousAccountId: null,
       });
       log({ refreshed: answer });
-    } else if (step.question !== undefined) {
+    } else if (step.question !== undefined || step.questions !== undefined) {
       const answer = await ask('item/tool/requestUserInput', {
         threadId,
         turnId,
         itemId: itemId(),
-        questions: [
+        questions: step.questions ?? [
           { id: 'q1', header: 'Choice', question: step.question, isOther: false, isSecret: false, options: null },
         ],
         isBlocking: true,

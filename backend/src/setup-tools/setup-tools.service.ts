@@ -273,8 +273,12 @@ export class SetupToolsService implements SetupTools {
     if (!request || request.sessionId !== sessionId)
       throw new ApiError(404, ErrorCode.NotFound, 'no such secret request');
     this.requests.delete(requestId);
-    request.resolve(`{{secret:${this.keep(sessionId, value)}}}`);
+    request.resolve(this.keepSecret(sessionId, value));
     this.store.emit('secret.settled', { session_id: sessionId, request_id: requestId });
+  }
+
+  keepSecret(sessionId: string, value: string): string {
+    return `{{secret:${this.keep(sessionId, value)}}}`;
   }
 
   private request(sessionId: string, label: string, signal: AbortSignal | undefined): Promise<string> {

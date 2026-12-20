@@ -1,11 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Effort, Model, type WsEvent } from '@ops-console/shared';
+import { AccessMode, Agent, Effort, Model, type QuestionRequest, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
+import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -172,6 +173,80 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(answered?.result).toEqual({ decision: 'accept' });
     const [started] = await codex.sent('thread/start');
     expect(started?.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'workspace-write' });
+  });
+
+  it('asks its questions in the question panel, a secret one in a Masked field, and hands Codex each answer', async () => {
+    const { daemon, codex } = await start();
+    const questions = [
+      {
+        id: 'env',
+        header: 'Env',
+        question: 'Which environment?',
+        isOther: true,
+        isSecret: false,
+        options: [{ label: 'staging', description: 'The staging stack' }],
+      },
+      { id: 'key', header: 'Key', question: 'Paste the API key', isOther: false, isSecret: true, options: null },
+    ];
+    await codex.script([
+      [{ questions }, { text: 'Configured.' }],
+      [{ questions }, { text: 'Skipped.' }],
+    ]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    // The Setup tools module keeps a Masked field's secret; this daemon has no such module, so a stand-in keeps it.
+    const kept: string[] = [];
+    daemon.app.get(AgentRuntime).setSetupTools({
+      offers: () => false,
+      plan: () => ({ target: '', command: '' }),
+      run: async () => null,
+      keepSecret: (_session, value) => `{{secret:${kept.push(value)}}}`,
+    });
+    const open = () =>
+      until(
+        async () => (await api(daemon).get(`/sessions/${id}/questions`)).body.data,
+        (list: QuestionRequest[]) => list.length === 1,
+        'the question',
+      );
+
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'set it up' });
+    const [request] = await open();
+    expect(request?.questions).toEqual([
+      {
+        id: 'env',
+        header: 'Env',
+        text: 'Which environment?',
+        multi_select: false,
+        secret: false,
+        options: [{ label: 'staging', description: 'The staging stack' }],
+      },
+      { id: 'key', header: 'Key', text: 'Paste the API key', multi_select: false, secret: true, options: [] },
+    ]);
+    const answered = await api(daemon).post(`/sessions/${id}/questions/${request?.request_id}`, {
+      answers: { env: ['staging'], key: ['sk-live-0123456789'] },
+    });
+    expect(answered.status).toBe(204);
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const replies = () => codex.log().then((log) => log.filter((one) => one.result && 'answers' in one.result));
+    // The secret stays in the daemon: Codex gets its placeholder.
+    expect((await replies()).map((one) => one.result)).toEqual([
+      { answers: { env: { answers: ['staging'] }, key: { answers: ['{{secret:1}}'] } } },
+    ]);
+    expect(JSON.stringify(await codex.log())).not.toContain('sk-live-0123456789');
+    expect(kept).toEqual(['sk-live-0123456789']);
+
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'again' });
+    const [second] = await open();
+    expect((await api(daemon).delete(`/sessions/${id}/questions/${second?.request_id}`)).status).toBe(204);
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect((await replies()).at(-1)?.result).toEqual({ answers: {} });
   });
 
   it('interrupts the turn on Stop', async () => {

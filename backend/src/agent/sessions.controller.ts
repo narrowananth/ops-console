@@ -18,11 +18,13 @@ import {
   type AgentRun,
   type Attachment,
   accountUsageQuerySchema,
+  answerQuestionsSchema,
   type DeletedPrompt,
   type EditedMessage,
   type Message,
   type OutputFile,
   type Page,
+  type QuestionRequest,
   type RunDetail,
   type RunFailure,
   type RunInsightsReport,
@@ -54,6 +56,7 @@ import { SessionsService } from './sessions.service';
 const idParams = z.object({ id: z.string().min(1) });
 const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
+const questionParams = idParams.extend({ request_id: z.string().min(1) });
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
@@ -277,6 +280,28 @@ export class SessionsController {
   resumeSubagent(@Param() params: unknown): { data: { message_id: string } } {
     const { id, taskId } = parseInput(subagentParams, params, 'params');
     return { data: this.runtime.resumeSubagent(id, taskId) };
+  }
+
+  /** The Agent questions the Session's run waits on, for the question panel; none once the run ends. */
+  @Get(':id/questions')
+  questions(@Param() params: unknown): { data: QuestionRequest[] } {
+    return { data: this.runtime.questions(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** The operator's answers to one Agent question, one per question. */
+  @Post(':id/questions/:request_id')
+  @HttpCode(204)
+  answerQuestion(@Param() params: unknown, @Body() body: unknown): void {
+    const { id, request_id } = parseInput(questionParams, params, 'params');
+    this.runtime.answerQuestion(id, request_id, parseInput(answerQuestionsSchema, body, 'body').answers);
+  }
+
+  /** Dismisses one Agent question without an answer; the run carries on. */
+  @Delete(':id/questions/:request_id')
+  @HttpCode(204)
+  dismissQuestion(@Param() params: unknown): void {
+    const { id, request_id } = parseInput(questionParams, params, 'params');
+    this.runtime.dismissQuestion(id, request_id);
   }
 
   @Get(':id/messages')

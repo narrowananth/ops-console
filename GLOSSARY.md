@@ -180,7 +180,18 @@ conversation draw it as a chip, the skill's name in words, the file's own name w
 
 **Approval**:
 The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full. The
-console raises none of its own. The agent's questions and a Masked field are not Approvals.
+console raises none of its own. An Agent question and a Masked field are not Approvals.
+
+**Agent question**:
+What one call of the agent asks the operator, one or more questions (Claude Code's `AskUserQuestion`, Codex's
+`requestUserInput`), which its run waits on until the operator answers each one in the Question panel or dismisses it.
+Asked in every Access mode. A dismissed one tells the agent no answer came, and it carries on. A typed message does not
+answer it: the message queues behind the run.
+
+**Question panel**:
+The panel above a Session's message box that shows the open Agent question one question at a time: its options, a field
+to type an answer (a Masked field when the question asks for a secret), Back, Next, Send and dismiss. Picks and typed
+answers survive a reload of the page; a secret is not kept.
 
 **Integration command**:
 A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, writes an Action Log row for it and masks stored secrets in its output.
@@ -631,8 +642,9 @@ Screenshots and page content in the Browser panel, binary files, and data at res
 _Avoid_: redaction (a Sample's values are redacted by pattern), censoring
 
 **Masked field**:
-The password input a Session shows when its agent needs a secret the operator has to type. The value goes to
-the daemon, never to the agent, the transcript or the logs, and the agent gets a Secret placeholder.
+The password input a Session shows when its agent needs a secret the operator has to type: for `request_secret`, or
+for a question of an Agent question that asks for a secret. The value goes to the daemon, never to the agent, the
+transcript or the logs, and the agent gets a Secret placeholder.
 
 **Secret placeholder**:
 The `{{secret:<n>}}` token a Session's agent gets in place of a secret: one the operator typed in a Masked field,

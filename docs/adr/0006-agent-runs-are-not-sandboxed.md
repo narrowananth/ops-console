@@ -12,8 +12,9 @@ own.
 Nothing in a run is blocked or asks on the console's account, in any Access mode. The agent may merge, push, sign in or
 out, change a credential, delete what the operator can and write to a Connection its Access Level allows
 ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)). Full, the default Access mode, asks nothing. In Supervised,
-Auto-accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals. The agent's questions
-and the masked field for a secret wait for the operator in every mode. `WebFetch` and `WebSearch` are open.
+Auto-accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals. An Agent question
+and the masked field for a secret wait for the operator in every mode; the operator may answer an Agent question or
+dismiss it. `WebFetch` and `WebSearch` are open.
 
 What the console still does in a run, in every Access mode:
 

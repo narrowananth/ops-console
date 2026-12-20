@@ -34,7 +34,8 @@ const NO_REPO = 'none';
 export const SESSION_STATE_TIP: Record<SessionState, string> = {
   [SessionState.Idle]: 'Idle: waiting for your next message',
   [SessionState.Working]: 'Working: the agent is running',
-  [SessionState.WaitingInput]: 'Waiting on you: the agent asked a question. Your next message answers it.',
+  [SessionState.WaitingInput]:
+    'Waiting on you: the agent asked a question. Answer it in the panel above the message box.',
   [SessionState.WaitingApproval]: 'Waiting on you: the agent needs your Approval to go on',
   [SessionState.Failed]: 'Failed: the last run stopped with an error. Send a message to go on.',
 };

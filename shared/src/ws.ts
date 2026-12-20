@@ -38,6 +38,9 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),
   event('secret.settled', z.object({ session_id: z.string(), request_id: z.string() })),
+  /** An Agent question opened, or left: answered, dismissed, or its run ended. */
+  event('question.asked', z.object({ session_id: z.string(), request_id: z.string() })),
+  event('question.settled', z.object({ session_id: z.string(), request_id: z.string() })),
   event('keychain.handover_refused', z.object({ refused: z.literal(true), reason: z.string() })),
   event(
     'session.output',
