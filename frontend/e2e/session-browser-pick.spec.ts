@@ -12,6 +12,12 @@ const api = (path: string) => `${daemon.url}/api${path}`;
 // The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
 const hasChrome = daemon.chrome;
 
+// Each test drives a real headless Chrome and waits up to 30 s for a tab on its own; the default 30 s test budget would
+// end the test before that wait can, on a slow runner.
+test.beforeEach(() => {
+  test.slow();
+});
+
 // Set PICK_SHOTS to a folder to keep screenshots of the toolbar, pick mode and the composer chip.
 const shots = process.env.PICK_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
