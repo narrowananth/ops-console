@@ -449,7 +449,7 @@ export const sessionSchema = z.object({
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
-  /** What the Session's agent supports: edit and delete of a sent message with file rewind, and the warm start. */
+  /** What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), and the warm start. */
   supports: z.object({ edit: z.boolean(), warm: z.boolean() }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
@@ -876,19 +876,48 @@ export function namesInText(text: string): string[] {
   return [...new Set([...text.matchAll(FILE_TOKEN)].map((match) => match[1] as string))];
 }
 
-/** What editing the last message did to the files before it ran again. */
-export const editedMessageSchema = z.object({
-  message_id: z.string(),
-  /** Files put back as they were before the message; null when they could not be. */
+/** What rewinding to just before a prompt did to the files (Edit from here). */
+export const rewoundMessageSchema = z.object({
+  /** Files put back from the Turn checkpoint before the prompt, with their line counts; null when they were left. */
   reverted: z.object({ files: z.array(z.string()), insertions: z.number(), deletions: z.number() }).nullable(),
-  /** Why the files were not put back. */
-  revert_error: z.string().nullable(),
+  /** Opened Repos the Session's checkpoints do not hold: their files stayed as they are. */
+  unrestored: z.array(z.string()),
 });
+export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
+
+/** `POST /sessions/:id/messages/:message_id/rewind`: with `restore_files`, the files go back too. */
+export const rewindMessageSchema = z.object({ restore_files: z.boolean() });
+
+/** `POST /sessions/:id/messages/:message_id/edit`: the new text, and whether the files go back first. */
+export const editMessageSchema = sendMessageSchema.extend({ restore_files: z.boolean().default(true) });
+
+/** What editing the last message did to the files before it ran again. */
+export const editedMessageSchema = rewoundMessageSchema.extend({ message_id: z.string() });
 export type EditedMessage = z.infer<typeof editedMessageSchema>;
 
 /** What deleting the last prompt did to the files. No run starts, so there is no message id. */
-export const deletedPromptSchema = editedMessageSchema.omit({ message_id: true });
+export const deletedPromptSchema = rewoundMessageSchema;
 export type DeletedPrompt = z.infer<typeof deletedPromptSchema>;
+
+/** A Session's folder after one turn, kept as a commit in a hidden git ref (Turn checkpoint). */
+export const sessionCheckpointSchema = z.object({
+  /** 0 is the folder before the first turn; `n` after turn `n`. */
+  ordinal: z.number().int(),
+  /** The prompt turn `ordinal` began with; null for 0. */
+  message_id: z.string().nullable(),
+  /** `missing` when the folder is no git repository or git refused the save. */
+  status: z.enum(['ready', 'missing']),
+  /** What the turn changed against the checkpoint before it. */
+  files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })),
+  additions: z.number(),
+  deletions: z.number(),
+  created_at: z.string(),
+});
+export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
+
+/** One turn's patch, from checkpoint `ordinal - 1` to `ordinal`, cut at 1 MB. */
+export const checkpointDiffSchema = z.object({ ordinal: z.number().int(), patch: z.string(), truncated: z.boolean() });
+export type CheckpointDiff = z.infer<typeof checkpointDiffSchema>;
 
 const actionLogRowSchema = z.object({
   id: z.string(),

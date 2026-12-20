@@ -547,6 +547,13 @@
       "when": 1797534608291,
       "tag": "0077_cursor_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797799152206,
+      "tag": "0078_turn_checkpoints",
+      "breakpoints": true
     }
   ]
 }
