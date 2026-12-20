@@ -1,4 +1,4 @@
-import { ConnectionType, type FoundDatabase } from '@ops-console/shared';
+import type { ConnectionType, FoundDatabase } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connections, settings } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -234,17 +234,17 @@ describe('Databases found on this Mac', () => {
       const daemon = await start(host);
       expect(await listOf(daemon)).toHaveLength(6);
       const pg = { database: 'app', user: 'ro' };
-      connection(daemon, 'pg', ConnectionType.Postgres, { host: 'localhost', port: 5001, ...pg });
-      connection(daemon, 'redis', ConnectionType.Redis, { host: '127.0.0.1', port: 5002, db_index: 0 });
-      connection(daemon, 'ch', ConnectionType.Clickhouse, { host: '::1', http_port: 5003, ...pg });
-      connection(daemon, 'kafka', ConnectionType.Kafka, {
+      connection(daemon, 'pg', 'postgres', { host: 'localhost', port: 5001, ...pg });
+      connection(daemon, 'redis', 'redis', { host: '127.0.0.1', port: 5002, db_index: 0 });
+      connection(daemon, 'ch', 'clickhouse', { host: '::1', http_port: 5003, ...pg });
+      connection(daemon, 'kafka', 'kafka', {
         bootstrap_servers: 'broker.example.com:9092, localhost:5004',
         sasl_mechanism: '',
         schema_registry_url: '',
         kafbat_url: '',
       });
       // The same port on a host that is not this Mac is another database.
-      connection(daemon, 'remote', ConnectionType.Postgres, { host: 'db.example.com', port: 5005, ...pg });
+      connection(daemon, 'remote', 'postgres', { host: 'db.example.com', port: 5005, ...pg });
       // Without a rescan, the list already leaves them out.
       expect(keys(await listOf(daemon))).toEqual(['docker:postgres:5005:e', 'docker:postgres:5006:f']);
     });

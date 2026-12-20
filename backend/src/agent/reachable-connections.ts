@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AccessLevel, ConnectionType } from '@ops-console/shared';
+import { AccessLevel } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -53,7 +53,7 @@ export class ReachableConnections {
     if (rows.length === 0) return null;
     const list = rows.map(labelOf).join(', ');
     const databases = rows
-      .filter((row) => row.type === ConnectionType.Firebase)
+      .filter((row) => row.type === 'firebase')
       .map((row) => {
         const url = (JSON.parse(row.config) as { database_url?: string }).database_url;
         return url ? `${row.name}: ${url}` : `${row.name}: none set, so ask the operator for it`;

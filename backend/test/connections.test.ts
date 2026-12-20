@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, ConnectionType, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -151,7 +151,7 @@ describe('Access Level', () => {
   it('keeps the read-only config one argument when the app folder has a space, as ~/Library/Application Support does', () => {
     const launchDir = '/Users/operator/Library/Application Support/ops-console/app/launch';
     const launch = launchFor({
-      type: ConnectionType.Postgres,
+      type: 'postgres',
       config: { host: 'db.example.com', port: 5432, user: 'reader', database: 'orders' },
       secret: 'pw',
       access: AccessLevel.Read,
@@ -221,19 +221,18 @@ describe('Access Level', () => {
       access: 'read',
     });
     expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('redis-mcp-server has no read-only mode');
     const prod = await api(ctx.daemon).post('/connections', { name: 'r', type: 'redis', config: redis });
     expect(prod.body.data.access).toBe('none');
     const kafka = { bootstrap_servers: 'k:9092', sasl_mechanism: '', schema_registry_url: '', kafbat_url: '' };
-    expect(
-      (
-        await api(ctx.daemon).post('/connections', {
-          name: 'k',
-          type: 'kafka',
-          config: kafka,
-          access: 'write',
-        })
-      ).status,
-    ).toBe(400);
+    const kafkaWrite = await api(ctx.daemon).post('/connections', {
+      name: 'k',
+      type: 'kafka',
+      config: kafka,
+      access: 'write',
+    });
+    expect(kafkaWrite.status).toBe(400);
+    expect(kafkaWrite.body.error.message).toContain('No MCP Server is picked for Kafka yet');
     expect(
       (
         await api(ctx.daemon).post('/connections', {
@@ -250,7 +249,7 @@ describe('Access Level', () => {
 describe('Firebase test read', () => {
   const launch = (services: FirebaseService[]) =>
     launchFor({
-      type: ConnectionType.Firebase,
+      type: 'firebase',
       config: { project_id: 'shop-123', services },
       secret: JSON.stringify({ type: 'service_account', project_id: 'shop-123' }),
       access: AccessLevel.Read,
@@ -274,7 +273,7 @@ describe('Firebase test read', () => {
 
   it('reads the Realtime Database address the Connection names, not the project default', () => {
     const named = launchFor({
-      type: ConnectionType.Firebase,
+      type: 'firebase',
       config: {
         project_id: 'shop-123',
         services: [FirebaseService.RealtimeDatabase],

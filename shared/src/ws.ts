@@ -10,7 +10,7 @@ import {
   SwitchReason,
 } from './agents';
 import { sessionProcessSchema } from './browser';
-import { keychainWaitSchema } from './connections';
+import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { CheckTarget, HealthStatus } from './mcp';
@@ -122,6 +122,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   ),
   /** A Connection was deleted: a list that shows it reads again. */
   event('connection.removed', z.object({ id: z.string() })),
+  /** A Connection type's server install moved on: a new line, the end, the failure. */
+  event('connection_type.install', connectionTypeStateSchema),
   event(
     'connection.checked',
     z.object({

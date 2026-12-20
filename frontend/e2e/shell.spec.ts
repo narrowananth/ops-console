@@ -27,7 +27,7 @@ test('the URL from ops-console open signs in, hides the token and shows the shel
   await expect(again.getByRole('navigation').getByRole('link', { name: 'Monitor' })).toBeVisible();
 });
 
-test('the sidebar holds every page, and Setup and Connections are no page of it', async ({ page }) => {
+test('the sidebar holds every page, Connections among them, and Setup is no page of it', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const nav = page.getByRole('navigation');
   await expect(nav.getByRole('link')).toHaveText([
@@ -35,6 +35,7 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
     'Pull requests',
     'Monitor',
     'Repos',
+    'Connections',
     'Integrations',
     'Skills',
   ]);
@@ -49,9 +50,11 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   await nav.getByRole('link', { name: 'Integrations' }).click();
   await expect(page.getByRole('heading', { name: 'Integrations', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Setup agent/ })).toHaveCount(0);
-  // The agent in a Session sets up Connections; their old address goes back to the last page.
-  await page.goto(`${daemon.url}/connections`);
-  await expect(page).toHaveURL(/\/integrations$/);
+  await nav.getByRole('link', { name: 'Connections' }).click();
+  await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeVisible();
+  // An address no page has goes back to the last page.
+  await page.goto(`${daemon.url}/setup`);
+  await expect(page).toHaveURL(/\/sessions$/);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await nav.getByRole('link', { name: 'Monitor' }).hover();

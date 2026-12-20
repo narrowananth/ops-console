@@ -204,7 +204,7 @@ describe("every Session's chat gets the Setup tools", () => {
       expect.arrayContaining(['save_connection', 'update_connection', 'delete_connection', 'request_secret']),
     );
     expect(JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt)).toContain(
-      'The console has no Connections page',
+      "on the console's Connections page or by asking you",
     );
   });
 

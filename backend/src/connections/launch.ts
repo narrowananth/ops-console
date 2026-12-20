@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { AccessLevel, ConnectionType, FirebaseService, READ_ONLY_TYPES, SERVER_TYPES } from '@ops-console/shared';
+import { AccessLevel, type ConnectionType, FirebaseService } from '@ops-console/shared';
 import { joinCommand } from '../mcp/command-line';
 import { FILE_PREFIX, FILES_DIR } from '../mcp/launcher';
 
@@ -20,10 +20,13 @@ export type LaunchInput = {
   launchDir: string;
 };
 
+/** How a Connection type's MCP Server starts: its command line, env vars and the read that checks it. */
 type Recipe = {
   build(input: LaunchInput): Launch;
   /** One read that proves the server reaches the database: a tool and its arguments. */
   ping: { tool: string; args: Record<string, unknown> };
+  /** Why a given secret cannot be this Connection's; null when it can. */
+  checkSecret?(config: Record<string, unknown>, secret: string): string | null;
 };
 
 const str = (config: Record<string, unknown>, key: string): string => String(config[key] ?? '');
@@ -116,11 +119,11 @@ function firebasePing(config: Record<string, unknown>, services: FirebaseService
 export const FIREBASE_READS: ReadonlySet<string> = new Set(Object.values(FIREBASE_READ_TOOLS).flat());
 
 /**
- * One MCP Server per type, picked for how it enforces read-only. Kafka has none yet, so it can be saved with Access
- * Level `none` and cannot be registered.
+ * One Recipe per catalog entry with a server, picked for how it enforces read-only; the entry names the package and the
+ * Access Levels. Kafka has no server yet: null, so it can be saved with Access Level `none` and cannot be registered.
  */
-const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
-  [ConnectionType.Postgres]: {
+const RECIPES: Record<ConnectionType, Recipe | null> = {
+  postgres: {
     ping: { tool: 'execute_sql', args: { sql: 'select 1' } },
     // dbhub dropped its `--readonly` flag; read-only now lives in a TOML file, which fills its DSN from the env.
     build({ config, secret, access, launchDir }) {
@@ -132,7 +135,7 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
       return { target: `npx -y @bytebase/dbhub@latest --transport stdio${readOnly}`, env: { DSN: dsn } };
     },
   },
-  [ConnectionType.Mongodb]: {
+  mongodb: {
     // Each tool names its connection; the one from MDB_MCP_CONNECTION_STRING is `preconfigured`.
     ping: { tool: 'list-databases', args: { connectionId: 'preconfigured' } },
     build({ secret, access }) {
@@ -142,7 +145,7 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
       };
     },
   },
-  [ConnectionType.Redis]: {
+  redis: {
     ping: { tool: 'dbsize', args: {} },
     build({ config, secret }) {
       return {
@@ -156,8 +159,16 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
       };
     },
   },
-  [ConnectionType.Firebase]: {
+  firebase: {
     ping: { tool: 'firebase_get_project', args: {} },
+    // A Firebase secret is a service-account key for the Connection's own project.
+    checkSecret(config, secret) {
+      const key = parseServiceAccount(secret);
+      if (!key) return 'a Firebase service-account key, as JSON or base64';
+      if (key.project_id !== config.project_id)
+        return `the key is for project ${key.project_id}, not ${String(config.project_id)}`;
+      return null;
+    },
     // `firebase mcp` reads its key from a file and its project from `.firebaserc`; both go in the launcher's private
     // folder. Read-only loads the read tools alone, so a write tool does not exist for the agent.
     build({ config, secret, access }) {
@@ -177,7 +188,7 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
       };
     },
   },
-  [ConnectionType.Clickhouse]: {
+  clickhouse: {
     ping: { tool: 'list_databases', args: {} },
     build({ config, secret, access }) {
       return {
@@ -195,13 +206,8 @@ const RECIPES: Partial<Record<ConnectionType, Recipe>> = {
       };
     },
   },
+  kafka: null,
 };
-
-/** Whether a server exists for the type; without one the Connection can only be saved with Access Level `none`. */
-export const hasServer = (type: ConnectionType): boolean => SERVER_TYPES.includes(type);
-
-/** The Access Level is never only a label: `read` needs a server that enforces it at launch. */
-export const supportsReadOnly = (type: ConnectionType): boolean => READ_ONLY_TYPES.includes(type);
 
 export function launchFor(input: LaunchInput): Launch | null {
   return RECIPES[input.type]?.build(input) ?? null;
@@ -209,4 +215,9 @@ export function launchFor(input: LaunchInput): Launch | null {
 
 export function pingFor(type: ConnectionType): { tool: string; args: Record<string, unknown> } | null {
   return RECIPES[type]?.ping ?? null;
+}
+
+/** Why a given secret cannot be this Connection's, or null when it can. */
+export function secretProblem(type: ConnectionType, config: Record<string, unknown>, secret: string): string | null {
+  return RECIPES[type]?.checkSecret?.(config, secret) ?? null;
 }

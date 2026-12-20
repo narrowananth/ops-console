@@ -1,6 +1,7 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { patchConnectionType } from '../connections/queries';
 import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
@@ -115,6 +116,7 @@ export function useLiveEvents(): void {
         refetchEvery(queryKeys.connections, PROBE_MS);
       }
       if (event.event === 'connection.removed') refetch(queryKeys.connections);
+      if (event.event === 'connection_type.install') patchConnectionType(client, event.data);
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }
