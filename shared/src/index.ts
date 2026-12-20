@@ -14,6 +14,7 @@ export * from './privacy';
 export * from './remote-access';
 export * from './repos';
 export * from './run-time';
+export * from './session-lifecycle';
 export * from './settings';
 export * from './skills';
 export * from './triggers';

@@ -44,6 +44,7 @@ import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
 import { SessionKinds } from './session-kinds';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
+import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
@@ -115,6 +116,7 @@ export class AgentModule {
         HarnessModels,
         AgentDrivers,
         AgentRuntime,
+        SessionLifecycle,
         TriggersService,
         SkillsService,
         SkillMenuService,
@@ -133,6 +135,7 @@ export class AgentModule {
         SessionsService,
         ActionLogService,
         AgentRuntime,
+        SessionLifecycle,
         AccountsService,
         TriggersService,
         SkillsService,

@@ -787,6 +787,7 @@ export class PullRequestsService implements OpenPrBranches {
       body: opened.body,
       opened_at: new Date().toISOString(),
       merged_at: null,
+      closed_at: null,
       comment_count: 0,
       resolved_count: 0,
     });
@@ -815,6 +816,22 @@ export class PullRequestsService implements OpenPrBranches {
       }
     }
     return this.reload(repo, number);
+  }
+
+  /**
+   * A pull request's state and when it finished, from one read of it on the host, for auto-settle. Null when the Repo
+   * has no host the console reads, or the host did not answer.
+   */
+  async finishState(repoId: string, number: number): Promise<{ state: PrState; finished_at: string | null } | null> {
+    const repo = this.store.db
+      .select()
+      .from(repos)
+      .where(and(eq(repos.id, repoId), isNull(repos.removedAt)))
+      .get();
+    if (!repo?.remoteSlug || !this.hosts.supports(repo.host)) return null;
+    const slug = repo.remoteSlug;
+    const pr = await this.asking(repo.host, () => this.adapter(repo).find(slug, number)).catch(() => null);
+    return pr && { state: pr.state, finished_at: pr.closed_at ?? pr.merged_at };
   }
 
   /** Changes a pull request in every kept list that holds it and in its kept detail. */

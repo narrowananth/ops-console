@@ -37,6 +37,7 @@ export function hostPr(number: number, overrides: Partial<HostPullRequest> = {})
     body: 'Adds the thing.',
     opened_at: `2026-10-0${number}T10:00:00.000Z`,
     merged_at: null,
+    closed_at: null,
     comment_count: 0,
     resolved_count: 0,
     ...overrides,

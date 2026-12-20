@@ -38,6 +38,7 @@ import {
   type ScanWindow,
   type SessionKind,
   SessionState,
+  type SettledBy,
   type Severity,
   type SubagentStatus,
 } from '@ops-console/shared';
@@ -201,8 +202,25 @@ export const sessions = sqliteTable(
     spawnCallId: text('spawn_call_id'),
     createdAt: text('created_at').notNull().default(nowIso),
     lastActiveAt: text('last_active_at').notNull().default(nowIso),
+    /** Lifecycle (docs/specs/session-lifecycle.md). Pinned order, lowest first. */
+    pinnedAt: text('pinned_at'),
+    pinOrder: real('pin_order'),
+    /** A place in Active the operator dragged to, highest first; null sorts by last activity. */
+    activeOrder: real('active_order'),
+    settledAt: text('settled_at'),
+    settledBy: text('settled_by').$type<SettledBy>(),
+    /** The operator reopened it; auto-settle skips it until the next run starts. */
+    reopenedAt: text('reopened_at'),
+    snoozedAt: text('snoozed_at'),
+    /** `INDEFINITE_SNOOZE_UNTIL` until woken. */
+    snoozedUntil: text('snoozed_until'),
+    archivedAt: text('archived_at'),
+    /** False is the per-Session Never. */
+    autoSettle: bool('auto_settle').notNull().default(true),
   },
   (table) => [
+    index('sessions_archived_idx').on(table.archivedAt),
+    check('sessions_settled_by', sql`${table.settledBy} IN ('operator', 'inactive', 'pull_request')`),
     index('sessions_spawned_by_idx').on(table.spawnedBySessionId),
     index('sessions_alert_idx').on(table.alertId),
     index('sessions_state_idx').on(table.state),

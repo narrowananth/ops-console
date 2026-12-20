@@ -70,6 +70,7 @@ import type { BrowserTools, ProcessTools } from './session-tools';
 import {
   emitSessionUpdated,
   NEW_SESSION_TITLE,
+  refuseArchived,
   type SessionRow,
   SessionsService,
   subagentsOf,
@@ -396,6 +397,8 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: SessionState.Failed,
+          snoozedAt: null,
+          snoozedUntil: null,
           runOutcome: RunOutcome.Interrupted,
           runFinishedAt: new Date().toISOString(),
         })
@@ -491,6 +494,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (!kind?.acceptsMessages) {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
+    refuseArchived(session, 'messages');
     const current = this.runs.get(sessionId);
     if (current?.answer) {
       current.answer(text);
@@ -669,6 +673,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const session = this.sessions.get(sessionId);
     const kind = this.kinds.get(session.kind);
     if (!kind) throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session cannot run`);
+    refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow());
@@ -709,6 +714,13 @@ export class AgentRuntime implements OnModuleDestroy {
       runLimitSince: null,
       runLimitResetsAt: null,
       agent,
+      // A new message reactivates a settled Session, wakes a snoozed one and brings it to the top of Active.
+      settledAt: null,
+      settledBy: null,
+      reopenedAt: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      activeOrder: null,
     });
     const executing = this.execute(run, options.prompt ?? text).finally(() => this.executing.delete(executing));
     this.executing.add(executing);
@@ -1469,6 +1481,8 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: failed ? SessionState.Failed : SessionState.Idle,
+          // A failure wakes a snoozed Session early.
+          ...(failed ? { snoozedAt: null, snoozedUntil: null } : {}),
           runFinishedAt: finishedAt,
           runOutcome: outcomeOf(result, run.paused),
           runSubagents: subagents.length > 0 ? JSON.stringify(subagents) : null,

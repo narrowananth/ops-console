@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
 import { skillRefSchema } from './skills';
+import { SettledBy } from './session-lifecycle';
 
 export enum SessionKind {
   Repo = 'repo',
@@ -518,6 +519,22 @@ export const sessionSchema = z.object({
   spawned: z.array(spawnedSessionSchema),
   /** The subagents the Session's latest run started, oldest first: working while the run waits on them. */
   subagents: z.array(subagentSchema),
+  /** Pinned at the top of the inbox, in `pin_order` (lowest first). */
+  pinned_at: z.string().nullable(),
+  pin_order: z.number().nullable(),
+  /** A place in Active the operator dragged it to, highest first; null sorts by last activity. */
+  active_order: z.number().nullable(),
+  settled_at: z.string().nullable(),
+  settled_by: z.enum(SettledBy).nullable(),
+  /** The operator reopened it; auto-settle skips it until its next message. */
+  reopened_at: z.string().nullable(),
+  snoozed_at: z.string().nullable(),
+  /** Hidden until then; `INDEFINITE_SNOOZE_UNTIL` until woken. An early wake clears it. */
+  snoozed_until: z.string().nullable(),
+  /** Out of the inbox and the search; refuses messages until unarchived. */
+  archived_at: z.string().nullable(),
+  /** False is the per-Session Never of auto-settle. */
+  auto_settle: z.boolean(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
@@ -736,6 +753,8 @@ export type RunDetail = z.infer<typeof runDetailSchema>;
 export const sessionListQuerySchema = pageQuerySchema.extend({
   kind: z.enum(SessionKind).optional(),
   q: z.string().optional(),
+  /** `true` lists only archived Sessions; otherwise they are left out. */
+  archived: z.enum(['true', 'false']).optional(),
 });
 
 export const sessionPatchSchema = z
@@ -746,6 +765,8 @@ export const sessionPatchSchema = z
     access_mode: z.enum(AccessMode).optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
     extra_repo_ids: z.array(z.string().min(1)).max(50).optional(),
+    /** False is Never: auto-settle leaves this Session alone. */
+    auto_settle: z.boolean().optional(),
   })
   .strict();
 

@@ -12,6 +12,7 @@ import { PrHostWrites } from './pr-host-writes';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
+import { SessionAutoSettle } from './session-auto-settle';
 import { SessionSpawnService } from './session-spawn.service';
 import { PullRequestsController, WorkspaceSessionsController } from './workspace.controller';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
@@ -37,6 +38,7 @@ export class WorkspaceModule {
         AnonymousSessionsService,
         RepoJoinService,
         SessionSpawnService,
+        SessionAutoSettle,
         { provide: OPEN_PR_BRANCHES, useExisting: PullRequestsService },
       ],
       exports: [
