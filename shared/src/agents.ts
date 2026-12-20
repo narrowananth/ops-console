@@ -344,6 +344,8 @@ export type Cell = z.infer<typeof cellSchema>;
 export const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string() }),
   z.object({ kind: z.literal('step'), text: z.string() }),
+  /** The operator's message steered into the turn while it ran. */
+  z.object({ kind: z.literal('steer'), text: z.string() }),
   z.object({
     kind: z.literal('diff'),
     file: z.string(),
@@ -439,6 +441,36 @@ export const subagentSchema = z.object({
 
 export type Subagent = z.infer<typeof subagentSchema>;
 
+/** A message the operator queued behind the Session's run, as the console sends it. */
+export const queuedMessageSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  created_at: z.string(),
+});
+
+export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
+
+/** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
+export const followUpBodySchema = z.object({ text: z.string().trim().min(1) });
+
+/** What became of a follow-up: steered into the running turn, or queued, with why a steer fell back. */
+export const followUpSchema = z.object({
+  steered: z.boolean(),
+  queued: z.boolean(),
+  /** The Queued message's id when it waits in the queue. */
+  id: z.string().nullable(),
+  /** Why a Steer went to the queue instead. */
+  note: z.string().nullable(),
+});
+
+export type FollowUp = z.infer<typeof followUpSchema>;
+
+/** What Enter does while the agent works; `mod+Enter` does the other. */
+export enum FollowUpBehavior {
+  Steer = 'steer',
+  Queue = 'queue',
+}
+
 export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
@@ -449,8 +481,11 @@ export const sessionSchema = z.object({
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
-  /** What the Session's agent supports: edit and delete of a sent message with file rewind, and the warm start. */
-  supports: z.object({ edit: z.boolean(), warm: z.boolean() }),
+  /**
+   * What the Session's agent supports: edit and delete of a sent message with file rewind, the warm start, and how a
+   * Steer reaches its running turn: `native` in the turn, `restart` by stopping the run and starting it with the message.
+   */
+  supports: z.object({ edit: z.boolean(), warm: z.boolean(), steer: z.enum(['native', 'restart']) }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -473,8 +508,8 @@ export const sessionSchema = z.object({
   last_error: z.string().nullable(),
   created_at: z.string(),
   last_active_at: z.string(),
-  /** The message queued behind the run: sent when the run ends, or held when the operator stopped it. */
-  queued_message: z.string().nullable(),
+  /** The Queued messages, oldest first: the oldest goes out when a run ends done; with no run going they are On hold. */
+  queued_messages: z.array(queuedMessageSchema),
   /** The Session whose agent started this one; null for any other Session, and for one whose parent was deleted. */
   spawned_by: z.object({ id: z.string(), title: z.string() }).nullable(),
   /** The Sessions this one's agent started, oldest first. */

@@ -171,8 +171,6 @@ export const sessions = sqliteTable(
     /** When the last run began to wait on the account's usage limit, and when the window resets (ISO). */
     runLimitSince: text('run_limit_since'),
     runLimitResetsAt: text('run_limit_resets_at'),
-    /** The message the operator queued behind the run; the daemon sends it when the run ends, unless the operator stopped it. */
-    queuedText: text('queued_text'),
     /** The Session whose agent started this one through `spawn_sessions`, and that call's tool-use id; null for any other Session. */
     spawnedBySessionId: text('spawned_by_session_id').references((): AnySQLiteColumn => sessions.id, {
       onDelete: 'set null',
@@ -873,6 +871,23 @@ export const sessionPullRequests = sqliteTable(
     createdAt: text('created_at').notNull(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
+);
+
+/** A Queued message: one the operator queued behind the Session's run, in the Session's queue order. */
+export const queuedMessages = sqliteTable(
+  'queued_messages',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** The message as the console sends it: the operator's words, then the file list and element blocks it appends. */
+    text: text().notNull(),
+    /** Order in the Session's queue, lowest first; the front takes one below the lowest. */
+    position: integer().notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('queued_messages_session_idx').on(table.sessionId, table.position)],
 );
 
 /** A Custom Skill: a named instruction document the operator writes; a run loads it when it is the run's to load. */

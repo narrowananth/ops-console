@@ -74,8 +74,15 @@ export type Run = {
   joinedRepo: boolean;
   /** The tool-use ids of the `spawn_sessions` calls the tool has not run yet, oldest first. */
   spawnCallIds: string[];
-  /** Set when Send now stopped the run: its queued message goes out as the run ends. */
+  /** Set when Send now or a restart Steer stopped the run: the oldest Queued message goes out as the run ends. */
   sendQueuedAfter: boolean;
+  /**
+   * Puts a Steer into the running turn; resolves false when the turn cannot take it. Set by a `native` steer driver
+   * while an attempt can take one, null otherwise.
+   */
+  steerInto: ((text: string) => Promise<boolean>) | null;
+  /** Steers the agent had not read when its attempt ended, oldest first: they go back to the front of the queue. */
+  unreadSteers: string[];
   /** The subagents the run started, by task id. */
   subagents: Map<string, Subagent>;
   /**

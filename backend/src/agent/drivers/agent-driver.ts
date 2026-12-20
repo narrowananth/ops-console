@@ -28,6 +28,11 @@ export type DriverSupport = {
   edit: boolean;
   /** A spare agent process started ahead of the next message. */
   warm: boolean;
+  /**
+   * How a Steer reaches the running turn: `native` through the run's `steerInto`, which the driver sets while a turn can
+   * take one; `restart` by stopping the run and starting the next with the message.
+   */
+  steer: 'native' | 'restart';
 };
 
 /**
@@ -64,15 +69,15 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
-  [Agent.Claude]: { edit: true, warm: true },
-  [Agent.Codex]: { edit: false, warm: false },
+  [Agent.Claude]: { edit: true, warm: true, steer: 'native' },
+  [Agent.Codex]: { edit: false, warm: false, steer: 'native' },
   // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
   // Claude accounts only.
-  [Agent.Gemini]: { edit: true, warm: false },
-  [Agent.Grok]: { edit: true, warm: false },
-  [Agent.DeepSeek]: { edit: true, warm: false },
-  [Agent.Antigravity]: { edit: true, warm: false },
-  [Agent.Cursor]: { edit: false, warm: false },
+  [Agent.Gemini]: { edit: true, warm: false, steer: 'native' },
+  [Agent.Grok]: { edit: true, warm: false, steer: 'native' },
+  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native' },
+  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native' },
+  [Agent.Cursor]: { edit: false, warm: false, steer: 'restart' },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */

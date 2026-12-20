@@ -7,6 +7,7 @@ import {
   type ModelId,
   type Page,
   type PrAction,
+  type QueuedMessage,
   RunOutcome,
   SESSION_DEFAULTS,
   type Session,
@@ -18,11 +19,11 @@ import {
   type sessionListQuerySchema,
   subagentSchema,
 } from '@ops-console/shared';
-import { and, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, max, min, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { repos, sessionPullRequests, sessions } from '../db/schema';
+import { queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -67,8 +68,11 @@ export type NewSession = {
   spawnedBy?: { sessionId: string; callId: string };
 };
 
-/** `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`. */
-export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): Session {
+/**
+ * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
+ * messages, oldest first.
+ */
+export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], queued: QueuedMessage[] = []): Session {
   return {
     id: row.id,
     kind: row.kind,
@@ -92,7 +96,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     last_error: null,
     created_at: row.createdAt,
     last_active_at: row.lastActiveAt,
-    queued_message: row.queuedText,
+    queued_messages: queued,
     spawned_by: null,
     spawned: [],
     subagents: subagentsOf(row),
@@ -222,8 +226,9 @@ export class SessionsService {
       .limit(query.limit + 1)
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
+    const queued = this.queuedOf(rows.map((row) => row.id));
     return toPage(
-      rows.map((row) => this.view(row, pulls.get(row.id))),
+      rows.map((row) => this.view(row, pulls.get(row.id), queued.get(row.id) ?? [])),
       query.limit,
       (row) => `${row.last_active_at}|${row.id}`,
     );
@@ -280,9 +285,13 @@ export class SessionsService {
   }
 
   /** The Session with its last error and the Sessions it spawned or was spawned by. */
-  view(row: SessionRow, pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id)): Session {
+  view(
+    row: SessionRow,
+    pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
+    queued: QueuedMessage[] = this.queuedFor(row.id),
+  ): Session {
     return {
-      ...toSession(row, pullRequests),
+      ...toSession(row, pullRequests, queued),
       last_error: this.failures.get(row.id) ?? null,
       ...this.spawnLinks(row),
     };
@@ -305,6 +314,85 @@ export class SessionsService {
 
   pullRequestsFor(id: string): OpenedPullRequest[] {
     return this.pullRequestsOf([id]).get(id) ?? [];
+  }
+
+  /** The Queued messages of each Session, oldest first; a Session with none has no entry. One read. */
+  queuedOf(ids: string[]): Map<string, QueuedMessage[]> {
+    const rows = this.store.db
+      .select()
+      .from(queuedMessages)
+      .where(inArray(queuedMessages.sessionId, ids))
+      .orderBy(asc(queuedMessages.position), asc(queuedMessages.createdAt))
+      .all();
+    const byId = new Map<string, QueuedMessage[]>();
+    for (const { sessionId, id, text, createdAt } of rows) {
+      byId.set(sessionId, [...(byId.get(sessionId) ?? []), { id, text, created_at: createdAt }]);
+    }
+    return byId;
+  }
+
+  queuedFor(id: string): QueuedMessage[] {
+    return this.queuedOf([id]).get(id) ?? [];
+  }
+
+  /** Adds a Queued message at the end of the Session's queue, or at its front, and sends `session.updated`. */
+  enqueue(id: string, text: string, at: 'end' | 'front' = 'end'): QueuedMessage {
+    return this.store.write((tx, emit) => {
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
+      const ends = tx
+        .select({ low: min(queuedMessages.position), high: max(queuedMessages.position) })
+        .from(queuedMessages)
+        .where(eq(queuedMessages.sessionId, id))
+        .get();
+      const position = at === 'front' ? (ends?.low ?? 1) - 1 : (ends?.high ?? -1) + 1;
+      const message = { id: crypto.randomUUID(), text, created_at: new Date().toISOString() };
+      tx.insert(queuedMessages)
+        .values({ id: message.id, sessionId: id, text, position, createdAt: message.created_at })
+        .run();
+      emitSessionUpdated(emit, row);
+      return message;
+    });
+  }
+
+  /** Changes a Queued message's text in its place. 404 once it has left the queue. */
+  editQueued(id: string, messageId: string, text: string): QueuedMessage {
+    return this.store.write((tx, emit) => {
+      const changed = tx
+        .update(queuedMessages)
+        .set({ text })
+        .where(and(eq(queuedMessages.sessionId, id), eq(queuedMessages.id, messageId)))
+        .returning()
+        .get();
+      if (!changed) throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+      return { id: changed.id, text: changed.text, created_at: changed.createdAt };
+    });
+  }
+
+  /** Takes a Queued message out of the queue; the one taken, or null when it was not there. */
+  dequeue(id: string, messageId: string): QueuedMessage | null {
+    return this.store.write((tx, emit) => {
+      const gone = tx
+        .delete(queuedMessages)
+        .where(and(eq(queuedMessages.sessionId, id), eq(queuedMessages.id, messageId)))
+        .returning()
+        .get();
+      if (!gone) return null;
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+      return { id: gone.id, text: gone.text, created_at: gone.createdAt };
+    });
+  }
+
+  /** Empties the Session's queue. */
+  clearQueue(id: string): void {
+    this.store.write((tx, emit) => {
+      const gone = tx.delete(queuedMessages).where(eq(queuedMessages.sessionId, id)).returning().all();
+      const row = gone.length > 0 ? tx.select().from(sessions).where(eq(sessions.id, id)).get() : undefined;
+      if (row) emitSessionUpdated(emit, row);
+    });
   }
 
   /** Adds a pull request to the Session's list and sends `session.updated`; one already in the list stays as it is. */

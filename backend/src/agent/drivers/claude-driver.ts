@@ -61,6 +61,7 @@ import { OutputFiles } from '../output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
+import { SteerInput } from './steer-input';
 import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
@@ -374,8 +375,27 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     return this.attemptAs(run, text, account, null);
   }
 
-  /** One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. */
+  /**
+   * One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. Its prompt goes
+   * as streaming input, so a Steer can follow it into the turn while the attempt goes.
+   */
   async attemptAs(run: Run, text: string, account: AccountRow, harness: HarnessRun | null): Promise<AttemptResult> {
+    const input = new SteerInput(text);
+    run.steerInto = async (steer) => input.steer(steer);
+    try {
+      return await this.attemptWith(run, input, account, harness);
+    } finally {
+      run.steerInto = null;
+      run.unreadSteers.push(...input.close());
+    }
+  }
+
+  private async attemptWith(
+    run: Run,
+    input: SteerInput,
+    account: AccountRow,
+    harness: HarnessRun | null,
+  ): Promise<AttemptResult> {
     const began = performance.now();
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
@@ -447,8 +467,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     run.background = 0;
     const unwatch = this.host.watchSilence(run);
     try {
-      for await (const message of spare ? spare.query(text) : this.config.sdk.query(text, options)) {
+      for await (const message of spare ? spare.query(input) : this.config.sdk.query(input, options)) {
         run.lastMessageAt = Date.now();
+        input.see(message);
         if (message.type === 'system' && message.subtype === 'init') initAt ??= performance.now();
         if (firstTokenAt === null && (message.type === 'stream_event' || message.type === 'assistant')) {
           firstTokenAt = performance.now();

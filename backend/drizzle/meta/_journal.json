@@ -547,6 +547,13 @@
       "when": 1797534608291,
       "tag": "0077_cursor_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797798970142,
+      "tag": "0078_material_giant_man",
+      "breakpoints": true
     }
   ]
 }
