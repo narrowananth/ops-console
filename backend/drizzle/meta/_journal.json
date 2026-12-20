@@ -554,6 +554,13 @@
       "when": 1797798840077,
       "tag": "0078_paired_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1797798970142,
+      "tag": "0079_material_giant_man",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import type {
   RewindFilesResult,
   SDKMessage,
   SDKPermissionDenial,
+  SDKUserMessage,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
@@ -138,7 +139,7 @@ export class FakeAgentSdk implements AgentSdk {
     return {
       query: (prompt) => {
         process.used = true;
-        if (typeof prompt !== 'string') throw new Error('the console sends its message as text');
+        if (typeof prompt === 'string') throw new Error('the console sends its message as streaming input');
         return this.query(prompt, options) as ReturnType<WarmQuery['query']>;
       },
       close: () => {
@@ -156,7 +157,29 @@ export class FakeAgentSdk implements AgentSdk {
     this.scripts.push(steps);
   }
 
-  async *query(prompt: string, options: Options): AsyncGenerator<SDKMessage> {
+  /** The Steers each run got after its prompt, in order. */
+  readonly steers: string[] = [];
+
+  async *query(input: AsyncIterable<SDKUserMessage>, options: Options): AsyncGenerator<SDKMessage> {
+    // The prompt is the first message; Steers follow it while the input stays open, as Claude Code reads them.
+    const reader = input[Symbol.asyncIterator]();
+    const first = await reader.next();
+    if (first.done) throw new Error('Claude Code got no prompt');
+    const textOf = (message: SDKUserMessage) =>
+      typeof message.message.content === 'string' ? message.message.content : JSON.stringify(message.message.content);
+    const prompt = textOf(first.value);
+    const promptUuid = first.value.uuid ?? crypto.randomUUID();
+    const inbox: { uuid: string; text: string }[] = [];
+    let inputEnded = false;
+    let heard = () => {};
+    void (async () => {
+      for (let next = await reader.next(); !next.done; next = await reader.next()) {
+        inbox.push({ uuid: next.value.uuid ?? crypto.randomUUID(), text: textOf(next.value) });
+        heard();
+      }
+      inputEnded = true;
+      heard();
+    })();
     const configDir = options.env?.CLAUDE_CONFIG_DIR ?? this.home;
     const sessionId = options.resume ?? crypto.randomUUID();
     const dir = path.join(configDir, 'projects', projectKey(options.cwd ?? ''));
@@ -230,7 +253,37 @@ export class FakeAgentSdk implements AgentSdk {
     const denials: SDKPermissionDenial[] = [];
     let cost = { usd: 0, tokens: 0 };
 
+    // The prompts the turn has read: its own, then each Steer folded in at a step, as `user_message_uuids` says.
+    const read: string[] = [promptUuid];
+    // A Steer that came while the turn ran is folded in at its next step: a `queued_command` attachment in the
+    // transcript, and the next reply echoes its uuid.
+    const foldIn = async function* (this: FakeAgentSdk) {
+      for (const steer of inbox.splice(0)) {
+        this.steers.push(steer.text);
+        const uuid = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({
+            parentUuid: parent,
+            isSidechain: false,
+            type: 'attachment',
+            attachment: { type: 'queued_command', prompt: steer.text },
+            uuid,
+            timestamp: new Date().toISOString(),
+            sessionId,
+          })}\n`,
+        );
+        parent = uuid;
+        read.push(steer.uuid);
+        yield await assistant([{ type: 'text', text: 'Noted.' }], {
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [...read],
+        });
+      }
+    }.bind(this);
+
     for (const step of steps) {
+      yield* foldIn();
       if ('cost' in step) {
         cost = step.cost;
       } else if ('wait' in step) {
@@ -581,6 +634,7 @@ export class FakeAgentSdk implements AgentSdk {
         }
       }
     }
+    yield* foldIn();
     yield sdk({
       type: 'result',
       subtype: 'success',
@@ -589,7 +643,39 @@ export class FakeAgentSdk implements AgentSdk {
       usage: { input_tokens: cost.tokens, output_tokens: 0 },
       permission_denials: denials,
       session_id: sessionId,
+      user_message_uuid: read.at(-1),
+      user_message_uuids: [...read],
     });
+    // A Steer that came after the turn's last step is answered as the next turn, until the input ends.
+    while (true) {
+      const steer = inbox.shift();
+      if (steer) {
+        this.steers.push(steer.text);
+        await write('user', steer.text);
+        yield await assistant([{ type: 'text', text: 'Done.' }], {
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [steer.uuid],
+        });
+        yield sdk({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          total_cost_usd: 0,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          permission_denials: [],
+          session_id: sessionId,
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [steer.uuid],
+        });
+        continue;
+      }
+      if (inputEnded) return;
+      await abortable(
+        new Promise<void>((resolve) => {
+          heard = resolve;
+        }),
+      );
+    }
   }
 
   /**

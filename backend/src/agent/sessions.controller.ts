@@ -8,7 +8,6 @@ import {
   Param,
   Patch,
   Post,
-  Put,
   Query,
   Req,
   StreamableFile,
@@ -20,9 +19,12 @@ import {
   accountUsageQuerySchema,
   type DeletedPrompt,
   type EditedMessage,
+  type FollowUp,
+  followUpBodySchema,
   type Message,
   type OutputFile,
   type Page,
+  type QueuedMessage,
   type RunDetail,
   type RunFailure,
   type RunInsightsReport,
@@ -247,26 +249,51 @@ export class SessionsController {
     this.runtime.stop(parseInput(idParams, params, 'params').id, true);
   }
 
-  /** Queues a message behind the run: it goes out when the run ends, unless the operator stops the run. */
-  @Put(':id/queue')
+  /** Queue: adds the message at the end of the Session's queue; with no run going the oldest starts. */
+  @Post(':id/queue')
   @HttpCode(200)
-  queue(@Param() params: unknown, @Body() body: unknown): { data: { queued: boolean } } {
-    const { text } = parseInput(sendMessageSchema, body, 'body');
+  queue(@Param() params: unknown, @Body() body: unknown): { data: FollowUp } {
+    const { text } = parseInput(followUpBodySchema, body, 'body');
     return { data: this.runtime.queue(parseInput(idParams, params, 'params').id, text) };
   }
 
-  /** Takes the queued message back. */
-  @Delete(':id/queue')
-  @HttpCode(204)
-  takeBack(@Param() params: unknown): void {
-    this.runtime.takeBack(parseInput(idParams, params, 'params').id);
+  /** Steer: puts the message into the running turn, or queues it with why. */
+  @Post(':id/steer')
+  @HttpCode(200)
+  async steer(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
+    const { text } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.runtime.steer(parseInput(idParams, params, 'params').id, text) };
   }
 
-  /** Sends the queued message now, stopping a run that goes first. */
-  @Post(':id/queue/send')
+  /** Resume on a held queue: the oldest Queued message starts. */
+  @Post(':id/queue/resume')
   @HttpCode(204)
-  sendQueued(@Param() params: unknown): void {
-    this.runtime.sendQueuedNow(parseInput(idParams, params, 'params').id);
+  resumeQueue(@Param() params: unknown): void {
+    this.runtime.resumeQueue(parseInput(idParams, params, 'params').id);
+  }
+
+  /** Edits a Queued message in its place; 404 once it has left the queue. */
+  @Patch(':id/queue/:message_id')
+  editQueued(@Param() params: unknown, @Body() body: unknown): { data: QueuedMessage } {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { text } = parseInput(followUpBodySchema, body, 'body');
+    return { data: this.runtime.editQueued(id, message_id, text) };
+  }
+
+  /** Removes a Queued message; one already gone is no error. */
+  @Delete(':id/queue/:message_id')
+  @HttpCode(204)
+  removeQueued(@Param() params: unknown): void {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    this.runtime.removeQueued(id, message_id);
+  }
+
+  /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
+  @Post(':id/queue/:message_id/send')
+  @HttpCode(200)
+  async sendQueued(@Param() params: unknown): Promise<{ data: FollowUp }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    return { data: await this.runtime.sendQueuedNow(id, message_id) };
   }
 
   /** Starts a paused, stopped or failed run again; 409 `session_busy` while a run is going. */

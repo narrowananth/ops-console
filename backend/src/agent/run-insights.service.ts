@@ -100,7 +100,7 @@ export class RunInsights {
       }),
       slow:
         run.health === RunHealth.Slow
-          ? diagnoseSlow({ steps: facts, history, now, queued: row.queuedText !== null })
+          ? diagnoseSlow({ steps: facts, history, now, queued: run.session.queued_messages.length > 0 })
           : null,
       failure: run.running
         ? null

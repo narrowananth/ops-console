@@ -8,9 +8,11 @@ import {
   Effort,
   ErrorCode,
   FailureClass,
+  type FollowUp,
   HARNESS_AGENTS,
   type Message,
   type Part,
+  type QueuedMessage,
   RunOutcome,
   RunPurpose,
   runsOnClaudeCode,
@@ -190,6 +192,15 @@ const AUTO_RESUME_WINDOW_MS = 5 * 60_000;
  * such a turn's subagents itself. Undocumented, so the prompt names them as well.
  */
 const RESUMES_TURN = new Set([RunOutcome.Stopped, RunOutcome.Paused, RunOutcome.Interrupted]);
+
+/** A Steer that went into the running turn. */
+const STEERED: FollowUp = { steered: true, queued: false, id: null, note: null };
+
+/** Why a Steer went to the queue instead (Behavior 4 of `steer-follow-ups`). */
+const COMMAND_NOTE = 'Commands wait for the turn to end, so this one is queued.';
+const WAITING_NOTE = 'The agent waits on you for an Approval or an answer, so this is queued.';
+const BETWEEN_NOTE = 'The run is between attempts and has no turn to take it, so this is queued.';
+const ENDING_NOTE = 'The turn was ending and did not take it, so this is queued for the next turn.';
 
 /** How a run that ended with `result` reads in the tray. */
 function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
@@ -575,13 +586,13 @@ export class AgentRuntime implements OnModuleDestroy {
     // reset, the subagents it cut and the message held for it. Its history rows stay.
     this.sessions.setFailure(sessionId, null);
     this.resumes.cancel(sessionId);
+    this.sessions.clearQueue(sessionId);
     this.sessions.write(sessionId, {
       sdkSessionId: cut,
       runOutcome: null,
       runSubagents: null,
       runLimitSince: null,
       runLimitResetsAt: null,
-      queuedText: null,
       ...(session.state === SessionState.Failed ? { state: SessionState.Idle } : {}),
     });
     return { reverted, revert_error };
@@ -744,6 +755,8 @@ export class AgentRuntime implements OnModuleDestroy {
       paused: false,
       waitingSince: null,
       sendQueuedAfter: false,
+      steerInto: null,
+      unreadSteers: [],
       joinedRepo: false,
       spawnCallIds: [],
       subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
@@ -792,51 +805,112 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Queues a message behind the Session's run: it goes out when the run ends, unless the operator stops the run. With no
-   * run going there is nothing to wait for, so it goes out now.
+   * Queue: adds the message at the end of the Session's queue. With no run going the queue is held, and a new message
+   * releases it: the oldest starts now, which is this one when the queue was empty.
    */
-  queue(sessionId: string, text: string): { queued: boolean } {
-    this.sessions.get(sessionId);
-    if (!this.runs.get(sessionId)) {
-      this.send(sessionId, text);
-      return { queued: false };
-    }
-    this.sessions.write(sessionId, { queuedText: text });
-    return { queued: true };
+  queue(sessionId: string, text: string): FollowUp {
+    this.takingMessages(this.sessions.get(sessionId));
+    const message = this.sessions.enqueue(sessionId, text);
+    if (!this.runs.get(sessionId)) this.releaseQueued(sessionId);
+    const waits = this.sessions.queuedFor(sessionId).some((one) => one.id === message.id);
+    return { steered: false, queued: waits, id: waits ? message.id : null, note: null };
   }
 
-  /** Takes the queued message back: it stays out of the next run. */
-  takeBack(sessionId: string): void {
-    this.sessions.get(sessionId);
-    this.sessions.write(sessionId, { queuedText: null });
-  }
-
-  /** Sends the queued message now. A run going stops first, and the message starts the next. */
-  sendQueuedNow(sessionId: string): void {
-    const session = this.sessions.get(sessionId);
-    if (session.queuedText === null) throw new ApiError(409, ErrorCode.InvalidState, 'no message is queued');
+  /**
+   * Steer: puts the message into the turn the Session's run is on, or queues it with why when the turn cannot take it.
+   * With no run going it is a Queue.
+   */
+  async steer(sessionId: string, text: string): Promise<FollowUp> {
+    const session = this.takingMessages(this.sessions.get(sessionId));
     const run = this.runs.get(sessionId);
-    if (run) {
-      run.sendQueuedAfter = true;
-      this.stop(sessionId);
-      return;
-    }
-    this.releaseQueued(sessionId);
+    if (!run) return this.queue(sessionId, text);
+    const note = await this.steerRun(session, run, text);
+    if (note === null) return STEERED;
+    return { steered: false, queued: true, id: this.sessions.enqueue(sessionId, text).id, note };
   }
 
-  /** Clears the queued message and starts the run it asks for; a message that cannot start stays queued. */
-  private releaseQueued(sessionId: string): void {
+  /** Changes a Queued message's text; it keeps its place. */
+  editQueued(sessionId: string, messageId: string, text: string): QueuedMessage {
+    this.sessions.get(sessionId);
+    return this.sessions.editQueued(sessionId, messageId, text);
+  }
+
+  /** Remove: the message leaves the queue and is not sent. One already gone is no error. */
+  removeQueued(sessionId: string, messageId: string): void {
+    this.sessions.get(sessionId);
+    this.sessions.dequeue(sessionId, messageId);
+  }
+
+  /**
+   * Send now on one Queued message: with a run going it is steered into the turn, and goes back to the front of the
+   * queue when the turn cannot take it; with none it starts, and the rest of the queue follows it.
+   */
+  async sendQueuedNow(sessionId: string, messageId: string): Promise<FollowUp> {
     const session = this.sessions.get(sessionId);
-    if (session.queuedText === null) return;
-    const text = session.queuedText;
-    this.sessions.write(sessionId, { queuedText: null });
+    // Out of the queue before anything waits, so the end of the run cannot send it too.
+    const message = this.sessions.dequeue(sessionId, messageId);
+    if (message === null) throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+    const run = this.runs.get(sessionId);
+    if (!run) {
+      try {
+        this.send(sessionId, message.text);
+      } catch (error) {
+        this.sessions.enqueue(sessionId, message.text, 'front');
+        throw error;
+      }
+      return { steered: false, queued: false, id: null, note: null };
+    }
+    const note = await this.steerRun(session, run, message.text);
+    if (note === null) return STEERED;
+    return { steered: false, queued: true, id: this.sessions.enqueue(sessionId, message.text, 'front').id, note };
+  }
+
+  /** Resume on a held queue: the oldest Queued message starts. Nothing happens while a run goes. */
+  resumeQueue(sessionId: string): void {
+    this.sessions.get(sessionId);
+    if (!this.runs.get(sessionId)) this.releaseQueued(sessionId);
+  }
+
+  /**
+   * Puts `text` into the run's turn; null when it went in, else why it did not. A `restart` driver's run stops, and the
+   * message goes first in the queue for the run after it.
+   */
+  private async steerRun(session: SessionRow, run: Run, text: string): Promise<string | null> {
+    if (/^\s*[/$][A-Za-z0-9:-]+/.test(text)) return COMMAND_NOTE;
+    if (run.waits > 0 || run.answer !== null) return WAITING_NOTE;
+    if (this.driverFor(session).supports.steer === 'restart') {
+      this.sessions.enqueue(session.id, text, 'front');
+      run.sendQueuedAfter = true;
+      this.stop(session.id);
+      return null;
+    }
+    if (run.steerInto === null) return BETWEEN_NOTE;
+    if (!(await run.steerInto(text))) return ENDING_NOTE;
+    run.parts.push({ kind: 'steer', text });
+    this.output(run, run.parts.length - 1);
+    return null;
+  }
+
+  /** The Session, once it is sure the Session's kind takes messages. */
+  private takingMessages(session: SessionRow): SessionRow {
+    if (!this.kinds.get(session.kind)?.acceptsMessages) {
+      throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
+    }
+    return session;
+  }
+
+  /** Takes the oldest Queued message out and starts the run it asks for; one that cannot start goes back in front. */
+  private releaseQueued(sessionId: string): void {
+    const oldest = this.sessions.queuedFor(sessionId)[0];
+    if (!oldest) return;
+    this.sessions.dequeue(sessionId, oldest.id);
     try {
-      this.send(sessionId, text);
+      this.send(sessionId, oldest.text);
     } catch (error) {
       this.logger.error(
         `queued message of session ${sessionId} did not start: ${error instanceof Error ? error.message : String(error)}`,
       );
-      this.sessions.write(sessionId, { queuedText: text });
+      this.sessions.enqueue(sessionId, oldest.text, 'front');
     }
   }
 
@@ -1356,6 +1430,14 @@ export class AgentRuntime implements OnModuleDestroy {
     this.runs.remove(run.sessionId);
     // The run's relay key is refused from now on.
     this.relay.end(run.sessionId);
+    // Steers the agent never read go back in front of the queue, in order, even when the daemon is stopping.
+    for (const text of [...run.unreadSteers].reverse()) {
+      try {
+        this.sessions.enqueue(run.sessionId, text, 'front');
+      } catch {
+        // The Session was deleted mid-run.
+      }
+    }
     if (this.closing) return;
     this.sessions.setFailure(run.sessionId, run.failure);
     // A run the operator stopped ends `idle`, like one that finished; the job that started it still sees it fail.
@@ -1435,8 +1517,9 @@ export class AgentRuntime implements OnModuleDestroy {
         );
       }
     }
-    // The message queued behind the run goes out now, unless the operator stopped the run and did not ask for it.
-    if (session && (!run.stopped || run.sendQueuedAfter)) this.releaseQueued(run.sessionId);
+    // The oldest Queued message goes out after a run that ended done, or one Send now stopped. After a Stop, a pause or a
+    // failure the whole queue is held until Resume or a new message.
+    if (session && (result === 'done' || run.sendQueuedAfter)) this.releaseQueued(run.sessionId);
   }
 
   /**
