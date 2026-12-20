@@ -9,6 +9,7 @@ import {
   type ClaudeAccount,
   Effort,
   HARNESS_AGENTS,
+  Scope,
   signInCodeSchema,
   startLoginSchema,
   type UsageRead,
@@ -18,6 +19,7 @@ import { AGENT_DRIVERS_SUPPORTED, AGENT_EFFORTS, modelsOf } from '../agent/drive
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { AccountsService } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
 
@@ -40,6 +42,7 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
   });
 }
 
+@RequiresScope(Scope.Settings)
 @Controller('agent-accounts')
 export class AccountsController {
   constructor(

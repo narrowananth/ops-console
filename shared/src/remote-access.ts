@@ -1,0 +1,99 @@
+import { z } from 'zod';
+
+/** Who other than this machine can reach the console (ADR 0003). */
+export enum RemoteAccessMode {
+  Off = 'off',
+  Lan = 'lan',
+  Tailscale = 'tailscale',
+}
+
+/** What a Paired device may do. A Loopback client holds every Scope. */
+export enum Scope {
+  Read = 'read',
+  Sessions = 'sessions',
+  Connections = 'connections',
+  Terminal = 'terminal',
+  Settings = 'settings',
+}
+
+export enum PairedDeviceState {
+  Active = 'active',
+  Expired = 'expired',
+  Revoked = 'revoked',
+}
+
+/** How a Paired device reached the Remote port when it paired. */
+export enum PairedDeviceRoute {
+  Lan = 'lan',
+  Tailscale = 'tailscale',
+}
+
+/** A Pairing code lives this long. */
+export const PAIRING_CODE_TTL_MS = 10 * 60_000;
+/** A Device token unused this long expires. */
+export const DEVICE_IDLE_EXPIRY_MS = 30 * 24 * 60 * 60_000;
+/** A Socket ticket lives this long. */
+export const SOCKET_TICKET_TTL_MS = 30_000;
+
+export const pairedDeviceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scopes: z.array(z.enum(Scope)),
+  route: z.enum(PairedDeviceRoute),
+  state: z.enum(PairedDeviceState),
+  created_at: z.string(),
+  last_seen_at: z.string(),
+  last_address: z.string().nullable(),
+  /** True for the device asking. */
+  current: z.boolean(),
+});
+export type PairedDevice = z.infer<typeof pairedDeviceSchema>;
+
+export const remoteAccessSchema = z.object({
+  mode: z.enum(RemoteAccessMode),
+  port: z.number().int(),
+  addresses: z.array(z.string()),
+  /** Why the last change or start check failed, else null. */
+  error: z.string().nullable(),
+  /** Null for a Paired device. */
+  active_devices: z.number().int().nullable(),
+  /** The console's machine, as other devices name it. */
+  machine: z.string(),
+  /** The Paired device asking; null for a Loopback client. */
+  device: pairedDeviceSchema.nullable(),
+});
+export type RemoteAccess = z.infer<typeof remoteAccessSchema>;
+
+export const putRemoteAccessSchema = z.object({
+  mode: z.enum(RemoteAccessMode),
+  port: z.number().int().min(1).max(65535).optional(),
+});
+export type PutRemoteAccess = z.infer<typeof putRemoteAccessSchema>;
+
+export const createPairingCodeSchema = z.object({
+  scopes: z.array(z.enum(Scope)),
+  label: z.string().trim().min(1).max(100).optional(),
+});
+export type CreatePairingCode = z.infer<typeof createPairingCodeSchema>;
+
+export const pairingCodeSchema = z.object({
+  code: z.string(),
+  link: z.string(),
+  expires_at: z.string(),
+  scopes: z.array(z.enum(Scope)),
+});
+export type PairingCode = z.infer<typeof pairingCodeSchema>;
+
+export const createPairingSchema = z.object({
+  code: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(100),
+});
+export type CreatePairing = z.infer<typeof createPairingSchema>;
+
+export const pairingSchema = z.object({ token: z.string(), device: pairedDeviceSchema });
+export type Pairing = z.infer<typeof pairingSchema>;
+
+export const socketTicketSchema = z.object({ ticket: z.string(), expires_at: z.string() });
+export type SocketTicket = z.infer<typeof socketTicketSchema>;
+
+export const renamePairedDeviceSchema = z.object({ name: z.string().trim().min(1).max(100) });

@@ -18,6 +18,7 @@ import {
   refreshPullRequestsSchema,
   resolveCommentSchema,
   reviewPullRequestSchema,
+  Scope,
   type Session,
   type SessionDiff,
   type SessionPullRequest,
@@ -26,6 +27,7 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { AgentReviewsService } from './agent-reviews.service';
 import { PrActionsService } from './pr-actions.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
@@ -37,6 +39,7 @@ const pullParams = z.object({ repo: z.string().min(1), number: z.coerce.number()
 const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
 
 /** Moving a `repo` Session's branch, and what its branch changes. */
+@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class WorkspaceSessionsController {
   constructor(
@@ -117,6 +120,7 @@ export class WorkspaceSessionsController {
   }
 }
 
+@RequiresScope(Scope.Sessions)
 @Controller()
 export class PullRequestsController {
   constructor(
@@ -131,6 +135,7 @@ export class PullRequestsController {
   }
 
   @Post('pull-requests/refresh')
+  @RequiresScope(Scope.Read)
   @HttpCode(202)
   refresh(@Body() body: unknown): { data: { accepted: true } } {
     this.pulls.refresh(parseInput(refreshPullRequestsSchema, body ?? {}, 'body').repo_id);

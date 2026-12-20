@@ -1,0 +1,282 @@
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { hostname, networkInterfaces } from 'node:os';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  ActionActor,
+  ActionKind,
+  ActionOutcome,
+  ErrorCode,
+  type PairedDevice,
+  RemoteAccessMode,
+  type RemoteAccess as RemoteAccessView,
+} from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { ActionLogService } from '../action-log/action-log.service';
+import { DAEMON_ADDRESS, type DaemonAddress } from '../common/daemon-address';
+import { ApiError } from '../common/errors';
+import { WsHub } from '../common/ws-hub';
+import { nowIso, settings } from '../db/schema';
+import { STORE, type Store } from '../db/store';
+import { PairedDevices } from './paired-devices';
+import { SocketTickets } from './pairing-codes';
+import { markRemote } from './principal';
+import { TAILSCALE, type Tailscale, TailscaleUnavailable } from './tailscale';
+
+/**
+ * Not in the settings registry, so `PATCH /settings` cannot change it: only a Loopback client sets Remote access, through
+ * `PUT /remote-access`.
+ */
+const SETTING_KEY = 'remote_access';
+
+const storedSchema = z.object({ mode: z.enum(RemoteAccessMode), port: z.number().int().min(1).max(65535).nullable() });
+type Stored = z.infer<typeof storedSchema>;
+
+const HTTPS_OFF =
+  "Tailscale Serve needs HTTPS enabled on the tailnet. Enable HTTPS certificates in the Tailscale admin console's DNS page.";
+
+/**
+ * Remote access (ADR 0003): the Remote port, a second listener that serves the same app but trusts only Device tokens
+ * and Socket tickets. `lan` binds it on every interface; `tailscale` binds it on loopback behind `tailscale serve`.
+ */
+@Injectable()
+export class RemoteAccess {
+  private readonly log = new Logger('remote-access');
+  private handler: RequestListener | null = null;
+  private server: Server | null = null;
+  private stored: Stored = { mode: RemoteAccessMode.Off, port: null };
+  private error: string | null = null;
+  private tailscaleAddress: string | null = null;
+  /** Changes run one at a time: each opens and closes listeners and may run `tailscale serve`. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    @Inject(STORE) private readonly store: Store,
+    @Inject(WsHub) private readonly hub: WsHub,
+    @Inject(DAEMON_ADDRESS) private readonly address: DaemonAddress,
+    @Inject(PairedDevices) private readonly devices: PairedDevices,
+    @Inject(ActionLogService) private readonly actions: ActionLogService,
+    @Inject(TAILSCALE) private readonly tailscale: Tailscale,
+    @Inject(SocketTickets) tickets: SocketTickets,
+  ) {
+    devices.onEnd((id) => hub.closeRemote(id));
+    hub.useTickets((ticket) => {
+      const id = tickets.redeem(ticket);
+      return id === null ? null : devices.active(id);
+    });
+  }
+
+  mode(): RemoteAccessMode {
+    return this.stored.mode;
+  }
+
+  /** The console's machine, as other devices name it. */
+  machine(): string {
+    return hostname().replace(/\.local$/, '');
+  }
+
+  port(): number {
+    return this.stored.port ?? this.address.port + 1;
+  }
+
+  /** Opens the Remote port as the stored mode says, once the daemon's own port listens. A failure is kept for the tab. */
+  async start(handler: RequestListener): Promise<void> {
+    this.handler = handler;
+    const row = this.store.db.select().from(settings).where(eq(settings.key, SETTING_KEY)).get();
+    if (row) this.stored = storedSchema.parse(JSON.parse(row.value));
+    if (this.stored.mode === RemoteAccessMode.Off) return;
+    try {
+      await this.open(this.stored.mode, this.port());
+      if (this.stored.mode === RemoteAccessMode.Tailscale) await this.publishOnTailscale(this.port());
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      this.log.warn(`could not open Remote access (${this.stored.mode}): ${this.error}`);
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.close();
+  }
+
+  view(device: PairedDevice | null): RemoteAccessView {
+    return {
+      mode: this.stored.mode,
+      port: this.port(),
+      addresses: this.addresses(),
+      error: this.error,
+      active_devices: device === null ? this.devices.countActive() : null,
+      machine: this.machine(),
+      device,
+    };
+  }
+
+  /** Applies a mode; on a failure the mode stays as it was and the error says why. */
+  set(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
+    const run = this.queue.then(() =>
+      this.apply(mode, port).catch((error: unknown) => {
+        this.error = error instanceof Error ? error.message : String(error);
+        this.announce();
+        throw error;
+      }),
+    );
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async apply(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
+    const before = { mode: this.stored.mode, port: this.port() };
+    const next: Stored = { mode, port: port ?? this.stored.port };
+    const nextPort = next.port ?? this.address.port + 1;
+    if (nextPort === this.address.port) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'The Remote port must differ from the daemon’s own port.');
+    }
+    if (mode === RemoteAccessMode.Tailscale) await this.checkTailscale(nextPort);
+
+    const wasTailscale = before.mode === RemoteAccessMode.Tailscale;
+    await this.close();
+    try {
+      if (mode !== RemoteAccessMode.Off) await this.open(mode, nextPort);
+      if (mode === RemoteAccessMode.Tailscale) await this.publishOnTailscale(nextPort, true);
+    } catch (error) {
+      await this.close();
+      if (before.mode !== RemoteAccessMode.Off) await this.open(before.mode, before.port).catch(() => {});
+      throw error;
+    }
+    if (wasTailscale && (mode !== RemoteAccessMode.Tailscale || nextPort !== before.port)) {
+      await this.unpublish(before.port);
+    }
+    if (mode !== RemoteAccessMode.Tailscale) this.tailscaleAddress = null;
+
+    this.stored = next;
+    this.error = null;
+    this.store.write((tx) =>
+      tx
+        .insert(settings)
+        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
+        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
+        .run(),
+    );
+    const id = this.actions.start({
+      sessionId: null,
+      kind: ActionKind.Access,
+      target: 'remote access',
+      command: `remote access ${mode}${mode === RemoteAccessMode.Off ? '' : ` on port ${nextPort}`}`,
+      actor: ActionActor.Operator,
+    });
+    this.actions.finish(id, ActionOutcome.Ok);
+    this.announce();
+    return this.view(null);
+  }
+
+  /** Fails at once, before anything changes, when Tailscale cannot serve. */
+  private async checkTailscale(localPort: number): Promise<void> {
+    try {
+      const status = await this.tailscale.status();
+      if (!status.running) throw new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then try again.');
+      if (status.https === false) throw new TailscaleUnavailable(HTTPS_OFF);
+      if (status.dnsName === null) {
+        throw new TailscaleUnavailable(
+          'Tailscale Serve needs MagicDNS. Turn on MagicDNS for the tailnet, then try again.',
+        );
+      }
+      if ((await this.tailscale.holder(localPort)) === 'other') {
+        throw new TailscaleUnavailable(
+          'Another server already answers on Tailscale Serve’s HTTPS port 443. Remove it with `tailscale serve`, then try again.',
+        );
+      }
+    } catch (error) {
+      if (error instanceof TailscaleUnavailable) throw new ApiError(424, ErrorCode.TailscaleUnavailable, error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * Points Tailscale Serve's root route at the Remote port, unless it already does. Another server's route is left
+   * alone. `checked` skips the status read `checkTailscale` just made.
+   */
+  private async publishOnTailscale(localPort: number, checked = false): Promise<void> {
+    try {
+      const status = await this.tailscale.status();
+      if (!checked) {
+        if (!status.running)
+          throw new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then Try again.');
+        if (status.https === false) throw new TailscaleUnavailable(HTTPS_OFF);
+      }
+      const holder = await this.tailscale.holder(localPort);
+      if (holder === 'other') {
+        throw new TailscaleUnavailable('Another server already answers on Tailscale Serve’s HTTPS port 443.');
+      }
+      if (holder === 'none') await this.tailscale.serve(localPort);
+      this.tailscaleAddress = status.dnsName === null ? null : `https://${status.dnsName}`;
+    } catch (error) {
+      if (error instanceof TailscaleUnavailable) throw new ApiError(424, ErrorCode.TailscaleUnavailable, error.message);
+      throw error;
+    }
+  }
+
+  /** Removes the Serve route this console added; a route on 443 pointing elsewhere stays. */
+  private async unpublish(localPort: number): Promise<void> {
+    try {
+      if ((await this.tailscale.holder(localPort)) === 'ours') await this.tailscale.off();
+    } catch (error) {
+      this.log.warn(`could not remove the Tailscale Serve route: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private open(mode: RemoteAccessMode, port: number): Promise<void> {
+    const handler = this.handler;
+    if (handler === null) throw new Error('Remote access opened before the daemon started');
+    const server = createServer((request, response) => {
+      markRemote(request);
+      handler(request, response);
+    });
+    this.hub.attach(server, true);
+    const host = mode === RemoteAccessMode.Lan ? '0.0.0.0' : '127.0.0.1';
+    return new Promise((resolve, reject) => {
+      server.once('error', (error: NodeJS.ErrnoException) => {
+        reject(
+          error.code === 'EADDRINUSE'
+            ? new ApiError(409, ErrorCode.PortInUse, `port ${port} is in use`)
+            : new Error(`could not open port ${port}: ${error.message}`),
+        );
+      });
+      server.listen(port, host, () => {
+        this.server = server;
+        this.log.log(`Remote access ${mode} on ${host}:${(server.address() as AddressInfo).port}`);
+        resolve();
+      });
+    });
+  }
+
+  /** Closes the Remote port and every socket on it; Paired devices stay paired. */
+  private async close(): Promise<void> {
+    const server = this.server;
+    if (server === null) return;
+    this.server = null;
+    this.hub.closeRemote();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+
+  private addresses(): string[] {
+    if (this.server === null) return [];
+    if (this.stored.mode === RemoteAccessMode.Tailscale) {
+      return this.tailscaleAddress === null ? [] : [this.tailscaleAddress];
+    }
+    const port = this.port();
+    return Object.values(networkInterfaces())
+      .flat()
+      .filter((entry) => entry !== undefined && entry.family === 'IPv4' && !entry.internal)
+      .map((entry) => `http://${entry?.address}:${port}`);
+  }
+
+  private announce(): void {
+    const { device: _device, ...local } = this.view(null);
+    const at = new Date().toISOString();
+    this.hub.publish({ event: 'remote_access.changed', at, data: local }, 'loopback');
+    this.hub.publish({ event: 'remote_access.changed', at, data: { ...local, active_devices: null } }, 'remote');
+  }
+}

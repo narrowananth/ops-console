@@ -299,6 +299,8 @@ export enum ActionKind {
   Pr = 'pr',
   Ticket = 'ticket',
   Skill = 'skill',
+  /** Remote access turned on, off or changed, a device paired or revoked. */
+  Access = 'access',
 }
 
 export enum ActionOutcome {

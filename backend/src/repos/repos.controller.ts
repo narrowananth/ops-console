@@ -20,16 +20,19 @@ import {
   type Repo,
   removeRepoQuerySchema,
   renameRepoSchema,
+  Scope,
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { FOLDER_PICKER, type FolderPicker } from './folder-picker';
 import { OPEN_PR_BRANCHES, type OpenPrBranches } from './open-pr-branches';
 import { ReposService } from './repos.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
+@RequiresScope(Scope.Settings)
 @Controller('repos')
 export class ReposController {
   constructor(

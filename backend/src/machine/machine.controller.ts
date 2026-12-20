@@ -6,14 +6,17 @@ import {
   type DiskAccess,
   ErrorCode,
   type StartAtLogin,
+  Scope,
   startAtLoginChangeSchema,
 } from '@ops-console/shared';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ApiError, parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { DISK_ACCESS, type DiskAccessGate } from './disk-access';
 import { START_AT_LOGIN, type StartAtLoginGate } from './start-at-login';
 
 /** What the daemon needs from this machine, shown on Settings › Accounts under On this machine. */
+@RequiresScope(Scope.Settings)
 @Controller('terminals')
 export class MachineController {
   constructor(

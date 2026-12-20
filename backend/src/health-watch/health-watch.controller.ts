@@ -1,7 +1,10 @@
 import { Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import type { HealthOverview } from '@ops-console/shared';
+import { Scope } from '@ops-console/shared';
+import { RequiresScope } from '../remote/route-scope';
 import { HealthWatch } from './health-watch.service';
 
+@RequiresScope(Scope.Connections)
 @Controller('health-watch')
 export class HealthWatchController {
   constructor(@Inject(HealthWatch) private readonly watch: HealthWatch) {}

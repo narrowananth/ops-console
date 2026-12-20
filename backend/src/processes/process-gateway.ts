@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { processClientMessageSchema, WS_PROTOCOL } from '@ops-console/shared';
+import { processClientMessageSchema, Scope, WS_PROTOCOL } from '@ops-console/shared';
 import { WebSocketServer } from 'ws';
 import { WsHub } from '../common/ws-hub';
 import { ProcessesService } from './processes.service';
@@ -18,7 +18,7 @@ export class ProcessGateway implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    this.hub.route(/^\/processes\/([^/]+)$/, (match, request, socket, head) => {
+    this.hub.route(/^\/processes\/([^/]+)$/, Scope.Terminal, (match, request, socket, head) => {
       const id = match[1] ?? '';
       if (!this.processes.has(id)) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');

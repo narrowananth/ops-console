@@ -4,17 +4,20 @@ import {
   chooseFilesBodySchema,
   createTabBodySchema,
   patchTabBodySchema,
+  Scope,
   type StagedFile,
   type Tab,
 } from '@ops-console/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { BrowserService } from './browser.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
 const tabParams = z.object({ tabId: z.string().min(1) });
 
+@RequiresScope(Scope.Terminal)
 @Controller()
 export class BrowserController {
   constructor(@Inject(BrowserService) private readonly browser: BrowserService) {}

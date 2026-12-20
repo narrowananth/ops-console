@@ -11,6 +11,7 @@ export * from './mcp';
 export * from './monitor';
 export * from './platform-paths';
 export * from './privacy';
+export * from './remote-access';
 export * from './repos';
 export * from './run-time';
 export * from './settings';
