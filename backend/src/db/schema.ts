@@ -42,6 +42,7 @@ import {
   type SettledBy,
   type Severity,
   type SubagentStatus,
+  type TextGeneratorKind,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -1089,4 +1090,22 @@ export const sessionProcesses = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [index('session_processes_session_idx').on(table.sessionId, table.createdAt)],
+);
+
+/** A model API the console calls to write titles, branch names, commit messages and pull request text. */
+export const textGenerators = sqliteTable(
+  'text_generators',
+  {
+    id: text().primaryKey().notNull(),
+    kind: text().$type<TextGeneratorKind>().notNull(),
+    label: text(),
+    baseUrl: text('base_url').notNull(),
+    /** The model it writes with; null until picked. */
+    model: text(),
+    enabled: bool('enabled').notNull().default(true),
+    /** Whether `text-generator:<id>` in the Keychain holds a key; the key itself is never here. */
+    hasKey: bool('has_key').notNull().default(false),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
 );

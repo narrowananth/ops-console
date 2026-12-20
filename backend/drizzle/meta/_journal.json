@@ -589,6 +589,13 @@
       "when": 1797798766112,
       "tag": "0083_agent_instances",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "6",
+      "when": 1797798819471,
+      "tag": "0084_text_generators",
+      "breakpoints": true
     }
   ]
 }

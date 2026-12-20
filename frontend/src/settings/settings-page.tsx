@@ -15,6 +15,7 @@ import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { type SettingsTab, TABS } from './tabs';
+import { TextGenerationPane } from './text-generation-pane';
 
 /** The address parts a tab can carry; moving to another tab drops all of them. */
 const PARTS = ['run', 'view', 'class', 'account', 'type', 'source', 'range', ...FILTER_KEYS] as const;
@@ -150,6 +151,7 @@ export function SettingsPage() {
           )}
           {tab === 'privacy' && <PrivacyPane />}
           {tab === 'general' && <GeneralPane />}
+          {tab === 'text' && <TextGenerationPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

@@ -27,7 +27,7 @@ flat pink box.
    When the first run ends, the name Claude Code gave the conversation (its `ai-title` transcript entry, such as
    "Hermes Atlas stores API response" for a pasted `curl`) replaces it, cut the same way. A Session the operator renamed
    meanwhile keeps their name, and later runs never rename it. With no `ai-title` within a few seconds the first
-   sentence stays.
+   sentence stays. With a Text generator chosen, its title takes the place of Claude Code's name (`text-generation-model`).
 6. The Session title is the same size as the Repo name before it.
 7. An Approval, one of Claude Code's own edit or command prompts, shows as a card: kind icon, "Approval needed", the
    kind (File edit or Action), the summary, the command in a mono block, then Approve and Deny.

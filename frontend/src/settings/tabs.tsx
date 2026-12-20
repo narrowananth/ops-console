@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-export type SettingsTab = 'accounts' | 'usage' | 'privacy' | 'runs' | 'insights' | 'failures' | 'general';
+export type SettingsTab = 'accounts' | 'usage' | 'privacy' | 'runs' | 'insights' | 'failures' | 'text' | 'general';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -70,6 +70,13 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
     label: 'Failures',
     sub: 'every failed run, with why',
     icon: icon(<path d="M12 3l10 18H2zM12 10v5M12 18h.01" />),
+  },
+  {
+    id: 'text',
+    group: 'Agents',
+    label: 'Text generation',
+    sub: 'titles, branches, commits, pull requests',
+    icon: icon(<path d="M4 6h16M4 12h10M4 18h7M17 15l2 2 3-4" />),
   },
   {
     id: 'general',

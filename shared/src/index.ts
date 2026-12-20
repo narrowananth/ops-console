@@ -18,6 +18,7 @@ export * from './run-time';
 export * from './session-lifecycle';
 export * from './settings';
 export * from './skills';
+export * from './text-generation';
 export * from './triggers';
 export * from './updates';
 export * from './workspace';

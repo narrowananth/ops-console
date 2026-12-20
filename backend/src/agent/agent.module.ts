@@ -14,6 +14,8 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { ApprovalsService } from '../action-log/approvals.service';
 import { SkillPacksController, SkillsController } from '../skills/skills.controller';
 import { SkillsService } from '../skills/skills.service';
+import { TextGenerationController } from '../text-generation/text-generation.controller';
+import { TextGenerationService } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
@@ -74,6 +76,7 @@ export class AgentModule {
         SkillPacksController,
         SkillMenuController,
         ConsoleToolsBridgeController,
+        TextGenerationController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -122,6 +125,7 @@ export class AgentModule {
         TriggersService,
         SkillsService,
         SkillMenuService,
+        TextGenerationService,
       ],
       exports: [
         RunRegistry,
@@ -142,6 +146,7 @@ export class AgentModule {
         AccountSettingsStore,
         TriggersService,
         SkillsService,
+        TextGenerationService,
       ],
     };
   }
