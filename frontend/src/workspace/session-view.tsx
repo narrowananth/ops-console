@@ -21,6 +21,7 @@ import { Empty } from '../components/ui/empty';
 import { BellIcon, BookIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
+import { useCommand, useKeybindingContext } from '../keybindings/commands';
 import {
   useAlert,
   useBrowserTabCount,
@@ -254,6 +255,31 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
       ? [{ name: 'pr', description: 'Open a pull request for this branch', run: () => setFormOpen(true) }]
       : []),
   ];
+  useKeybindingContext({
+    turnRunning: working,
+    rightPanelOpen: rightPanel !== null,
+    terminalOpen: hasBrowser && terminalsOpen,
+  });
+  useCommand('rightPanel.toggle', () => {
+    if (rightPanel === null) {
+      setSessionOpen(true);
+      return;
+    }
+    setBrowserOpen(false);
+    setDiffOpen(false);
+    setSessionOpen(false);
+  });
+  useCommand('terminal.toggle', hasBrowser ? () => setTerminalsOpen((now) => !now) : null);
+  useCommand('diff.toggle', showDiff ? toggleDiff : null);
+  // Escape stops the run unless a dialog or menu is open to take it.
+  useCommand(
+    'session.stop',
+    working
+      ? () => {
+          if (!document.querySelector(OPEN_OVERLAY)) stop.mutate();
+        }
+      : null,
+  );
   useEffect(() => {
     if (gone) onGone();
   }, [gone, onGone]);
@@ -357,6 +383,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <section
+                  data-focus-area="conversation"
                   ref={latest.setScroller}
                   onScroll={latest.onScroll}
                   aria-label="Conversation"
@@ -447,7 +474,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
                   widest={widths.widest}
                   onWidth={widths.setWidth}
                 />
-                <div style={{ width: widths.width }} className="flex min-h-0 flex-none">
+                <div data-focus-area="panel" style={{ width: widths.width }} className="flex min-h-0 flex-none">
                   {rightPanel === 'browser' ? (
                     <BrowserPanel key={id} sessionId={id} request={openRequest} onClose={() => setBrowserOpen(false)} />
                   ) : rightPanel === 'session' ? (
@@ -549,6 +576,9 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
     </BrowserLinksProvider>
   );
 }
+
+/** A dialog, menu or picker that is open and takes Escape for itself. */
+const OPEN_OVERLAY = 'dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [aria-expanded="true"]';
 
 const SESSION_STATE: Record<SessionState, PathwayState> = {
   [SessionState.Idle]: 'pending',

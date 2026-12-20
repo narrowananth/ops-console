@@ -1,6 +1,15 @@
 import type { ReactNode } from 'react';
 
-export type SettingsTab = 'accounts' | 'usage' | 'privacy' | 'runs' | 'insights' | 'failures' | 'text' | 'general';
+export type SettingsTab =
+  | 'accounts'
+  | 'usage'
+  | 'privacy'
+  | 'runs'
+  | 'insights'
+  | 'failures'
+  | 'text'
+  | 'general'
+  | 'keybindings';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -87,6 +96,18 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
         <path d="M8 20h8M12 16v4" />
+      </>,
+    ),
+  },
+  {
+    id: 'keybindings',
+    group: 'Console',
+    label: 'Keybindings',
+    sub: 'shortcuts and when they apply',
+    icon: icon(
+      <>
+        <rect x="2" y="6" width="20" height="12" rx="2" />
+        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
       </>,
     ),
   },

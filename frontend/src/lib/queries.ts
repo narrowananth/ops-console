@@ -55,6 +55,9 @@ import {
   healthChecksSettingSchema,
   healthOverviewSchema,
   healthSchema,
+  type KeybindingRule,
+  type KeybindingSave,
+  keybindingsStateSchema,
   keychainHandoverSchema,
   keychainWaitSchema,
   type LocalTool,
@@ -142,6 +145,7 @@ import { forgetSessions } from './session-storage';
 export const queryKeys = {
   health: ['health'] as const,
   settings: ['settings'] as const,
+  keybindings: ['keybindings'] as const,
   accounts: ['agent-accounts'] as const,
   accountUsage: ['account-usage'] as const,
   /** Not under `sessions`: a step does not refetch them; opening the view or its range does. */
@@ -2390,5 +2394,30 @@ export function useCompactMonitor() {
         (result) => result.data,
       ),
     onSuccess: after,
+  });
+}
+
+const keybindingsBody = z.object({ data: keybindingsStateSchema });
+
+/** The keybindings in force: the defaults `keybindings.json` leaves alone, then its rules. */
+export function useKeybindings() {
+  return useQuery({ queryKey: queryKeys.keybindings, queryFn: () => apiGet('/keybindings', keybindingsBody) });
+}
+
+/** Saves a rule to `keybindings.json`, in place of `replace` when given. */
+export function useSaveKeybinding() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (save: KeybindingSave) => apiSend('POST', '/keybindings', save, keybindingsBody),
+    onSuccess: (state) => client.setQueryData(queryKeys.keybindings, state),
+  });
+}
+
+/** Takes a rule the operator added out of `keybindings.json`. */
+export function useRemoveKeybinding() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (rule: KeybindingRule) => apiSend('POST', '/keybindings/removals', rule, keybindingsBody),
+    onSuccess: (state) => client.setQueryData(queryKeys.keybindings, state),
   });
 }

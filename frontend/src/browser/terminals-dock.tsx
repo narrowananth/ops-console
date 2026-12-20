@@ -159,7 +159,12 @@ export function TerminalsDock({
   const now = useNow(running);
 
   return (
-    <section aria-label="Terminals" style={{ height }} className="@container flex flex-none flex-col bg-bg">
+    <section
+      data-focus-area="terminals"
+      aria-label="Terminals"
+      style={{ height }}
+      className="@container flex flex-none flex-col bg-bg"
+    >
       <HeightHandle
         height={height}
         onHeight={(next) => {

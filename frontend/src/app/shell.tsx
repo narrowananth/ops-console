@@ -1,7 +1,9 @@
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
-import { Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
+import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
+import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
@@ -10,6 +12,7 @@ import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { Page } from './page';
 import { Sidebar } from './sidebar';
+import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
 
 /**
@@ -49,6 +52,15 @@ export function Shell() {
   useKeepAddress();
   useRunAlerts();
   useHealthAlerts();
+  useKeybindingDispatch();
+  useRememberAreaFocus();
+  const navigate = useNavigate();
+  const toggleTheme = useUi((state) => state.toggleTheme);
+  useCommand('workspace.focusNext', () => cycleFocusArea(1));
+  useCommand('workspace.focusPrevious', () => cycleFocusArea(-1));
+  useCommand('navigation.back', () => navigate(-1));
+  useCommand('navigation.forward', () => navigate(1));
+  useCommand('appearance.cycle', toggleTheme);
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />

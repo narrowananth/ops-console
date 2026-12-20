@@ -14,6 +14,7 @@ import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
+import { KeybindingsPane } from './keybindings-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
 
@@ -152,6 +153,7 @@ export function SettingsPage() {
           {tab === 'privacy' && <PrivacyPane />}
           {tab === 'general' && <GeneralPane />}
           {tab === 'text' && <TextGenerationPane />}
+          {tab === 'keybindings' && <KeybindingsPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

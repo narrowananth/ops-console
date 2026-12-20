@@ -91,6 +91,7 @@ export function useLiveEvents(): void {
         refetch(queryKeys.settings);
         refetch(queryKeys.cliProxy);
       }
+      if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {
