@@ -29,6 +29,7 @@ import { asBackground } from '../common/spawn-pool';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed } from '../repos/git';
+import { TextGenerationService } from '../text-generation/text-generation.service';
 import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
 
 /**
@@ -48,6 +49,7 @@ export class WorkspaceSessionsService {
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
+    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(ReachableConnections) connections: ReachableConnections,
     @Inject(SessionKinds) kinds: SessionKinds,
   ) {
@@ -336,10 +338,15 @@ export class WorkspaceSessionsService {
     const paths = await this.git.uncommittedPaths(dir);
     const files = paths.length;
     if (files === 0) throw new ApiError(409, ErrorCode.InvalidState, 'Nothing to commit');
-    const message = input.message?.trim() || commitMessage(paths);
+    const typed = input.message?.trim() ?? '';
+    // With a text generator chosen it writes a blank message and the new branch's name; else the file names do.
+    const written = typed ? null : await this.generatedCommit(session, dir, branch, input.new_branch);
+    const message = typed || written?.message || commitMessage(paths);
     let target = branch;
     if (input.new_branch) {
-      target = await this.newBranchName(dir, message);
+      const fragment =
+        written?.branch ?? (typed ? await this.textGeneration.branchName(typed) : null) ?? slugOf(message);
+      target = await this.newBranchName(dir, fragment);
       await this.logged(sessionId, dir, `git checkout -b ${target}`, () => this.git.checkout(dir, target, true));
     }
     const sha = await this.logged(sessionId, dir, `git commit -m ${JSON.stringify(message)}`, () =>
@@ -350,15 +357,19 @@ export class WorkspaceSessionsService {
     return { sha, branch: target, message, files };
   }
 
-  /** `ops/<words of the message>`, with a number added when the branch exists. */
-  private async newBranchName(dir: string, message: string): Promise<string> {
-    const slug =
-      message
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 40)
-        .replace(/-+$/, '') || 'changes';
+  /** The chosen text generator's message for the worktree's changes, staged first; null with Default or on failure. */
+  private async generatedCommit(session: SessionRow, dir: string, branch: string, includeBranch: boolean) {
+    if (!this.textGeneration.active()) return null;
+    const staged = await this.git.stagedChanges(dir).catch(() => null);
+    if (staged === null) return null;
+    return this.textGeneration.commitMessage(
+      { dir, repoId: session.repoId },
+      { branch, stagedSummary: staged.summary, stagedPatch: staged.patch, includeBranch },
+    );
+  }
+
+  /** `ops/<slug>`, with a number added when the branch exists. */
+  private async newBranchName(dir: string, slug: string): Promise<string> {
     const taken = new Set((await this.git.branches(dir)).map((branch) => branch.name));
     for (let n = 1; ; n++) {
       const name = n === 1 ? `ops/${slug}` : `ops/${slug}-${n}`;
@@ -469,6 +480,18 @@ async function isWorktree(dir: string): Promise<boolean> {
   return stat(path.join(dir, '.git')).then(
     (info) => info.isFile(),
     () => false,
+  );
+}
+
+/** The words of a commit message as a branch fragment: `Add C` is `add-c`. */
+function slugOf(message: string): string {
+  return (
+    message
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '') || 'changes'
   );
 }
 

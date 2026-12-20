@@ -410,6 +410,17 @@ The service holding a Repo's remote: GitHub, GitLab or Bitbucket.
 **Pull request opening**:
 The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description and asks for the rest. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which runs at once, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
 
+**Text generator**:
+A model API the console calls to write a Session's title, a branch name, a commit message or a pull request's title and
+description, with no agent run: OpenAI, Anthropic, OpenRouter, or an OpenAI-compatible server such as Ollama or LM
+Studio. The operator adds it with an API key, kept in the Keychain, and chooses one in Settings › Text generation. With
+Default chosen, or when the chosen one is off or fails, the console writes that text as it always has.
+_Avoid_: text model, writer model
+
+**Writing style**:
+How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
+subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
+
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
 

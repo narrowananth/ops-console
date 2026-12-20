@@ -1,0 +1,474 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { ConnectorId, HealthStatus, PrState } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { connectors } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
+import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { ReposModule } from '../src/repos/repos.module';
+import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
+import { textGeneratorKey } from '../src/text-generation/text-generation.service';
+import { WorkspaceModule } from '../src/workspace/workspace.module';
+import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { FakeConnectorTools } from './fakes/connector-tools';
+import { FakeGitHost, hostPr } from './fakes/git-host';
+import { FakeKeychain } from './fakes/keychain';
+import { FakeProbe } from './fakes/probe';
+import { tempDir } from './helpers';
+
+const KEY = 'sk-text-generator-test';
+
+/** What the stand-in answers to a generation: a reply text, or an HTTP status with an error message. */
+type Answer = { text: string; finish?: string } | { status: number; message: string };
+
+/**
+ * A stand-in model API: OpenAI-compatible under `/v1`, Anthropic under `/anthropic/v1`, and `/moved/v1`, which
+ * redirects. It answers only `KEY`, and keeps every prompt it was sent.
+ */
+class StandIn {
+  readonly prompts: string[] = [];
+  readonly calls = { models: 0 };
+  answers: Answer[] = [];
+  /** Answers every generation when no queued answer is left. */
+  fallback: Answer = { text: '{"title":"Checkout totals"}' };
+  url = '';
+  private server: Server | null = null;
+
+  async start(): Promise<this> {
+    this.server = createServer((req, res) => void this.handle(req, res));
+    await new Promise<void>((resolve) => this.server?.listen(0, '127.0.0.1', resolve));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  async stop(): Promise<void> {
+    await new Promise((resolve) => this.server?.close(resolve));
+  }
+
+  private async handle(req: IncomingMessage, res: import('node:http').ServerResponse): Promise<void> {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    const url = new URL(req.url ?? '/', this.url);
+    if (url.pathname.startsWith('/moved/')) {
+      res.writeHead(302, { location: `${this.url}/v1/models` });
+      res.end();
+      return;
+    }
+    const anthropic = url.pathname.startsWith('/anthropic/');
+    const authorized = anthropic ? req.headers['x-api-key'] === KEY : req.headers.authorization === `Bearer ${KEY}`;
+    if (!authorized) return send(401, { error: { message: 'Incorrect API key provided' } });
+    if (url.pathname.endsWith('/models')) {
+      this.calls.models++;
+      if (!anthropic) {
+        return send(200, { data: [{ id: 'gpt-5' }, { id: 'gpt-5-mini' }, { id: 'babbage' }] });
+      }
+      // Two pages, to read them all.
+      return url.searchParams.get('after_id') === 'claude-b'
+        ? send(200, { data: [{ id: 'claude-haiku-5', display_name: 'Claude Haiku 5' }], has_more: false })
+        : send(200, {
+            data: [{ id: 'claude-b', display_name: 'Claude B' }],
+            has_more: true,
+            last_id: 'claude-b',
+          });
+    }
+    const body = JSON.parse(raw) as { messages: { content: string }[] };
+    this.prompts.push(body.messages[0]?.content ?? '');
+    const answer = this.answers.shift() ?? this.fallback;
+    if ('status' in answer) return send(answer.status, { error: { message: answer.message } });
+    if (anthropic) {
+      return send(200, {
+        stop_reason: answer.finish === 'length' ? 'max_tokens' : 'end_turn',
+        content: [{ type: 'text', text: answer.text }],
+      });
+    }
+    return send(200, { choices: [{ finish_reason: answer.finish ?? 'stop', message: { content: answer.text } }] });
+  }
+}
+
+const running: AgentDaemon[] = [];
+const standIns: StandIn[] = [];
+afterEach(async () => {
+  for (const daemon of running.splice(0)) await daemon.stop();
+  for (const standIn of standIns.splice(0)) await standIn.stop();
+  forgetSecrets();
+});
+
+async function standIn(): Promise<StandIn> {
+  const made = await new StandIn().start();
+  standIns.push(made);
+  return made;
+}
+
+async function start(modules: Parameters<typeof startAgentDaemon>[0] = {}) {
+  const keychain = new FakeKeychain();
+  const daemon = await startAgentDaemon({ keychain, ...modules });
+  running.push(daemon);
+  return { daemon, http: api(daemon), keychain };
+}
+
+/** Adds an OpenAI-compatible generator on the stand-in, with `KEY`, and chooses it. */
+async function chooseGenerator(http: ReturnType<typeof api>, api0: StandIn, model = 'gpt-5-mini'): Promise<string> {
+  const made = await http.post('/text-generation/generators', {
+    kind: 'openai_compatible',
+    base_url: `${api0.url}/v1`,
+    api_key: KEY,
+    model,
+  });
+  expect(made.status).toBe(201);
+  const id = made.body.data.id as string;
+  const chosen = await http.patch('/settings', {
+    text_generation: { generator_id: id, style: 'repo_conventions', custom_instructions: '' },
+  });
+  expect(chosen.status).toBe(200);
+  return id;
+}
+
+describe('Text generators', () => {
+  it('starts with none and Default chosen', async () => {
+    const { http } = await start();
+    expect((await http.get('/text-generation')).body.data).toEqual({
+      generator_id: null,
+      style: 'repo_conventions',
+      custom_instructions: '',
+      generators: [],
+    });
+  });
+
+  it('keeps the key in the Keychain, never in an answer, and only for the endpoint it was saved for', async () => {
+    const { http, keychain } = await start();
+    const made = await http.post('/text-generation/generators', {
+      kind: 'openai_compatible',
+      base_url: 'https://api.openai.com/v1',
+      api_key: KEY,
+    });
+    expect(made.status).toBe(201);
+    const id = made.body.data.id as string;
+    expect(made.body.data).toEqual({
+      id,
+      kind: 'openai_compatible',
+      label: null,
+      base_url: 'https://api.openai.com/v1',
+      model: null,
+      enabled: true,
+      has_key: true,
+      last_error: null,
+    });
+    expect(keychain.values.get(textGeneratorKey(id))).toBe(KEY);
+    expect(JSON.stringify((await http.get('/text-generation')).body)).not.toContain(KEY);
+
+    const labelled = await http.patch(`/text-generation/generators/${id}`, { label: 'Work OpenAI', model: 'gpt-5' });
+    expect(labelled.body.data).toMatchObject({ label: 'Work OpenAI', model: 'gpt-5', has_key: true });
+
+    const moved = await http.patch(`/text-generation/generators/${id}`, { base_url: 'https://openrouter.ai/api/v1' });
+    expect(moved.body.data.has_key).toBe(false);
+    expect(keychain.values.has(textGeneratorKey(id))).toBe(false);
+  });
+
+  it('refuses a base URL with a query, a password or another scheme', async () => {
+    const { http } = await start();
+    for (const base_url of [
+      'https://api.example.com/v1?x=1',
+      'https://me:pw@api.example.com/v1',
+      'ftp://example.com',
+    ]) {
+      const refused = await http.post('/text-generation/generators', { kind: 'openai_compatible', base_url });
+      expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+    }
+  });
+
+  it('removes a generator with its key, and a choice of it falls back to Default', async () => {
+    const { http, keychain } = await start();
+    const api0 = await standIn();
+    const id = await chooseGenerator(http, api0);
+    expect((await http.delete(`/text-generation/generators/${id}`)).status).toBe(204);
+    expect(keychain.values.has(textGeneratorKey(id))).toBe(false);
+    const view = (await http.get('/text-generation')).body.data;
+    expect([view.generator_id, view.generators]).toEqual([null, []]);
+    expect((await http.delete(`/text-generation/generators/${id}`)).status).toBe(404);
+  });
+
+  it('lists models A→Z, keeps the list until Refresh, and tests with a cheap model', async () => {
+    const { http } = await start();
+    const api0 = await standIn();
+    const id = await chooseGenerator(http, api0, 'gpt-5');
+    const listed = await http.post('/text-generation/models', { id });
+    expect(listed.body.data.models.map((one: { id: string }) => one.id)).toEqual(['babbage', 'gpt-5', 'gpt-5-mini']);
+    await http.post('/text-generation/models', { id });
+    expect(api0.calls.models).toBe(1);
+    await http.post('/text-generation/models', { id, refresh: true });
+    expect(api0.calls.models).toBe(2);
+
+    api0.answers.push({ text: 'OK' });
+    const tested = await http.post('/text-generation/models', { id, test: true });
+    expect(tested.body.data.tested_model).toBe('gpt-5');
+    expect(api0.prompts.at(-1)).toBe('Reply with OK.');
+
+    // An unsaved generator with no model picks a cheap one.
+    api0.answers.push({ text: 'OK' });
+    const unsaved = await http.post('/text-generation/models', {
+      kind: 'openai_compatible',
+      base_url: `${api0.url}/v1`,
+      api_key: KEY,
+      test: true,
+    });
+    expect(unsaved.body.data.tested_model).toBe('gpt-5-mini');
+  });
+
+  it('sends the saved key only to the base URL it was saved for', async () => {
+    const { http } = await start();
+    const api0 = await standIn();
+    const id = await chooseGenerator(http, api0);
+    const same = await http.post('/text-generation/models', {
+      id,
+      kind: 'openai_compatible',
+      base_url: `${api0.url}/v1`,
+    });
+    expect(same.status).toBe(200);
+    const other = await http.post('/text-generation/models', {
+      id,
+      kind: 'openai_compatible',
+      base_url: `${api0.url}/v1/`,
+    });
+    expect([other.status, other.body.error.code]).toEqual([502, 'upstream_failed']);
+    expect(other.body.error.message).toMatch(/rejected the API key: Incorrect API key provided$/);
+  });
+
+  it('says why a call failed: a refused redirect, an output limit, no answer', async () => {
+    const { http } = await start();
+    const api0 = await standIn();
+    const moved = await http.post('/text-generation/models', {
+      kind: 'openai_compatible',
+      base_url: `${api0.url}/moved/v1`,
+      api_key: KEY,
+    });
+    expect(moved.body.error.message).toBe(
+      `Couldn't reach 127.0.0.1:${new URL(api0.url).port}. Check the base URL and your connection.`,
+    );
+
+    api0.answers.push({ text: 'O', finish: 'length' });
+    const cut = await http.post('/text-generation/models', {
+      kind: 'openai_compatible',
+      base_url: `${api0.url}/v1`,
+      api_key: KEY,
+      test: true,
+      model: 'gpt-5',
+    });
+    expect(cut.body.error.message).toMatch(/reached its output limit\.$/);
+
+    const nothing = await http.post('/text-generation/models', {
+      kind: 'openai_compatible',
+      base_url: 'http://127.0.0.1:9/v1',
+    });
+    expect(nothing.status).toBe(502);
+  });
+
+  it("reads every page of Anthropic's models and writes through its Messages API", async () => {
+    const { http } = await start();
+    const api0 = await standIn();
+    const made = await http.post('/text-generation/generators', {
+      kind: 'anthropic',
+      base_url: `${api0.url}/anthropic/v1`,
+      api_key: KEY,
+    });
+    const id = made.body.data.id as string;
+    api0.answers.push({ text: 'OK' });
+    const tested = await http.post('/text-generation/models', { id, test: true });
+    expect(tested.body.data).toEqual({
+      models: [
+        { id: 'claude-b', name: 'Claude B' },
+        { id: 'claude-haiku-5', name: 'Claude Haiku 5' },
+      ],
+      tested_model: 'claude-haiku-5',
+    });
+  });
+});
+
+describe('Session titles', () => {
+  it("come from the chosen generator, not Claude Code's name, and are masked", async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    await chooseGenerator(http, api0);
+    rememberSecret('hunter2-password');
+    api0.answers.push({ text: 'Here it is: {"title":"Checkout hunter2-password totals","needsRefinement":false}' });
+    daemon.sdk.script({ aiTitle: 'Claude name' }, { text: 'Done.' });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'can you please look at why the checkout total is wrong after a coupon');
+    const session = await until(
+      async () => (await http.get(`/sessions/${id}`)).body.data,
+      (one) => one.title !== 'Why the checkout total is wrong after a coupon',
+      'the generated title',
+    );
+    expect(session.title).toBe('Checkout [redacted] totals');
+    expect(api0.prompts[0]).toContain('why the checkout total is wrong after a coupon');
+  });
+
+  it("fall back to Claude Code's name when the generator fails, and the failure shows in Settings", async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    const generator = await chooseGenerator(http, api0);
+    api0.answers.push({ status: 429, message: 'slow down' });
+    daemon.sdk.script({ aiTitle: 'Coupon totals' }, { text: 'Done.' });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'Fix the coupon total');
+    await until(
+      async () => (await http.get(`/sessions/${id}`)).body.data.title,
+      (title) => title === 'Coupon totals',
+      "Claude Code's name",
+    );
+    const row = (await http.get('/text-generation')).body.data.generators.find(
+      (one: { id: string }) => one.id === generator,
+    );
+    expect(row.last_error).toBe(`127.0.0.1:${new URL(api0.url).port} is rate-limiting requests: slow down`);
+  });
+
+  it('keep the first-sentence title with an off generator', async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    const generator = await chooseGenerator(http, api0);
+    await http.patch(`/text-generation/generators/${generator}`, { enabled: false });
+    daemon.sdk.script({ text: 'Done.' });
+    const id = daemon.createSession();
+    const session = await converse(daemon, id, 'Fix the coupon total');
+    expect(session.title).toBe('Fix the coupon total');
+    expect(api0.prompts).toEqual([]);
+  });
+});
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, stdio: 'pipe' })
+    .toString()
+    .trim();
+
+/** A daemon with GitHub connected, a Repo with `AGENTS.md` and an origin, and a Session on branch `work`. */
+async function startRepo() {
+  const hosts = new FakeGitHost();
+  const { daemon, http, keychain } = await start({
+    fixtureKinds: false,
+    modules: [
+      McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
+      ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+      ReposModule.forRoot(),
+      WorkspaceModule.forRoot({ hosts, opener: async () => {} }),
+    ],
+  });
+  daemon.app.get<Store>(STORE).write((tx) => {
+    tx.update(connectors)
+      .set({ status: HealthStatus.Ok, login: 'octo-operator' })
+      .where(eq(connectors.id, ConnectorId.Github))
+      .run();
+  });
+  const dir = path.join(await tempDir('ops-console-git-'), 'orders-api');
+  await mkdir(dir, { recursive: true });
+  git(dir, 'init', '-q', '-b', 'main');
+  await writeFile(path.join(dir, 'AGENTS.md'), 'Subjects start with the area, like "Checkout: ".\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'Checkout: first');
+  git(dir, 'remote', 'add', 'origin', 'git@github.com:acme/orders-api.git');
+  const repoId = (await http.post('/repos', { path: dir })).body.data.id as string;
+  const remote = path.join(await tempDir('ops-console-origin-'), 'orders-api.git');
+  git(path.dirname(remote), 'init', '-q', '--bare', '-b', 'main', remote);
+  git(dir, 'remote', 'set-url', 'origin', remote);
+  git(dir, 'push', '-q', 'origin', 'main');
+  git(dir, 'switch', '-q', '-c', 'work');
+  await writeFile(path.join(dir, 'fix.txt'), 'fixed\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'Checkout: fix the total');
+  git(dir, 'switch', '-q', 'main');
+  hosts.prs.push(hostPr(7, { title: 'Checkout: round coupons', state: PrState.Merged }));
+  const id = (await http.post('/sessions', { repo_id: repoId, branch: 'work' })).body.data.id as string;
+  return { daemon, http, keychain, id, tree: path.join(daemon.dataDir, 'session-worktrees', id) };
+}
+
+describe('Commits and pull requests', () => {
+  it("write a blank commit message and a new branch's name in the Repo's conventions", async () => {
+    const ctx = await startRepo();
+    const api0 = await standIn();
+    await chooseGenerator(ctx.http, api0);
+    await writeFile(path.join(ctx.tree, 'coupon.ts'), 'export const coupon = 1;\n');
+    api0.answers.push({
+      text: '```json\n{"subject":"Checkout: add the coupon constant.","body":"- one constant","branch":"Coupon Constant"}\n```',
+    });
+    const done = await ctx.http.post(`/sessions/${ctx.id}/commit`, { new_branch: true });
+    expect(done.status).toBe(201);
+    expect(done.body.data).toMatchObject({
+      message: 'Checkout: add the coupon constant\n\n- one constant',
+      branch: 'ops/coupon-constant',
+    });
+    expect(git(ctx.tree, 'log', '-1', '--format=%B').trim()).toBe(
+      'Checkout: add the coupon constant\n\n- one constant',
+    );
+    const prompt = api0.prompts[0] ?? '';
+    expect(prompt).toContain('Return a JSON object with keys: subject, body, branch.');
+    expect(prompt).toContain('coupon.ts');
+    expect(prompt).toContain('Recent commit subjects from this repository:\nCheckout: fix the total\nCheckout: first');
+    expect(prompt).toContain('Recent pull request titles from this repository:\nCheckout: round coupons');
+    expect(prompt).toContain('Subjects start with the area');
+  });
+
+  it('name a new branch from a typed message, and lowercase a Conventional Commits description', async () => {
+    const ctx = await startRepo();
+    const api0 = await standIn();
+    await chooseGenerator(ctx.http, api0);
+    await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
+    api0.answers.push({ text: '{"branch":"round-coupons"}' });
+    const typed = await ctx.http.post(`/sessions/${ctx.id}/commit`, { message: 'Round the coupons', new_branch: true });
+    expect(typed.body.data).toMatchObject({ message: 'Round the coupons', branch: 'ops/round-coupons' });
+
+    await ctx.http.patch('/settings', {
+      text_generation: {
+        generator_id: (await ctx.http.get('/text-generation')).body.data.generator_id,
+        style: 'conventional_commits',
+        custom_instructions: '',
+      },
+    });
+    await writeFile(path.join(ctx.tree, 'b.txt'), 'b\n');
+    api0.answers.push({ text: '{"subject":"feat(checkout): Add b","body":""}' });
+    const blank = await ctx.http.post(`/sessions/${ctx.id}/commit`, {});
+    expect(blank.body.data.message).toBe('feat(checkout): add b');
+    expect(api0.prompts.at(-1)).toContain('Use Conventional Commits');
+  });
+
+  it('fall back to the file names when the generator fails', async () => {
+    const ctx = await startRepo();
+    const api0 = await standIn();
+    await chooseGenerator(ctx.http, api0);
+    await writeFile(path.join(ctx.tree, 'c.txt'), 'c\n');
+    api0.answers.push({ text: 'no JSON here' });
+    const done = await ctx.http.post(`/sessions/${ctx.id}/commit`, {});
+    expect(done.body.data.message).toBe('Update c.txt');
+    const row = (await ctx.http.get('/text-generation')).body.data.generators[0];
+    expect(row.last_error).toMatch(/returned invalid structured output\.$/);
+  });
+
+  it("write a pull request's title and description from the branch, with the operator's own instructions", async () => {
+    const ctx = await startRepo();
+    const api0 = await standIn();
+    const id = await chooseGenerator(ctx.http, api0);
+    await ctx.http.patch('/settings', {
+      text_generation: { generator_id: id, style: 'custom', custom_instructions: 'Leave the body empty.' },
+    });
+    api0.answers.push({ text: '{"title":"Fix the checkout total\\nsecond line","body":""}' });
+    const draft = await ctx.http.post(`/sessions/${ctx.id}/pull-request-draft`, { base_branch: 'main' });
+    expect(draft.body.data).toEqual({ title: 'Fix the checkout total', description: '' });
+    const prompt = api0.prompts[0] ?? '';
+    expect(prompt).toContain('Checkout: fix the total');
+    expect(prompt).toContain('fix.txt');
+    expect(prompt).toContain('Leave the body empty.');
+    expect(prompt).toContain('where they conflict with this default body format');
+  });
+
+  it('copy the commits into the pull request with Default chosen', async () => {
+    const ctx = await startRepo();
+    const draft = await ctx.http.post(`/sessions/${ctx.id}/pull-request-draft`, { base_branch: 'main' });
+    expect(draft.body.data).toEqual({ title: 'Checkout: fix the total', description: '' });
+  });
+});

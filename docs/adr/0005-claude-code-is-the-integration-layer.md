@@ -6,7 +6,7 @@ usage, and says which console features the agent supports; the rest of the conso
 below that names Claude Code is how the Claude driver does it.
 
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
-API when the operator chooses it (below). To
+API when the operator chooses it, and the Text generators the operator adds (both below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
 or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login` for Outlook and Teams. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
@@ -34,6 +34,14 @@ the chosen Region and nowhere else. The key
 lives in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)). Only one route is active at a time: connecting by one
 replaces the other. The agent never sees the key: a run reaches New Relic through a read-only NRQL tool of the console's
 own `ops-console` MCP server, which the daemon runs with the key. Scans read through the same queries on either route.
+Text generators are the second exception, taken from t3code. Short background text, a new Session's title, the name of
+a branch a commit lands on, a commit message the operator left blank and the title and description Create PR offers, may
+come from a Text generator: a model API (OpenAI, Anthropic, OpenRouter, or any OpenAI-compatible server such as Ollama or
+LM Studio) that the daemon calls itself over HTTP, with an API key the operator types into Settings › Text generation.
+The key lives in the Keychain as `text-generator:<id>` ([ADR 0004](0004-secrets-in-keychain.md)), goes only to the
+base URL it was saved for, and never follows a redirect. With Default chosen, or when the chosen generator is off or
+fails, the console writes that text as it did before: the first sentence and Claude Code's name for a title, the file
+names for a commit, the commits for a pull request.
 Judgment work runs as agent sessions. The agent writes a pull request's text; the console pushes the branch and opens
 the pull request through the Git host's CLI, as the operator ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
 A run uses those CLIs in its own shell with the operator's sign-in, or asks the console to run one through its `run_integration` tool, which the daemon runs as the operator and records ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
@@ -77,6 +85,10 @@ paste in, which the one-click sign-ins avoid. A User key reaches every account i
 the one the operator picked; the docs advise a user with a read-only role. The console never reads the MCP route and the key
 route at once.
 
+A Text generator gives the operator a key to create and paste in, and sends a new Session's first message and a
+branch's patch to the API they chose. In return a title, a commit message or a pull request's text arrives in seconds,
+for a fraction of an agent run's cost, and from any agent's Session, where only Claude Code named a conversation before.
+
 The console depends on each MCP server's tools and on the `claude` CLI's output format. A server
 Claude Code cannot run is a server the console cannot use.
 
@@ -111,6 +123,10 @@ console shows.
   agent, the translation lost detail, and it posed as the Codex CLI against a backend that is not a public API. Each
   agent's own SDK or CLI runs it as its maker ships it.
 - **Per-service API clients**: each would duplicate the auth and config Claude Code already holds.
+- **No typed keys at all, and background text from the agent or the console's own rules**: titles came from Claude Code's
+  name for the conversation after a whole run, and commit messages, branch names and pull request text from file names
+  and commits. It kept every integration a one-click sign-in. It lost to t3code's Text generators: a model API needs a
+  key, and the operator wanted faster, cheaper and better-worded background text from any agent.
 - **AWS Labs' CloudWatch MCP server, registered by CloudWatch logs** through `uvx` with the profile and region: a narrow
   set of CloudWatch tools for the agent. It lost once the AWS Connector's hosted server covered CloudWatch for Sessions:
   two AWS servers meant a second registration in every Claude account, a `uvx` install for a log source, and two sets

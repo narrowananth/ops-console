@@ -32,6 +32,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { messageSkills, nowIso, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
+import { TextGenerationService } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
@@ -250,6 +251,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
+    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(RunHost) host: RunHost,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -686,7 +688,10 @@ export class AgentRuntime implements OnModuleDestroy {
     const agent = this.agentOfSession(session);
     if (session.lastRunAgent !== null && session.lastRunAgent !== agent) run.movedFrom = session.lastRunAgent;
     run.movedTo = agent;
-    if (isFirst) run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
+    if (isFirst) {
+      run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
+      run.titling = this.titleFromGenerator(sessionId, text, run.autoTitle);
+    }
     this.sessions.write(sessionId, {
       state: SessionState.Working,
       title: run.autoTitle ?? session.title,
@@ -769,6 +774,7 @@ export class AgentRuntime implements OnModuleDestroy {
       purpose: options.purpose ?? RunPurpose.Chat,
       failure: null,
       autoTitle: null,
+      titling: null,
       fetching: null,
       warm: null,
     };
@@ -1414,8 +1420,14 @@ export class AgentRuntime implements OnModuleDestroy {
         return null;
       }
     })();
-    if (session && run.autoTitle !== null && runsOnClaudeCode(this.agentOfSession(session)))
-      void this.nameForTask(run.sessionId, run.autoTitle).catch(() => {});
+    if (session && run.autoTitle !== null) {
+      const autoTitle = run.autoTitle;
+      const onClaude = runsOnClaudeCode(this.agentOfSession(session));
+      // The text generator's title wins; Claude Code's name only when it gave none.
+      void (run.titling ?? Promise.resolve(false))
+        .then((named) => (named || !onClaude ? undefined : this.nameForTask(run.sessionId, autoTitle)))
+        .catch(() => {});
+    }
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});
     run.onFinish?.({
@@ -1437,6 +1449,25 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     // The message queued behind the run goes out now, unless the operator stopped the run and did not ask for it.
     if (session && (!run.stopped || run.sendQueuedAfter)) this.releaseQueued(run.sessionId);
+  }
+
+  /**
+   * A new Session's title from the chosen text generator, written unless the operator renamed the Session meanwhile.
+   * True once it named the Session; false with Default chosen or when the generator failed.
+   */
+  private async titleFromGenerator(sessionId: string, text: string, autoTitle: string): Promise<boolean> {
+    const title = await this.textGeneration.sessionTitle(text).catch(() => null);
+    if (title === null) return false;
+    const session = (() => {
+      try {
+        return this.sessions.get(sessionId);
+      } catch {
+        return null;
+      }
+    })();
+    if (session?.title !== autoTitle) return false;
+    this.sessions.write(sessionId, { title: shortTitle(title) });
+    return true;
   }
 
   /**

@@ -519,6 +519,55 @@ export class Git {
     return (await this.try(dir, ['rev-parse', 'HEAD']))?.trim() ?? null;
   }
 
+  /** Stages every change in `dir` and reads what the commit would hold: the file summary and the patch. */
+  async stagedChanges(dir: string): Promise<{ summary: string; patch: string }> {
+    await this.must(dir, ['add', '--all']);
+    const [summary, patch] = await Promise.all([
+      this.try(dir, ['diff', '--cached', '--stat']),
+      this.try(dir, ['diff', '--cached', '--no-color']),
+    ]);
+    return { summary: summary?.trim() ?? '', patch: patch ?? '' };
+  }
+
+  /** The 20 newest commit subjects, merges left out; none when git cannot read them. */
+  async recentSubjects(dir: string): Promise<string[]> {
+    const out = await this.try(dir, [
+      'log',
+      '-n',
+      '20',
+      '--no-merges',
+      '--no-show-signature',
+      '--encoding=UTF-8',
+      '--pretty=format:%s',
+    ]);
+    return (out ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  }
+
+  /**
+   * What `branch` adds to `origin/<base>` (the local `base` without it): one line per commit, the diff stat and the
+   * patch. Empty when either is missing.
+   */
+  async rangeContext(
+    dir: string,
+    base: string,
+    branch: string,
+  ): Promise<{ commitSummary: string; diffSummary: string; diffPatch: string }> {
+    for (const from of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+      const range = `${from}...refs/heads/${branch}`;
+      const commits = await this.try(dir, ['log', '--oneline', '--no-color', `${from}..refs/heads/${branch}`]);
+      if (commits === null) continue;
+      const [stat, patch] = await Promise.all([
+        this.try(dir, ['diff', '--stat', '--no-color', range]),
+        this.try(dir, ['diff', '--no-color', range]),
+      ]);
+      return { commitSummary: commits.trim(), diffSummary: stat?.trim() ?? '', diffPatch: patch ?? '' };
+    }
+    return { commitSummary: '', diffSummary: '', diffPatch: '' };
+  }
+
   /** How many commits `branch` has that `origin/<base>` (the local `base` without it) lacks; 0 when either is missing. */
   async commitsAhead(dir: string, base: string, branch: string): Promise<number> {
     for (const from of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
