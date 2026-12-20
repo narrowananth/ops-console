@@ -18,7 +18,7 @@ import {
   type sessionListQuerySchema,
   subagentSchema,
 } from '@ops-console/shared';
-import { and, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
@@ -96,7 +96,32 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     spawned_by: null,
     spawned: [],
     subagents: subagentsOf(row),
+    pinned_at: row.pinnedAt,
+    pin_order: row.pinOrder,
+    active_order: row.activeOrder,
+    settled_at: row.settledAt,
+    settled_by: row.settledBy,
+    reopened_at: row.reopenedAt,
+    snoozed_at: row.snoozedAt,
+    snoozed_until: row.snoozedUntil,
+    archived_at: row.archivedAt,
+    auto_settle: row.autoSettle,
   };
+}
+
+/** The states that wake a snoozed Session early: a new question, Approval or failure for the operator. */
+const WAKING_STATES: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval, SessionState.Failed];
+
+/** Refuses what an archived Session may not take: messages and lifecycle changes. */
+export function refuseArchived(row: SessionRow, what: 'messages' | 'changes'): void {
+  if (row.archivedAt === null) return;
+  throw new ApiError(
+    409,
+    ErrorCode.InvalidState,
+    what === 'messages'
+      ? 'the Session is archived and cannot receive messages. Unarchive it first.'
+      : 'the Session is archived. Unarchive it first.',
+  );
 }
 
 /** The newest pull request the Session opened from the branch it is on now. */
@@ -206,6 +231,7 @@ export class SessionsService {
     const filters: (SQL | undefined)[] = [
       query.kind === undefined ? undefined : eq(sessions.kind, query.kind),
       query.q ? sql`instr(lower(${sessions.title}), lower(${query.q})) > 0` : undefined,
+      query.archived === 'true' ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt),
       // Kept with a removed Repo: they come back when the operator imports it again.
       sql`(${sessions.repoId} is null or ${sessions.repoId} not in (select ${repos.id} from ${repos} where ${repos.removedAt} is not null))`,
     ];
@@ -371,7 +397,9 @@ export class SessionsService {
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
+      ...(patch.auto_settle === undefined ? {} : { autoSettle: patch.auto_settle }),
     };
+    if (patch.auto_settle !== undefined) refuseArchived(row, 'changes');
     if (Object.keys(values).length > 0) return this.write(id, values);
     return row;
   }
@@ -415,10 +443,12 @@ export class SessionsService {
     return this.write(id, { state });
   }
 
-  /** Writes the row and sends `session.updated`. */
+  /** Writes the row and sends `session.updated`. A move to a state that needs the operator wakes a snoozed Session. */
   write(id: string, values: Partial<Omit<SessionRow, 'id'>>): SessionRow {
+    const wakes = values.state !== undefined && WAKING_STATES.includes(values.state);
+    const set = wakes ? { ...values, snoozedAt: null, snoozedUntil: null } : values;
     return this.store.write((tx, emit) => {
-      const row = tx.update(sessions).set(values).where(eq(sessions.id, id)).returning().get();
+      const row = tx.update(sessions).set(set).where(eq(sessions.id, id)).returning().get();
       if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
       emitSessionUpdated(emit, row);
       return row;

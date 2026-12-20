@@ -28,9 +28,12 @@ import {
   type RunInsightsReport,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
+  orderBodySchema,
+  pinBodySchema,
   type Session,
   SessionKind,
   sendMessageSchema,
+  snoozeBodySchema,
   sessionListQuerySchema,
   sessionPatchSchema,
 } from '@ops-console/shared';
@@ -49,6 +52,7 @@ import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
 import { SessionKinds } from './session-kinds';
+import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -152,6 +156,7 @@ export class SessionsController {
     @Inject(Attachments) private readonly attachments: Attachments,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
+    @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -327,6 +332,71 @@ export class SessionsController {
     this.sessions.get(id);
     const found = maskFile(await this.outputs.read(id, file));
     return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
+  }
+
+  /** To the top of Pinned, or to `order` (Undo). */
+  @Post(':id/pin')
+  @HttpCode(200)
+  pin(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { order } = parseInput(pinBodySchema, body ?? {}, 'body');
+    return this.lifecycleView(this.lifecycle.pin(id, order));
+  }
+
+  @Post(':id/unpin')
+  @HttpCode(200)
+  unpin(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unpin(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Moves the Session within Pinned or Active. */
+  @Post(':id/order')
+  @HttpCode(200)
+  order(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const to = parseInput(orderBodySchema, body, 'body');
+    return this.lifecycleView(this.lifecycle.order(id, 'order' in to ? { order: to.order } : { afterId: to.after_id }));
+  }
+
+  @Post(':id/settle')
+  @HttpCode(200)
+  settle(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.settle(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/unsettle')
+  @HttpCode(200)
+  unsettle(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unsettle(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/snooze')
+  @HttpCode(200)
+  snooze(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    return this.lifecycleView(this.lifecycle.snooze(id, parseInput(snoozeBodySchema, body, 'body').until));
+  }
+
+  @Post(':id/wake')
+  @HttpCode(200)
+  wake(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.wake(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/archive')
+  @HttpCode(200)
+  archive(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.archive(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/unarchive')
+  @HttpCode(200)
+  unarchive(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
+  }
+
+  private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {
+    return { data: this.sessions.view(row) };
   }
 
   @Post(':id/messages')

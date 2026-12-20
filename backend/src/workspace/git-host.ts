@@ -21,6 +21,8 @@ export type HostPullRequest = {
   body: string;
   opened_at: string;
   merged_at: string | null;
+  /** When it merged or was closed; null while open, or when the host does not say. */
+  closed_at: string | null;
   /** Every comment, replies included. */
   comment_count: number;
   /** Resolved threads. */

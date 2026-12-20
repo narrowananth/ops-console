@@ -25,7 +25,7 @@ const run = promisify(execFile);
 
 const PR_FIELDS = `
   number title url body state author { login } headRefName baseRefName headRefOid additions deletions createdAt
-  mergedAt reviewDecision comments { totalCount }
+  mergedAt closedAt reviewDecision comments { totalCount }
   latestReviews(first: 30) { nodes { state author { login } } }
   reviewThreads(first: 100) { nodes { id isResolved isOutdated comments(first: 1) { totalCount nodes { databaseId } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
@@ -44,6 +44,7 @@ const nodeSchema = z.object({
   deletions: z.number().int(),
   createdAt: z.string(),
   mergedAt: z.string().nullable(),
+  closedAt: z.string().nullish(),
   reviewDecision: z.string().nullable(),
   latestReviews: z
     .object({ nodes: z.array(z.object({ state: z.string(), author: z.object({ login: z.string() }).nullable() })) })
@@ -489,6 +490,7 @@ function toPullRequest(node: Node): HostPullRequest {
     body: node.body ?? '',
     opened_at: node.createdAt,
     merged_at: node.mergedAt,
+    closed_at: node.closedAt ?? null,
     comment_count:
       node.comments.totalCount + node.reviewThreads.nodes.reduce((sum, thread) => sum + thread.comments.totalCount, 0),
     resolved_count: node.reviewThreads.nodes.filter((thread) => thread.isResolved).length,
