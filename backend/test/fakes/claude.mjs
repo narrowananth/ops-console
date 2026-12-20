@@ -7,9 +7,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 const [, , group, command, ...rest] = process.argv;
-const here = path.dirname(new URL(import.meta.url).pathname);
+const server = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mcp-server.mjs');
 const warning =
   '⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set · Unset it to load them';
 
@@ -70,7 +71,7 @@ if (command === 'list') {
   console.log(`${warning}
 Checking MCP server health...
 
-fake-stdio: ${process.execPath} ${here}/mcp-server.mjs - ✓ Connected
+fake-stdio: ${process.execPath} ${server} - ✓ Connected
 sentry: https://mcp.sentry.dev/mcp (HTTP) - ⚠ Needs authentication
 pg-prod: npx -y @example/pg-mcp - ✗ Failed to connect
 `);
@@ -81,7 +82,7 @@ fake-stdio:
   Status: ✓ Connected
   Type: stdio
   Command: ${process.execPath}
-  Args: ${here}/mcp-server.mjs
+  Args: ${server}
   Environment:
     GREETING=hello from env
 

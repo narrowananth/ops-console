@@ -641,7 +641,8 @@ describe('the Console relay', () => {
       '{"type":"user"}\n',
     );
     await expect(stat(path.join(relay.home, 'projects', '-work-good', '.credentials.json'))).rejects.toThrow();
-    expect((await stat(relay.home)).mode & 0o777).toBe(0o700);
+    // Windows keeps no POSIX mode: the home sits in the user's own profile folder.
+    if (process.platform !== 'win32') expect((await stat(relay.home)).mode & 0o777).toBe(0o700);
   });
 
   it('at start gives the home and every account each server another one holds, but none removed or left without its secrets', async () => {

@@ -10,6 +10,7 @@ import { GOOGLE_AUTH, type GoogleAuth, LoopbackGoogleAuth } from './google-auth'
 import { GRAFANA_AUTH, type GrafanaAuth, LoopbackGrafanaAuth } from './grafana-auth';
 import { HOSTED_HOSTS, type HostedHosts, HostedServers } from './hosted-servers';
 import { MICROSOFT_365, type Microsoft365Cli, NpxMicrosoft365 } from './microsoft-365';
+import { MachineProgramInstaller, PROGRAM_INSTALLER, type ProgramInstaller } from './program-installer';
 
 /** The Connectors in Settings › Integrations. Other specs call `ConnectorsService.require` before an action that needs a Connector. */
 @Module({})
@@ -26,6 +27,8 @@ export class ConnectorsModule {
     folderPicker?: FolderPicker;
     /** Softeria's Microsoft 365 server, run for Outlook's and Teams's sign-in, check and sign-out. */
     microsoft365?: Microsoft365Cli;
+    /** How a Connector installs the programs it needs; the machine's own when left out. */
+    programs?: ProgramInstaller;
   }): DynamicModule {
     const hosts = config.hosts ?? {};
     return {
@@ -49,6 +52,7 @@ export class ConnectorsModule {
         { provide: HOSTED_HOSTS, useValue: hosts },
         { provide: FOLDER_PICKER, useValue: config.folderPicker ?? new SystemFolderPicker() },
         { provide: MICROSOFT_365, useValue: config.microsoft365 ?? new NpxMicrosoft365() },
+        { provide: PROGRAM_INSTALLER, useValue: config.programs ?? new MachineProgramInstaller() },
         HostedServers,
         ConnectorsService,
       ],

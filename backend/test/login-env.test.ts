@@ -29,7 +29,8 @@ const rc = (marker: string) => `export OPS_MARK=${marker}\nexport PATH="$HOME/bi
 const reads = async (home: string) =>
   (await readFile(path.join(home, 'rc-reads'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
 
-describe('a Session process and the login environment', () => {
+// Windows' Terminals run PowerShell and read no login shell (linux-and-windows item 14); the fake shell is POSIX.
+describe.skipIf(process.platform === 'win32')('a Session process and the login environment', () => {
   it('finds the rc file’s variables and PATH without reading the rc file again, and reads it again when it changes', async () => {
     const home = await tempDir('ops-console-home-');
     await mkdir(path.join(home, 'bin'));

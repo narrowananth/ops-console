@@ -51,8 +51,6 @@ import { StartupRecovery } from '../common/recovery';
 import { connectors, healthChecks, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
-import { MachineHost, onPath } from '../machine/local-tools';
-import { installRoute } from '../machine/package-manager';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import {
@@ -99,6 +97,7 @@ import {
 } from './microsoft-365';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
+import { PROGRAM_INSTALLER, type ProgramInstaller } from './program-installer';
 
 type Row = typeof connectors.$inferSelect;
 
@@ -132,6 +131,7 @@ export class ConnectorsService implements OnModuleDestroy {
     @Inject(HostedServers) private readonly hosted: HostedServers,
     @Inject(FOLDER_PICKER) private readonly picker: FolderPicker,
     @Inject(MICROSOFT_365) private readonly microsoft365: Microsoft365Cli,
+    @Inject(PROGRAM_INSTALLER) private readonly programs: ProgramInstaller,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('remove retired log source Keychain items', () => this.dropRetiredKeys());
@@ -1449,21 +1449,18 @@ export class ConnectorsService implements OnModuleDestroy {
     const present = await Promise.all(commands.map((command) => this.tools.installed(command)));
     const missing = commands.filter((_, index) => !present[index]);
     if (missing.length === 0) return;
-    if (process.platform !== 'darwin') {
-      const host = new MachineHost();
-      const searchPath = await host.loginPath();
-      const brew = (await onPath('brew', searchPath)) !== null;
+    if (this.programs.platform !== 'darwin') {
       for (const command of missing) {
-        const route = installRoute(command, process.platform, brew);
+        const route = await this.programs.route(command);
         if (route.kind === 'manual') {
           throw new ApiError(
             409,
             ErrorCode.InvalidState,
-            `${command} is not installed: ${route.hint}, then Connect again`,
+            `${command} is not installed. ${route.hint}, then Connect again`,
           );
         }
         try {
-          await host.install(route, { ...process.env, PATH: searchPath }, () => {});
+          await this.programs.install(route);
         } catch (error) {
           const why = error instanceof Error ? error.message.split('\n')[0] : 'it failed';
           throw new ApiError(502, ErrorCode.UpstreamFailed, `Installing ${command} failed: ${why}`);

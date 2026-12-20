@@ -1,4 +1,5 @@
-import { readlink } from 'node:fs/promises';
+import { readFile, readlink } from 'node:fs/promises';
+import path from 'node:path';
 import { z } from 'zod';
 import { output } from '../processes/command';
 import { powershell } from '../processes/powershell';
@@ -121,4 +122,16 @@ export async function readListeners(platform: string = process.platform): Promis
 /** A Linux process's working folder from `/proc`; empty when it is another user's or gone. */
 export function procCwd(pid: number): Promise<string> {
   return readlink(`/proc/${pid}/cwd`).catch(() => '');
+}
+
+/**
+ * A Linux process's program name, as `ps` names one on macOS: the file it runs, from `/proc/<pid>/exe`, else its first
+ * argument. `ss` and `comm` give a thread's name instead, which Node sets to `MainThread`. Empty when it is another
+ * user's or gone.
+ */
+export async function procName(pid: number): Promise<string> {
+  const exe = await readlink(`/proc/${pid}/exe`).catch(() => '');
+  if (exe !== '') return path.basename(exe.replace(/ \(deleted\)$/, ''));
+  const argv0 = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0')[0] ?? '';
+  return argv0 === '' ? '' : path.basename(argv0);
 }

@@ -1,11 +1,36 @@
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { defineConfig } from 'vitest/config';
 
+/** A whole number from the environment, for a CI job that wants a hang to fail sooner; `fallback` when unset. */
+const fromEnv = (name: string, fallback: number): number => {
+  const value = Number(process.env[name]);
+  return process.env[name] && Number.isInteger(value) && value >= 0 ? value : fallback;
+};
+
+/** What a Windows test run sets: the daemon and git then read back what the tests wrote, at the paths they wrote it. */
+const windowsEnv = (): Record<string, string> => {
+  // GitHub's runners name the temp folder by its short name (RUNNER~1); git and realpath give the long one back.
+  const temp = realpathSync.native(tmpdir());
+  return {
+    TEMP: temp,
+    TMP: temp,
+    // Git for Windows turns LF into CRLF on checkout; the tests write LF and read back what they wrote.
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.autocrlf',
+    GIT_CONFIG_VALUE_0: 'false',
+  };
+};
+
 const shared = {
-  testTimeout: 60_000,
+  testTimeout: fromEnv('OPS_CONSOLE_TEST_TIMEOUT_MS', 60_000),
   // A slow runner fails one test once; a second attempt tells that from a real failure.
-  retry: process.env.CI ? 1 : 0,
-  // Test Repos name a GitHub origin for its host and slug; git reaches only local remotes, never the network.
-  env: { GIT_ALLOW_PROTOCOL: 'file' },
+  retry: fromEnv('OPS_CONSOLE_TEST_RETRY', process.env.CI ? 1 : 0),
+  env: {
+    // Test Repos name a GitHub origin for its host and slug; git reaches only local remotes, never the network.
+    GIT_ALLOW_PROTOCOL: 'file',
+    ...(process.platform === 'win32' ? windowsEnv() : {}),
+  },
 };
 
 // Each of these starts a real Chrome that draws and streams frames. Run side by side, or beside the whole suite, a

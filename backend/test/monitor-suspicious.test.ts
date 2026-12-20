@@ -3,12 +3,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PupDatadog } from '../src/monitor/datadog';
 import { fingerprint } from '../src/monitor/fingerprint';
-import { tempDir } from './helpers';
+import { fakeProgram, tempDir } from './helpers';
 import { alertList, scanSource, startMonitor, stopAll } from './monitor-no-service-support';
 
 afterEach(stopAll);
 
-const PUP = path.join(import.meta.dirname, 'fakes/pup.mjs');
+const PUP = fakeProgram(path.join(import.meta.dirname, 'fakes/pup.mjs'));
 
 type Listed = {
   id: string;

@@ -52,7 +52,7 @@ describe('how each OS installs a program', () => {
   it('on Linux with no Homebrew, installs from a release or says to install Homebrew, and never sudo', () => {
     expect(installRoute('kubectl', 'linux', false, 'x64')).toEqual({
       kind: 'manual',
-      hint: 'Install Homebrew on Linux from brew.sh, then Install',
+      hint: 'Install Homebrew on Linux from brew.sh first',
     });
     expect(assetOf(installRoute('gh', 'linux', false, 'x64'), '2.108.0', 'linux', 'x64')).toBe(
       'gh_2.108.0_linux_amd64.tar.gz',
@@ -90,7 +90,7 @@ describe('how each OS installs a program', () => {
     const row = (id: string) => tools.find((tool) => tool.id === id);
     expect(row('kubectl')).toMatchObject({
       installable: false,
-      hint: 'Install Homebrew on Linux from brew.sh, then Install',
+      hint: 'Install Homebrew on Linux from brew.sh first',
     });
     expect(row('github-mcp-server')).toMatchObject({ installable: true, hint: null });
     const windows = await new LocalToolsScanner({ ...host, platform: 'win32' }).scan();

@@ -42,9 +42,12 @@ export async function writeFixtures(): Promise<Fixtures> {
   return { server, stubborn };
 }
 
-/** A shell command that runs a script with this test's node, whatever the login shell's PATH holds. */
+/**
+ * A shell command that runs a script with this test's node, whatever the login shell's PATH holds. PowerShell, the
+ * shell on Windows, reads a quoted path as a string unless `&` calls it.
+ */
 export const node = (file: string, ...args: string[]) =>
-  [process.execPath, file, ...args].map((a) => `'${a}'`).join(' ');
+  `${process.platform === 'win32' ? '& ' : ''}${[process.execPath, file, ...args].map((a) => `'${a}'`).join(' ')}`;
 
 export const startProcessDaemon = (dataDir?: string): Promise<AgentDaemon> =>
   startAgentDaemon({ modules: [ProcessesModule.forRoot()], ...(dataDir ? { dataDir } : {}) });

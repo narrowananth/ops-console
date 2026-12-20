@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { isConsolePort } from '../browser/addresses';
-import { type Listener, procCwd, readListeners } from '../common/listeners';
+import { type Listener, procCwd, procName, readListeners } from '../common/listeners';
 import { output } from './command';
 import { processTable } from './process-tree';
 
@@ -105,12 +105,15 @@ export class LsofScanner implements LocalServerScanner {
     const table = await processTable(maxAgeMs).catch(() => []);
     const names = new Map(table.map((entry) => [entry.pid, path.basename(entry.command)]));
     return Promise.all(
-      [...byPort.entries()].map(async ([port, listener]) => ({
-        port,
-        pid: listener.pid,
-        process: names.get(listener.pid) || listener.command,
-        folder: process.platform === 'linux' ? await procCwd(listener.pid) : '',
-      })),
+      [...byPort.entries()].map(async ([port, listener]) => {
+        const linux = process.platform === 'linux';
+        return {
+          port,
+          pid: listener.pid,
+          process: (linux ? await procName(listener.pid) : '') || names.get(listener.pid) || listener.command,
+          folder: linux ? await procCwd(listener.pid) : '',
+        };
+      }),
     );
   }
 }

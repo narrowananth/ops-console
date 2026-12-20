@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DynamicModule } from '@nestjs/common';
@@ -8,7 +9,48 @@ import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
 import { FakeKeychain } from './fakes/keychain';
 
-export const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fakes/claude.mjs');
+const WINDOWS = process.platform === 'win32';
+
+/** Git for Windows' bash, which GitHub's Windows runners carry, for the `#!/bin/sh` fakes. */
+const GIT_BASH = path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+
+/**
+ * Windows starts no script by its `#!` line. A `.cmd` beside it runs the script through node or Git Bash, as npm's
+ * own wrappers run a package's script, and the console finds `<name>.cmd` through PATHEXT and starts it through
+ * cmd.exe as it starts any batch file.
+ */
+function windowsLauncher(script: string, shebang: string): string {
+  const interpreter = /\bnode\b/.test(shebang) ? process.execPath : GIT_BASH;
+  // Bash reads a forward-slash path the same; node takes either.
+  const target = interpreter === GIT_BASH ? script.replaceAll('\\', '/') : script;
+  return `@"${interpreter}" "${target}" %*\r\n`;
+}
+
+/**
+ * A fake program kept in `test/fakes` (a `#!/usr/bin/env node` script), as the path the console starts it by: the
+ * script itself on macOS and Linux, a `.cmd` that runs it on Windows.
+ */
+export function fakeProgram(script: string): string {
+  if (!WINDOWS) return script;
+  const launcher = path.join(mkdtempSync(path.join(tmpdir(), 'ops-console-fake-')), `${path.parse(script).name}.cmd`);
+  writeFileSync(launcher, windowsLauncher(script, '#!/usr/bin/env node'));
+  return launcher;
+}
+
+/**
+ * Writes `file` as an executable script, `#!/bin/sh` or `#!/usr/bin/env node` first, and returns the path the
+ * console starts it by: `file` on macOS and Linux, and on Windows `file.cmd`, written beside it, which runs it.
+ * Either way the console finds it on a PATH by its bare name.
+ */
+export async function writeProgram(file: string, script: string): Promise<string> {
+  await writeFile(file, script);
+  await chmod(file, 0o755);
+  if (!WINDOWS) return file;
+  await writeFile(`${file}.cmd`, windowsLauncher(file, script.split('\n', 1)[0] ?? ''));
+  return `${file}.cmd`;
+}
+
+export const FAKE_CLAUDE = fakeProgram(path.resolve(import.meta.dirname, 'fakes/claude.mjs'));
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../drizzle');
 
 export async function tempDir(prefix = 'ops-console-'): Promise<string> {
@@ -50,7 +92,8 @@ export async function startTestDaemon(
 }
 
 export async function removeDir(dir: string): Promise<void> {
-  await rm(dir, { recursive: true, force: true });
+  // Windows refuses to remove a folder a closing process still holds open (EBUSY) for a moment.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 export async function freePort(): Promise<number> {

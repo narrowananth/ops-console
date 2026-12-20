@@ -4,8 +4,9 @@ import path from 'node:path';
 import { PrChecks, PrReviewState, PrState } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { BitbucketHost, diffFiles, withMentionNames } from '../src/workspace/bitbucket-host';
+import { fakeProgram } from './helpers';
 
-const bkt = path.join(import.meta.dirname, 'fakes', 'bkt.mjs');
+const bkt = fakeProgram(path.join(import.meta.dirname, 'fakes', 'bkt.mjs'));
 
 describe('Bitbucket through bkt', () => {
   it("lists every repository's pull requests in a workspace, page by page", async () => {

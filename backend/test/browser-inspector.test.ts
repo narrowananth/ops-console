@@ -6,13 +6,13 @@ import { chromium } from 'playwright-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { BrowserModule } from '../src/browser/browser.module';
+import { findChrome } from '../src/browser/browser-options';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 
-const chromePath = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  chromium.executablePath(),
-].find((candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string));
+// The Chrome the console itself finds on this OS (OPS_CONSOLE_CHROME_PATH first), else Playwright's own.
+const chromePath = [findChrome(), chromium.executablePath()].find(
+  (candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string),
+);
 
 // Without Chrome the real-browser tests would skip and pass; CI has it, so there a missing Chrome fails here.
 it.runIf(!chromePath && Boolean(process.env.CI))('finds Google Chrome, so the Inspector tests run', () => {
@@ -37,10 +37,9 @@ async function devServer(): Promise<string> {
 
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
-  await new Promise<void>((resolve) => {
-    dev?.closeAllConnections();
-    dev?.close(() => resolve());
-  });
+  dev?.closeAllConnections();
+  // With no test run, as with no Chrome, no server was started to close.
+  await new Promise<void>((resolve) => (dev ? dev.close(() => resolve()) : resolve()));
 });
 
 async function start() {

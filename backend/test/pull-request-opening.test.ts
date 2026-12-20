@@ -74,6 +74,9 @@ async function start(origin = 'git@github.com:acme/orders-api.git'): Promise<Ctx
   const dir = path.join(await tempDir('ops-console-git-'), 'orders-api');
   await mkdir(dir, { recursive: true });
   git(dir, 'init', '-q', '-b', 'main');
+  // The operator's git identity, which a fresh CI machine has none of: the console commits as the operator.
+  git(dir, 'config', 'user.name', 'Test');
+  git(dir, 'config', 'user.email', 'test@example.com');
   await writeFile(path.join(dir, 'README.md'), 'hello\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'first');

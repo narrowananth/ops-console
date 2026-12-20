@@ -141,7 +141,7 @@ const BY_HAND: Partial<Record<LocalToolId, string>> = {
   bkt: 'Get it from github.com/avivsinai/bitbucket-cli',
 };
 
-const NEEDS_LINUX_BREW = 'Install Homebrew on Linux from brew.sh, then Install';
+const NEEDS_LINUX_BREW = 'Install Homebrew on Linux from brew.sh first';
 
 /**
  * The route for `id` on this OS. macOS: Homebrew, as always. Linux: Homebrew on Linux when it is installed, else the

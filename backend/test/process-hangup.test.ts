@@ -57,7 +57,8 @@ setInterval(() => {}, 1000);
   return { pids };
 }
 
-describe.each([
+// Drives a POSIX shell in a pseudo-terminal and its hangup; a Windows Terminal runs PowerShell under ConPTY.
+describe.skipIf(process.platform === 'win32').each([
   ['the login shell', false],
   ['the cached environment', true],
 ])('a Session process run with %s when the daemon is killed without cleanup', (_how, cached) => {

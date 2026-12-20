@@ -444,7 +444,8 @@ describe('the check on the previous app', () => {
   });
 });
 
-describe('the system `codesign`', () => {
+// `codesign` is macOS's: the handover checks it only there (linux-and-windows item 11), and the fake is a POSIX script.
+describe.skipIf(process.platform === 'win32')('the system `codesign`', () => {
   const SECRET = 'pw-1';
 
   /** A `codesign` program in a fresh folder, the only one on PATH while `work` runs. */

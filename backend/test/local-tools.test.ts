@@ -7,7 +7,7 @@ import { MachineModule } from '../src/machine/machine.module';
 import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -229,14 +229,16 @@ describe('Local tools on this Mac', () => {
   });
 
   it('says a tool took too long in plain words, not as a failed command with its path', async () => {
-    await expect(new MachineHost().exec('/bin/sleep', ['5'], process.env, 150)).rejects.toThrow(
+    const sleep = ['-e', 'setTimeout(() => {}, 5000)'];
+    await expect(new MachineHost().exec(process.execPath, sleep, process.env, 150)).rejects.toThrow(
       'took longer than 150 ms',
     );
-    await expect(new MachineHost().exec('/bin/sleep', ['5'], process.env, 1500)).rejects.toThrow(
+    await expect(new MachineHost().exec(process.execPath, sleep, process.env, 1500)).rejects.toThrow(
       'took longer than 1.5 s',
     );
     // Any other failure keeps its own message.
-    await expect(new MachineHost().exec('/bin/sh', ['-c', 'echo nope >&2; exit 3'], process.env, 5000)).rejects.toThrow(
+    const failing = ['-e', "console.error('nope'); process.exit(3)"];
+    await expect(new MachineHost().exec(process.execPath, failing, process.env, 5000)).rejects.toThrow(
       /nope|Command failed/,
     );
   });
@@ -289,9 +291,7 @@ describe('Local tools on this Mac', () => {
     /** A Homebrew that puts the named tools on the PATH, as an install does. */
     const putOnPath = (names: string[], answers: Record<string, string>) => async (bin: string) => {
       for (const name of names) {
-        const file = path.join(bin, name);
-        await writeFile(file, '#!/bin/sh\n');
-        await chmod(file, 0o755);
+        await writeProgram(path.join(bin, name), '#!/bin/sh\n');
       }
       Object.assign(ANSWERS_LIVE, answers);
     };
@@ -433,9 +433,7 @@ describe('Local tools on this Mac', () => {
         },
       };
       const { host, calls } = await mac(answers, ['brew', 'az'], async (bin) => {
-        const file = path.join(bin, 'kubectl');
-        await writeFile(file, '#!/bin/sh\n');
-        await chmod(file, 0o755);
+        await writeProgram(path.join(bin, 'kubectl'), '#!/bin/sh\n');
         Object.assign(answers, {
           'kubectl version --client': 'Client Version: v1.31.0',
           'kubectl config get-contexts -o name': 'dev\n',
@@ -477,9 +475,7 @@ describe('Local tools on this Mac', () => {
       };
       const { host } = await mac(answers, ['brew', 'az'], async (bin) => {
         await held.promise;
-        const file = path.join(bin, 'kubectl');
-        await writeFile(file, '#!/bin/sh\n');
-        await chmod(file, 0o755);
+        await writeProgram(path.join(bin, 'kubectl'), '#!/bin/sh\n');
         Object.assign(answers, {
           'kubectl version --client': 'Client Version: v1.31.0',
           'kubectl config get-contexts -o name': 'dev\n',
@@ -578,7 +574,8 @@ describe('Local tools on this Mac', () => {
       });
     });
 
-    describe('Homebrew on the Mac', () => {
+    // Homebrew installs on macOS and Linux; Windows installs with winget. These drive a POSIX `brew` script and signals.
+    describe.skipIf(process.platform === 'win32')('Homebrew on the Mac', () => {
       /** A folder at the head of the PATH, holding a `brew` that runs `script`. */
       async function brewOnPath(script: string): Promise<NodeJS.ProcessEnv> {
         const bin = await tempDir('fake-brew');

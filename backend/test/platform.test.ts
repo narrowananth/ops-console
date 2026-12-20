@@ -29,6 +29,13 @@ afterEach(() => {
   process.env.PATH = savedPath;
 });
 
+/**
+ * These tests pass the OS in and run POSIX scripts as that OS's programs, on PATHs split on `:`. A Windows host runs no
+ * such script and its drive letters hold `:`, so the ones that start or look up a script run on macOS and Linux only;
+ * Windows' own cases are covered with the OS passed in.
+ */
+const POSIX_HOST = process.platform !== 'win32';
+
 /** An executable script in `dir`; on a Windows name it still runs here, as a POSIX script. */
 async function program(dir: string, name: string, body: string): Promise<string> {
   const file = path.join(dir, name);
@@ -38,7 +45,7 @@ async function program(dir: string, name: string, body: string): Promise<string>
 }
 
 describe('finding a program on the PATH', () => {
-  it('takes the first folder that holds it runnable, and skips a file that cannot run', async () => {
+  it.runIf(POSIX_HOST)('takes the first folder that holds it runnable, and skips a file that cannot run', async () => {
     const first = await tempDir('path-a-');
     const second = await tempDir('path-b-');
     await writeFile(path.join(first, 'kubectl'), 'not runnable');
@@ -85,7 +92,7 @@ describe('the shell a Terminal opens', () => {
   });
 });
 
-describe("the OS's opener", () => {
+describe.runIf(POSIX_HOST)("the OS's opener", () => {
   /** Puts a fake opener on the PATH that writes each argument it got on a line of `args`. */
   async function fakeOpener(name: string, exit = 0): Promise<string> {
     const bin = await tempDir('opener-');
@@ -116,7 +123,7 @@ describe("the OS's opener", () => {
   });
 });
 
-describe('the folder dialog off macOS', () => {
+describe.runIf(POSIX_HOST)('the folder dialog off macOS', () => {
   const desktop = (bin: string) => ({ PATH: bin, DISPLAY: ':0' });
 
   it('opens zenity on a Linux desktop and returns each folder chosen', async () => {
@@ -397,7 +404,7 @@ describe('a Windows batch file run with no shell string', () => {
     'two  spaces',
   ];
 
-  it('runs as given on macOS and Linux', async () => {
+  it.runIf(POSIX_HOST)('runs as given on macOS and Linux', async () => {
     expect(programCommand('npx', tricky, 'linux')).toEqual({ file: 'npx', args: tricky });
     expect((await execProgram('printf', ['%s|', ...tricky])).stdout).toBe(`${tricky.join('|')}|`);
   });
@@ -432,7 +439,7 @@ describe('a Windows batch file run with no shell string', () => {
   });
 });
 
-describe('a program the operator sees, under systemd', () => {
+describe.runIf(POSIX_HOST)('a program the operator sees, under systemd', () => {
   it('starts through systemd-run in a scope of its own, so stopping the daemon leaves it open', async () => {
     const bin = await tempDir('systemd-run-');
     const env = { PATH: bin, INVOCATION_ID: 'abc' };
@@ -518,7 +525,7 @@ describe('the console registers its own commands on Windows', () => {
 });
 
 describe('the Chrome the browser panel runs', () => {
-  it('is Chrome or Chromium on the PATH on Linux, Google first', async () => {
+  it.runIf(POSIX_HOST)('is Chrome or Chromium on the PATH on Linux, Google first', async () => {
     const bin = await tempDir('chrome-');
     expect(findChrome(undefined, 'linux', { PATH: bin })).toBeNull();
     const chromium = await program(bin, 'chromium', 'exit 0');

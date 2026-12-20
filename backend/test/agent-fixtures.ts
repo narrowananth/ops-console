@@ -170,7 +170,8 @@ export async function until<T>(
   done: (value: T) => boolean,
   what = 'condition',
 ): Promise<T> {
-  const deadline = Date.now() + 30_000;
+  // A CI job may shorten the wait, so a run that never comes fails before the job's time runs out.
+  const deadline = Date.now() + (Number(process.env.OPS_CONSOLE_TEST_WAIT_MS) || 30_000);
   for (;;) {
     const value = await read();
     if (done(value)) return value;

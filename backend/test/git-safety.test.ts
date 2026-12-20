@@ -16,6 +16,9 @@ async function makeRepo(): Promise<string> {
   const dir = path.join(await tempDir('ops-console-git-safety-'), 'repo');
   await mkdir(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
+  // The operator's git identity, which a fresh CI machine has none of: the console commits as the operator.
+  sh(dir, 'config', 'user.name', 'Test');
+  sh(dir, 'config', 'user.email', 'test@example.com');
   await writeFile(path.join(dir, 'a.txt'), 'one\n');
   sh(dir, 'add', '.');
   sh(dir, 'commit', '-q', '-m', 'first');
