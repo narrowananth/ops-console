@@ -156,7 +156,17 @@ To remove this server, run: claude mcp remove "sentry" -s local
     // Renamed into place, as Claude Code writes it: a test polling the file never reads half of it.
     const temp = `${file}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify(config, null, 2));
-    renameSync(temp, file);
+    // Windows refuses the rename for a moment while another process has the file open; tried again, as Claude Code
+    // on Windows must.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temp, file);
+        break;
+      } catch (error) {
+        if (attempt >= 30 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
   }
 } else if (command === 'login' || command === 'logout') {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'fake-mcp-auth.json');

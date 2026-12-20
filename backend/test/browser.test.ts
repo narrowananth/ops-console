@@ -811,12 +811,19 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
         await until(t.field, ([, from, to]) => from === 12 && to === 17, 'Option+Shift+Left to select a word');
         t.press('ArrowLeft', META, ['moveToLeftEndOfLine']);
         await until(t.field, ([, from, to]) => from === 0 && to === 0, 'Command+Left to reach the start');
+        // Chrome moves by word as its OS does: to the end of the word on macOS and Linux, to the start of the next one
+        // on Windows.
+        const word = process.platform === 'win32' ? 6 : 5;
         t.press('ArrowRight', ALT, ['moveWordRight']);
-        await until(t.field, ([, from]) => from === 5, 'Option+Right to move a word');
+        await until(t.field, ([, from]) => from === word, 'Option+Right to move a word');
         t.press('ArrowRight', META | SHIFT, ['moveToRightEndOfLineAndModifySelection']);
-        await until(t.field, ([, from, to]) => from === 5 && to === 17, 'Command+Shift+Right to select to the end');
+        await until(t.field, ([, from, to]) => from === word && to === 17, 'Command+Shift+Right to select to the end');
         t.press('Backspace', ALT, ['deleteWordBackward']);
-        await until(t.field, ([value]) => value === 'hello', 'Option+Backspace to delete the selection');
+        await until(
+          t.field,
+          ([value]) => value === 'hello brave world'.slice(0, word),
+          'Option+Backspace to delete the selection',
+        );
       });
 
       it('repeats a held key', async () => {

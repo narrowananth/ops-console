@@ -113,9 +113,13 @@ export function Dropdown<T extends string>({
       close();
       trigger.current?.focus();
     };
-    // A scroll anywhere but inside the list would leave it floating away from its button.
+    // A scroll anywhere but inside the list would leave it floating away from its button. One that leaves the button
+    // where it was does not, such as the late event of a scroll that brought the button into view before the click.
+    const opened = trigger.current?.getBoundingClientRect();
     const scroll = (event: Event) => {
-      if (!(event.target instanceof Element && event.target.closest('[role=listbox]'))) close();
+      if (event.target instanceof Element && event.target.closest('[role=listbox]')) return;
+      const now = trigger.current?.getBoundingClientRect();
+      if (!opened || !now || Math.abs(now.top - opened.top) > 0.5 || Math.abs(now.left - opened.left) > 0.5) close();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('scroll', scroll, true);

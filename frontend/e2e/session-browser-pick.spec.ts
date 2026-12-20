@@ -337,7 +337,10 @@ test.describe('picking an element', () => {
     expect(text).toContain('background-color: rgb(230, 230, 240)');
     expect(text).toContain('</picked-element>');
     expect(text).toContain('selector="#pw"');
-    expect(text).toMatch(/Attached files \(open each with the Read tool\):\n- button#sign-in: Sign in\.jpg: \//);
+    // The file's absolute path on this OS: `/…` on macOS and Linux, `C:\…` on Windows.
+    expect(text).toMatch(
+      /Attached files \(open each with the Read tool\):\n- button#sign-in: Sign in\.jpg: (\/|[A-Z]:\\)/,
+    );
     expect(text).not.toContain('hunter2');
     // Sent: the chips are gone.
     await expect(chips).toHaveCount(0);
@@ -439,7 +442,9 @@ const strays = async (page: Page, steady: string) => {
 
 function needsDevtools(): void {
   if (existsSync(path.join(import.meta.dirname, '../public/devtools-frontend/PIN'))) return;
-  if (process.env.CI) throw new Error('DevTools are not built: run pnpm devtools-frontend.');
+  // On Windows CI the build is restored from the Linux job's cache when there is one; the global setup says when not.
+  if (process.env.CI && !process.env.OC_E2E_NO_DEVTOOLS)
+    throw new Error('DevTools are not built: run pnpm devtools-frontend.');
   test.skip(true, 'needs pnpm devtools-frontend');
 }
 

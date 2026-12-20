@@ -111,14 +111,13 @@ jobs:
         run: node scripts/smoke/dev-daemon.mjs
 
   # The Playwright suite, which the macOS job runs inside `pnpm check`, on Linux and Windows. Its global setup builds and
-  # starts its own daemon. Windows does not block a merge yet: its first runs are for seeing what fails.
+  # starts its own daemon.
   frontend-e2e:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.runner == 'windows-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6

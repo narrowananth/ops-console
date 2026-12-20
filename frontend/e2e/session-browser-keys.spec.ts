@@ -153,15 +153,21 @@ test.describe('keys in the streamed page', () => {
     await expect(page.getByRole('status')).toContainText('The browser did not allow copying to the clipboard.');
   });
 
-  test('Command+V and Control+V paste the operator’s clipboard', async ({ page, request }) => {
+  // A native paste comes from the browser's own shortcut for the OS it runs on, which no platform the page reports
+  // changes: Command+V on a Mac, Control+V on Linux and Windows. A Mac's Control+V is read from the clipboard by hand.
+  test('the OS’s paste shortcut pastes the operator’s clipboard, and on a Mac Control+V does too', async ({
+    page,
+    request,
+  }) => {
     needsChrome();
     test.setTimeout(120_000);
-    await asMacOperator(page);
+    const mac = process.platform === 'darwin';
     const { canvas } = await openPage(page, request);
     await focusField(page, canvas);
     await page.evaluate(() => navigator.clipboard.writeText('from the clipboard'));
-    await page.keyboard.press('Meta+V');
+    await page.keyboard.press(mac ? 'Meta+V' : 'Control+V');
     await title(canvas, 'from the clipboard');
+    if (!mac) return;
     await page.keyboard.press('Control+V');
     await title(canvas, 'from the clipboardfrom the clipboard');
   });

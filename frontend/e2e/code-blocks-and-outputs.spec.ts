@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { asClipboardText } from './clipboard';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -105,7 +106,7 @@ test('a code block has a copy icon that copies the whole block and shows a check
   await expect(icon).toHaveCSS('opacity', '1');
   await icon.click();
   await expect(icon).toHaveAttribute('title', 'Copied');
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COMMAND);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(asClipboardText(COMMAND));
   await expect(icon).toHaveAttribute('title', 'Copy');
 });
 

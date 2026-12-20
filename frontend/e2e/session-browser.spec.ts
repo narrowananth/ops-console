@@ -402,6 +402,9 @@ test("a server left running in the Session's folder shows in Local servers with 
   request,
 }) => {
   needsChrome();
+  // Windows shows no other process's working folder (the spec's Not required): a server no Session process started
+  // cannot be told to be the Session's there.
+  test.skip(process.platform === 'win32', "Windows cannot read a server's folder");
   const id = await newSession(request);
   const shell = await request.post(api(`/sessions/${id}/processes`), { headers: auth, data: { name: 'shell' } });
   const { folder } = ((await shell.json()) as { data: ProcessView }).data;

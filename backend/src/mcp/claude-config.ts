@@ -226,5 +226,27 @@ export async function writeEntries(
   // A name of its own: another write of the same file may be under way, and both renaming one temp file loses one.
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
-  await rename(temp, file);
+  await replace(temp, file);
+}
+
+/** How long Windows may refuse to replace a file another process has open for a moment. */
+const REPLACE_RETRY_MS = [20, 50, 100, 200, 400, 800];
+
+/**
+ * Renames `temp` over `file`. On Windows the rename fails with EPERM, EACCES or EBUSY while another process holds the
+ * file open, so it is tried again for about a second and a half, as Windows
+ * tools such as npm do. Elsewhere a rename over a file never fails for that.
+ */
+async function replace(temp: string, file: string): Promise<void> {
+  for (const wait of [...REPLACE_RETRY_MS, null]) {
+    try {
+      await rename(temp, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const busy = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if (wait === null || process.platform !== 'win32' || !busy) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
 }
