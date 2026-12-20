@@ -1,4 +1,5 @@
 import {
+  type AdminAccessChange,
   type Agent,
   type AgentAccountsSetting,
   ApprovalStatus,
@@ -6,6 +7,7 @@ import {
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
+  adminAccessSchema,
   agentAccountsSettingSchema,
   agentModelSchema,
   agentRunSchema,
@@ -181,6 +183,7 @@ export const queryKeys = {
   sessionPullRequest: (id: string) => ['session-pull-request', id] as const,
   diskAccess: ['disk-access'] as const,
   startAtLogin: ['start-at-login'] as const,
+  adminAccess: ['admin-access'] as const,
   localTools: ['local-tools'] as const,
   foundDatabases: ['found-databases'] as const,
   keychainWait: ['keychain-wait'] as const,
@@ -876,6 +879,24 @@ export function useSetStartAtLogin() {
     mutationFn: (on: boolean) =>
       apiSend('PUT', '/terminals/start-at-login', { on }, z.object({ data: startAtLoginSchema })).then((r) => r.data),
     onSuccess: (state) => client.setQueryData(queryKeys.startAtLogin, state),
+  });
+}
+
+/** Administrator access: on or off, how this OS gives it, and what is wrong with it. */
+export function useAdminAccess() {
+  return useQuery({
+    queryKey: queryKeys.adminAccess,
+    queryFn: () => apiGet('/machine/admin', z.object({ data: adminAccessSchema })).then((r) => r.data),
+  });
+}
+
+/** Turns Administrator access on (with the sudo password on Linux and macOS) or off; the answer is the new state. */
+export function useSetAdminAccess() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (change: AdminAccessChange) =>
+      apiSend('PUT', '/machine/admin', change, z.object({ data: adminAccessSchema })).then((r) => r.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.adminAccess, state),
   });
 }
 

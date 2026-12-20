@@ -99,13 +99,15 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter ./backend build
-      # The Secret Service needs a D-Bus session with an unlocked keyring; linux-session.sh makes one.
+      # The Secret Service needs a D-Bus session with an unlocked keyring; linux-session.sh makes one. --admin proves
+      # Administrator access through the console's sudo: the runner's sudo asks no password. Windows has no task here
+      # to elevate, so its Administrator access is proven by the release dry run.
       - name: Drive the daemon end to end
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus dbus-x11 gnome-keyring libsecret-tools
-          sh scripts/smoke/linux-session.sh node scripts/smoke/dev-daemon.mjs
+          sh scripts/smoke/linux-session.sh node scripts/smoke/dev-daemon.mjs --admin
       - name: Drive the daemon end to end
         if: runner.os == 'Windows'
         run: node scripts/smoke/dev-daemon.mjs

@@ -13,72 +13,130 @@ export const REPO = 'https://github.com/narrowananth/ops-console';
 export const DOCS = [
   {
     slug: 'install',
-    title: 'Install and update',
+    title: 'Install',
     group: 'Get started',
-    blurb: 'The installer or Homebrew, start at login, the commands, and where the console keeps its files.',
+    blurb: 'Install on macOS, Linux or Windows, with the installer, Homebrew or Scoop.',
   },
   {
     slug: 'quick-start',
     title: 'Quick start',
     group: 'Get started',
-    blurb: 'From a fresh install to a first Session with the agent.',
+    blurb: 'Your first ten minutes: an agent account, a Repo, a Session and a Connector.',
+  },
+  {
+    slug: 'update',
+    title: 'Update and uninstall',
+    group: 'Get started',
+    blurb: 'Move to a new release, change the port, or remove the console.',
   },
   {
     slug: 'sessions',
-    title: 'Sessions and Access modes',
+    title: 'Sessions',
     group: 'Use the console',
-    blurb:
-      'Worktrees, Access modes, Connections, the Browser panel and Terminals, pull request review, and runs that carry on by themselves.',
+    blurb: 'Work with the agent in a worktree: Access modes, files, other Repos and moving agents.',
   },
   {
     slug: 'monitor',
-    title: 'Monitor and Triggers',
+    title: 'Monitor and Fix',
     group: 'Use the console',
-    blurb:
-      'From a failing log line to a pull request, the Triggers and skills that steer the agent, and the Agent runs page.',
+    blurb: 'Scan your logs, verify an Alert, and confirm a Fix that opens a pull request.',
+  },
+  {
+    slug: 'pull-requests',
+    title: 'Pull requests',
+    group: 'Use the console',
+    blurb: 'Review PR, Check replies and Address comments, then merge.',
+  },
+  {
+    slug: 'browser-and-terminals',
+    title: 'Browser panel and Terminals',
+    group: 'Use the console',
+    blurb: 'A Chrome page you and the agent share, DevTools, element pick and the Terminals dock.',
+  },
+  {
+    slug: 'connections',
+    title: 'Connections',
+    group: 'Use the console',
+    blurb: 'Let the agent query your databases, with an Access Level on each.',
   },
   {
     slug: 'connectors',
     title: 'Connectors',
     group: 'Use the console',
-    blurb: 'The thirty Connectors, the programs on your Mac, and how each log source is read.',
+    blurb: 'The thirty Connectors, the log sources, MCP Servers, and Disconnect against Delete.',
   },
   {
     slug: 'google',
-    title: 'Google Docs, Sheets, Drive and Gmail',
+    title: 'Google Connectors',
     group: 'Use the console',
-    blurb: 'One Google sign-in for every agent, what the agent may do with your files and mail, and how to revoke it.',
+    blurb: 'Docs, Sheets, Drive and Gmail with one Google sign-in.',
   },
   {
     slug: 'claude-accounts',
     title: 'Agent accounts',
     group: 'Use the console',
-    blurb:
-      'Seven agents and their accounts, Sessions moving between agents, Auto-switch and Smart usage, the Console relay, and CLIProxy.',
+    blurb: 'Seven agents, Auto-switch and Smart usage, the Console relay and CLIProxy.',
   },
   {
-    slug: 'data-flow',
-    title: 'Data flow',
-    group: 'Safety and data',
-    blurb: "What moves between your Mac, each agent's provider and each Connector, and what your Mac keeps.",
+    slug: 'skills-and-triggers',
+    title: 'Skills and Triggers',
+    group: 'Use the console',
+    blurb: 'The buttons that start the agent, Skill packs, and your own skills.',
+  },
+  {
+    slug: 'agent-runs',
+    title: 'Insights and Agent runs',
+    group: 'Use the console',
+    blurb: 'What each run is doing, what runs cost, and why one failed.',
+  },
+  {
+    slug: 'privacy-and-cleanup',
+    title: 'Privacy and cleanup',
+    group: 'Use the console',
+    blurb: 'See what the console keeps, delete Sessions, and clean up by itself.',
+  },
+  {
+    slug: 'platforms',
+    title: 'Platforms',
+    group: 'Your machine',
+    blurb: 'What differs on macOS, Linux and Windows: start at login, secrets and tool installs.',
+  },
+  {
+    slug: 'administrator-access',
+    title: 'Administrator access',
+    group: 'Your machine',
+    blurb: 'Let the agent run admin commands, the risk, and how to turn it off.',
+  },
+  {
+    slug: 'cli',
+    title: 'CLI and files',
+    group: 'Reference',
+    blurb: 'Every ops-console command, environment variable and folder.',
   },
   {
     slug: 'safety',
     title: 'Safety',
-    group: 'Safety and data',
-    blurb: 'What a run can reach in each Access mode, and how the console masks your secrets.',
+    group: 'Reference',
+    blurb: 'What a run can reach, what you confirm, and how secrets are masked.',
   },
+  {
+    slug: 'data-flow',
+    title: 'Data flow',
+    group: 'Reference',
+    blurb: "What moves between your machine, each agent's provider and each Connector.",
+  },
+  { slug: 'glossary', title: 'Glossary', group: 'Reference', blurb: 'The words the console uses, each in a line.' },
   {
     slug: 'troubleshooting',
     title: 'Troubleshooting',
-    group: 'Help',
-    blurb: 'The messages people meet between install and a first run, with what causes each and what to do.',
+    group: 'Reference',
+    blurb: 'Common messages by symptom, with the fix.',
   },
   {
     slug: 'develop',
     title: 'Run from source',
-    group: 'Help',
-    blurb: 'Build and run the console from the repository, beside an installed copy.',
+    group: 'Reference',
+    blurb: 'Build and run the console from the repository.',
   },
 ];
 
@@ -108,7 +166,8 @@ function inline(text, href) {
   });
   out = escapeHtml(out)
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, target) => `<a href="${escapeHtml(href(target))}">${label}</a>`)
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/&lt;kbd&gt;(.*?)&lt;\/kbd&gt;/g, '<kbd>$1</kbd>');
   return out.replace(/\uE000(\d+)\uE000/g, (_m, i) => codes[Number(i)]);
 }
 
@@ -119,10 +178,14 @@ const cells = (line) =>
     .split('|')
     .map((cell) => cell.trim());
 
+/** A line that opens an HTML block: a block tag at the start of the line, such as the docs' callouts and OS tabs. */
+const HTML_BLOCK = /^<\/?(div|details|summary|figure|figcaption|section|aside)(\s[^>]*)?>/;
+
 /**
- * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes and rules. Headings get ids, a
- * repeated one with `-2`, `-3` after it, so every anchor finds its own heading.
- * Returns the HTML and the headings found.
+ * Markdown to HTML: headings, paragraphs, lists, tables, fenced code, block quotes, rules, and HTML blocks, which run
+ * as written up to the next blank line, so Markdown between their tags still renders. `<kbd>` works inline; any other
+ * inline tag is escaped. Headings get ids, a repeated one with `-2`, `-3` after it, so every anchor finds its own
+ * heading. Returns the HTML and the headings found.
  */
 export function markdown(source, href = (target) => target) {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
@@ -158,6 +221,13 @@ export function markdown(source, href = (target) => target) {
       headings.push({ level, id, text: heading[2].replace(/`/g, '') });
       html.push(`<h${level} id="${id}">${inline(heading[2], href)}</h${level}>`);
       i += 1;
+      continue;
+    }
+    if (HTML_BLOCK.test(line)) {
+      while (i < lines.length && (lines[i] ?? '').trim() !== '') {
+        html.push(lines[i] ?? '');
+        i += 1;
+      }
       continue;
     }
     if (/^---+\s*$/.test(line)) {
@@ -211,7 +281,8 @@ export function markdown(source, href = (target) => target) {
     while (
       i < lines.length &&
       (lines[i] ?? '').trim() !== '' &&
-      !/^(#{1,4}\s|```|>\s?|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i] ?? '')
+      !/^(#{1,4}\s|```|>\s?|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i] ?? '') &&
+      !HTML_BLOCK.test(lines[i] ?? '')
     ) {
       para.push((lines[i] ?? '').trim());
       i += 1;
@@ -278,44 +349,6 @@ export async function connectorGroups() {
   return groups.filter((group) => group.connectors.length > 0);
 }
 
-/** Two letters for a Connector's tile: its initials, or its first two letters for a one-word name. */
-const monogram = (name) => {
-  const words = name.split(/\s+/);
-  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
-};
-
-/** The Connectors explorer on the home page: every group with its Connectors, which site.js filters. */
-function connectorExplorer(groups) {
-  const total = groups.reduce((sum, group) => sum + group.connectors.length, 0);
-  const filters = [
-    `<button type="button" class="filter" data-filter="all" aria-pressed="true">All <span class="filter-n">${total}</span></button>`,
-    ...groups.map(
-      ({ id, title, connectors }) =>
-        `<button type="button" class="filter" data-filter="${id}" aria-pressed="false">${escapeHtml(title)} <span class="filter-n">${connectors.length}</span></button>`,
-    ),
-  ].join('');
-  const sections = groups
-    .map(
-      ({ id, title, sub, connectors }) =>
-        `<section class="cx-group" data-group="${id}" aria-labelledby="cx-${id}"><div class="cx-group-head"><h3 id="cx-${id}">${escapeHtml(title)}</h3><p>${escapeHtml(sub)}</p></div><ul class="cx-grid">${connectors
-          .map(
-            ({ name, via }) =>
-              `<li class="cx-card" data-name="${escapeHtml(`${name} ${via ?? ''}`.toLowerCase())}"><span class="cx-tile" aria-hidden="true">${escapeHtml(monogram(name))}</span><span class="cx-text"><b>${escapeHtml(name)}</b><small>${escapeHtml(via ?? '')}</small></span></li>`,
-          )
-          .join('')}</ul></section>`,
-    )
-    .join('');
-  return `<div class="cx" data-connectors>
-  <div class="cx-bar" hidden>
-    <div class="cx-filters" role="group" aria-label="Show a group">${filters}</div>
-    <label class="cx-search"><span class="sr-only">Find a Connector</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Find a Connector" autocomplete="off" spellcheck="false"></label>
-  </div>
-  <p class="cx-count" aria-live="polite"></p>
-  ${sections}
-  <p class="cx-empty" hidden>No Connector matches. The <a href="/docs/connectors/">Connectors page</a> lists every one.</p>
-</div>`;
-}
-
 /** Tags stripped and whitespace folded: the text a search matches. */
 const plain = (html) =>
   html
@@ -353,41 +386,35 @@ export function siteHref(target) {
   return known[target] ?? target;
 }
 
+/** The header's icon links, right of the wordmark: each an icon with its name as tooltip and accessible name. */
+const ICON = (paths) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
 const NAV = [
-  { href: '/docs/', label: 'Docs' },
-  { href: '/releases/', label: 'Releases' },
-  { href: REPO, label: 'GitHub' },
+  {
+    href: '/docs/',
+    label: 'Docs',
+    icon: ICON(
+      '<path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zm0 0A2 2 0 0 0 6 21.5h14"/><path d="M9 7.5h7"/>',
+    ),
+  },
+  {
+    href: '/releases/',
+    label: 'Releases',
+    icon: ICON('<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.25"/>'),
+  },
+  {
+    href: REPO,
+    label: 'GitHub',
+    icon: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>',
+  },
 ];
 
 const FOOTER = [
-  {
-    heading: 'Product',
-    links: [
-      ['Overview', '/'],
-      ['Monitor', '/docs/monitor/'],
-      ['Agent accounts', '/docs/claude-accounts/'],
-      ['Connectors', '/docs/connectors/'],
-      ['Safety', '/docs/safety/'],
-    ],
-  },
-  {
-    heading: 'Resources',
-    links: [
-      ['Docs home', '/docs/'],
-      ['Install', '/docs/install/'],
-      ['Troubleshooting', '/docs/troubleshooting/'],
-      ['Release notes', '/releases/'],
-      ['Source code', REPO],
-    ],
-  },
-  {
-    heading: 'Legal',
-    links: [
-      ['Privacy policy', '/privacy/'],
-      ['Terms of service', '/terms/'],
-      ['MIT License', `${REPO}/blob/main/LICENSE`],
-    ],
-  },
+  ['Docs', '/docs/'],
+  ['Releases', '/releases/'],
+  ['GitHub', REPO],
+  ['Privacy', '/privacy/'],
+  ['Terms', '/terms/'],
 ];
 
 /** The app's logo. Its colours come from the theme, as in the app's sidebar, so it changes with the theme button. */
@@ -410,15 +437,10 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
   const full =
     title === 'Ops Console' ? 'Ops Console: a local console for your coding agents' : `${title} · Ops Console`;
   const nav = NAV.map(
-    ({ href, label }) =>
-      `<a href="${href}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${label}</a>`,
+    ({ href, label, icon }) =>
+      `<a class="icon-button" href="${href}" title="${label}" aria-label="${label}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${icon}</a>`,
   ).join('');
-  const columns = FOOTER.map(
-    ({ heading, links }) =>
-      `<nav class="foot-col" aria-label="${heading}"><h2>${heading}</h2>${links
-        .map(([label, href]) => `<a href="${href}">${label}</a>`)
-        .join('')}</nav>`,
-  ).join('');
+  const footLinks = FOOTER.map(([label, href]) => `<a href="${href}">${label}</a>`).join('');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -444,10 +466,10 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <header class="top">
   <div class="wrap top-row">
     <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
-    <nav class="nav" aria-label="Main">${nav}</nav>
     <div class="top-actions">
-      <button class="search-open" type="button" data-search-open hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">Search docs</span><kbd aria-hidden="true">/</kbd></button>
-      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme">${SUN}${MOON}</button>
+      <button class="search-open" type="button" data-search-open hidden title="Search docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">Search docs</span><kbd aria-hidden="true">/</kbd></button>
+      <nav class="nav" aria-label="Main">${nav}</nav>
+      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme" title="Dark theme">${SUN}${MOON}</button>
       <a class="button primary small" href="/docs/install/">Install</a>
     </div>
   </div>
@@ -465,16 +487,10 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 ${body}
 </main>
 <footer class="foot">
-  <div class="wrap foot-grid">
-    <div class="foot-about">
-      <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
-      <p>A local console for your coding agents. It runs on your Mac, shows how your services are doing, and has the agent fix a failing route's code once you confirm its Report.</p>
-    </div>
-    ${columns}
-  </div>
-  <div class="wrap foot-base">
-    <p>© 2026 Ops Console. Open source under the MIT License.</p>
-    <p>This site sets no cookies and runs no trackers.</p>
+  <div class="wrap foot-row">
+    <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
+    <nav class="foot-links" aria-label="Footer">${footLinks}</nav>
+    <p class="foot-note">© 2026 Ops Console. Open source under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. This site sets no cookies and runs no trackers.</p>
   </div>
 </footer>
 </body>
@@ -490,7 +506,7 @@ async function write(file, content) {
 
 const read = (file) => readFile(file, 'utf8');
 
-/** The docs sidebar, grouped. On a phone it becomes one row that scrolls sideways. */
+/** The docs sidebar, grouped. Below 900px it folds away behind the Menu button `docsBody` puts above it. */
 function docsSide(slug) {
   const groups = GROUPS.map(
     ({ group, id, docs }) =>
@@ -501,8 +517,11 @@ function docsSide(slug) {
         )
         .join('')}</div>`,
   ).join('');
-  return `<nav class="docs-side" aria-label="Docs">${groups}</nav>`;
+  return `<nav class="docs-side" id="docs-side" aria-label="Docs">${groups}</nav>`;
 }
+
+const MENU =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
 
 /**
  * The docs grid: sidebar, `article`, and the page's own sections when it has more than one, each h2 with its h3s
@@ -526,9 +545,12 @@ function docsBody(slug, article, headings, source) {
             '',
           )}${source ? `<a class="toc-edit" href="${REPO}/edit/main/${source}">Edit this page on GitHub</a>` : ''}<a class="toc-top" href="#main">Back to top</a></nav>`
       : '';
-  return `<div class="progress" aria-hidden="true"></div>
-<div class="wrap docs">
-  ${docsSide(slug)}
+  const current = DOCS.find((doc) => doc.slug === slug)?.title ?? 'Docs home';
+  return `<div class="wrap docs">
+  <div class="docs-nav">
+    <button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-side">${MENU}Menu<span class="docs-menu-current">${escapeHtml(current)}</span></button>
+    ${docsSide(slug)}
+  </div>
   <article class="prose">${article}
   </article>
   ${nav}
@@ -561,8 +583,7 @@ export async function build() {
   const connectorCount = groups.reduce((sum, group) => sum + group.connectors.length, 0);
   const home = (await read(path.join(here, 'content', 'index.html')))
     .replaceAll('{{version}}', escapeHtml(version))
-    .replaceAll('{{connector-count}}', String(connectorCount))
-    .replace('<!-- connectors -->', connectorExplorer(groups));
+    .replaceAll('{{connector-count}}', String(connectorCount));
   await write(
     'index.html',
     layout({

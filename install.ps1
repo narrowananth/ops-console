@@ -3,6 +3,10 @@
 # OPS_CONSOLE_VERSION       install this version instead of the latest release
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
 # OPS_CONSOLE_NO_LINK       add nothing to PATH and print no PATH hint
+# OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
+#
+# Administrator access is on unless turned off. An interactive first install starts the console, which asks UAC once;
+# otherwise the first `ops-console start` asks.
 #
 # Needs no administrator and writes only under %LOCALAPPDATA%. Runs on Windows PowerShell 5.1 and PowerShell 7.
 # The work runs in a script block: `exit` in a script piped to iex would close the operator's window.
@@ -161,6 +165,25 @@
       Write-Output "Added $binDir to your PATH. Open a new terminal to use ops-console."
     }
     if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $binDir })) { $env:Path = "$binDir;$env:Path" }
+  }
+  # Administrator access is on unless the operator turned it off (ADR 0015). OPS_CONSOLE_NO_ADMIN turns it off, and it
+  # stays off across updates. Otherwise an interactive first install starts the console, which asks UAC while it waits
+  # for approval and never when it was turned off; a non-interactive one leaves that to the first `ops-console start`.
+  $cli = Join-Path $installDir 'current\bin\ops-console.cmd'
+  if ($env:OPS_CONSOLE_NO_ADMIN) {
+    & $cli admin off | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+      Write-Output 'Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked. Turn it on with: ops-console admin on'
+    } else {
+      Write-Output 'Administrator access could not be turned off; run: ops-console admin off'
+    }
+  } elseif (-not $previous) {
+    if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+      & $cli start
+      if ($LASTEXITCODE -ne 0) { Write-Output 'ops-console did not start; run: ops-console start' }
+    } else {
+      Write-Output 'Administrator access waits for your approval, unless you turned it off: the first ops-console start asks UAC for it.'
+    }
   }
   Write-Output 'Run: ops-console start; ops-console open'
 }

@@ -6,14 +6,14 @@ Ops Console is open-source software released under the [MIT License](LICENSE). B
 
 ## What it is
 
-A local web app for your Mac that runs on top of Claude Code. It shows your services, Alerts, databases, pull requests and Sessions. A coding agent you start in it can read and, within the limits you set, change code, files and the services you connect, such as Google Docs and Google Sheets.
+A local web app for your computer (macOS, Linux or Windows) that runs on top of Claude Code. It shows your services, Alerts, databases, pull requests and Sessions. A coding agent you start in it can read and, within the limits you set, change code, files and the services you connect, such as Google Docs and Google Sheets.
 
 ## Your responsibilities
 
 - **You direct the agent.** Each Session's Access mode decides whether the agent asks before it acts. In Full access, the most permissive mode and the default, it acts without asking. Read what it is about to do, and set the mode to suit the data it can reach.
 - **Production is yours.** A command that writes to production data is yours to approve and run. Give the agent write access to a Connection only when you accept the result.
 - **Check its work.** The agent works with your git access, and nothing in the console stops it from pushing a branch or opening or merging a pull request. Review every change before you merge or deploy it.
-- **Secure your Mac and accounts.** Anyone who can use your Mac or the console's session token can use everything the console is connected to.
+- **Secure your computer and accounts.** Anyone who can use your computer or the console's session token can use everything the console is connected to.
 - **Follow other terms.** Your use of each connected service, including [Google's Terms of Service](https://policies.google.com/terms), and of the AI provider behind your Claude account or CLIProxy, falls under their terms, not these. The Console relay sends the agent's requests to Anthropic with your Claude accounts' own sign-ins, and Auto-switch and Smart usage move work between those accounts as each nears its limit. Anthropic may read either as going around its usage limits; turn them off, or choose Per-account folders, if you do not accept that risk. The console signs Codex, Google Gemini, Grok and Antigravity accounts in with the public sign-in clients of those providers' own CLIs and apps, as CLIProxy does; a provider may read that as against its terms.
 - **Keep backups.** The agent can change documents, files and data you connected. Use version history and backups to recover.
 
@@ -27,7 +27,7 @@ The software is provided as is, without warranty of any kind, as the MIT License
 
 ## Your data
 
-[PRIVACY.md](PRIVACY.md) says what the software stores and what leaves your Mac. You can stop at any time by disconnecting a Connector or running `ops-console uninstall`.
+[PRIVACY.md](PRIVACY.md) says what the software stores and what leaves your machine. You can stop at any time by disconnecting a Connector or running `ops-console uninstall`.
 
 ## Changes and contact
 

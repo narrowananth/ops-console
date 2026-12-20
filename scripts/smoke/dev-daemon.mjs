@@ -1,6 +1,6 @@
 // Starts the daemon `pnpm build` made (backend/dist/main.js) on a fresh data folder and its own Keychain service, drives
 // it with e2e.mjs, then stops it:
-//   node scripts/smoke/dev-daemon.mjs
+//   node scripts/smoke/dev-daemon.mjs [e2e.mjs arguments, such as --admin]
 // CI runs it on every pull request, on Linux inside scripts/smoke/linux-session.sh for the Secret Service. The daemon's
 // log is printed when a step fails.
 import { spawn } from 'node:child_process';
@@ -23,7 +23,11 @@ const log = openSync(logFile, 'a');
 const daemon = spawn(process.execPath, [path.join(repo, 'backend/dist/main.js')], { env, stdio: ['ignore', log, log] });
 const exited = new Promise((resolve) => daemon.once('exit', resolve));
 
-const smoke = spawn(process.execPath, [path.join(import.meta.dirname, 'e2e.mjs')], { env, stdio: 'inherit' });
+// Arguments pass through to e2e.mjs, such as --admin.
+const smoke = spawn(process.execPath, [path.join(import.meta.dirname, 'e2e.mjs'), ...process.argv.slice(2)], {
+  env,
+  stdio: 'inherit',
+});
 const code = await new Promise((resolve) => smoke.once('exit', (status) => resolve(status ?? 1)));
 
 daemon.kill('SIGTERM');

@@ -1,5 +1,11 @@
 # Documentation
 
-Ops Console is a local console for coding agents: Antigravity, Claude Code, Codex, Cursor, DeepSeek, Google Gemini and Grok. It runs on your Mac, shows how your services are doing, and has the agent fix a failing route's code once you confirm its Report. These pages cover installing it, using it, and what the agent can reach.
+Ops Console is a local console for your coding agents, running on your own macOS, Linux or Windows machine. It turns failures in your services' logs into Alerts, and once you confirm the agent's Report on one, the agent fixes the code and the console opens the pull request. In between, you work with the agent in Sessions, review pull requests and let it query your databases.
 
-New here? Install it, then follow the quick start. The pages below cover each part.
+## Where to go
+
+- New here: [Install](/docs/install/), then the [Quick start](/docs/quick-start/).
+- Working with the agent: [Sessions](/docs/sessions/) and [Pull requests](/docs/pull-requests/).
+- Watching services: [Monitor and Fix](/docs/monitor/).
+- Something failed: [Troubleshooting](/docs/troubleshooting/).
+- What the agent can reach: [Safety](/docs/safety/) and [Data flow](/docs/data-flow/).

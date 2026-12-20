@@ -793,6 +793,54 @@ describe('config', () => {
   });
 });
 
+describe('checks that overlap', () => {
+  /** A `pup` status read the test settles: `ok` signs in, `fail` is pup failing. */
+  const answer = () => {
+    let settle: (signedIn: boolean | Error) => void = () => {};
+    const read = new Promise<{ signedIn: boolean; org: string | null }>((resolve, reject) => {
+      settle = (outcome) =>
+        outcome instanceof Error ? reject(outcome) : resolve({ signedIn: outcome, org: 'example-org' });
+    });
+    return { read, settle };
+  };
+
+  it.each([
+    ['the older check finishes first', true],
+    ['the newer check finishes first', false],
+  ])('keeps the reading of the check that started last when %s', async (_name, olderFirst) => {
+    const ctx = await start();
+    ctx.tools.datadog = { signedIn: true, org: 'example-org' };
+    await api(ctx.daemon).post('/connectors/datadog/connect', {});
+    await until(
+      () => one(ctx, 'datadog'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    const service = ctx.daemon.app.get(ConnectorsService);
+    const older = answer();
+    const newer = answer();
+    ctx.tools.datadogAnswers.push(older.read, newer.read);
+    const first = service.check(ConnectorId.Datadog);
+    const second = service.check(ConnectorId.Datadog);
+    // Each finish then comes after both starts on the clock as well.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The older check read pup before it broke; the newer one after.
+    const broke = new ApiError(502, ErrorCode.UpstreamFailed, '`pup` failed');
+    if (olderFirst) {
+      older.settle(true);
+      await first;
+      newer.settle(broke);
+      await second;
+    } else {
+      newer.settle(broke);
+      await second;
+      older.settle(true);
+      await first;
+    }
+    expect((await one(ctx, 'datadog')).status).toBe('fail');
+  });
+});
+
 describe('disconnecting', () => {
   it('clears the login, removes the MCP server, and leaves the CLIs signed in', async () => {
     const ctx = await start();

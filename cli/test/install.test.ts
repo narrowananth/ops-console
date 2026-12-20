@@ -1,6 +1,7 @@
 import { readdir, readlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { fakeAdminDaemon } from './admin-daemon';
 import { install, machine, makeRelease, opsConsole } from './helpers';
 
 let release100: string;
@@ -140,6 +141,41 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     const result = await install(m, { FAKE_UNAME_S: os, FAKE_UNAME_M: cpu });
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain(`${os} ${cpu}`);
+  });
+
+  it.each([
+    ['', {}],
+    [' in CI', { CI: 'true' }],
+  ])(
+    'leaves Administrator access waiting on a first install with no terminal%s, and says start asks',
+    async (_, env) => {
+      const m = await machine(release100, 0);
+      const result = await install(m, env);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('Administrator access waits for your sudo password');
+      expect(result.stdout).toContain('the first ops-console start in a terminal asks for it');
+    },
+  );
+
+  it('turns Administrator access off with OPS_CONSOLE_NO_ADMIN, through ops-console admin off', async () => {
+    const m = await machine(release100, 0);
+    const daemon = await fakeAdminDaemon('waiting_for_password');
+    try {
+      const result = await install(m, { OPS_CONSOLE_NO_ADMIN: '1', OPS_CONSOLE_DATA_DIR: daemon.dataDir });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain('Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked');
+      expect(daemon.state).toMatchObject({ state: 'off', puts: [false] });
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it('says nothing of Administrator access when it updates an install', async () => {
+    const m = await machine(release100, 0);
+    await install(m);
+    const result = await install(m, fileUrl(release110));
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain('Administrator access');
   });
 
   it('keeps the previous version when the current one is installed again', async () => {

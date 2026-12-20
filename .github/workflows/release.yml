@@ -101,7 +101,13 @@ jobs:
           ops-console start
           ops-console status
           ops-console open
-          "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION"
+          # Administrator access the way a non-interactive install turns it on. The runner's sudo asks no password, so
+          # any one passes `sudo -S -k -v`; the smoke runs `sudo id -u` through the console's sudo and turns it off.
+          printf 'x\n' | ops-console admin on --password-stdin
+          ops-console admin status
+          "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION" --admin
+          code=0; ops-console admin status || code=$?
+          test "$code" = 3
           ops-console stop
           code=0; ops-console status || code=$?
           test "$code" = 3
@@ -124,7 +130,11 @@ jobs:
             set -eu
             ops-console start
             ops-console status
-            "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION"
+            printf "x\n" | ops-console admin on --password-stdin
+            ops-console admin status
+            "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION" --admin
+            code=0; ops-console admin status || code=$?
+            test "$code" = 3
             ops-console stop
             code=0; ops-console status || code=$?
             test "$code" = 3
@@ -172,8 +182,18 @@ jobs:
           }
           ops-console status
           if ($LASTEXITCODE -ne 0) { throw "status exited $LASTEXITCODE while running" }
-          & $node scripts\smoke\e2e.mjs --version $version
+          # Administrator access: the task registered again with highest privileges. UAC asks nothing of the runner's
+          # administrator, so the elevation goes through unattended; the smoke checks a Session command runs elevated.
+          ops-console admin on
+          if ($LASTEXITCODE -ne 0) { throw "admin on exited $LASTEXITCODE" }
+          ops-console admin status
+          if ($LASTEXITCODE -ne 0) { throw "admin status exited $LASTEXITCODE with Administrator access on" }
+          & $node scripts\smoke\e2e.mjs --version $version --admin
           if ($LASTEXITCODE -ne 0) { throw "the end-to-end smoke failed" }
+          ops-console admin off
+          if ($LASTEXITCODE -ne 0) { throw "admin off exited $LASTEXITCODE" }
+          ops-console admin status
+          if ($LASTEXITCODE -ne 3) { throw "admin status exited $LASTEXITCODE after admin off, not 3" }
           ops-console stop
           ops-console status
           if ($LASTEXITCODE -ne 3) { throw "status exited $LASTEXITCODE after stop, not 3" }

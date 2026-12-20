@@ -114,6 +114,10 @@ export class ConnectorsService implements OnModuleDestroy {
   private readonly signIns = new Map<ConnectorId, AbortController>();
   private readonly prompts = new Map<ConnectorId, SignInPrompt>();
   private readonly rechecking = new Set<ConnectorId>();
+  /** Checks begun so far: a check's place in this count is when it started. */
+  private checksStarted = 0;
+  /** The check whose reading each Connector's row holds: when it started, and when it recorded. */
+  private readonly checkHeld = new Map<ConnectorId, { order: number; at: string }>();
   /** Every sign-in still running, stopped or not: shutdown waits for them to let go of the store. */
   private readonly running = new Set<Promise<void>>();
   /** Connectors signed in that wait on the operator's choice of a data source or an account. */
@@ -372,21 +376,28 @@ export class ConnectorsService implements OnModuleDestroy {
   }
 
   async check(id: ConnectorId): Promise<ConnectorCheck> {
+    const order = ++this.checksStarted;
     const started = new Date().toISOString();
     const row = this.row(id);
     const reading = await this.read(id, row).catch((error): Reading => unreachable(error));
-    // A sign-in that ended while this check ran recorded what it found; this older reading must not replace it.
     const now = this.row(id);
-    if (now.lastCheckedAt !== null && now.lastCheckedAt > started) {
+    // A check's reading is as new as its start. One that started later and is already recorded wins; one that started
+    // earlier and finished later loses to this one. Anything else recorded since this check started, such as a sign-in
+    // that ended meanwhile, wins over this reading.
+    const held = this.checkHeld.get(id);
+    const at = now.lastCheckedAt;
+    if (at !== null && (held !== undefined && held.at === at ? held.order > order : at > started)) {
       return {
         status: now.status,
         status_detail: now.statusDetail,
         account_label: now.accountLabel,
         login: now.login,
-        last_checked_at: now.lastCheckedAt,
+        last_checked_at: at,
       };
     }
-    return this.record(id, reading);
+    const checked = this.record(id, reading);
+    this.checkHeld.set(id, { order, at: checked.last_checked_at });
+    return checked;
   }
 
   /** Clears what the console stored. The CLIs stay signed in for the operator's terminal. */

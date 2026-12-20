@@ -1,5 +1,6 @@
 import type { LocalToolId } from '@ops-console/shared';
-import { MachineHost, onPath } from '../machine/local-tools';
+import { withAdminPath } from '../common/admin-path';
+import { MachineHost, onPath, systemManager } from '../machine/local-tools';
 import { type InstallRoute, installRoute } from '../machine/package-manager';
 
 export const PROGRAM_INSTALLER = Symbol('PROGRAM_INSTALLER');
@@ -21,11 +22,12 @@ export class MachineProgramInstaller implements ProgramInstaller {
   private readonly host = new MachineHost();
 
   async route(id: LocalToolId): Promise<InstallRoute> {
-    const brew = (await onPath('brew', await this.host.loginPath())) !== null;
-    return installRoute(id, this.platform, brew);
+    const searchPath = await this.host.loginPath();
+    const brew = (await onPath('brew', searchPath)) !== null;
+    return installRoute(id, this.platform, brew, process.arch, await systemManager(this.platform, searchPath));
   }
 
   async install(route: InstallRoute): Promise<void> {
-    await this.host.install(route, { ...process.env, PATH: await this.host.loginPath() }, () => {});
+    await this.host.install(route, { ...process.env, PATH: withAdminPath(await this.host.loginPath()) }, () => {});
   }
 }

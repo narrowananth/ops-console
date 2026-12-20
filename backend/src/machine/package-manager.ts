@@ -15,6 +15,8 @@ export type InstallRoute =
   | { kind: 'winget'; id: string }
   | { kind: 'release'; release: Release }
   | { kind: 'npm'; pkg: string }
+  /** The distribution's own package manager through the console's `sudo`, while Administrator access is on. */
+  | { kind: 'system'; manager: SystemManager; pkg: string }
   | { kind: 'manual'; hint: string };
 
 /** A program's own GitHub release: the archive for this OS and CPU, checked against the release's checksum file. */
@@ -129,6 +131,20 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
  */
 const NPM: Partial<Record<LocalToolId, string>> = {};
 
+/** The Linux package managers that install through `sudo`. */
+export type SystemManager = 'apt-get' | 'dnf';
+
+/**
+ * What Debian and Ubuntu's apt and Fedora's dnf carry under the program's own name, chosen conservatively: kubectl,
+ * Helm, glab and uv are not in the base repositories, and Fedora packages the AWS CLI apart from `awscli`.
+ */
+const SYSTEM: Partial<Record<LocalToolId, Partial<Record<SystemManager, string>>>> = {
+  nginx: { 'apt-get': 'nginx', dnf: 'nginx' },
+  docker: { 'apt-get': 'docker.io', dnf: 'moby-engine' },
+  aws: { 'apt-get': 'awscli' },
+  gh: { 'apt-get': 'gh', dnf: 'gh' },
+};
+
 /** How to get each program by hand where the console has no route on this OS. */
 const BY_HAND: Partial<Record<LocalToolId, string>> = {
   docker: 'Install Docker Desktop or Docker Engine from docs.docker.com/get-docker',
@@ -145,7 +161,8 @@ const NEEDS_LINUX_BREW = 'Install Homebrew on Linux from brew.sh first';
 
 /**
  * The route for `id` on this OS. macOS: Homebrew, as always. Linux: Homebrew on Linux when it is installed, else the
- * program's own release, else the step to install Homebrew; nothing runs with sudo. Windows: winget, else the program's
+ * distribution's apt-get or dnf through the console's `sudo` while Administrator access is on, else the program's own
+ * release, else the step to install Homebrew; without Administrator access nothing runs with sudo. Windows: winget, else the program's
  * own release. A program with none of these shows how to install it by hand.
  */
 export function installRoute(
@@ -153,6 +170,8 @@ export function installRoute(
   platform: string,
   hasBrew: boolean,
   arch: string = process.arch,
+  /** The Linux package manager `sudo` can run, while Administrator access is on; null otherwise. */
+  system: SystemManager | null = null,
 ): InstallRoute {
   const byHand = (fallback?: string): InstallRoute => ({
     kind: 'manual',
@@ -175,6 +194,8 @@ export function installRoute(
   }
   const args = LINUX_BREW[id];
   if (args && hasBrew) return { kind: 'brew', args };
+  const distro = system === null ? undefined : SYSTEM[id]?.[system];
+  if (system !== null && distro !== undefined) return { kind: 'system', manager: system, pkg: distro };
   if (release && ownRelease) return { kind: 'release', release };
   const pkg = NPM[id];
   if (pkg) return { kind: 'npm', pkg };

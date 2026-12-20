@@ -87,9 +87,14 @@ describe('the Windows task', () => {
     );
   });
 
-  it('runs the batch file with no window, again each time it ends', () => {
-    const vbs = daemonVbs('C:\\Users\\ada\\AppData\\Local\\ops-console\\daemon.cmd');
-    expect(vbs).toContain('shell.Run """C:\\Users\\ada\\AppData\\Local\\ops-console\\daemon.cmd""", 0, True');
+  it('runs the batch file with no window, again each time it ends, unless the daemon was asked to stop', () => {
+    const vbs = daemonVbs(
+      'C:\\Users\\ada\\AppData\\Local\\ops-console\\daemon.cmd',
+      'C:\\Users\\ada\\AppData\\Local\\ops-console\\data\\stop-requested',
+    );
+    expect(vbs).toContain(
+      'If Not files.FileExists("C:\\Users\\ada\\AppData\\Local\\ops-console\\data\\stop-requested") Then shell.Run """C:\\Users\\ada\\AppData\\Local\\ops-console\\daemon.cmd""", 0, True',
+    );
     expect(vbs).toMatch(/^Do\r\n[\s\S]*\r\nLoop\r\n$/m);
   });
 });

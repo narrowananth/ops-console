@@ -20,6 +20,21 @@ function build(dir: string, script: string, args: string[] = []): void {
 const DEVTOOLS_PIN = path.join(repo, 'frontend/public/devtools-frontend/PIN');
 
 /**
+ * Administrator access is on by default, and on a machine whose sudo asks for a password its banner tops every page.
+ * The suite's daemon keeps the choice off, through the settings: `PUT /machine/admin` would also delete a stored sudo
+ * password from the Keychain, which this daemon shares with an installed console. The specs of Administrator access
+ * answer its route themselves.
+ */
+async function adminOff(url: string, token: string): Promise<void> {
+  const answer = await fetch(`${url}/api/settings`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ admin: 'off' }),
+  });
+  if (!answer.ok) throw new Error(`turning Administrator access off answered ${answer.status}`);
+}
+
+/**
  * Whether the daemon found a Chrome to run, by its own rule for this OS: the browser specs skip without one, or fail on
  * CI. Asked through a Session made for the question and deleted after.
  */
@@ -84,6 +99,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     if (runtime === null) await new Promise((resolve) => setTimeout(resolve, 100));
   }
   const url = `http://127.0.0.1:${runtime.port}`;
+  await adminOff(url, runtime.token);
   await writeFile(
     DAEMON_FILE,
     JSON.stringify({ url, token: runtime.token, chrome: await daemonHasChrome(url, runtime.token) }),

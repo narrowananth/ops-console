@@ -51,6 +51,8 @@ export function cliEnv(
     ...pick('LOGNAME'),
     ...pick('LANG'),
     ...pick('TMPDIR'),
+    // Administrator access: `sudo -A` reads the stored password through the console's helper.
+    ...pick('SUDO_ASKPASS'),
     ...(platform === 'win32' ? Object.assign({}, ...WINDOWS_NAMES.map(pick)) : {}),
     PATH: [...new Set([...base, ...usualBins(platform, source.HOME)])].join(separator),
     NO_COLOR: '1',

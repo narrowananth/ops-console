@@ -1,13 +1,16 @@
 import { KEYCHAIN_HANDOVER_MESSAGE, KEYCHAIN_WAIT_MESSAGE, type StartAtLogin } from '@ops-console/shared';
 import type { ReactNode } from 'react';
+import { AdminAnswer, waitsForOperator } from '../app/admin-access';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import {
+  useAdminAccess,
   useDiskAccess,
   useKeychainHandover,
   useKeychainWait,
   useOpenDiskAccessSettings,
   useOpenLoginItemsSettings,
+  useSetAdminAccess,
   useSetStartAtLogin,
   useStartAtLogin,
 } from '../lib/queries';
@@ -65,6 +68,7 @@ export function MachineSection() {
         <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
           <DiskAccessRow />
           <StartAtLoginRow os={os} />
+          <AdminAccessRow />
           <KeychainRow os={os} />
         </ul>
       </Section>
@@ -210,6 +214,104 @@ function StartAtLoginRow({ os }: { os: DaemonOs }) {
       {(openSettings.error ?? turn.error) && (
         <div role="alert" className="text-accent-700">
           {(openSettings.error ?? turn.error)?.message}
+        </div>
+      )}
+    </Row>
+  );
+}
+
+/**
+ * Administrator access: on Linux and macOS a `sudo` that asks nothing for what the console starts, with the operator's
+ * password from the secret store; on Windows the daemon itself runs elevated. Turning it on takes the password, or
+ * Windows' UAC prompt and a restart.
+ */
+function AdminAccessRow() {
+  const admin = useAdminAccess();
+  const turn = useSetAdminAccess();
+  const state = admin.data;
+  if (admin.isPending) {
+    return (
+      <Row
+        name="Administrator access"
+        pill={{ glyph: '… checking', className: 'bg-neutral-200 text-neutral-700', tip: '' }}
+      />
+    );
+  }
+  if (!state) {
+    return (
+      <Row
+        name="Administrator access"
+        pill={{ glyph: '? unknown', className: 'bg-neutral-200 text-neutral-700', tip: '' }}
+      >
+        <span role="alert" className="text-accent-700">
+          Could not read it: {admin.error?.message}
+        </span>
+      </Row>
+    );
+  }
+  const sudo = state.mechanism === 'sudo';
+  const pill = {
+    on: {
+      glyph: '● on',
+      className: 'bg-ok/12 text-ok',
+      tip: 'Commands the console starts can run as the administrator.',
+    },
+    off: {
+      glyph: '○ off',
+      className: 'bg-neutral-200 text-neutral-700',
+      tip: 'You turned it off: commands run with your own rights only.',
+    },
+    waiting_for_password: {
+      glyph: '◐ needs your password',
+      className: 'bg-accent-100 text-accent-700',
+      tip: 'On, but sudo still asks: give it your sudo password.',
+    },
+    waiting_for_approval: {
+      glyph: '◐ needs your approval',
+      className: 'bg-accent-100 text-accent-700',
+      tip: 'On, but Windows has not approved it yet.',
+    },
+    not_working: {
+      glyph: '✕ not working',
+      className: 'bg-accent-100 text-accent-700',
+      tip: 'sudo no longer accepts the stored password.',
+    },
+  }[state.state];
+  const mechanism = sudo
+    ? `What the console starts finds a sudo that asks nothing, with your password from ${SECRET_STORE[state.os]}. Your other programs still ask.`
+    : 'The console runs elevated through Task Scheduler, and so does everything it starts.';
+  return (
+    <Row name="Administrator access" pill={pill}>
+      <span className="text-neutral-700">{mechanism}</span>
+      {state.state === 'not_working' && (
+        <span role="alert" className="text-accent-700">
+          sudo no longer accepts the stored password: enter it again.
+        </span>
+      )}
+      {waitsForOperator(state.state) ? (
+        <AdminAnswer admin={state} />
+      ) : (
+        <div className="flex gap-2">
+          <Button
+            variant={state.on ? 'secondary' : 'primary'}
+            className="px-3 py-1.25 text-xs"
+            title={
+              state.on
+                ? sudo
+                  ? 'Deletes the stored password'
+                  : 'Windows asks to allow it, then the console restarts'
+                : 'Administrator access is on unless you turn it off'
+            }
+            disabled={turn.isPending}
+            onClick={() => turn.mutate({ on: !state.on })}
+          >
+            {state.on ? 'Turn off' : 'Turn on'}
+          </Button>
+        </div>
+      )}
+      {turn.error && (
+        <div role="alert" className="text-accent-700">
+          {turn.error.message}
         </div>
       )}
     </Row>

@@ -1,33 +1,63 @@
 # Quick start
 
-From a fresh install to a first Session with the agent.
+Get from a fresh install to the agent working on your code in about ten minutes.
 
-## 1. Install and open the console
+## 1. Open the console
 
-Follow [Install and update](/docs/install/), then run `ops-console open`. The console opens in your browser, already signed in.
+1. [Install](/docs/install/) it.
+2. Run `ops-console start`, then `ops-console open`. The console opens in your browser, signed in.
 
 ## 2. Add an agent account
 
-The agent runs on an account of Antigravity, Claude Code, Codex, Cursor, DeepSeek, Google Gemini or Grok. Open Settings › Accounts, click an agent's card under Add an account, and sign in: in this browser, or by a sign-in link you open in any browser. DeepSeek takes an API key instead. Add more accounts, of the same agent or others, and the console moves work between them, and between agents when one runs out. CLIProxy picks the account for every agent while you have it on. See [Agent accounts](/docs/claude-accounts/).
+1. Open Settings › Accounts.
+2. Under Add an account, click an agent: Antigravity, Claude Code, Codex, Cursor, DeepSeek, Google Gemini or Grok.
+3. Choose Sign in in this browser, or Get a sign-in link to sign in on another device. DeepSeek asks for an API key.
 
-## 3. Import a Repo
+See [Agent accounts](/docs/claude-accounts/).
 
-Open Repos and add a repository: choose its folder on this Mac, or paste a Git URL (https or ssh) to clone it into a folder you choose once. Clone & import uses your own git login. Sessions run in a Repo, each in its own git worktree, so your checkout is never switched.
+## 3. Add a Repo
+
+1. Open Repos.
+2. Press Choose folder… and pick a git repository on this machine.
+3. Or paste a Git URL, press Choose a clone folder… once, then Clone & import.
 
 ## 4. Start a Session
 
-Open Sessions, pick the Repo and a branch, and write the task. The Session starts on the active account's agent, and the model picker moves it to another agent whenever you like. Pick No Repo for an Anonymous Session, which works in a folder of its own. The Access mode decides what the agent may do without asking. A new Session starts in Full access, where nothing asks. Pick Supervised if you want to see every edit and command before it happens. See [Sessions and Access modes](/docs/sessions/).
+1. Open Sessions and press + New.
+2. Pick the Repo and a branch, or No Repo.
+3. Write the task and send it.
 
-## 5. Connect your services
+The agent works in its own git worktree, so your checkout never changes. New Sessions run in Full access, where the agent asks nothing first; pick Supervised in the composer to approve each step. See [Sessions](/docs/sessions/).
 
-Open Integrations and connect the services you use: Datadog, OpenTelemetry logs, CloudWatch logs, Loki logs or New Relic logs for Monitor, GitHub, GitLab or Bitbucket for pull requests, Jira, and more. Most sign in in your browser. Render, Terraform and Jenkins take a key or token you paste, Azure DevOps and New Relic logs can, CloudWatch logs and AWS use an AWS profile on your Mac, and OpenTelemetry logs reads a Log folder you choose. See [Connectors](/docs/connectors/).
+## 5. Connect a service
 
-To let the agent use a database, ask for it in a Session: name the database and the Access Level you want, and the agent asks for the password in a masked field it never sees. See [Connections](/docs/sessions/#connections).
+1. Open Integrations.
+2. Pick a Connector, such as GitHub or Datadog, and press Connect.
+3. Finish the sign-in in your browser. The card reads connected.
+
+To let the agent query a database, ask in a Session: "add the orders Postgres on localhost:5432, read only". See [Connectors](/docs/connectors/) and [Connections](/docs/connections/).
 
 ## 6. Watch a Service
 
-Once a log source is connected, press Scan in Monitor to read its failing logs, and each kind of failure becomes an Alert. Start a Verification on an Alert, review the Report, and confirm it to start a Fix. See [Monitor and Triggers](/docs/monitor/).
+1. Connect a log source, such as Datadog.
+2. Open Monitor and press Scan.
+3. Open an Alert, press Verify with agent, read the Report and confirm the Fix.
 
-## When something goes wrong
+See [Monitor and Fix](/docs/monitor/).
 
-Run `ops-console status` to see whether the daemon is up, and `ops-console logs` to follow its log. The [issue tracker](https://github.com/narrowananth/ops-console/issues) is the place to report a problem.
+## Find your way around
+
+| Where | What you do there |
+| ----- | ----------------- |
+| Sessions | Work with the agent |
+| Pull requests | Review and merge pull requests |
+| Monitor | Scan logs and fix Alerts |
+| Repos | Add the repositories Sessions run in |
+| Integrations | Connect services and see the programs on your machine |
+| Skills | Install Skill packs and write your own skills |
+| Settings › Accounts | Agent accounts, switching, CLIProxy, defaults for new Sessions |
+| Settings › Usage | Tokens and cost per account |
+| Settings › Privacy | What the console keeps, and cleanup |
+| Settings › Runs, Insights, Failures | What runs are doing, cost and why they failed |
+| Settings › General | Display size, notifications, Start at login, Administrator access |
+| Version at the foot of the sidebar | Release notes and updates |

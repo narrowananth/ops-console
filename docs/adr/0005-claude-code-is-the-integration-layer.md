@@ -26,7 +26,7 @@ not register the console, or that pins its own client as Slack's does, keeps Cla
 register the console, as New Relic's will not, the console may read the sign-in Claude Code stored for it, and never
 refreshes it; the Signed-in check reads it the same way from each Claude account's own item. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
 Claude Code, so the agent reaches the same logs through the same MCP server. The second path depends on Claude Code's
-private storage and a macOS prompt; the alternative, a model turn for each Scan, costs tokens and varies.
+private storage and, on macOS, a Keychain prompt; the alternative, a model turn for each Scan, costs tokens and varies.
 New Relic logs have a second route, for an organization whose administrator turned off New Relic's MCP server, a switch in
 New Relic's Feature Control Manager that the console cannot change. The operator may give the console a User API key
 (`NRAK-...`), and the daemon calls New Relic's regular API (NerdGraph) itself, over HTTPS to New Relic's documented host for
@@ -53,7 +53,7 @@ Only the sign-ins Claude Code makes stay in the folder they were made in.
 
 ## Consequences
 
-The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this Mac and
+The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this machine and
 is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages`,
 `/v1/messages/count_tokens` and `/v1/models` alone, caps a request at 64 MB and compares keys in constant time. It depends
 on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
@@ -69,7 +69,7 @@ The Hosted bridge puts the daemon in the path of each access token: with the dae
 The bridge proves itself with a key the launcher reads from the Keychain, so a run that reads the session token still
 cannot fetch a token. The console checks a sign-in with one read-only identity call: its own with the Daemon sign-in's token, one
 Claude Code keeps per account with the token read from that account's item, held in memory for the call and never
-refreshed or written. Reading those items costs a macOS prompt per account the first time; a refused prompt leaves the
+refreshed or written. On macOS, reading those items costs a Keychain prompt per account the first time; a refused prompt leaves the
 check at reachable.
 
 The key route makes the console depend on NerdGraph's schema as well, and it gives the operator a secret to create and
@@ -82,7 +82,7 @@ Claude Code cannot run is a server the console cannot use.
 
 Google Docs, Sheets, Drive and Gmail are reached through a small MCP server the console ships and registers with Claude Code in
 every Claude account: its tools call the products' REST APIs. The console runs Google's sign-in with a client the build ships,
-through a loopback page on this Mac that lives for one callback ([ADR 0003](0003-local-only-server.md)), and keeps the
+through a loopback page on this machine that lives for one callback ([ADR 0003](0003-local-only-server.md)), and keeps the
 refresh token in the Keychain; the server mints each call's access token from it. So one Google sign-in serves
 every Claude account and CLIProxy, and no Claude config holds a Google token. The cost is a client the project owns, which runs
 unverified, with Google's warning screen and a 100-user cap, and tools the console writes and maintains.
@@ -100,7 +100,7 @@ CloudWatch Alert; without it, such a run reads logs with the `aws` CLI in its ow
 A service with no browser sign-in that gives the console a token of its own is reached through
 Claude Code only. Bitbucket has two: Atlassian's MCP server for the agent, and `bkt` for the
 console's own calls, such as the pull request list and the operator's merge. The console holds no Bitbucket token; `bkt` keeps its own in
-the Keychain, and macOS asks once before the daemon may read it. GitHub's OAuth needs a registered app and its secret, which a public repo
+the Keychain, and on macOS the Mac asks once before the daemon may read it. GitHub's OAuth needs a registered app and its secret, which a public repo
 cannot ship, so GitHub uses `gh`'s device sign-in and the operator enters a one-time code the
 console shows.
 

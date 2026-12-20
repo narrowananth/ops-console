@@ -25,7 +25,10 @@ Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenki
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
-`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
+`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`; and while Administrator access is on, on Linux and macOS, the operator's
+sudo password is `admin:sudo-password`, which the daemon checks with `sudo` before it stores it, and which only the askpass
+helper of the console's `sudo` reads, to hand to `sudo` ([ADR 0015](0015-administrator-access-by-default.md)). It is a
+stored secret like the rest, masked wherever it would show. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
 
 The handover below is macOS only. On Linux and Windows an item belongs to the user, not to an app, so a new version
@@ -58,8 +61,8 @@ The daemon reads items it did not create: Claude Code's own, `Claude Code-creden
 Claude Code home's (named the same way from the home's folder), for the access token Claude Code stored for New Relic's
 MCP server, and each Claude account's or the home's, `Claude Code-credentials-<first 8 hex of the SHA-256 of the folder>`,
 for the Signed-in check of a server Claude Code signs in to. The token is held in memory for the call. The console never writes it to the
-database, a log, a response or the browser, and never refreshes it, so Claude Code stays the only one that does. macOS
-asks for the Mac's login password the first time for each item; a refusal reads needs auth for New Relic and sign-in not
+database, a log, a response or the browser, and never refreshes it, so Claude Code stays the only one that does. On
+macOS, the Mac asks for its login password the first time for each item; a refusal reads needs auth for New Relic and sign-in not
 checked for the Signed-in check.
 
 The exception is the headers of an http or sse MCP Server. Claude Code sends them itself, so it
@@ -78,7 +81,7 @@ server, which the Outlook and Teams Connectors each register, runs its own devic
 encrypted file (AES-256-GCM). Each Connector has its own file, in `ms-365-mcp-server/ops-console-outlook/` under the OS's app settings folder (`~/Library/Application Support` on macOS,
 `$XDG_CONFIG_HOME` on Linux, `%APPDATA%` on Windows)
 or `ops-console-teams/`, named to the server by `MS365_MCP_TOKEN_CACHE_PATH` and `MS365_MCP_SELECTED_ACCOUNT_PATH` in its
-env, so signing one out leaves the other signed in. Only the file's 32-byte key sits in the login Keychain, in an item
+env, so signing one out leaves the other signed in. Only the file's 32-byte key sits in the OS secret store, in an item
 the server owns and both share. `keytar` is optional for the server: when it does
 not load, the key sits in a `.cache-key` file beside the tokens, and anything that reads that folder reads both. The
 console accepts this and adds no guard for it. Microsoft hands out a new refresh token at each refresh and the server writes it to its

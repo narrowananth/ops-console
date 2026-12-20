@@ -19,9 +19,9 @@ Linux or Windows should find every feature a Mac operator has, apart from the on
    bin folder, or `npm install -g`), checked against the release's checksum where one is published. A program with no
    route on that OS shows how to install it by hand, and no Install button.
 3. Linux with no Homebrew: Install says to install Homebrew on Linux from brew.sh, or shows the program's own route from
-   item 2. Nothing runs with sudo.
-4. The Browser panel lists Local servers on every OS: on Linux from `ss -ltnp` (or `lsof` when present) with each
-   process's working folder from `/proc/<pid>/cwd`; on Windows from `Get-NetTCPConnection` with the owning process, and
+   item 2. With Administrator access on, the system package manager is used too (`administrator-access`).
+4. The Browser panel lists Local servers on every OS: on Linux from `ss -ltnp`, else `lsof`, else the kernel's
+   `/proc/net/tcp` tables, with each process's working folder from `/proc/<pid>/cwd`; on Windows from `Get-NetTCPConnection` with the owning process, and
    the Session's own servers found through the process tree.
 5. Local databases found on this machine include listeners on Linux and Windows, read the same way as item 4.
 6. The Terminals process tree, used to stop a process with its children and to name what runs, works on Windows through
@@ -46,7 +46,7 @@ Linux or Windows should find every feature a Mac operator has, apart from the on
 - **Not ported, because the feature exists only for macOS**: Full Disk Access, the Keychain handover and the Keychain
   wait for the login password. Each row shows only on macOS.
 - **Package manager on Windows**: winget, user scope where the package allows it.
-- **Package manager on Linux**: Homebrew on Linux. apt, dnf and snap need sudo, which the console never runs.
+- **Package manager on Linux**: Homebrew on Linux; with Administrator access on, `apt-get` or `dnf` as well (`administrator-access`).
 - **Keychain import on Linux**: the Secret Service's `SearchItems` over D-Bus through `gdbus`, no extra package.
 - **Keychain import on Windows**: `CredEnumerate` and `CredRead` through PowerShell, with no secret printed outside the
   daemon's read.
@@ -55,7 +55,7 @@ Linux or Windows should find every feature a Mac operator has, apart from the on
 
 - **Local servers' working folder on Windows**: Windows doesn't expose another process's working folder without a native
   module. The panel matches servers to the Session through the process tree instead.
-- **A Linux package manager other than Homebrew** (apt, dnf, snap): they need sudo.
+- **apt and dnf without Administrator access**: they need sudo.
 
 ## Safety
 

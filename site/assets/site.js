@@ -77,7 +77,7 @@ function tabs(list, { onSelect = () => {}, focus = true } = {}) {
   return select;
 }
 
-// Install commands and the tour of the console.
+// The install box on the home page: tabs, and a Copy button that copies the tab in view.
 for (const box of document.querySelectorAll('[data-tabs]')) {
   const list = box.querySelector('[role="tablist"]');
   if (list) tabs(list);
@@ -91,191 +91,75 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', () => copy(button, button.dataset.copy ?? ''));
 }
 
-// The walk-through from a failing log line to a pull request. It plays by itself while in view, unless the visitor
-// asked for less motion, and stops for good once the visitor picks a step.
-const demo = document.querySelector('[data-demo]');
-if (demo) {
-  const STEP_MS = 6500;
-  const list = demo.querySelector('[role="tablist"]');
-  const panes = [...demo.querySelectorAll('.demo-pane')];
-  const url = demo.querySelector('[data-demo-url]');
-  const play = demo.querySelector('[data-demo-play]');
-  const prs = demo.querySelector('[data-demo-prs]');
-  let current = 0;
-  let timer = 0;
-  let playing = false;
-  let inView = false;
-  let held = false;
-
-  const resetMerge = () => {
-    demo.querySelector('[data-demo-merged]')?.toggleAttribute('hidden', true);
-    demo.querySelector('[data-demo-merge]')?.toggleAttribute('hidden', false);
-    const group = demo.querySelector('[data-demo-pr-group]');
-    if (group) group.textContent = 'Ready to merge';
-    demo.querySelector('[data-demo-pr]')?.classList.remove('merged');
-    if (prs) prs.textContent = '4';
+/**
+ * OS tabs in the docs: each `.os-tabs` child with `data-os` becomes a tab named by it. The first pick is the reader's
+ * own OS; a pick holds for every tab group on the page and is remembered for the next page.
+ */
+const osGroups = [...document.querySelectorAll('.os-tabs')];
+if (osGroups.length > 0) {
+  const platform = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform ?? ''} ${navigator.userAgent}`;
+  const mine = /win/i.test(platform) ? 'windows' : /mac|iphone|ipad/i.test(platform) ? 'mac' : 'linux';
+  let saved = null;
+  try {
+    saved = localStorage.getItem('os-tab');
+  } catch {}
+  const selectors = [];
+  // Set while the page builds its tabs or one pick moves the others, so neither counts as the reader's pick.
+  let quiet = true;
+  const pick = (label) => {
+    if (quiet) return;
+    quiet = true;
+    try {
+      localStorage.setItem('os-tab', label);
+    } catch {}
+    for (const select of selectors) select(label, false);
+    quiet = false;
   };
-  const schedule = () => {
-    clearTimeout(timer);
-    const bar = list?.querySelector('[aria-selected="true"] .demo-bar');
-    if (bar instanceof HTMLElement) {
-      bar.style.animation = 'none';
-      void bar.offsetWidth;
-      bar.style.animation = '';
-    }
-    if (playing && inView && !held) timer = setTimeout(() => select((current + 1) % panes.length), STEP_MS);
-  };
-  const show = (index) => {
-    current = index;
-    const pane = panes[index];
-    if (url && pane) url.textContent = pane.dataset.url ?? '';
-    for (const item of demo.querySelectorAll('.shot-side [data-nav]')) {
-      item.classList.toggle('on', item.getAttribute('data-nav') === pane?.dataset.nav);
-    }
-    if (index !== 4) resetMerge();
-    schedule();
-  };
-  const select = list ? tabs(list, { onSelect: show, focus: true }) : () => {};
-  const setPlaying = (on) => {
-    playing = on;
-    demo.classList.toggle('playing', on);
-    if (play) {
-      play.setAttribute('aria-pressed', String(on));
-      const label = play.querySelector('.demo-play-label');
-      if (label) label.textContent = on ? 'Pause' : 'Play';
-    }
-    schedule();
-  };
-  const stop = () => setPlaying(false);
-  list?.addEventListener('click', stop);
-  list?.addEventListener('keydown', stop);
-  for (const button of demo.querySelectorAll('[data-demo-go]')) {
-    button.addEventListener('click', () => {
-      stop();
-      select(Number(button.getAttribute('data-demo-go')) - 1);
+  for (const [group, box] of osGroups.entries()) {
+    const panels = [...box.children].filter((child) => child.hasAttribute('data-os'));
+    if (panels.length < 2) continue;
+    const list = node('div', '', { role: 'tablist', 'aria-label': 'Operating system' });
+    const buttons = panels.map((panel, at) => {
+      const id = `os-${group}-${at}`;
+      panel.id ||= `${id}-panel`;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', id);
+      const button = node('button', panel.dataset.os ?? '', {
+        type: 'button',
+        role: 'tab',
+        id,
+        'aria-controls': panel.id,
+      });
+      list.append(button);
+      return button;
     });
-  }
-  demo.querySelector('[data-demo-merge]')?.addEventListener('click', (event) => {
-    stop();
-    event.currentTarget.hidden = true;
-    demo.querySelector('[data-demo-merged]')?.toggleAttribute('hidden', false);
-    const group = demo.querySelector('[data-demo-pr-group]');
-    if (group) group.textContent = 'Merged or closed';
-    demo.querySelector('[data-demo-pr]')?.classList.add('merged');
-    if (prs) prs.textContent = '3';
-  });
-  if (play) {
-    play.hidden = false;
-    play.addEventListener('click', () => setPlaying(!playing));
-  }
-  demo.addEventListener('pointerenter', () => {
-    held = true;
-    demo.classList.add('held');
-    schedule();
-  });
-  demo.addEventListener('pointerleave', () => {
-    held = false;
-    demo.classList.remove('held');
-    schedule();
-  });
-  new IntersectionObserver(
-    ([entry]) => {
-      inView = Boolean(entry?.isIntersecting);
-      schedule();
-    },
-    { threshold: 0.35 },
-  ).observe(demo);
-  document.addEventListener('visibilitychange', () => {
-    inView = inView && !document.hidden;
-    schedule();
-  });
-  setPlaying(!still.matches);
-}
-
-// The Connectors explorer: a group at a time, or every Connector whose name or route holds the words typed.
-const explorer = document.querySelector('[data-connectors]');
-if (explorer) {
-  const bar = explorer.querySelector('.cx-bar');
-  const input = explorer.querySelector('input');
-  const count = explorer.querySelector('.cx-count');
-  const empty = explorer.querySelector('.cx-empty');
-  const groups = [...explorer.querySelectorAll('.cx-group')];
-  const filters = [...explorer.querySelectorAll('[data-filter]')];
-  let group = 'all';
-  const apply = () => {
-    const words = (input?.value ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    let total = 0;
-    for (const section of groups) {
-      let inGroup = 0;
-      const groupOn = group === 'all' || section.getAttribute('data-group') === group;
-      for (const card of section.querySelectorAll('.cx-card')) {
-        total += 1;
-        const name = card.getAttribute('data-name') ?? '';
-        const on = groupOn && words.every((word) => name.includes(word));
-        card.hidden = !on;
-        if (on) inGroup += 1;
-      }
-      section.hidden = inGroup === 0;
-      shown += inGroup;
-    }
-    if (empty) empty.hidden = shown > 0;
-    if (count) count.textContent = shown === total ? `${total} Connectors` : `${shown} of ${total} Connectors`;
-  };
-  if (bar) bar.hidden = false;
-  for (const button of filters) {
-    button.addEventListener('click', () => {
-      group = button.getAttribute('data-filter') ?? 'all';
-      for (const other of filters) other.setAttribute('aria-pressed', String(other === button));
-      apply();
+    box.prepend(list);
+    box.classList.add('ready');
+    const select = tabs(list, { onSelect: (at) => pick(panels[at]?.dataset.os ?? '') });
+    const find = (test) => panels.findIndex((panel) => test((panel.dataset.os ?? '').toLowerCase()));
+    selectors.push((label, focus) => {
+      const at = find((os) => os === label.toLowerCase());
+      if (at > -1 && buttons[at]?.getAttribute('aria-selected') !== 'true') select(at, focus);
     });
+    let first = saved ? find((os) => os === saved.toLowerCase()) : -1;
+    if (first === -1) first = find((os) => os.includes(mine));
+    if (first > 0) select(first);
   }
-  input?.addEventListener('input', apply);
-  apply();
+  quiet = false;
 }
 
-// Sections fade in as they scroll into view. Anything already on screen stays as it is, so nothing flashes.
-if (!still.matches && 'IntersectionObserver' in window) {
-  const seen = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add('in');
-        seen.unobserve(entry.target);
-      }
-    },
-    { rootMargin: '0px 0px -8% 0px' },
-  );
-  const targets = document.querySelectorAll(
-    '.section-head, .demo, .tour, .features, .rules, .cx-group, .split.local, .cta-box, .card-group, .release',
-  );
-  for (const target of targets) {
-    if (target.getBoundingClientRect().top < window.innerHeight) continue;
-    target.classList.add('reveal');
-    seen.observe(target);
-  }
-}
-
-// The figures under the hero count up once they are in view.
-if (!still.matches) {
-  const counted = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      counted.unobserve(entry.target);
-      const end = Number(entry.target.getAttribute('data-count'));
-      const start = performance.now();
-      const tick = (now) => {
-        const done = Math.min((now - start) / 900, 1);
-        entry.target.textContent = String(Math.round(end * (1 - (1 - done) ** 3)));
-        if (done < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    }
+// Docs on a phone: the Menu button opens and closes the sidebar.
+const menu = document.querySelector('.docs-menu');
+const menuSide = document.getElementById('docs-side');
+if (menu && menuSide) {
+  menu.addEventListener('click', () => {
+    const open = menu.getAttribute('aria-expanded') !== 'true';
+    menu.setAttribute('aria-expanded', String(open));
+    menuSide.classList.toggle('open', open);
   });
-  for (const figure of document.querySelectorAll('[data-count]')) counted.observe(figure);
 }
 
-// Docs: an anchor link on each heading, a copy button on each code block, and the open page in view in the sidebar.
+// Docs: an anchor link on each heading and a copy button on each code block.
 const article = document.querySelector('.docs .prose');
 if (article) {
   for (const heading of article.querySelectorAll('h2[id], h3[id], h4[id]')) {
@@ -295,10 +179,11 @@ if (article) {
     wrap.append(button);
   }
 }
+// The open page in view in a long sidebar.
 const current = document.querySelector('.docs-side a[aria-current="page"]');
-const side = current?.closest('.docs-side');
-if (current && side && side.scrollWidth > side.clientWidth) {
-  side.scrollLeft = current.offsetLeft - 16;
+const sideBox = current?.closest('.docs-nav');
+if (current && sideBox && sideBox.scrollHeight > sideBox.clientHeight) {
+  sideBox.scrollTop = current.offsetTop - sideBox.clientHeight / 3;
 }
 
 // On this page: the section being read is marked, and only its own subsections are listed.
@@ -534,7 +419,7 @@ if (releaseList) {
         }
         const downloads = node('p', '', { class: 'downloads' });
         for (const asset of release.assets || []) {
-          if (asset.name.endsWith('.tar.gz'))
+          if (/\.(tar\.gz|zip)$/.test(asset.name))
             downloads.append(node('a', asset.name, { href: asset.browser_download_url }));
         }
         const body = [];

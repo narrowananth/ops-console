@@ -15,6 +15,7 @@ import {
   PROGRAM_IDS,
 } from '@ops-console/shared';
 import { LocalToolsNote } from '../agent/local-tools-note';
+import { adminBin, withAdminPath } from '../common/admin-path';
 import { ApiError, validationFailed } from '../common/errors';
 import { readListeners } from '../common/listeners';
 import { defaultShell, execProgram, findOnPath, killTree, spawnProgram } from '../common/platform';
@@ -25,6 +26,7 @@ import {
   type InstallRoute,
   installRelease,
   installRoute,
+  type SystemManager,
   USER_PATH_SCRIPT,
   userBinDir,
   wingetInstall,
@@ -42,6 +44,7 @@ const INSTALL_MS = 10 * 60_000;
 const OUTPUT_LINES = 8;
 const OUTPUT_LINE_CHARS = 300;
 const HOMEBREW_MISSING = 'Homebrew is missing: install it from brew.sh, then try again';
+const SUDO_MISSING = 'sudo is missing: turn Administrator access on again, then try again';
 const NPM_MISSING = 'npm is missing: install Node.js from nodejs.org, then try again';
 const WINGET_MISSING = 'winget is missing: install App Installer from the Microsoft Store, then try again';
 
@@ -227,6 +230,12 @@ export class MachineHost implements LocalToolsHost {
     }
     if (route.kind === 'npm') {
       return this.stream('npm', ['install', '--global', route.pkg], env, onOutput, INSTALL_MS, NPM_MISSING);
+    }
+    if (route.kind === 'system') {
+      // `sudo` is the console's own, first on this PATH: it asks nothing. apt's package lists may be missing or stale.
+      const sudo = (args: string[]) => this.stream('sudo', args, env, onOutput, INSTALL_MS, SUDO_MISSING);
+      if (route.manager === 'apt-get') await sudo(['apt-get', 'update']);
+      return sudo([route.manager, 'install', '-y', route.pkg]);
     }
     if (route.kind === 'release') {
       const binDir = userBinDir(this.platform);
@@ -439,23 +448,36 @@ const reason = (error: unknown) =>
 export class LocalToolsScanner {
   constructor(private readonly host: LocalToolsHost) {}
 
-  /** How this OS installs `id`, with Homebrew as the login PATH finds it now. */
+  /** How this OS installs `id`, with Homebrew and the Linux package manager as the login PATH finds them now. */
   async route(id: LocalToolId): Promise<InstallRoute> {
-    return installRoute(id, this.host.platform, await this.hasHomebrew());
+    return this.routeOn(id, await this.host.loginPath());
   }
 
-  /** Installs one tool by its route, with the login PATH, handing on what it prints; rejects when it fails. */
+  /**
+   * Installs one tool by its route, with the login PATH, handing on what it prints; rejects when it fails. The
+   * console's `sudo` comes first on that PATH while Administrator access is on.
+   */
   async install(id: LocalToolId, onOutput: (text: string) => void): Promise<void> {
     const searchPath = await this.host.loginPath();
-    const route = installRoute(id, this.host.platform, (await onPath('brew', searchPath)) !== null);
-    await this.host.install(route, { ...process.env, PATH: searchPath }, onOutput);
+    const route = await this.routeOn(id, searchPath);
+    await this.host.install(route, { ...process.env, PATH: withAdminPath(searchPath) }, onOutput);
   }
 
   /** Looks at one program again, on the login PATH as it is now. */
   async probe(id: LocalToolId): Promise<LocalTool> {
     const searchPath = await this.host.loginPath();
+    return this.one(id, searchPath, { ...process.env, PATH: searchPath }, await this.routes(searchPath));
+  }
+
+  private async routeOn(id: LocalToolId, searchPath: string): Promise<InstallRoute> {
+    return (await this.routes(searchPath))(id);
+  }
+
+  /** The route of each program, from what the login PATH holds: Homebrew, and apt-get or dnf for the console's `sudo`. */
+  private async routes(searchPath: string): Promise<(id: LocalToolId) => InstallRoute> {
     const brew = (await onPath('brew', searchPath)) !== null;
-    return this.one(id, searchPath, { ...process.env, PATH: searchPath }, brew);
+    const system = await systemManager(this.host.platform, searchPath);
+    return (id) => installRoute(id, this.host.platform, brew, process.arch, system);
   }
 
   async hasHomebrew(): Promise<boolean> {
@@ -465,15 +487,20 @@ export class LocalToolsScanner {
   async scan(): Promise<LocalTool[]> {
     const searchPath = await this.host.loginPath();
     const env = { ...process.env, PATH: searchPath };
-    const brew = (await onPath('brew', searchPath)) !== null;
-    return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env, brew)));
+    const routes = await this.routes(searchPath);
+    return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env, routes)));
   }
 
-  private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv, brew: boolean): Promise<LocalTool> {
+  private async one(
+    id: LocalToolId,
+    searchPath: string,
+    env: NodeJS.ProcessEnv,
+    routes: (id: LocalToolId) => InstallRoute,
+  ): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);
-    const route = installRoute(id, this.host.platform, brew);
+    const route = routes(id);
     if (!bin) return blank(id, false, route);
     const tool = blank(id, true, route);
     try {
@@ -722,4 +749,14 @@ export function pathWithUsualFolders(platform: string, env: NodeJS.ProcessEnv): 
   const separator = platform === 'win32' ? ';' : ':';
   const current = (env.PATH ?? '').split(separator).filter(Boolean);
   return [...new Set([...current, ...usualFolders(platform, env)])].join(separator);
+}
+
+/**
+ * The Linux package manager the console's `sudo` can run: apt-get, else dnf, on the login PATH, while Administrator
+ * access is on; null otherwise and off Linux.
+ */
+export async function systemManager(platform: string, searchPath: string): Promise<SystemManager | null> {
+  if (platform !== 'linux' || adminBin() === null) return null;
+  if ((await onPath('apt-get', searchPath)) !== null) return 'apt-get';
+  return (await onPath('dnf', searchPath)) !== null ? 'dnf' : null;
 }

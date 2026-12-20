@@ -204,6 +204,43 @@ export const startAtLoginChangeSchema = z.object({ on: z.boolean() });
 
 export type StartAtLoginChange = z.infer<typeof startAtLoginChangeSchema>;
 
+/**
+ * Where Administrator access stands. It is on unless the operator turned it off (`off`); until it works it waits for the
+ * sudo password (`waiting_for_password`, Linux and macOS) or the UAC approval (`waiting_for_approval`, Windows), and a
+ * stored password sudo no longer takes reads `not_working`.
+ */
+export const adminStateSchema = z.enum(['on', 'off', 'waiting_for_password', 'waiting_for_approval', 'not_working']);
+
+export type AdminState = z.infer<typeof adminStateSchema>;
+
+/**
+ * Administrator access: the console's power to run commands as the machine's administrator. `on` is whether it works
+ * now. `mechanism` is how: the console's own `sudo` on Linux and macOS, an elevated daemon on Windows. `problem` says
+ * why it does not work, such as a stored password sudo no longer accepts; null when nothing is wrong.
+ */
+export const adminAccessSchema = z.object({
+  on: z.boolean(),
+  state: adminStateSchema,
+  os: z.enum(['darwin', 'linux', 'win32']),
+  mechanism: z.enum(['sudo', 'elevated_task']),
+  problem: z.string().nullable(),
+});
+
+export type AdminAccess = z.infer<typeof adminAccessSchema>;
+
+/**
+ * Turns Administrator access on or off, and keeps the choice. On Linux and macOS `password` is the sudo password to
+ * store. On Windows the daemon raises UAC itself, unless `record_only` says the CLI already did: then only the choice
+ * is kept.
+ */
+export const adminAccessChangeSchema = z.object({
+  on: z.boolean(),
+  password: z.string().min(1).max(1024).optional(),
+  record_only: z.boolean().optional(),
+});
+
+export type AdminAccessChange = z.infer<typeof adminAccessChangeSchema>;
+
 /** The Keychain wait: `waiting` once a call has been pending past 10 seconds; `since` is when the oldest began. */
 export const keychainWaitSchema = z.object({
   waiting: z.boolean(),

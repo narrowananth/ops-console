@@ -67,7 +67,7 @@ if (command === '/create') {
   const vbs = /<Arguments>\/\/B \/\/NoLogo "([^"]+)"<\/Arguments>/.exec(xml)?.[1];
   if (!vbs || !xml.includes('<LogonTrigger>')) fail('The task XML is malformed.');
   if (current && !args.includes('/f')) fail('Cannot create a file when that file already exists.');
-  save({ vbs, enabled: /<Enabled>true<\/Enabled>/.test(xml) });
+  save({ vbs, enabled: /<Enabled>true<\/Enabled>/.test(xml), xml });
   console.log(`SUCCESS: The scheduled task "${flag('/tn')}" has successfully been created.`);
 } else if (!current) {
   fail('The system cannot find the file specified.');
@@ -93,7 +93,8 @@ if (command === '/create') {
 } else if (command === '/delete') {
   rmSync(taskFile, { force: true });
 } else if (command === '/query') {
-  console.log(current.enabled ? 'Ready' : 'Disabled');
+  // `/xml` prints the task as registered, RunLevel and all.
+  console.log(args.includes('/xml') ? current.xml : current.enabled ? 'Ready' : 'Disabled');
 } else {
   fail(`fake schtasks: unsupported ${args.join(' ')}`);
 }

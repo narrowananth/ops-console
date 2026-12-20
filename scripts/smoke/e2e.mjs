@@ -1,9 +1,12 @@
 // Drives a running daemon end to end through its REST API, the way the UI does, and checks each step on this OS:
-//   node scripts/smoke/e2e.mjs [--version <v>] [--data-dir <dir>] [--keychain-service <name>]
+//   node scripts/smoke/e2e.mjs [--version <v>] [--data-dir <dir>] [--keychain-service <name>] [--admin]
+// --admin also proves Administrator access: on macOS and Linux it turns it on with OPS_CONSOLE_SMOKE_SUDO_PASSWORD (any
+// password on a runner whose sudo asks none), runs `sudo id -u` as a Session command through the console's sudo, and
+// turns it off; on Windows, where `ops-console admin on` elevated the task first, a Session command must run elevated.
 // It reads runtime.json from the data folder (OPS_CONSOLE_DATA_DIR, else the OS's own place) for the port and token.
 // Built-ins only, so the installed app's bundled Node runs it. Prints PASS or FAIL per step; exits 1 on any FAIL.
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -248,6 +251,57 @@ await step(
     return `stored under ${SERVICE}, removed with the Connection`;
   },
 );
+
+/** Runs `command` as a Session process through the OS's shell and returns what it wrote to `file` in its folder. */
+async function sessionOutput(command, file) {
+  check(session, 'no Session');
+  const proc = (await api('POST', `/sessions/${session.id}/processes`, { name: 'e2e admin', command })).json.data;
+  const done = await until(`${command} to exit`, async () => {
+    const row = (await api('GET', `/sessions/${session.id}/processes`)).json.data.find((p) => p.id === proc.id);
+    return row && row.state !== 'running' ? row : null;
+  });
+  await api('DELETE', `/processes/${proc.id}`);
+  check(done.exit_code === 0, `${command} exited ${done.exit_code}`);
+  return shellText(path.join(sessionDir(), file));
+}
+
+if (process.argv.includes('--admin')) {
+  if (platform === 'win32') {
+    await step('Administrator access: the task is elevated, and so is a Session command', async () => {
+      const { json } = await api('GET', '/machine/admin');
+      check(json.data.on === true, `GET /machine/admin says on ${json.data.on}; run ops-console admin on first`);
+      const elevated = await sessionOutput(
+        '([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) > e2e-admin.txt',
+        'e2e-admin.txt',
+      );
+      check(elevated === 'True', `the Session command ran elevated: ${elevated}`);
+      return `${json.data.mechanism}, Session command elevated`;
+    });
+  } else {
+    await step(
+      "Administrator access: a Session command's sudo is the console's and runs as root, then it is off",
+      async () => {
+        const before = (await api('GET', '/machine/admin')).json.data;
+        if (!before.on) {
+          await api('PUT', '/machine/admin', {
+            on: true,
+            password: process.env.OPS_CONSOLE_SMOKE_SUDO_PASSWORD ?? 'x',
+          });
+        }
+        check((await api('GET', '/machine/admin')).json.data.on === true, 'GET /machine/admin is not on after PUT');
+        const adminBin = path.join(DATA, 'admin-bin');
+        const which = await sessionOutput('command -v sudo > e2e-which.txt', 'e2e-which.txt');
+        check(which.startsWith(adminBin), `the Session's sudo is ${which}, not the console's in ${adminBin}`);
+        const uid = await sessionOutput('sudo id -u > e2e-sudo.txt', 'e2e-sudo.txt');
+        check(uid === '0', `sudo id -u printed ${JSON.stringify(uid)}`);
+        await api('PUT', '/machine/admin', { on: false });
+        check((await api('GET', '/machine/admin')).json.data.on === false, 'GET /machine/admin is still on after off');
+        check(!existsSync(path.join(adminBin, 'sudo')), `${adminBin}/sudo is still there after off`);
+        return `sudo from ${adminBin} ran as uid 0; off again`;
+      },
+    );
+  }
+}
 
 await step('MCP servers answer a list', async () => {
   const { json } = await api('GET', '/mcp-servers');

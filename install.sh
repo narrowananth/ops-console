@@ -4,6 +4,10 @@
 # OPS_CONSOLE_VERSION       install this version instead of the latest release
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
 # OPS_CONSOLE_NO_LINK       make no link in ~/.local/bin and print no PATH hint
+# OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
+#
+# Administrator access is on unless turned off. In a terminal the first install asks for the sudo password; with none,
+# it waits, and the first `ops-console start` in a terminal asks.
 #
 # Needs no sudo and writes only under $HOME.
 set -eu
@@ -113,5 +117,25 @@ if [ -z "${OPS_CONSOLE_NO_LINK:-}" ]; then
       echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
       ;;
   esac
+fi
+
+# Administrator access is on unless the operator turned it off (ADR 0015). OPS_CONSOLE_NO_ADMIN turns it off, and it
+# stays off across updates. Otherwise the first install asks for the sudo password on the terminal, even when this
+# script itself arrives on stdin through `curl | sh`, by starting the console; with no terminal it waits for the first
+# `ops-console start` in one. A preference already off is left off: only `admin on` turns it back on.
+cli=$install_dir/current/bin/ops-console
+if [ -n "${OPS_CONSOLE_NO_ADMIN:-}" ]; then
+  if "$cli" admin off >/dev/null 2>&1; then
+    echo "Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked. Turn it on with: ops-console admin on"
+  else
+    echo "Administrator access could not be turned off; run: ops-console admin off"
+  fi
+elif [ -z "$previous" ]; then
+  if (exec </dev/tty) 2>/dev/null; then
+    # start asks only while Administrator access waits for the password, never when it was turned off.
+    "$cli" start </dev/tty || echo "ops-console did not start; run: ops-console start"
+  else
+    echo "Administrator access waits for your sudo password, unless you turned it off: the first ops-console start in a terminal asks for it."
+  fi
 fi
 echo "Run: ops-console start && ops-console open"

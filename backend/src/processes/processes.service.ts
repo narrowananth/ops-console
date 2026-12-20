@@ -19,6 +19,7 @@ import { OutputFiles } from '../agent/output-files';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
+import { adminBin, withAdminPath } from '../common/admin-path';
 import { ApiError } from '../common/errors';
 import { defaultShell } from '../common/platform';
 import { loadPty } from '../common/pty';
@@ -84,10 +85,24 @@ const SUPPORTED_KINDS: string[] = [SessionKind.Repo, SessionKind.Anonymous];
  * rc files) while that is not ready. A shell with no command is always the login shell, for the operator to type in.
  * PowerShell on Windows reads its profile either way and takes the command after `-Command`.
  */
-export const shellArgs = (command: string, env: Env | null = null, platform: string = process.platform): string[] => {
+export const shellArgs = (
+  command: string,
+  env: Env | null = null,
+  platform: string = process.platform,
+  /**
+   * While Administrator access is on, the folder of the console's `sudo` and the shell: a login shell's rc files build
+   * PATH anew, so the folder goes first after they ran, and a terminal then becomes the interactive shell itself.
+   */
+  admin: { bin: string; shell: string } | null = null,
+): string[] => {
   if (platform === 'win32') return command ? ['-NoLogo', '-Command', command] : ['-NoLogo'];
-  return command ? [env ? '-c' : '-ilc', command] : ['-il'];
+  if (admin === null || env !== null) return command ? [env ? '-c' : '-ilc', command] : ['-il'];
+  const first = `export PATH=${quoted(admin.bin)}:"$PATH" SUDO_ASKPASS=${quoted(path.join(admin.bin, 'askpass'))}`;
+  return ['-ilc', command ? `${first}; ${command}` : `${first}; exec ${quoted(admin.shell)} -i`];
 };
+
+/** `value` as one word of a POSIX shell, whatever it holds. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences
 const ANSI = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[()][0-9A-Za-z]|\u001b[=>]/g;
@@ -498,13 +513,23 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async spawn(row: ProcessRow): Promise<void> {
     const shell = this.shell();
     const [nodePty, login] = await Promise.all([loadPty(), row.command ? this.loginEnv.get(shell, row.folder) : null]);
-    const pty = nodePty.spawn(shell, shellArgs(row.command, login), {
-      name: 'xterm-256color',
-      cols: 120,
-      rows: 30,
-      cwd: row.folder,
-      env: login ? { ...login, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell),
-    });
+    const bin = process.platform === 'win32' ? null : adminBin();
+    // With the login environment read, the `sudo` folder goes first on its PATH; without, the shell puts it there.
+    const ready =
+      login && bin !== null
+        ? { ...login, PATH: withAdminPath(login.PATH ?? ''), SUDO_ASKPASS: path.join(bin, 'askpass') }
+        : login;
+    const pty = nodePty.spawn(
+      shell,
+      shellArgs(row.command, ready, process.platform, bin === null ? null : { bin, shell }),
+      {
+        name: 'xterm-256color',
+        cols: 120,
+        rows: 30,
+        cwd: row.folder,
+        env: ready ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell),
+      },
+    );
     let finished: () => void = () => {};
     const live: Live = {
       sessionId: row.sessionId,
