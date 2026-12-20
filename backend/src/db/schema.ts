@@ -20,6 +20,7 @@ import {
   type FixStatus,
   type GitHost,
   type HealthStatus,
+  InteractionMode,
   type LogSource,
   type McpScope,
   type McpTransport,
@@ -128,6 +129,8 @@ export const sessions = sqliteTable(
     model: text().$type<ModelId>().notNull(),
     effort: text().$type<Effort>().notNull(),
     accessMode: text('access_mode').$type<AccessMode>().notNull(),
+    /** Plan or default, beside the Access mode; read at each run's start. */
+    interactionMode: text('interaction_mode').$type<InteractionMode>().notNull().default(InteractionMode.Default),
     /** Holds the transcript; null before the first run. */
     accountId: text('account_id').references(() => claudeAccounts.id, { onDelete: 'restrict' }),
     /** The agent of the Session's next run: its first run's, then the agent its model names; null before the first. */

@@ -141,7 +141,14 @@ export function stepText(name: string, input: Record<string, unknown>, label?: S
   return typeof subject === 'string' ? `${name} ${subject}` : name;
 }
 
+const planInputSchema = z.object({ plan: z.string().trim().min(1) });
+
 function toolParts(name: string, input: Record<string, unknown>, label?: ServerLabel | null, id = ''): Part[] {
+  // Claude Code's plan mode ends with the plan as `ExitPlanMode`'s input.
+  if (name === 'ExitPlanMode') {
+    const parsed = planInputSchema.safeParse(input);
+    if (parsed.success) return [{ kind: 'plan', text: parsed.data.plan }];
+  }
   if (name === 'AskUserQuestion') {
     const parsed = questionInputSchema.safeParse(input);
     if (parsed.success) {

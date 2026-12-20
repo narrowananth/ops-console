@@ -20,9 +20,12 @@ import {
   accountUsageQuerySchema,
   type DeletedPrompt,
   type EditedMessage,
+  InteractionMode,
   type Message,
   type OutputFile,
   type Page,
+  PLAN_IMPLEMENTATION_PROMPT_PREFIX,
+  planBodySchema,
   type RunDetail,
   type RunFailure,
   type RunInsightsReport,
@@ -327,6 +330,29 @@ export class SessionsController {
     this.sessions.get(id);
     const found = maskFile(await this.outputs.read(id, file));
     return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
+  }
+
+  /**
+   * Approve on a plan card: the Session leaves plan mode and the plan, as the card holds it, goes to the agent to carry
+   * out, as t3code's Implement does.
+   */
+  @Post(':id/plan/approve')
+  @HttpCode(202)
+  approvePlan(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { markdown } = parseInput(planBodySchema, body, 'body');
+    this.sessions.update(id, { interaction_mode: InteractionMode.Default });
+    return { data: this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`) };
+  }
+
+  /** Save on a plan card: the plan as a Markdown file in the Session's output folder. */
+  @Post(':id/plan/save')
+  @HttpCode(201)
+  async savePlan(@Param() params: unknown, @Body() body: unknown): Promise<{ data: OutputFile }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { markdown } = parseInput(planBodySchema, body, 'body');
+    this.sessions.get(id);
+    return { data: await this.outputs.writePlan(id, markdown) };
   }
 
   @Post(':id/messages')

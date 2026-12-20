@@ -360,12 +360,15 @@ export class CodexDriver implements AgentDriver {
           : { id: session.model, name: session.model, efforts: [], isDefault: false };
       state.model = model.id;
       threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
+      const effort = nearestEffort(session.effort, model.efforts);
       const started = turnHolderSchema.parse(
         await server.request('turn/start', {
           threadId,
           input: [{ type: 'text', text: prompt, text_elements: [] }],
           model: model.id,
-          effort: nearestEffort(session.effort, model.efforts),
+          effort,
+          // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
+          collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
         }),
       );
       turnId = started.turn.id;
@@ -713,7 +716,9 @@ export class CodexDriver implements AgentDriver {
         this.close(run, item.id, failed ? (item.error?.message ?? item.status) : 'ok');
         return;
       }
+      // The completed plan item is the whole plan; its deltas are not drawn.
       case 'reasoning':
+      case 'plan':
         this.show(run, state, item);
         return;
       case 'userMessage':

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, type OutputFile } from '@ops-console/shared';
+import { ErrorCode, type OutputFile, planFileName } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
@@ -84,6 +84,24 @@ export class OutputFiles implements FileSaver {
     const opened = await this.openPlain(sessionId, name);
     if (!opened) throw notFound();
     return { stream: opened.handle.createReadStream(), type: fileType(name), size: opened.size };
+  }
+
+  /**
+   * Writes a plan the operator saved from its card as Markdown, named from its title, over a file of that name. As the
+   * folder's reads do, the write never follows a symlink.
+   */
+  async writePlan(sessionId: string, markdown: string): Promise<OutputFile> {
+    const name = planFileName(markdown);
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
+    const handle = await open(path.join(this.ensure(sessionId), name), flags).catch(() => null);
+    if (!handle) throw new ApiError(409, ErrorCode.InvalidState, `Cannot write ${name} in the output folder`);
+    try {
+      await handle.writeFile(`${markdown.trimEnd()}\n`);
+      const info = await handle.stat();
+      return { name, size: info.size, modified_at: info.mtime.toISOString() };
+    } finally {
+      await handle.close();
+    }
   }
 
   async remove(sessionId: string): Promise<void> {

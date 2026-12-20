@@ -30,6 +30,7 @@ import {
   type EditedMessage,
   Effort,
   HealthStatus,
+  InteractionMode,
   type LogSource,
   type Part,
   RunPurpose,
@@ -106,6 +107,10 @@ const PERMISSION_MODES: Record<AccessMode, PermissionMode> = {
   [AccessMode.Auto]: 'auto',
   [AccessMode.Full]: 'bypassPermissions',
 };
+
+/** What the agent is told when it calls `ExitPlanMode`: the plan is on the operator's screen (t3code's words). */
+export const PLAN_CAPTURED =
+  "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
 const SDK_EFFORT: Record<Effort, EffortLevel> = {
   [Effort.Low]: 'low',
@@ -377,6 +382,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   /** One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. */
   async attemptAs(run: Run, text: string, account: AccountRow, harness: HarnessRun | null): Promise<AttemptResult> {
     const began = performance.now();
+    // A harness agent has no plan mode through the relay: its run works as usual (`PLAN_MODE_UNAVAILABLE`).
+    if (harness !== null) run.interactionMode = InteractionMode.Default;
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
     // The Session's own folder first: for a Repo Session, its worktree at the newest code. Other folders are ready.
@@ -631,8 +638,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       ...(skillList === null ? {} : { skills: skillList }),
       model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(session.model) : session.model,
       effort: SDK_EFFORT[session.effort],
-      permissionMode: PERMISSION_MODES[session.accessMode],
-      allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+      // Plan mode reads and proposes; Claude Code asks the permission callback for every write, in any Access mode.
+      ...(run.interactionMode === InteractionMode.Plan
+        ? { permissionMode: 'plan' as const }
+        : {
+            permissionMode: PERMISSION_MODES[session.accessMode],
+            allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+          }),
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
       // Each message gets a file checkpoint, so editing it can put the agent's file edits back (Behavior 8a).
       enableFileCheckpointing: true,
@@ -975,9 +987,17 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     };
   }
 
-  /** Permission prompts: the agent's questions, and edits and commands the access mode asks about. */
+  /**
+   * Permission prompts: the agent's questions, its plan, and edits and commands the Access mode asks about. In plan
+   * mode every edit and command Claude Code asks about reaches the operator, in Full access too (ADR 0006).
+   */
   private permissionPrompt(run: Run): CanUseTool {
     return async (toolName, input, { toolUseID, agentID }) => {
+      // The plan shows as a card from the tool call itself (`blockParts`); Claude Code stays in plan mode and stops.
+      if (toolName === 'ExitPlanMode') {
+        this.steps.finish(toolUseID, { ok: true });
+        return { behavior: 'deny', message: PLAN_CAPTURED };
+      }
       if (toolName === 'AskUserQuestion') {
         const answer = await this.waits.question(run, toolUseID);
         const parsed = questionInputSchema.safeParse(input);

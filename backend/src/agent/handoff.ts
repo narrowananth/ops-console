@@ -3,10 +3,16 @@ import { AGENT_NAME, type Agent, type Message } from '@ops-console/shared';
 /** A handoff keeps the newest turns up to this many characters. */
 export const HANDOFF_LIMIT = 60_000;
 
-/** One turn as text: its role, then its text and each step's one line; nothing for a turn with neither. */
+/** One turn as text: its role, then its text, its plan and each step's one line; nothing for a turn with none. */
 function turnText(message: Message, from: Agent): string | null {
   const lines = message.parts.flatMap((part) =>
-    part.kind === 'text' ? [part.text.trim()] : part.kind === 'step' ? [`- ${part.text.trim()}`] : [],
+    part.kind === 'text'
+      ? [part.text.trim()]
+      : part.kind === 'plan'
+        ? [`Proposed plan:\n${part.text.trim()}`]
+        : part.kind === 'step'
+          ? [`- ${part.text.trim()}`]
+          : [],
   );
   const body = lines.filter(Boolean).join('\n');
   if (body === '') return null;

@@ -3,6 +3,7 @@ import {
   type AccessMode,
   type Agent,
   type AgentRun,
+  type InteractionMode,
   type Part,
   type PrAction,
   RunPurpose,
@@ -21,6 +22,11 @@ export type Run = {
   workingDir: string;
   /** The Session's Access mode when the run began; a change applies from the next run. */
   accessMode: AccessMode;
+  /**
+   * The Session's interaction mode when the run began, for an operator's message; `default` for any other run. A
+   * driver with no plan mode runs `plan` as `default`.
+   */
+  interactionMode: InteractionMode;
   /** The console's lines for the run's Trigger; null for none. */
   lines: string | null;
   /** The skills the run may load: its Trigger skill, or a skill message's own. */

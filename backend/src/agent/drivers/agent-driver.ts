@@ -28,6 +28,8 @@ export type DriverSupport = {
   edit: boolean;
   /** A spare agent process started ahead of the next message. */
   warm: boolean;
+  /** Plan mode: the agent reads and proposes a plan, changes nothing, and the plan reaches the operator as a card. */
+  plan: boolean;
 };
 
 /**
@@ -64,15 +66,16 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
-  [Agent.Claude]: { edit: true, warm: true },
-  [Agent.Codex]: { edit: false, warm: false },
+  [Agent.Claude]: { edit: true, warm: true, plan: true },
+  [Agent.Codex]: { edit: false, warm: false, plan: true },
   // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
-  // Claude accounts only.
-  [Agent.Gemini]: { edit: true, warm: false },
-  [Agent.Grok]: { edit: true, warm: false },
-  [Agent.DeepSeek]: { edit: true, warm: false },
-  [Agent.Antigravity]: { edit: true, warm: false },
-  [Agent.Cursor]: { edit: false, warm: false },
+  // Claude accounts only. Plan mode is not offered through the relay (`PLAN_MODE_UNAVAILABLE`).
+  [Agent.Gemini]: { edit: true, warm: false, plan: false },
+  [Agent.Grok]: { edit: true, warm: false, plan: false },
+  [Agent.DeepSeek]: { edit: true, warm: false, plan: false },
+  [Agent.Antigravity]: { edit: true, warm: false, plan: false },
+  // ACP has no plan mode.
+  [Agent.Cursor]: { edit: false, warm: false, plan: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */

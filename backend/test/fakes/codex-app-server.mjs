@@ -166,6 +166,12 @@ async function playTurn(threadId, turnId, steps, input) {
         notify('item/agentMessage/delta', { threadId, turnId, itemId: id, delta });
       }
       completed({ type: 'agentMessage', id, text: step.text, phase: null });
+    } else if (step.plan !== undefined) {
+      // Plan mode's proposed plan: streamed as `item/plan/delta`, whole in its completed item.
+      const id = itemId();
+      started({ type: 'plan', id, text: '' });
+      notify('item/plan/delta', { threadId, turnId, itemId: id, delta: step.plan });
+      completed({ type: 'plan', id, text: step.plan });
     } else if (step.command !== undefined) {
       const id = itemId();
       const base = {

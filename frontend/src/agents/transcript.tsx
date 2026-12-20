@@ -29,13 +29,15 @@ import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { unpackMessage } from '../workspace/queued-message';
 import { FileChange } from './file-change';
 import { InlineText } from './inline-text';
+import { PlanCard } from './plan-card';
 import { asReport, ReportDocument } from './report-document';
 import { SpawnCard } from './spawn-card';
 import { StepRun } from './step-run';
 
-/** One part of a Session's transcript: text, a tool step, a file change, a code block, a question or a Dev tools table. */
+/** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessionId: string | null }) {
   if (part.kind === 'spawn') return sessionId === null ? null : <SpawnCard part={part} sessionId={sessionId} />;
+  if (part.kind === 'plan') return <PlanCard text={part.text} sessionId={sessionId} />;
   if (part.kind === 'result') return <ExpandableResult part={part} />;
   if (part.kind === 'comparison') return <ComparisonView part={part} />;
   if (part.kind === 'text') {

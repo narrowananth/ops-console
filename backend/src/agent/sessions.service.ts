@@ -76,6 +76,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     model: row.model,
     effort: row.effort,
     access_mode: row.accessMode,
+    interaction_mode: row.interactionMode,
     account_id: row.accountId,
     agent: row.agent,
     supports: SUPPORTS[row.agent ?? agentOf(row.model)],
@@ -348,7 +349,7 @@ export class SessionsService {
     };
   }
 
-  /** Model, effort and access mode apply from the Session's next run. */
+  /** Model, effort, Access mode and interaction mode apply from the Session's next run. */
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
     // Every field is checked before any is written.
@@ -371,6 +372,7 @@ export class SessionsService {
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
+      ...(patch.interaction_mode === undefined ? {} : { interactionMode: patch.interaction_mode }),
     };
     if (Object.keys(values).length > 0) return this.write(id, values);
     return row;

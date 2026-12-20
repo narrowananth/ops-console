@@ -9,6 +9,7 @@ export * from './local-databases';
 export * from './local-tools';
 export * from './mcp';
 export * from './monitor';
+export * from './plan';
 export * from './privacy';
 export * from './repos';
 export * from './run-time';

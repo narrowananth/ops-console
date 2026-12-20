@@ -1333,6 +1333,36 @@ export function useOutputFiles(sessionId: string) {
   });
 }
 
+/** Save on a plan card: the plan as a Markdown file in the Session's output folder, listed with its other files. */
+export function useSavePlan(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (markdown: string) =>
+      apiSend('POST', `/sessions/${sessionId}/plan/save`, { markdown }, z.object({ data: outputFileSchema })).then(
+        (body) => body.data,
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.outputs(sessionId) }),
+  });
+}
+
+/** Approve on a plan card: the Session leaves plan mode and the agent carries the plan out. */
+export function useApprovePlan(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (markdown: string) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/plan/approve`,
+        { markdown },
+        z.object({ data: z.object({ message_id: z.string() }) }),
+      ),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+    },
+  });
+}
+
 /**
  * Messages the operator sent that the transcript on disk may not hold yet: the agent writes the line a moment after the
  * run starts, so a read right after the send would take the message off the page. Each waits for the user messages

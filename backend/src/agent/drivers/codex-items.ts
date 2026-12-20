@@ -37,6 +37,8 @@ const mcpCallSchema = z.object({
   error: z.object({ message: z.string() }).nullable(),
 });
 const reasoningSchema = z.object({ type: z.literal('reasoning'), id: z.string(), summary: z.array(z.string()) });
+/** The plan Codex proposed in plan mode; the completed item is the whole plan. */
+const planSchema = z.object({ type: z.literal('plan'), id: z.string(), text: z.string() });
 
 export const itemSchema = z.discriminatedUnion('type', [
   agentMessageSchema,
@@ -45,6 +47,7 @@ export const itemSchema = z.discriminatedUnion('type', [
   fileChangeSchema,
   mcpCallSchema,
   reasoningSchema,
+  planSchema,
 ]);
 
 export type CodexItem = z.infer<typeof itemSchema>;
@@ -107,6 +110,8 @@ export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
       const title = reasoningTitle(item.summary);
       return title === null ? [] : [{ kind: 'step', text: title }];
     }
+    case 'plan':
+      return item.text.trim() === '' ? [] : [{ kind: 'plan', text: item.text.trim() }];
     case 'userMessage':
       return [];
   }
