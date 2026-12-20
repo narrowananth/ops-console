@@ -21,21 +21,23 @@ export async function findCursorAgent(): Promise<CursorCommand | null> {
  * The environment of a `cursor-agent` that runs as one account: the account's folder as its home, its sign-in kept in
  * a file there rather than the login Keychain, so accounts never share one. The commands Cursor runs inherit that home,
  * so the operator's own configuration is named where each tool looks for it: git's, gh's, AWS's, kubectl's, Docker's
- * and npm's, and every tool that reads `XDG_CONFIG_HOME`.
+ * and npm's, and every tool that reads `XDG_CONFIG_HOME`. The account's own Environment, `own`, goes over those; the
+ * home and the sign-in file stay the console's.
  */
-export function cursorEnv(home: string): Record<string, string> {
-  const own = os.homedir();
+export function cursorEnv(home: string, own: Record<string, string> = {}): Record<string, string> {
+  const mine = os.homedir();
   const kept = (name: string, fallback: string) => ({ [name]: process.env[name] ?? fallback });
   return {
+    ...kept('XDG_CONFIG_HOME', path.join(mine, '.config')),
+    ...kept('GIT_CONFIG_GLOBAL', path.join(mine, '.gitconfig')),
+    ...kept('GH_CONFIG_DIR', path.join(mine, '.config', 'gh')),
+    ...kept('AWS_CONFIG_FILE', path.join(mine, '.aws', 'config')),
+    ...kept('AWS_SHARED_CREDENTIALS_FILE', path.join(mine, '.aws', 'credentials')),
+    ...kept('KUBECONFIG', path.join(mine, '.kube', 'config')),
+    ...kept('DOCKER_CONFIG', path.join(mine, '.docker')),
+    ...kept('NPM_CONFIG_USERCONFIG', path.join(mine, '.npmrc')),
+    ...own,
     HOME: home,
     AGENT_CLI_CREDENTIAL_STORE: 'file',
-    ...kept('XDG_CONFIG_HOME', path.join(own, '.config')),
-    ...kept('GIT_CONFIG_GLOBAL', path.join(own, '.gitconfig')),
-    ...kept('GH_CONFIG_DIR', path.join(own, '.config', 'gh')),
-    ...kept('AWS_CONFIG_FILE', path.join(own, '.aws', 'config')),
-    ...kept('AWS_SHARED_CREDENTIALS_FILE', path.join(own, '.aws', 'credentials')),
-    ...kept('KUBECONFIG', path.join(own, '.kube', 'config')),
-    ...kept('DOCKER_CONFIG', path.join(own, '.docker')),
-    ...kept('NPM_CONFIG_USERCONFIG', path.join(own, '.npmrc')),
   };
 }

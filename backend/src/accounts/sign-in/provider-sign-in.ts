@@ -19,6 +19,12 @@ export type ProviderTokens = {
 export type SignInEndpoints = Record<string, string | number>;
 
 /**
+ * What an Agent account adds to the provider's own CLI a sign-in runs (Cursor's): its Program, its Environment and
+ * its Check timeout for the status check (docs/specs/agent-instances.md).
+ */
+export type AccountCli = { program?: string | null; env?: Record<string, string>; timeoutMs?: number };
+
+/**
  * A sign-in waiting on the operator. `url` is the page to open (in this browser for `browser`, anywhere for `link`).
  * `code` is a code the operator enters on that page (a device code). `paste` is true when the operator brings a code
  * or the address the page ended on back to the console, through `submit`.
@@ -41,10 +47,16 @@ export interface ProviderSignIn {
   /** Starts a sign-in; `api_key` takes the key as `apiKey` and resolves `done` once the key is checked. */
   start(
     mode: SignInMode,
-    options: { endpoints?: SignInEndpoints; apiKey?: string; clientSecret?: string; home?: string },
+    options: {
+      endpoints?: SignInEndpoints;
+      apiKey?: string;
+      clientSecret?: string;
+      home?: string;
+      account?: AccountCli;
+    },
   ): Promise<PendingSignIn>;
   /** Ends the account's sign-in where the provider's own CLI keeps it (Cursor's), in the account's folder `home`. */
-  signOut?(options: { endpoints?: SignInEndpoints; home: string }): Promise<void>;
+  signOut?(options: { endpoints?: SignInEndpoints; home: string; account?: AccountCli }): Promise<void>;
   /** New tokens from the refresh token; throws `RefreshRefusedError` when the account must sign in again. */
   refresh?(
     tokens: ProviderTokens,

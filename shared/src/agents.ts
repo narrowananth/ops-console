@@ -153,9 +153,11 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
  * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
  * (`model/list`), DeepSeek's and xAI's (`GET /models`), Code Assist's for Gemini (`retrieveUserQuota`) and
  * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it) and Cursor's (its CLI's list, each
- * id with `cursor-` before it). No id matches two.
+ * id with `cursor-` before it), and a Custom model's, shaped like its agent's own (`claude-` for Claude Code). No id
+ * matches two.
  */
 const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
+  { pattern: /^claude-/i, agent: Agent.Claude },
   { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
   { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
   { pattern: /^grok-/i, agent: Agent.Grok },
@@ -947,7 +949,44 @@ const usageErrorSchema = z.object({
 
 export type UsageError = z.infer<typeof usageErrorSchema>;
 
+/** The bounds of an account's Check timeout, in seconds. */
+export const CHECK_TIMEOUT_MIN_S = 5;
+export const CHECK_TIMEOUT_MAX_S = 300;
+/** An Environment variable's name: as t3code takes it, a shell name of at most 128 characters. */
+export const ACCOUNT_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const ACCOUNT_VARIABLE_NAME_MAX = 128;
+
+/** The agents whose CLI the console runs from the login PATH, so an account may name its own Program. */
+export const PROGRAM_AGENTS: readonly Agent[] = [Agent.Cursor];
+
+/**
+ * The prefix the console puts before an agent's model ids, which the agent itself does not take. A Custom model is
+ * typed without it.
+ */
+export const MODEL_PREFIX: Partial<Record<Agent, string>> = {
+  [Agent.Cursor]: 'cursor-',
+  [Agent.Antigravity]: 'antigravity-',
+};
+
+/** What one Agent account runs with beyond its sign-in. Empty, the agent's defaults (docs/specs/agent-instances.md). */
+export const accountSettingsSchema = z.object({
+  /** An absolute path to the agent's CLI; null runs the one on the login PATH. */
+  program: z.string().nullable(),
+  /** Seconds; null keeps each check's own wait. */
+  check_timeout_s: z.number().int().nullable(),
+  /** `value` is null for a secret: it stays in the Keychain. */
+  variables: z.array(z.object({ name: z.string(), secret: z.boolean(), value: z.string().nullable() })),
+  /** `id` as the picker sends it, with the console's prefix where the agent has one. */
+  models: z.array(z.object({ id: z.string(), name: z.string().nullable(), efforts: z.array(z.enum(Effort)) })),
+});
+
+export type AccountSettings = z.infer<typeof accountSettingsSchema>;
+
+export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = { program: null, check_timeout_s: null, variables: [], models: [] };
+
 export const claudeAccountSchema = z.object({
+  /** Program, Check timeout, Custom models and Environment. */
+  settings: accountSettingsSchema.default(EMPTY_ACCOUNT_SETTINGS),
   id: z.string(),
   /** The agent the account runs. */
   agent: z.enum(Agent),
@@ -992,8 +1031,46 @@ export const startLoginSchema = z.object({
   client_secret: z.string().trim().min(1).max(512).optional(),
 });
 
-/** `PATCH /agent-accounts/:id` */
-export const accountPatchSchema = z.object({ enabled: z.boolean() });
+/** `PATCH /agent-accounts/:id`: any of the fields; null clears Program or Check timeout. */
+export const accountPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    program: z.string().trim().min(1).max(1024).nullable().optional(),
+    check_timeout_s: z
+      .number()
+      .int()
+      .min(CHECK_TIMEOUT_MIN_S)
+      .max(CHECK_TIMEOUT_MAX_S)
+      .nullable()
+      .optional(),
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), 'nothing to change');
+
+/** `PUT /agent-accounts/:id/variables/:name` */
+export const accountVariablePutSchema = z.object({
+  value: z.string().min(1).max(32_768),
+  secret: z.boolean(),
+});
+
+/** The `:name` of `/agent-accounts/:id/variables/:name`. */
+export const accountVariableNameSchema = z
+  .string()
+  .max(ACCOUNT_VARIABLE_NAME_MAX)
+  .regex(ACCOUNT_VARIABLE_NAME, 'a name is letters, digits and _, and does not start with a digit');
+
+/** `PUT /agent-accounts/:id/models`: the account's whole list of Custom models. */
+export const accountModelsPutSchema = z.object({
+  models: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(100),
+        name: z.string().trim().min(1).max(100).nullable().default(null),
+        efforts: z.array(z.enum(Effort)).min(1).nullable().default(null),
+      }),
+    )
+    .max(100)
+    .refine((models) => new Set(models.map((one) => one.id)).size === models.length, 'a model id appears once'),
+});
 
 /** `POST /agent-accounts/:id/logins/code`: the code Anthropic showed, or the address of the page it showed it on. */
 export const signInCodeSchema = z.object({ code: z.string().trim().min(1).max(4096) });
@@ -1051,6 +1128,10 @@ export const agentModelSchema = z.object({
   agent: z.enum(Agent),
   name: z.string(),
   efforts: z.array(z.enum(Effort)),
+  /** A Custom model an Agent account lists. */
+  custom: z.boolean().optional(),
+  /** For a Custom model, the accounts that list it; a Session on it runs only on those. */
+  account_ids: z.array(z.string()).nullable().optional(),
 });
 
 export type AgentModel = z.infer<typeof agentModelSchema>;

@@ -37,6 +37,7 @@ import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
+import { runnable } from '../../accounts/account-settings';
 import { cursorEnv, findCursorAgent } from './cursor-cli';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -175,7 +176,15 @@ export class CursorDriver implements AgentDriver {
     if (kind?.refresh && run.workingDir === kind.workingDir(session)) await kind.refresh(session);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     run.error = undefined;
-    const cli = this.config.cursor ?? (await findCursorAgent());
+    // The account's own Program first (docs/specs/agent-instances.md), else the one on the login PATH.
+    if (account.program !== null && !(await runnable(account.program))) {
+      run.failure = `${account.label}'s Program, ${account.program}, is not there or does not run: fix it in the account's settings`;
+      return 'upstream_failed';
+    }
+    const cli =
+      account.program !== null
+        ? { command: account.program, args: [] }
+        : (this.config.cursor ?? (await findCursorAgent()));
     if (cli === null) {
       run.failure =
         "Cursor's CLI, cursor-agent, is not installed: install it from the Cursor card in Settings › Accounts";
@@ -197,7 +206,7 @@ export class CursorDriver implements AgentDriver {
     const server = StdioRpc.spawn(
       cli.command,
       [...cli.args, 'acp'],
-      cursorEnv(account.configDir),
+      cursorEnv(account.configDir, await this.accounts.envFor(account)),
       "Cursor's ACP server",
       true,
     );
@@ -231,7 +240,7 @@ export class CursorDriver implements AgentDriver {
       }
       const opened = await this.session(run, server, session, offered, state, capabilities?.loadSession !== false);
       sessionId = opened.id;
-      await this.useModel(run, server, sessionId, session.model);
+      if (!(await this.useModel(run, server, sessionId, session.model))) return 'upstream_failed';
       if (run.stopped) return 'stopped';
       const text = opened.fresh ? await this.opening(run, session, consoleTools.setup, prompt) : prompt;
       const ended = await Promise.race([
@@ -310,16 +319,24 @@ export class CursorDriver implements AgentDriver {
     return { id: created.sessionId, fresh: true };
   }
 
-  /** Picks the Session's model; `cursor-auto` leaves Cursor's own pick. A model Cursor refuses is said and passed by. */
-  private async useModel(run: Run, server: StdioRpc, sessionId: string, model: string): Promise<void> {
+  /**
+   * Picks the Session's model; `cursor-auto` leaves Cursor's own pick. A model Cursor refuses is said and passed by,
+   * except a Custom model: the operator asked for that one, so the run fails with Cursor's words.
+   */
+  private async useModel(run: Run, server: StdioRpc, sessionId: string, model: string): Promise<boolean> {
     const modelId = model.replace(/^cursor-/, '');
-    if (modelId === 'auto') return;
+    if (modelId === 'auto') return true;
     try {
       await server.request('session/set_model', { sessionId, modelId });
     } catch (error) {
       if (!(error instanceof RpcError)) throw error;
+      if (this.accounts.isCustomModel(model)) {
+        run.error = { message: error.message, code: 'model_not_found' };
+        return false;
+      }
       this.addPart(run, { kind: 'step', text: `Cursor did not take ${modelId}; it picks the model` });
     }
+    return true;
   }
 
   /**

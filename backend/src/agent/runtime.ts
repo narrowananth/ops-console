@@ -369,7 +369,7 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     driver.warm?.(session, (options) =>
-      this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session)).id, {
+      this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session), session.model).id, {
         onFinish: null,
         onPart: null,
         options,
@@ -660,14 +660,14 @@ export class AgentRuntime implements OnModuleDestroy {
     if (!kind) throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session cannot run`);
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
-    const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow());
+    const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {
       this.moveSession(sessionId, carrier);
       return this.begin(sessionId, text, onFinish, onPart, options);
     }
     // A spare process `warm` started for the Session serves the message; its run takes the message's fields.
     const spare = onFinish === null ? (this.driverFor(session).takeWarm?.(sessionId) ?? null) : null;
-    const made = this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session)).id, {
+    const made = this.newRun(session, kind, this.accounts.forRun(this.agentOfSession(session), session.model).id, {
       onFinish,
       onPart,
       options,
@@ -1130,14 +1130,15 @@ export class AgentRuntime implements OnModuleDestroy {
         // longer works resumes on the next signed-in account (Behavior 26a). Through CLIProxy a Claude Code limit or
         // refused key is CLIProxy's to handle: no account switch, no account signed out.
         const agent = this.agentOfSession(this.sessions.get(run.sessionId));
+        const model = this.sessions.get(run.sessionId).model;
         // Through CLIProxy every agent's limit and refused key is CLIProxy's to handle.
         const proxied = this.cliProxy.enabled();
         let next = proxied
           ? null
           : result === ErrorCode.RateLimited
-            ? await this.accounts.switchAfterRejection(tried, agent)
+            ? await this.accounts.switchAfterRejection(tried, agent, model)
             : result === ErrorCode.Unauthorized && agent === Agent.Claude
-              ? this.accounts.signInFailed(account.id)
+              ? this.accounts.signInFailed(account.id, model)
               : null;
         const limited = result === ErrorCode.RateLimited && !proxied;
         // Every account of the agent refused (a harness agent's, by its provider through the relay) or signed out (a
@@ -1147,10 +1148,10 @@ export class AgentRuntime implements OnModuleDestroy {
           next === null &&
           ((result === ErrorCode.UpstreamFailed &&
             HARNESS_AGENTS.includes(agent) &&
-            !this.accounts.anyUsable(this.relay.refusedNow(), agent)) ||
+            !this.accounts.anyUsable(this.relay.refusedNow(), agent, model)) ||
             (result === ErrorCode.Unauthorized &&
               agent !== Agent.Claude &&
-              !this.accounts.anyUsable(new Set([...tried, ...this.relay.refusedNow()]), agent)));
+              !this.accounts.anyUsable(new Set([...tried, ...this.relay.refusedNow()]), agent, model)));
         if ((limited || refusedAll) && next === null) {
           next = await this.accounts.switchAcross(new Set([...tried, ...this.relay.refusedNow()]), agent);
         }

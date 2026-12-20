@@ -296,6 +296,8 @@ export class CodexDriver implements AgentDriver {
           ]),
     ];
     const env = {
+      // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+      ...(await this.accounts.envFor(account)),
       ...mcp.env,
       ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),
       ...(bridge === null

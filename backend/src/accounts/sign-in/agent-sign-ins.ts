@@ -9,6 +9,7 @@ import { CURSOR_SIGN_IN } from './cursor';
 import { DEEPSEEK_SIGN_IN } from './deepseek';
 import { GEMINI_SIGN_IN } from './gemini';
 import {
+  type AccountCli,
   type PendingSignIn,
   PortBusyError,
   type ProviderSignIn,
@@ -56,8 +57,11 @@ const clientKeyOf = (agent: Agent) => `oauth-client:${agent}`;
 /** What the operator gave with a sign-in: an API key, or the OAuth client secret entered once. */
 export type SignInGiven = { apiKey?: string | undefined; clientSecret?: string | undefined };
 
-/** What a sign-in is given besides: the account's folder, where Cursor's CLI keeps its sign-in. */
-type SignInAt = SignInGiven & { home?: string };
+/**
+ * What a sign-in is given besides: the account's folder, where Cursor's CLI keeps its sign-in, and the account's own
+ * Program, Environment and Check timeout for that CLI.
+ */
+type SignInAt = SignInGiven & { home?: string; account?: AccountCli };
 
 /**
  * The sign-ins the console runs itself, ported from CLIProxyAPI (Gemini from Gemini CLI): a sign-in waiting on the
@@ -113,6 +117,7 @@ export class AgentSignIns {
         ...(apiKey ? { apiKey } : {}),
         ...(clientSecret ? { clientSecret } : {}),
         ...(given.home ? { home: given.home } : {}),
+        ...(given.account ? { account: given.account } : {}),
       });
       this.pending.set(accountId, started);
       return started;
@@ -182,9 +187,9 @@ export class AgentSignIns {
   }
 
   /** Signs the account out where its provider's CLI keeps the sign-in (Cursor's, in `home`), then drops its tokens. */
-  async signOut(agent: ConsoleAgent, accountId: string, home: string): Promise<void> {
+  async signOut(agent: ConsoleAgent, accountId: string, home: string, account: AccountCli = {}): Promise<void> {
     await FLOWS[agent]
-      .signOut?.({ home, ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}) })
+      .signOut?.({ home, account, ...(this.endpoints[agent] ? { endpoints: this.endpoints[agent] } : {}) })
       .catch(() => {});
     await this.drop(agent, accountId);
   }

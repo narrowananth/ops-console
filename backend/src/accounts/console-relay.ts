@@ -430,7 +430,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
     // As CLIProxy does: the request goes on the account the switching rules hold, and moves on to the next account when
     // Anthropic refuses that one's sign-in or it is at its limit, each account tried once. The run stays in the home.
-    const tried = new Set<string>();
+    // A request on a Custom model goes only on the accounts that list it.
+    const asked = this.accounts.anyCustomModel()
+      ? (safeJson(body.toString('utf8')) as { model?: unknown } | null)?.model
+      : undefined;
+    const tried = this.accounts.notServing(typeof asked === 'string' ? asked : undefined);
     let account = this.pick(tried);
     if (account === null)
       return deny(response, 401, 'authentication_error', 'no Claude account is signed in and enabled');

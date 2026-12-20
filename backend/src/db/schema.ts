@@ -99,12 +99,60 @@ export const claudeAccounts = sqliteTable(
     usageSeenAt: text('usage_seen_at'),
     lastCheckedAt: text('last_checked_at'),
     createdAt: text('created_at').notNull().default(nowIso),
+    /** The account's own Program: an absolute path; null runs the agent's CLI from the login PATH. */
+    program: text(),
+    /** The account's Check timeout in seconds; null keeps each check's own wait. */
+    checkTimeoutS: integer('check_timeout_s'),
   },
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
     check('claude_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
+    check(
+      'claude_accounts_check_timeout',
+      sql`${table.checkTimeoutS} IS NULL OR ${table.checkTimeoutS} BETWEEN 5 AND 300`,
+    ),
     index('claude_accounts_agent_idx').on(table.agent, table.position),
   ],
+);
+
+/** An Agent account's Environment variables. A secret's value is in the Keychain (`account-variable:<id>:<name>`). */
+export const accountVariables = sqliteTable(
+  'account_variables',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => claudeAccounts.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    /** Null for a secret. */
+    value: text(),
+    secret: bool('secret').notNull().default(false),
+    position: integer().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.name] }),
+    check('account_variables_secret_bool', sql`${table.secret} IN (0, 1)`),
+    check(
+      'account_variables_secret_value',
+      sql`(${table.secret} = 1 AND ${table.value} IS NULL) OR (${table.secret} = 0 AND ${table.value} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/** An Agent account's Custom models. */
+export const accountModels = sqliteTable(
+  'account_models',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => claudeAccounts.id, { onDelete: 'cascade' }),
+    /** The id as the picker sends it, with the console's prefix where the agent has one. */
+    model: text().notNull(),
+    name: text(),
+    /** JSON array of Effort; null for the agent's efforts. */
+    efforts: text(),
+    position: integer().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.model] }), index('account_models_model_idx').on(table.model)],
 );
 
 /**

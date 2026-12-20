@@ -34,6 +34,12 @@ export enum ErrorCode {
   PortBusy = 'port_busy',
   /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
   ClientSecretMissing = 'client_secret_missing',
+  /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
+  InvalidProgram = 'invalid_program',
+  /** An account's Environment names a variable the console sets itself. */
+  ReservedVariable = 'reserved_variable',
+  /** A Custom model id that is already one of the agent's models. */
+  ModelExists = 'model_exists',
 }
 
 export const errorBodySchema = z.object({

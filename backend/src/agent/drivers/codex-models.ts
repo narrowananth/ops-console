@@ -150,9 +150,14 @@ export class CodexModels {
     const key = createHash('sha256').update(tokens.access_token).digest('hex');
     const kept = this.kept.get(account.id);
     if (kept && kept.key === key && Date.now() - kept.at < CATALOG_TTL_MS) return kept.models;
+    const waitMs = this.accounts.checkWaitMs(account, CATALOG_WAIT_MS);
     const read = await within(
-      this.read({ accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan }),
-      CATALOG_WAIT_MS,
+      this.read(
+        { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan },
+        await this.accounts.envFor(account),
+        waitMs,
+      ),
+      waitMs,
     );
     if (read === null || read.length === 0) {
       this.logger.debug(`Codex models of "${account.label}" not read; listing the console's own`);
@@ -169,10 +174,10 @@ export class CodexModels {
     else this.kept.delete(accountId);
   }
 
-  private async read(tokens: ChatgptTokens): Promise<CodexModel[]> {
-    const server = CodexAppServer.start(this.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+  private async read(tokens: ChatgptTokens, env: Record<string, string>, waitMs: number): Promise<CodexModel[]> {
+    const server = CodexAppServer.start(this.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH], env);
     // A read that hangs ends with the wait, not with the daemon.
-    setTimeout(() => server.close(), CATALOG_WAIT_MS).unref();
+    setTimeout(() => server.close(), waitMs).unref();
     try {
       await openSession(server, tokens);
       return await readCatalog(server);
