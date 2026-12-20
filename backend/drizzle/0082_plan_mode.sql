@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `interaction_mode` text DEFAULT 'default' NOT NULL;

@@ -10,6 +10,7 @@ import {
   FailureClass,
   type FollowUp,
   HARNESS_AGENTS,
+  InteractionMode,
   type Message,
   type Part,
   type QueuedMessage,
@@ -745,6 +746,11 @@ export class AgentRuntime implements OnModuleDestroy {
       messageId: crypto.randomUUID(),
       accountId,
       accessMode: session.accessMode,
+      // Plan mode is for the operator's own messages; a Trigger, a Verification or a PR Round runs as usual.
+      interactionMode:
+        onFinish === null && (options.purpose ?? RunPurpose.Chat) === RunPurpose.Chat && !options.readOnly
+          ? session.interactionMode
+          : InteractionMode.Default,
       workingDir: options.cwd ?? kind.workingDir(session),
       lines: options.lines ?? null,
       skills: options.skills ?? [],

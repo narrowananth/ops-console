@@ -201,6 +201,27 @@ export enum AccessMode {
   Full = 'full',
 }
 
+/**
+ * How the agent works through the Session's next turns, beside its Access mode: `plan` reads and proposes a plan
+ * without changing anything; `default` works as usual.
+ */
+export enum InteractionMode {
+  Default = 'default',
+  Plan = 'plan',
+}
+
+/** The text an approved plan goes back to the agent with, in `default` mode (t3code's own words). */
+export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = 'PLEASE IMPLEMENT THIS PLAN:\n';
+
+/** Why Plan is off for an agent whose driver has no plan mode; the composer shows it on the disabled switch. */
+export const PLAN_MODE_UNAVAILABLE: Partial<Record<Agent, string>> = {
+  [Agent.Cursor]: 'Cursor runs through ACP, which has no plan mode.',
+  [Agent.Gemini]: 'Google Gemini runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.Grok]: 'Grok runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.DeepSeek]: 'DeepSeek runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.Antigravity]: 'Antigravity runs on Claude Code through the Console relay, which offers no plan mode for it.',
+};
+
 export enum SessionState {
   Idle = 'idle',
   Working = 'working',
@@ -364,6 +385,8 @@ export const partSchema = z.discriminatedUnion('kind', [
     multi_select: z.boolean().default(false),
     options: z.array(z.object({ label: z.string(), description: z.string().default('') })),
   }),
+  /** The plan the agent proposed in plan mode, as Markdown: the Session page draws it as a plan card. */
+  z.object({ kind: z.literal('plan'), text: z.string() }),
   /** The agent's `spawn_sessions` call: the Repos and tasks it asked to start, and the call's id the children carry. */
   z.object({
     kind: z.literal('spawn'),
@@ -481,14 +504,16 @@ export const sessionSchema = z.object({
   model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
+  /** Plan or default; applies from the Session's next run, on an agent whose driver has plan mode. */
+  interaction_mode: z.enum(InteractionMode).default(InteractionMode.Default),
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
   /**
-   * What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), the warm start, and how
+   * What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), the warm start, plan mode, and how
    * a Steer reaches its running turn: `native` in the turn, `restart` by stopping the run and starting it with the message.
    */
-  supports: z.object({ edit: z.boolean(), warm: z.boolean(), steer: z.enum(['native', 'restart']) }),
+  supports: z.object({ edit: z.boolean(), warm: z.boolean(), steer: z.enum(['native', 'restart']), plan: z.boolean().default(false) }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -763,6 +788,7 @@ export const sessionPatchSchema = z
     model: modelIdSchema.optional(),
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
+    interaction_mode: z.enum(InteractionMode).optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
     extra_repo_ids: z.array(z.string().min(1)).max(50).optional(),
     /** False is Never: auto-settle leaves this Session alone. */
@@ -771,6 +797,11 @@ export const sessionPatchSchema = z
   .strict();
 
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
+
+/** `POST /sessions/:id/plan/approve` and `POST /sessions/:id/plan/save`: the plan as the card holds it, edits included. */
+export const planBodySchema = z.object({ markdown: z.string().trim().min(1) }).strict();
+
+export type PlanBody = z.infer<typeof planBodySchema>;
 
 /**
  * A message the operator sends, or the edit of their last one: the text with its attached files listed in it

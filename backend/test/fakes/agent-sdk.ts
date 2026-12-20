@@ -702,9 +702,10 @@ export class FakeAgentSdk implements AgentSdk {
   }
 
   private asks(mode: string, step: { tool: string; classifierAsks?: boolean }): boolean {
-    if (step.tool === 'AskUserQuestion') return true;
+    if (step.tool === 'AskUserQuestion' || step.tool === 'ExitPlanMode') return true;
     if (READS.has(step.tool)) return false;
-    if (mode === 'default') return true;
+    // Plan mode sends every write and command to the callback.
+    if (mode === 'default' || mode === 'plan') return true;
     if (mode === 'acceptEdits') return !EDITS.has(step.tool);
     if (mode === 'auto') return step.classifierAsks === true;
     return false;

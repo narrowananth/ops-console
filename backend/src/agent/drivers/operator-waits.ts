@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AccessMode, ApprovalStatus, SessionState } from '@ops-console/shared';
+import { AccessMode, ApprovalStatus, InteractionMode, SessionState } from '@ops-console/shared';
 import { type ApprovalRequest, ApprovalsService, type Decision } from '../../action-log/approvals.service';
 import { RunStepsLog } from '../run-steps';
 import type { Run } from '../runs';
@@ -31,9 +31,13 @@ export class OperatorWaits {
     return text;
   }
 
-  /** An Approval for an edit or a command the Session's Access mode asks about; Full access asks about nothing. */
+  /**
+   * An Approval for an edit or a command the Session's Access mode asks about. Full access asks about nothing, except in
+   * plan mode, where whatever the agent asks about reaches the operator (ADR 0006).
+   */
   async ask(run: Run, request: ApprovalRequest, stepId: string): Promise<Decision> {
-    if (run.accessMode === AccessMode.Full) return ApprovalStatus.Approved;
+    if (run.accessMode === AccessMode.Full && run.interactionMode !== InteractionMode.Plan)
+      return ApprovalStatus.Approved;
     const since = Date.now();
     run.waitingSince ??= since;
     run.waits++;

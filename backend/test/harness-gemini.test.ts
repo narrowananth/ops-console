@@ -1,4 +1,4 @@
-import { AccessMode, Agent, Model } from '@ops-console/shared';
+import { AccessMode, Agent, InteractionMode, Model } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
@@ -81,6 +81,16 @@ const geminiSession = (daemon: AgentDaemon, model: string = Model.Gemini31Pro) =
 const tokenOf = (seen: Seen) => String(seen.headers.authorization).replace('Bearer ', '');
 
 describe('Google Gemini through the Claude Code harness', () => {
+  it('runs a Session left in plan mode as usual: the harness has no plan mode', async () => {
+    const { daemon } = await start();
+    await addGemini(daemon, 'g-plan');
+    daemon.sdk.script({ text: 'ok' });
+    const id = geminiSession(daemon);
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan it');
+    expect(daemon.sdk.calls[0]?.options.permissionMode).toBe('bypassPermissions');
+  });
+
   it("runs a Session through the relay: Code Assist with the Google token and the account's project, the answer back as Anthropic's, a tool round trip", async () => {
     const { daemon, google, anthropic } = await start();
     const accountId = await addGemini(daemon, 'g-one');

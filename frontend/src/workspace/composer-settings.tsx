@@ -1,4 +1,14 @@
-import { AccessMode, AGENT_NAME, type Agent, agentOf, Effort, type Model, type Session } from '@ops-console/shared';
+import {
+  AccessMode,
+  AGENT_NAME,
+  type Agent,
+  agentOf,
+  Effort,
+  InteractionMode,
+  type Model,
+  PLAN_MODE_UNAVAILABLE,
+  type Session,
+} from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
 import { AGENT_BRAND } from '../components/ui/brand-icon';
@@ -56,7 +66,8 @@ const DefaultTag = () => (
 /**
  * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a rail of the agents that can run
  * Sessions and have a signed-in account (a model of another agent moves the Session there from its next run), the chosen agent's
- * models with a search, the efforts the Session's model takes as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
+ * models with a search, the efforts the Session's model takes as Reasoning, and in the footer the Plan switch beside the
+ * Access mode chip. Plan is off, with the reason, on an agent with no plan mode. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
 export function ComposerSettings({ session }: { session: Session }) {
@@ -88,6 +99,10 @@ export function ComposerSettings({ session }: { session: Session }) {
   const mine = offered.filter((one) => one.agent === shown && !one.disabled);
   const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
+  const planning = session.interaction_mode === InteractionMode.Plan;
+  const noPlan = session.supports.plan
+    ? null
+    : (PLAN_MODE_UNAVAILABLE[current] ?? `${AGENT_NAME[current]} has no plan mode.`);
 
   useEffect(() => {
     if (!open) return;
@@ -131,7 +146,7 @@ export function ComposerSettings({ session }: { session: Session }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Model, effort and access"
-        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}. A change applies from the Session's next run.`}
+        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''} A change applies from the Session's next run.`}
         onClick={() => {
           setQuery('');
           setOpen((now) => !now);
@@ -144,6 +159,11 @@ export function ComposerSettings({ session }: { session: Session }) {
         <span className="min-w-0 truncate">
           {modelShortName(session.model, named)} {effort?.label ?? session.effort}
         </span>
+        {planning && (
+          <span className="flex-none rounded-full bg-accent-100 px-1.5 text-xs font-semibold text-accent-700">
+            Plan
+          </span>
+        )}
       </button>
       {open && (
         <div
@@ -315,7 +335,30 @@ export function ComposerSettings({ session }: { session: Session }) {
                 <p className="m-0 text-xs text-neutral-700">{mode?.description}</p>
               </div>
             )}
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={planning && noPlan === null}
+                disabled={noPlan !== null}
+                title={
+                  noPlan ??
+                  (planning
+                    ? 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing. Click to work as usual.'
+                    : 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing.')
+                }
+                onClick={() =>
+                  update.mutate({ interaction_mode: planning ? InteractionMode.Default : InteractionMode.Plan })
+                }
+                className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 px-2.5 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  planning && noPlan === null
+                    ? 'bg-accent-100 font-semibold text-accent-700 hover:bg-accent-200'
+                    : 'bg-neutral-200 text-text hover:bg-neutral-300'
+                }`}
+              >
+                Plan
+                {noPlan !== null && <span className="sr-only">: {noPlan}</span>}
+              </button>
               <button
                 type="button"
                 aria-expanded={accessOpen}

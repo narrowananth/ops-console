@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Effort, Model, type WsEvent } from '@ops-console/shared';
+import { AccessMode, Agent, Effort, InteractionMode, Model, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
@@ -172,6 +172,34 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(answered?.result).toEqual({ decision: 'accept' });
     const [started] = await codex.sent('thread/start');
     expect(started?.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'workspace-write' });
+  });
+
+  it('names the Session interaction mode on every turn, and shows the plan Codex proposed as a plan part', async () => {
+    const { daemon, codex } = await start();
+    const plan = '# Ship it\n\n1. Build.\n2. Release.';
+    await codex.script([[{ plan }], [{ text: 'Shipped.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan the release');
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as { parts: object[] }[];
+    expect(messages.at(-1)?.parts).toEqual([{ kind: 'plan', text: plan }]);
+
+    await api(daemon).post(`/sessions/${id}/plan/approve`, { markdown: plan });
+    await until(
+      async () => (await codex.sent('turn/start')).length,
+      (count) => count === 2,
+      'the approved turn',
+    );
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const turns = await codex.sent('turn/start');
+    expect(turns.map((one) => one.params?.collaborationMode)).toEqual([
+      { mode: 'plan', settings: { model: Model.GptAstra, reasoning_effort: turns[0]?.params?.effort } },
+      { mode: 'default', settings: { model: Model.GptAstra, reasoning_effort: turns[1]?.params?.effort } },
+    ]);
   });
 
   it('interrupts the turn on Stop', async () => {

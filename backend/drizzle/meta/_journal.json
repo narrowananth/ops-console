@@ -575,6 +575,13 @@
       "when": 1797799152206,
       "tag": "0081_turn_checkpoints",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1797798767299,
+      "tag": "0082_plan_mode",
+      "breakpoints": true
     }
   ]
 }

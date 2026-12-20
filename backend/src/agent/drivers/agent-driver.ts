@@ -33,6 +33,8 @@ export type DriverSupport = {
    * take one; `restart` by stopping the run and starting the next with the message.
    */
   steer: 'native' | 'restart';
+  /** Plan mode: the agent reads and proposes a plan, changes nothing, and the plan reaches the operator as a card. */
+  plan: boolean;
 };
 
 /**
@@ -69,15 +71,15 @@ export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: st
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
-  [Agent.Claude]: { edit: true, warm: true, steer: 'native' },
-  [Agent.Codex]: { edit: false, warm: false, steer: 'native' },
+  [Agent.Claude]: { edit: true, warm: true, steer: 'native', plan: true },
+  [Agent.Codex]: { edit: false, warm: false, steer: 'native', plan: true },
   // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
   // Claude accounts only.
-  [Agent.Gemini]: { edit: true, warm: false, steer: 'native' },
-  [Agent.Grok]: { edit: true, warm: false, steer: 'native' },
-  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native' },
-  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native' },
-  [Agent.Cursor]: { edit: false, warm: false, steer: 'restart' },
+  [Agent.Gemini]: { edit: true, warm: false, steer: 'native', plan: false },
+  [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false },
+  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false },
+  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native', plan: false },
+  [Agent.Cursor]: { edit: false, warm: false, steer: 'restart', plan: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */

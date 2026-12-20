@@ -7,6 +7,7 @@ import {
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
+  InteractionMode,
   type LogSource,
   type Message,
   type Part,
@@ -171,6 +172,8 @@ export class CursorDriver implements AgentDriver {
   }
 
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
+    // ACP has no plan mode: the run works as usual (`PLAN_MODE_UNAVAILABLE`).
+    run.interactionMode = InteractionMode.Default;
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
     if (kind?.prepare && run.workingDir === kind.workingDir(session)) await kind.prepare(session);
