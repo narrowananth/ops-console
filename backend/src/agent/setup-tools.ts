@@ -129,6 +129,8 @@ export interface SetupTools {
   plan(sessionId: string, call: SetupCall): ToolPlan;
   /** Runs the call. A secret in the answer is a `{{secret:<n>}}` placeholder: only the daemon holds the value. */
   run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown>;
+  /** Keeps a secret the operator typed in a Masked field for the Session; returns its `{{secret:<n>}}` placeholder. */
+  keepSecret(sessionId: string, value: string): string;
 }
 
 /** Where database apps keep their saved connections on each OS, for the agent to look when the operator names none. */

@@ -14,6 +14,8 @@ import {
   type Message,
   type Part,
   type QueuedMessage,
+  type QuestionAnswers,
+  type QuestionRequest,
   RunOutcome,
   RunPurpose,
   runsOnClaudeCode,
@@ -59,13 +61,14 @@ import {
   type RepoJoiner,
   type SessionSpawner,
 } from './pull-request-tool';
+import { checkAnswers } from './questions';
 import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf } from './run-failure';
 import { activityOf } from './run-insight';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
-import { type Run, RunRegistry, type RunSummary } from './runs';
+import { type OpenQuestion, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
 import type { BrowserTools, ProcessTools } from './session-tools';
@@ -303,7 +306,6 @@ export class AgentRuntime implements OnModuleDestroy {
     this.closing = true;
     for (const run of this.runs.all()) {
       run.abort.abort();
-      run.answer?.('');
     }
     await Promise.race([
       Promise.allSettled([...this.executing]),
@@ -488,8 +490,8 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Starts a run, or answers the agent's open question. The reply streams as `session.output` under the returned
-   * message id.
+   * Starts a run. The reply streams as `session.output` under the returned message id. A run waiting on an Agent
+   * question is still going: the question is answered in its panel, not by a message.
    */
   send(sessionId: string, text: string, picked?: SkillRef, extra: RunOptions = {}): { message_id: string } {
     const session = this.sessions.get(sessionId);
@@ -498,11 +500,6 @@ export class AgentRuntime implements OnModuleDestroy {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
     refuseArchived(session, 'messages');
-    const current = this.runs.get(sessionId);
-    if (current?.answer) {
-      current.answer(text);
-      return { message_id: current.messageId };
-    }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
     // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
     const repoIds =
@@ -767,7 +764,7 @@ export class AgentRuntime implements OnModuleDestroy {
       toolRows: new Map(),
       toolAgents: new Map(),
       said: [],
-      answer: null,
+      questions: new Map(),
       waits: 0,
       createdAt: new Date().toISOString(),
       onFinish,
@@ -812,8 +809,8 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Ends the Session's run where it is: the SDK query aborts, its pending Approvals expire, and the Session goes back
-   * to `idle`. Refused with `invalid_state` when no run is going. A paused run ends the same way, and its tray entry
+   * Ends the Session's run where it is: the SDK query aborts, its pending Approvals expire, its Agent questions end
+   * unanswered, and the Session goes back to `idle`. Refused with `invalid_state` when no run is going. A paused run ends the same way, and its tray entry
    * offers Play.
    */
   stop(sessionId: string, paused = false): void {
@@ -824,8 +821,41 @@ export class AgentRuntime implements OnModuleDestroy {
     run.paused = paused;
     run.abort.abort();
     this.approvals.expirePending(sessionId);
-    // An open question would hold the permission prompt forever; the aborted query ignores the answer.
-    run.answer?.('');
+  }
+
+  /** The Agent questions the Session's run waits on, oldest first. None once the run ends. */
+  questions(sessionId: string): QuestionRequest[] {
+    this.sessions.get(sessionId);
+    return [...(this.runs.get(sessionId)?.questions.values() ?? [])].map((open) => open.request);
+  }
+
+  /**
+   * The operator's answers to one Agent question, one per question. A secret answer is kept in the daemon and the agent
+   * gets its Secret placeholder.
+   */
+  answerQuestion(sessionId: string, requestId: string, answers: QuestionAnswers): void {
+    const open = this.openQuestion(sessionId, requestId);
+    const checked = checkAnswers(open.request.questions, answers);
+    const setup = this.tools.setupTools;
+    for (const question of open.request.questions) {
+      if (!question.secret) continue;
+      if (!setup) throw new ApiError(409, ErrorCode.InvalidState, 'this Session cannot keep a secret');
+      checked[question.id] = (checked[question.id] ?? []).map((value) => setup.keepSecret(sessionId, value));
+    }
+    open.settle(checked);
+  }
+
+  /** Ends one Agent question without an answer: the agent is told the operator dismissed it, and carries on. */
+  dismissQuestion(sessionId: string, requestId: string): void {
+    this.openQuestion(sessionId, requestId).settle(null);
+  }
+
+  private openQuestion(sessionId: string, requestId: string): OpenQuestion {
+    this.sessions.get(sessionId);
+    const open = this.runs.get(sessionId)?.questions.get(requestId);
+    if (!open)
+      throw new ApiError(404, ErrorCode.NotFound, 'no such question: it was answered, dismissed or its run ended');
+    return open;
   }
 
   /**
@@ -1361,7 +1391,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const silence = this.config.silenceMs ?? SILENCE_MS;
     const timer = setInterval(
       () => {
-        if (Date.now() - run.lastMessageAt < silence || run.waits > 0 || run.answer !== null || run.background > 0) {
+        if (Date.now() - run.lastMessageAt < silence || run.waits > 0 || run.questions.size > 0 || run.background > 0) {
           return;
         }
         if (this.steps.hasOpen(run)) return;

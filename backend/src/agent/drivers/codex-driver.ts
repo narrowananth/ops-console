@@ -142,6 +142,8 @@ const questionSchema = z.object({
       id: z.string(),
       header: z.string(),
       question: z.string(),
+      /** The answer is a secret, such as a key: the panel asks for it in a Masked field. */
+      isSecret: z.boolean().optional(),
       options: z.array(z.object({ label: z.string(), description: z.string() })).nullable(),
     }),
   ),
@@ -856,9 +858,21 @@ export class CodexDriver implements AgentDriver {
           this.addPart(run, part);
           run.onPart?.(part);
         }
-        const answer = await this.waits.question(run, asked.itemId);
+        const answers = await this.waits.question(
+          run,
+          asked.itemId,
+          asked.questions.map((question) => ({
+            id: question.id,
+            header: question.header,
+            text: question.question,
+            multi_select: false,
+            secret: question.isSecret ?? false,
+            options: question.options ?? [],
+          })),
+        );
+        // A dismissed question goes back with no answers, and Codex carries on without them.
         return {
-          answers: Object.fromEntries(asked.questions.map((question) => [question.id, { answers: [answer] }])),
+          answers: Object.fromEntries(Object.entries(answers ?? {}).map(([id, values]) => [id, { answers: values }])),
         };
       }
       case 'mcpServer/elicitation/request': {

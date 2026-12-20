@@ -89,6 +89,8 @@ import {
   pullRequestDraftSchema,
   pullRequestListSchema,
   pushedSessionSchema,
+  type QuestionAnswers,
+  questionRequestSchema,
   RemovedRepoSessions,
   type Repo,
   type ReposSetting,
@@ -194,6 +196,7 @@ export const queryKeys = {
   keychainWait: ['keychain-wait'] as const,
   keychainHandover: ['keychain-handover'] as const,
   secretRequests: (id: string) => ['secret-requests', id] as const,
+  questions: (id: string) => ['questions', id] as const,
   skills: ['skills'] as const,
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
@@ -971,6 +974,29 @@ export function useKeychainHandover() {
     queryKey: queryKeys.keychainHandover,
     queryFn: () =>
       apiGet('/terminals/keychain-handover', z.object({ data: keychainHandoverSchema })).then((r) => r.data),
+  });
+}
+
+/** The Agent questions a Session's run waits on, oldest first; `/ws` sends `question.asked` and `question.settled`. */
+export function useQuestions(sessionId: string) {
+  return useQuery({
+    queryKey: queryKeys.questions(sessionId),
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/questions`, z.object({ data: z.array(questionRequestSchema) })).then(
+        (response) => response.data,
+      ),
+  });
+}
+
+/** Answers one Agent question, one answer per question, or dismisses it with `answers` null. */
+export function useAnswerQuestion(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ requestId, answers }: { requestId: string; answers: QuestionAnswers | null }) =>
+      answers === null
+        ? apiSend('DELETE', `/sessions/${sessionId}/questions/${requestId}`, undefined, z.undefined())
+        : apiSend('POST', `/sessions/${sessionId}/questions/${requestId}`, { answers }, z.undefined()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.questions(sessionId) }),
   });
 }
 

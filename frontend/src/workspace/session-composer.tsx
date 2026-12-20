@@ -5,13 +5,13 @@ import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
 import { ConnectionTrouble } from '../agents/connection-trouble';
 import { PlayRun } from '../agents/play-run';
-import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
+import { QuestionPanel } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { responseAction } from '../agents/transcript';
 import { PaperClip } from '../components/ui/attachment-viewer';
 import { ClockIcon, PauseCircleIcon, SendIcon, TrashIcon, UndoIcon } from '../components/ui/icons';
-import { useRunQueue, useSendMessage, warmSession } from '../lib/queries';
+import { useQuestions, useRunQueue, useSendMessage, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import type { ComposerCommand } from './composer-menus';
@@ -48,7 +48,7 @@ export function SessionComposer({
 }: {
   session: Session;
   repos: Repo[];
-  /** The conversation: a question the agent ended on is answered here, and the Connections it called are watched. */
+  /** The conversation: the Connections it called are watched. */
   messages: Message[];
   /** What the `/` menu lists besides `skills` and `files`: the actions of the Session's view. */
   commands: ComposerCommand[];
@@ -75,17 +75,15 @@ export function SessionComposer({
   useEffect(() => {
     if (!inField(document.activeElement)) editor.current?.focusEnd();
   }, []);
-  const running = session.state === SessionState.Working || session.state === SessionState.WaitingApproval;
+  // A run waiting on an Agent question is still going: its question is answered in the panel, and a message queues.
+  const running =
+    session.state === SessionState.Working ||
+    session.state === SessionState.WaitingApproval ||
+    session.state === SessionState.WaitingInput;
   const queued = session.queued_message;
-  // A question waiting on the operator still holds the run: the next message answers it.
-  const busy = running || session.state === SessionState.WaitingInput;
   const message = outgoing(draft);
   const { empty, uploading } = message;
-  const lastMessage = messages.at(-1);
-  const questions =
-    session.state === SessionState.WaitingInput && lastMessage?.role === 'agent'
-      ? trailingQuestions(lastMessage.parts)
-      : [];
+  const [question] = useQuestions(id).data ?? [];
   // The box empties at the click; a message the daemon refused comes back, in front of anything typed since.
   const putBack = (typed: string) => setText((now) => (now.trim() === '' ? typed : `${typed}\n\n${now}`));
   const submit = () => {
@@ -121,15 +119,7 @@ export function SessionComposer({
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
       <ConnectionTrouble messages={messages} />
-      {questions.length > 0 && (
-        <QuestionPanel
-          // A new question set starts at its first question.
-          key={questions.map((question) => question.text).join('\n')}
-          questions={questions}
-          pending={send.isPending}
-          onSend={(answer) => send.mutate(answer)}
-        />
-      )}
+      {question && <QuestionPanel key={question.request_id} sessionId={id} request={question} />}
       {session.state === SessionState.Failed && session.last_error && (
         <div
           role="alert"
@@ -144,7 +134,7 @@ export function SessionComposer({
         {queued !== null && (
           <QueuedNote
             text={queued}
-            held={!busy}
+            held={!running}
             sending={queue.sendNow.isPending}
             onSendNow={() => queue.sendNow.mutate()}
             sessionId={id}
@@ -168,9 +158,11 @@ export function SessionComposer({
           handle={editor}
           takesPicks={takesPicks}
           placeholder={
-            running
-              ? 'The agent is working. Type the next message: it sends when the run ends.'
-              : 'Ask anything. @ files, $ skills, / commands, & repos'
+            question
+              ? 'Answer the question above. A message typed here sends when the run ends.'
+              : running
+                ? 'The agent is working. Type the next message: it sends when the run ends.'
+                : 'Ask anything. @ files, $ skills, / commands, & repos'
           }
           // The first key is the operator's turn to speak: the agent can start up meanwhile.
           onFirstKey={session.supports.warm ? () => warmSession(id) : undefined}
@@ -186,8 +178,8 @@ export function SessionComposer({
             <>
               <ComposerSettings session={session} />
               <PlayRun sessionId={id} />
-              {busy && <StopRun sessionId={id} round />}
-              {(!busy || !empty) && (
+              {running && <StopRun sessionId={id} round />}
+              {(!running || !empty) && (
                 <button
                   type="button"
                   aria-label={running ? 'Queue' : 'Send'}

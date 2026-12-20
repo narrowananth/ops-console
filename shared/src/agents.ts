@@ -811,6 +811,39 @@ export type PlanBody = z.infer<typeof planBodySchema>;
  */
 export const sendMessageSchema = z.object({ text: z.string().trim().min(1), skill: skillRefSchema.optional() });
 
+/** One question of an Agent question. */
+export const agentQuestionSchema = z.object({
+  /** Codex's question id; Claude's questions have none, so their text stands in. */
+  id: z.string(),
+  /** The short label the agent gave the question, such as `Fix approach`. */
+  header: z.string(),
+  text: z.string(),
+  /** More than one option may be picked, and picking none answers "none of these". */
+  multi_select: z.boolean(),
+  /** The answer is a secret: the panel asks for it in a Masked field and the agent gets a Secret placeholder. */
+  secret: z.boolean(),
+  options: z.array(z.object({ label: z.string(), description: z.string() })),
+});
+
+export type AgentQuestion = z.infer<typeof agentQuestionSchema>;
+
+/** An Agent question: what one call of the agent asks, which the run waits on until it is answered or dismissed. */
+export const questionRequestSchema = z.object({
+  request_id: z.string(),
+  questions: z.array(agentQuestionSchema),
+  asked_at: z.string(),
+});
+
+export type QuestionRequest = z.infer<typeof questionRequestSchema>;
+
+/**
+ * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
+ * hold one value; a multi-select question holds the labels picked, or none.
+ */
+export const answerQuestionsSchema = z.object({ answers: z.record(z.string(), z.array(z.string())) });
+
+export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
+
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
 export const attachmentSchema = z.object({
   name: z.string(),

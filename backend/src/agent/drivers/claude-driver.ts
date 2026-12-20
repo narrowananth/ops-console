@@ -64,6 +64,7 @@ import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { SteerInput } from './steer-input';
 import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
+import { claudeQuestion, QUESTION_DISMISSED } from '../questions';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
@@ -1023,14 +1024,18 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         return { behavior: 'deny', message: PLAN_CAPTURED };
       }
       if (toolName === 'AskUserQuestion') {
-        const answer = await this.waits.question(run, toolUseID);
         const parsed = questionInputSchema.safeParse(input);
         const questions = parsed.success ? parsed.data.questions : [];
+        const answers = await this.waits.question(run, toolUseID, questions.map(claudeQuestion));
+        if (answers === null) return { behavior: 'deny', message: QUESTION_DISMISSED };
+        // Claude Code takes one string per question, keyed by its text; several picks go as a list.
         return {
           behavior: 'allow',
           updatedInput: {
             ...input,
-            answers: Object.fromEntries(questions.map((question) => [question.question, answer])),
+            answers: Object.fromEntries(
+              questions.map((question) => [question.question, (answers[question.question] ?? []).join(', ')]),
+            ),
           },
         };
       }

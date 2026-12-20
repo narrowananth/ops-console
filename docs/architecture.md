@@ -517,7 +517,9 @@ before every Bash and MCP call, and holds nothing back: the console's own tools 
 on to Claude Code's own permission step. The Access mode sets the SDK's permission mode: Full, the default, is
 `bypassPermissions` and asks nothing; Supervised (`default`), Auto-accept edits (`acceptEdits`) and Auto (`auto`) send the
 edit and command prompts Claude Code raises to `canUseTool`, which makes each an Approval and waits for the operator.
-The agent's questions reach `canUseTool` in every mode and wait for the operator's next message. A run gets no SDK
+The agent's questions reach `canUseTool` in every mode and wait as an Agent question, answered one answer per
+question in the Question panel or dismissed (`GET`, `POST` and `DELETE /sessions/:id/questions`); Codex's
+`requestUserInput` waits the same way, and a question Codex marks secret is asked in a Masked field. A run gets no SDK
 `sandbox` option (ADR 0006): its shell commands and file tools run as the operator, read and write what the operator
 can, the Keychain folder, `runtime.json` and the git control files included, and reach every host, `localhost` and
 every Unix socket. Every run has the file-editing tools, and `WebFetch` and `WebSearch` are open. A merge, a push, a Git
