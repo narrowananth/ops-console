@@ -26,6 +26,9 @@ import { InspectorRelay } from './inspector-relay';
 import { jpegSize } from './jpeg-size';
 import { dropFiles, fillFocusedFileField, readSelection, stageFiles } from './page-transfer';
 
+/** The Alt bit of `Input.dispatchKeyEvent`'s modifiers. */
+const CDP_ALT = 1;
+
 const RING = 200;
 const MAX_HOSTS = 50;
 /** The panel's frames: small, since the page changes under them all the time. */
@@ -684,11 +687,15 @@ export class BrowserTab {
     const selected = copies ? await readSelection(this.cdp).catch(() => '') : '';
     const text = message.text ?? (message.key === 'Enter' ? '\r' : undefined);
     const typed = message.action === 'down' && text !== undefined && (message.modifiers & 6) === 0;
+    // The viewer names the editing command its Mac key means. Off macOS, Chrome reads Alt with an arrow as Back or
+    // Forward and runs no command, so a key that carries commands goes without Alt there.
+    const modifiers =
+      commands.length > 0 && process.platform !== 'darwin' ? message.modifiers & ~CDP_ALT : message.modifiers;
     await this.cdp.send('Input.dispatchKeyEvent', {
       type: message.action === 'up' ? 'keyUp' : typed ? 'keyDown' : 'rawKeyDown',
       key: message.key,
       code: message.code,
-      modifiers: message.modifiers,
+      modifiers,
       windowsVirtualKeyCode: keyCode(message.key),
       ...(typed ? { text } : {}),
       ...(commands.length > 0 ? { commands } : {}),

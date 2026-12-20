@@ -169,9 +169,10 @@ export async function until<T>(
   read: () => Promise<T> | T,
   done: (value: T) => boolean,
   what = 'condition',
+  /** How long to wait; a CI job may shorten the default, so a run that never comes fails before its time runs out. */
+  waitMs = Number(process.env.OPS_CONSOLE_TEST_WAIT_MS) || 30_000,
 ): Promise<T> {
-  // A CI job may shorten the wait, so a run that never comes fails before the job's time runs out.
-  const deadline = Date.now() + (Number(process.env.OPS_CONSOLE_TEST_WAIT_MS) || 30_000);
+  const deadline = Date.now() + waitMs;
   for (;;) {
     const value = await read();
     if (done(value)) return value;

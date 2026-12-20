@@ -3287,7 +3287,8 @@ describe('Azure DevOps Connector', () => {
       via: 'Azure DevOps MCP',
       config: { organization: 'other-org', auth: 'interactive' },
     });
-    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['-y', '@azure-devops/mcp', 'other-org']);
+    for (const dir of ctx.dirs)
+      expect(serverIn(dir).args).toEqual(registeredNpx('-y', '@azure-devops/mcp', 'other-org').args);
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
 
     // The token went with the switch: the token route needs one again.

@@ -263,7 +263,8 @@ export class MachineHost implements LocalToolsHost {
     timeoutMs: number,
     missing: string,
   ): Promise<void> {
-    const windows = this.platform === 'win32';
+    // Process groups belong to the OS the daemon runs on, whichever OS's tools this host reads.
+    const windows = process.platform === 'win32';
     const name = path.basename(file);
     return new Promise((resolve, reject) => {
       // Its own process group, so running out of time stops what it started (a download, a build) as well. Windows has

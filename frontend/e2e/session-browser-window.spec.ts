@@ -1,17 +1,15 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
 
 // Four corner buttons: a click on one lands only when the page is as big as the window that shows it.
 const CORNERS = `<!doctype html><title>Corners</title><style>body { margin: 0 } button { position: fixed; width: 60px; height: 60px }

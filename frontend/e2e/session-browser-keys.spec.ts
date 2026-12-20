@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
@@ -9,14 +9,12 @@ import { DAEMON_FILE } from './global-setup';
  * editing shortcuts, copy to the operator's clipboard, paste, a held key, and a digit that belongs to the page and not to
  * the agent's question.
  */
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
 
 function needsChrome(): void {
   if (hasChrome) return;
@@ -91,6 +89,13 @@ async function focusField(page: Page, canvas: ReturnType<Page['locator']>) {
 const title = (canvas: ReturnType<Page['locator']>, value: string) =>
   expect(canvas).toHaveAttribute('aria-label', `v:${value}`, { timeout: 10_000 });
 
+/**
+ * The console follows the operator's own key bindings, read from the browser's platform. These tests press a Mac's
+ * (Command for editing, Option for words), so the page reads as a Mac's on every OS the suite runs on.
+ */
+const asMacOperator = (page: Page) =>
+  page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+
 test.describe('keys in the streamed page', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
@@ -100,6 +105,7 @@ test.describe('keys in the streamed page', () => {
   }) => {
     needsChrome();
     test.setTimeout(120_000);
+    await asMacOperator(page);
     const { canvas } = await openPage(page, request);
     await focusField(page, canvas);
 
@@ -135,6 +141,7 @@ test.describe('keys in the streamed page', () => {
   test('copy shows a notice when the browser has no clipboard to write to', async ({ page, request }) => {
     needsChrome();
     test.setTimeout(120_000);
+    await asMacOperator(page);
     // As on a page that is not a secure origin.
     await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
     const { canvas } = await openPage(page, request);
@@ -149,6 +156,7 @@ test.describe('keys in the streamed page', () => {
   test('Command+V and Control+V paste the operator’s clipboard', async ({ page, request }) => {
     needsChrome();
     test.setTimeout(120_000);
+    await asMacOperator(page);
     const { canvas } = await openPage(page, request);
     await focusField(page, canvas);
     await page.evaluate(() => navigator.clipboard.writeText('from the clipboard'));
@@ -161,6 +169,8 @@ test.describe('keys in the streamed page', () => {
   test('Control+V shows a notice when the browser has no clipboard to read', async ({ page, request }) => {
     needsChrome();
     test.setTimeout(120_000);
+    // A Mac's Control+V, which the console reads from the clipboard by hand.
+    await asMacOperator(page);
     // As on a page that is not a secure origin.
     await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
     const { canvas } = await openPage(page, request);

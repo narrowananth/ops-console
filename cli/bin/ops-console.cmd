@@ -14,13 +14,13 @@ if /i "%command%"=="google-mcp" goto helper
 if /i "%command%"=="hosted-mcp" goto helper
 if /i "%command%"=="console-mcp" goto helper
 rem cmd reads a running batch file line by line, by offset: each Node runs with its `exit /b` on one line, so an update
-rem or uninstall that replaces this file meanwhile leaves no stray text to run. The error level written as a variable
-rem there would expand before Node runs; a bare `exit /b` returns Node's own exit code.
-"%node%" "%root%\cli\ops-console.js" %* & exit /b
+rem or uninstall that replaces this file meanwhile leaves no stray text to run. A bare `exit /b` there returns 0, and
+rem %errorlevel% would expand before Node runs: `call` expands the doubled %% once Node has exited, giving its code.
+"%node%" "%root%\cli\ops-console.js" %* & call exit /b %%errorlevel%%
 
 :daemon
 if not defined NODE_COMPILE_CACHE set "NODE_COMPILE_CACHE=%install%\compile-cache"
-"%node%" "%root%\app\main.js" & exit /b
+"%node%" "%root%\app\main.js" & call exit /b %%errorlevel%%
 
 rem The helpers hold Keychain secrets: no loader variable a caller set may run code of its own beside them.
 rem ops-console-helper.mjs runs app\<helper>.js with the arguments after the helper's name, which cmd cannot drop
@@ -28,4 +28,4 @@ rem without parsing them again.
 :helper
 set "NODE_OPTIONS="
 set "NODE_PATH="
-"%node%" "%~dp0ops-console-helper.mjs" %* & exit /b
+"%node%" "%~dp0ops-console-helper.mjs" %* & call exit /b %%errorlevel%%

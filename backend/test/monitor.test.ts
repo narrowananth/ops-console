@@ -2815,26 +2815,27 @@ describe('CloudWatch logs', () => {
     });
   }
 
-  async function scanCloudWatch(ctx: Ctx, body: Record<string, unknown> = {}) {
+  async function scanCloudWatch(ctx: Ctx, body: Record<string, unknown> = {}, waitMs?: number) {
     const started = await ctx.http.post('/scans', { service_id: null, connector: 'cloudwatch_logs', ...body });
     expect(started.status).toBe(202);
     return until(
       () => ctx.http.get(`/scans/${started.body.data.id}`).then((res) => res.body.data),
       (found) => found.status !== 'running',
       'the Scan to end',
+      waitMs,
     );
   }
 
   /** A CloudWatch source holding `events` in the log group, connected and scanned. */
   async function scanned(
     events: { at: number; message: string | object }[],
-    options: { cloudWatch?: CloudWatchOptions; body?: Record<string, unknown> } = {},
+    options: { cloudWatch?: CloudWatchOptions; body?: Record<string, unknown>; waitMs?: number } = {},
   ) {
     const aws = await FakeAws.create();
     aws.group(SHOP.name, events);
     const ctx = await start({ cloudWatch: options.cloudWatch });
     connectCloudWatch(ctx);
-    const ended = await scanCloudWatch(ctx, options.body);
+    const ended = await scanCloudWatch(ctx, options.body, options.waitMs);
     return { ctx, aws, ended };
   }
 
@@ -2990,14 +2991,21 @@ describe('CloudWatch logs', () => {
       expect(detail.samples).toHaveLength(25);
     });
 
-    it('says the counts were cut off when the aggregate query returns 10,000 rows', async () => {
-      const distinct = Array.from({ length: 10_050 }, (_, index) => ({
-        at: Date.now() - 60_000 - index * 10,
-        message: { ...LINE, message: `failure ${String.fromCharCode(97 + (index % 26))}${index} in OrderService` },
-      }));
-      const { ended } = await scanned(distinct);
-      expect(ended.notes).toContain('/ecs/shop-api: counts cut off at 10,000 rows');
-    });
+    // 10,000 distinct failures are 10,000 Alerts the Scan stores, in 400 transactions: about 2 s on a Mac, and past the
+    // usual 30 s wait on GitHub's Windows runners. On a Mac the read itself takes a quarter of a second.
+    const STORE_10K_MS = process.platform === 'win32' ? 150_000 : undefined;
+    it(
+      'says the counts were cut off when the aggregate query returns 10,000 rows',
+      async () => {
+        const distinct = Array.from({ length: 10_050 }, (_, index) => ({
+          at: Date.now() - 60_000 - index * 10,
+          message: { ...LINE, message: `failure ${String.fromCharCode(97 + (index % 26))}${index} in OrderService` },
+        }));
+        const { ended } = await scanned(distinct, { waitMs: STORE_10K_MS });
+        expect(ended.notes).toContain('/ecs/shop-api: counts cut off at 10,000 rows');
+      },
+      STORE_10K_MS && STORE_10K_MS + 30_000,
+    );
 
     it('counts a failing event that names no status, method or route, past the cap on the events read', async () => {
       const bare = { status: undefined, method: undefined, path: undefined };

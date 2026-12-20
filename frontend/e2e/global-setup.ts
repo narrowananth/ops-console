@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, openSync, readFileSync, rmSync } from 'node:fs';
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -19,6 +19,24 @@ function build(dir: string, script: string, args: string[] = []): void {
 /** Where Chrome's DevTools frontend is once built; the Inspector spec reads it. */
 const DEVTOOLS_PIN = path.join(repo, 'frontend/public/devtools-frontend/PIN');
 
+/**
+ * Whether the daemon found a Chrome to run, by its own rule for this OS: the browser specs skip without one, or fail on
+ * CI. Asked through a Session made for the question and deleted after.
+ */
+async function daemonHasChrome(url: string, token: string): Promise<boolean> {
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const made = await fetch(`${url}/api/sessions`, { method: 'POST', headers, body: '{"kind":"anonymous"}' });
+  const { data } = (await made.json()) as { data: { id: string } };
+  try {
+    const state = (await (await fetch(`${url}/api/sessions/${data.id}/browser`, { headers })).json()) as {
+      data: { chrome: string };
+    };
+    return state.data.chrome === 'ready';
+  } finally {
+    await fetch(`${url}/api/sessions/${data.id}`, { method: 'DELETE', headers });
+  }
+}
+
 /** Builds the daemon and UI, lays them out as the release tarball does, and starts the daemon. */
 export default async function setup(): Promise<() => Promise<void>> {
   // CI builds Chrome's DevTools for the Inspector window; elsewhere `pnpm devtools-frontend` does, and the spec skips
@@ -29,16 +47,14 @@ export default async function setup(): Promise<() => Promise<void>> {
   build('backend', 'scripts/build.mjs');
   build('frontend', path.join(repo, 'frontend/node_modules/vite/bin/vite.js'), ['build', '--logLevel', 'warn']);
 
-  const app = await mkdtemp(path.join(tmpdir(), 'ops-console-e2e-app-'));
+  // Inside backend/, so the daemon finds backend/node_modules by Node's own walk up the folders. A link to it from a
+  // temp folder failed on Windows: Node did not resolve packages through the junction and pnpm's links behind it.
+  const cache = path.join(repo, 'backend', '.cache');
+  await mkdir(cache, { recursive: true });
+  const app = await mkdtemp(path.join(cache, 'e2e-app-'));
   await cp(path.join(repo, 'backend/dist'), app, { recursive: true });
   await cp(path.join(repo, 'frontend/dist'), path.join(app, 'public'), { recursive: true });
   await writeFile(path.join(app, 'package.json'), '{ "type": "module" }\n');
-  // A junction on Windows: a directory symlink there needs an administrator or Developer Mode.
-  await symlink(
-    path.join(repo, 'backend/node_modules'),
-    path.join(app, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
   const dataDir = await mkdtemp(path.join(tmpdir(), 'ops-console-e2e-data-'));
 
   // The daemon's log goes to a file, not the test output; it is printed when the daemon does not start or stops early.
@@ -67,7 +83,11 @@ export default async function setup(): Promise<() => Promise<void>> {
     runtime = await readFile(runtimeFile, 'utf8').then(JSON.parse, () => null);
     if (runtime === null) await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  await writeFile(DAEMON_FILE, JSON.stringify({ url: `http://127.0.0.1:${runtime.port}`, token: runtime.token }));
+  const url = `http://127.0.0.1:${runtime.port}`;
+  await writeFile(
+    DAEMON_FILE,
+    JSON.stringify({ url, token: runtime.token, chrome: await daemonHasChrome(url, runtime.token) }),
+  );
   // Every page starts at Large, 100%: the specs measure pixels at the browser's own size.
   const storage = process.env.OC_E2E_STORAGE_FILE;
   if (storage) {
