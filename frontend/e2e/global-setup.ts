@@ -1,35 +1,44 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { openSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const repo = path.resolve(import.meta.dirname, '../..');
-// One file per run: another run on this Mac (a second checkout, a CI job on a shared runner) would otherwise overwrite
+// One file per run: another run on this machine (a second checkout, a CI job on a shared runner) would otherwise overwrite
 // the address the specs read, and their requests would go to a daemon that has stopped. The workers inherit the name.
 process.env.OC_E2E_DAEMON_FILE ??= path.join(tmpdir(), `ops-console-e2e-daemon-${process.pid}.json`);
 export const DAEMON_FILE = process.env.OC_E2E_DAEMON_FILE;
 
-function build(dir: string, args: string[]): void {
-  const result = spawnSync(args[0] ?? '', args.slice(1), { cwd: path.join(repo, dir), stdio: 'inherit' });
+/** Runs a build script with this Node, as no shell: Windows starts no `pnpm.cmd` without one. */
+function build(dir: string, script: string, args: string[] = []): void {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: path.join(repo, dir), stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`${dir} build failed`);
 }
 
+/** Where Chrome's DevTools frontend is once built; the Inspector spec reads it. */
+const DEVTOOLS_PIN = path.join(repo, 'frontend/public/devtools-frontend/PIN');
+
 /** Builds the daemon and UI, lays them out as the release tarball does, and starts the daemon. */
 export default async function setup(): Promise<() => Promise<void>> {
-  // CI builds Chrome's DevTools for the Inspector window; elsewhere `pnpm devtools-frontend` does, and the spec skips without it.
-  if (process.env.CI) {
-    const built = spawnSync(process.execPath, ['scripts/devtools-frontend.mjs'], { cwd: repo, stdio: 'inherit' });
-    if (built.status !== 0) throw new Error('DevTools frontend build failed');
-  }
-  build('backend', [process.execPath, 'scripts/build.mjs']);
-  build('frontend', ['pnpm', 'exec', 'vite', 'build', '--logLevel', 'warn']);
+  // CI builds Chrome's DevTools for the Inspector window; elsewhere `pnpm devtools-frontend` does, and the spec skips
+  // without it. Its build (depot_tools, gn, `rm`) runs only on macOS and Linux: Windows uses a build restored into
+  // frontend/public, else the Inspector spec skips there.
+  if (process.env.CI && process.platform !== 'win32') build('.', 'scripts/devtools-frontend.mjs');
+  if (process.env.CI && process.platform === 'win32' && !existsSync(DEVTOOLS_PIN)) process.env.OC_E2E_NO_DEVTOOLS = '1';
+  build('backend', 'scripts/build.mjs');
+  build('frontend', path.join(repo, 'frontend/node_modules/vite/bin/vite.js'), ['build', '--logLevel', 'warn']);
 
   const app = await mkdtemp(path.join(tmpdir(), 'ops-console-e2e-app-'));
   await cp(path.join(repo, 'backend/dist'), app, { recursive: true });
   await cp(path.join(repo, 'frontend/dist'), path.join(app, 'public'), { recursive: true });
   await writeFile(path.join(app, 'package.json'), '{ "type": "module" }\n');
-  await symlink(path.join(repo, 'backend/node_modules'), path.join(app, 'node_modules'));
+  // A junction on Windows: a directory symlink there needs an administrator or Developer Mode.
+  await symlink(
+    path.join(repo, 'backend/node_modules'),
+    path.join(app, 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   const dataDir = await mkdtemp(path.join(tmpdir(), 'ops-console-e2e-data-'));
 
   // The daemon's log goes to a file, not the test output; it is printed when the daemon does not start or stops early.

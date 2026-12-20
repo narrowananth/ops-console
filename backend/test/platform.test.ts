@@ -86,9 +86,22 @@ describe('the shell a Terminal opens', () => {
     expect(shellArgs('pnpm dev', {}, 'linux')).toEqual(['-c', 'pnpm dev']);
   });
 
-  it("reads no login shell on Windows: a command gets the daemon's environment at once", async () => {
-    const env = await new LoginEnv().get('powershell.exe', process.cwd(), 'win32');
-    expect(env?.PATH).toBe(process.env.PATH);
+  it("reads no login shell on Windows: a command gets the daemon's environment at once, less the daemon's own", async () => {
+    const saved = { token: process.env.OPS_CONSOLE_TOKEN, claude: process.env.CLAUDE_CONFIG_DIR };
+    process.env.OPS_CONSOLE_TOKEN = 'sentinel-session-token';
+    process.env.CLAUDE_CONFIG_DIR = '/sentinel/claude';
+    try {
+      const env = await new LoginEnv().get('powershell.exe', process.cwd(), 'win32');
+      expect(env?.PATH).toBe(process.env.PATH);
+      expect(
+        Object.keys(env ?? {}).filter((key) => key.startsWith('OPS_CONSOLE_') || key === 'CLAUDE_CONFIG_DIR'),
+      ).toEqual([]);
+    } finally {
+      if (saved.token === undefined) delete process.env.OPS_CONSOLE_TOKEN;
+      else process.env.OPS_CONSOLE_TOKEN = saved.token;
+      if (saved.claude === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = saved.claude;
+    }
   });
 });
 
@@ -185,13 +198,17 @@ describe.runIf(POSIX_HOST)('the folder dialog off macOS', () => {
 });
 
 describe('PATH of the daemon', () => {
-  it("adds the user's bin folder and Homebrew on Linux after the PATH it started with, once each", () => {
-    const home = os.homedir();
-    const linux = pathWithUsualFolders('linux', { PATH: `/usr/bin:${home}/.local/bin` })?.split(':') ?? [];
-    expect(linux.slice(0, 2)).toEqual(['/usr/bin', `${home}/.local/bin`]);
-    expect(linux).toContain('/home/linuxbrew/.linuxbrew/bin');
-    expect(linux.filter((entry) => entry === `${home}/.local/bin`)).toHaveLength(1);
-  });
+  // Builds a Linux PATH from this machine's home folder, which holds a drive letter's `:` on Windows.
+  it.runIf(POSIX_HOST)(
+    "adds the user's bin folder and Homebrew on Linux after the PATH it started with, once each",
+    () => {
+      const home = os.homedir();
+      const linux = pathWithUsualFolders('linux', { PATH: `/usr/bin:${home}/.local/bin` })?.split(':') ?? [];
+      expect(linux.slice(0, 2)).toEqual(['/usr/bin', `${home}/.local/bin`]);
+      expect(linux).toContain('/home/linuxbrew/.linuxbrew/bin');
+      expect(linux.filter((entry) => entry === `${home}/.local/bin`)).toHaveLength(1);
+    },
+  );
 
   it("adds winget's links and the console's bin folder on Windows, and leaves macOS's login PATH alone", () => {
     const local = 'C:\\Users\\op\\AppData\\Local';

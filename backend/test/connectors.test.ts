@@ -41,6 +41,7 @@ import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
+import { registeredNpx } from './helpers';
 
 const running: AgentDaemon[] = [];
 const googles: FakeGoogle[] = [];
@@ -3192,7 +3193,7 @@ describe('Azure DevOps Connector', () => {
       config: { organization: 'example-org', auth: 'interactive' },
     });
     for (const dir of ctx.dirs) {
-      expect(serverIn(dir)).toMatchObject({ command: 'npx', args: ['-y', '@azure-devops/mcp', 'example-org'] });
+      expect(serverIn(dir)).toMatchObject(registeredNpx('-y', '@azure-devops/mcp', 'example-org'));
     }
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
     expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
@@ -3278,7 +3279,7 @@ describe('Azure DevOps Connector', () => {
     expect((await connect(ctx, { organization: 'other-org', auth: 'interactive' })).status).toBe(202);
     await until(
       async () => ctx.dirs.map((dir) => serverIn(dir)),
-      (entries) => entries.every((entry) => entry?.command === 'npx'),
+      (entries) => entries.every((entry) => entry?.command === registeredNpx().command),
       'the server registered for the Microsoft sign-in',
     );
     const signedIn = await ready(ctx, 'the switch');
@@ -3579,6 +3580,12 @@ describe('Outlook and Teams Connectors', () => {
     await waiting(ctx);
     const cancelled = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
     expect(cancelled.body.data).toMatchObject({ status: 'off', status_detail: null, sign_in: null });
+    // Windows ends the command with `taskkill`, which takes a moment to start.
+    await until(
+      () => ctx.ms365.state().logins.filter(alive),
+      (left) => left.length === 0,
+      'the stopped sign-in to end',
+    );
     // The stopped command signs nobody in when Microsoft finishes afterwards.
     ctx.ms365.set({ finish: 'ok' });
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3903,14 +3910,17 @@ describe('OpenTelemetry logs Connector', () => {
       status_detail: 'Folder not found',
     });
     await mkdir(logs);
-    await chmod(logs, 0o000);
-    try {
-      expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
-        status: 'fail',
-        status_detail: 'Folder not readable',
-      });
-    } finally {
-      await chmod(logs, 0o755);
+    // chmod takes no read access away on Windows, where only an ACL refuses a read.
+    if (process.platform !== 'win32') {
+      await chmod(logs, 0o000);
+      try {
+        expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
+          status: 'fail',
+          status_detail: 'Folder not readable',
+        });
+      } finally {
+        await chmod(logs, 0o755);
+      }
     }
     expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
       status: 'ok',

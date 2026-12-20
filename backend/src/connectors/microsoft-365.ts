@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import path from 'node:path';
 import { ErrorCode, type MicrosoftAccount } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
@@ -26,9 +26,12 @@ export class Microsoft365Down extends ApiError {
 /** The Microsoft apps a Connector reaches, each one of Softeria's app-scoped presets. */
 export type MicrosoftApp = 'outlook' | 'teams';
 
+/** Paths as `platform` writes them, whichever OS this runs on. */
+const pathFor = (platform: string) => (platform === 'win32' ? path.win32 : path.posix);
+
 /** The server's folder in the OS's settings folder: `~/Library/Application Support` on macOS, `%APPDATA%` on Windows. */
 export function microsoftTokenRoot(home: string = homedir(), platform: string = process.platform): string {
-  return join(machinePaths(platform, home).appSupport, 'ms-365-mcp-server');
+  return pathFor(platform).join(machinePaths(platform, home).appSupport, 'ms-365-mcp-server');
 }
 
 /**
@@ -40,6 +43,7 @@ export function microsoftTokenEnv(
   home: string = homedir(),
   platform: string = process.platform,
 ): Record<string, string> {
+  const { join } = pathFor(platform);
   const folder = join(microsoftTokenRoot(home, platform), `ops-console-${app}`);
   return {
     MS365_MCP_TOKEN_CACHE_PATH: join(folder, '.token-cache.json'),

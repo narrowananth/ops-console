@@ -27,7 +27,9 @@ function needsChrome(): void {
 /** CI builds DevTools; elsewhere `pnpm devtools-frontend` does. */
 function needsDevtools(): void {
   if (existsSync(path.join(import.meta.dirname, '../public/devtools-frontend/PIN'))) return;
-  if (process.env.CI) throw new Error('DevTools are not built: run pnpm devtools-frontend.');
+  // On Windows CI the build is restored from the Linux job's cache when there is one; the global setup says when not.
+  if (process.env.CI && !process.env.OC_E2E_NO_DEVTOOLS)
+    throw new Error('DevTools are not built: run pnpm devtools-frontend.');
   test.skip(true, 'needs pnpm devtools-frontend');
 }
 

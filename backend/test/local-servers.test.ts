@@ -58,6 +58,18 @@ async function listenIn(cwd: string, host = '127.0.0.1'): Promise<number> {
   return port;
 }
 
+/** A server a Session process starts, which ties it to the Session on every OS. Returns its port. */
+async function listenFromSession(daemon: AgentDaemon, sessionId: string, host = '127.0.0.1'): Promise<number> {
+  const started = await startProcess(daemon, sessionId, { name: 'server', command: node(fixtures.server, host) });
+  return portIn(await (await watch(daemon, started.id)).wait('listening on'));
+}
+
+/**
+ * Windows shows no other process's working folder (the spec's Not required), so there a server is the Session's only
+ * through the Session's processes, and the tests of the folder rule run on macOS and Linux.
+ */
+const FOLDERS = process.platform !== 'win32';
+
 const reachable = (port: number): Promise<boolean> =>
   new Promise((resolve) => {
     const socket = connect(port, '127.0.0.1');
@@ -87,8 +99,9 @@ describe('local servers', () => {
     const found = await waitForPort(daemon, sessionId, port);
     expect(found).toEqual({
       port,
-      process: path.basename(process.execPath),
-      folder: await realpath(WORKING_DIR),
+      // Windows names a program without `.exe`, so the agent's `claude` reads the same as elsewhere.
+      process: path.basename(process.execPath).replace(/\.exe$/i, ''),
+      folder: FOLDERS ? await realpath(WORKING_DIR) : '',
       session_id: sessionId,
       process_id: started.id,
     });
@@ -97,7 +110,10 @@ describe('local servers', () => {
   it("leaves out the agent's own listener, though its folder is the Session's", async () => {
     // The listener is a port of the `claude` process, which runs in the Session's folder and serves no page.
     // A copy of node named `claude`: `ps` names a process by its real path, so a link would read as `node`.
-    const agent = path.join(await tempDir('ops-console-agent-'), 'claude');
+    const agent = path.join(
+      await tempDir('ops-console-agent-'),
+      process.platform === 'win32' ? 'claude.exe' : 'claude',
+    );
     await copyFile(process.execPath, agent, constants.COPYFILE_FICLONE);
     const child = spawn(agent, [fixtures.server], { cwd: WORKING_DIR });
     children.push(child);
@@ -108,44 +124,47 @@ describe('local servers', () => {
       });
     });
     const { daemon, sessionId } = await start();
-    const page = await listenIn(WORKING_DIR);
+    const page = await listenFromSession(daemon, sessionId);
 
     await waitForPort(daemon, sessionId, page);
     expect((await servers(daemon, sessionId)).some((server) => server.port === proxyPort)).toBe(false);
   });
 
-  it('lists a server by its folder when no Session process started it, and leaves out one outside the Session', async () => {
-    const { daemon, sessionId } = await start();
-    const outside = await listenIn(await tempDir('ops-console-outside-'));
-    const inWorktree = await listenIn(WORKING_DIR);
-    const inOutputs = await listenIn(daemon.app.get(OutputFiles).ensure(sessionId));
-    const openedFolder = await tempDir('ops-console-opened-');
-    const repoId = crypto.randomUUID();
-    daemon.app.get<Store>(STORE).write((tx) => {
-      tx.insert(repos)
-        .values({
-          id: repoId,
-          name: 'opened',
-          path: openedFolder,
-          host: GitHost.Local,
-          remoteSlug: null,
-          defaultBranch: 'main',
-        })
-        .run();
-    });
-    daemon.app.get(SessionsService).write(sessionId, { extraRepoIds: JSON.stringify([repoId]) });
-    const inOpened = await listenIn(openedFolder);
+  it.runIf(FOLDERS)(
+    'lists a server by its folder when no Session process started it, and leaves out one outside the Session',
+    async () => {
+      const { daemon, sessionId } = await start();
+      const outside = await listenIn(await tempDir('ops-console-outside-'));
+      const inWorktree = await listenIn(WORKING_DIR);
+      const inOutputs = await listenIn(daemon.app.get(OutputFiles).ensure(sessionId));
+      const openedFolder = await tempDir('ops-console-opened-');
+      const repoId = crypto.randomUUID();
+      daemon.app.get<Store>(STORE).write((tx) => {
+        tx.insert(repos)
+          .values({
+            id: repoId,
+            name: 'opened',
+            path: openedFolder,
+            host: GitHost.Local,
+            remoteSlug: null,
+            defaultBranch: 'main',
+          })
+          .run();
+      });
+      daemon.app.get(SessionsService).write(sessionId, { extraRepoIds: JSON.stringify([repoId]) });
+      const inOpened = await listenIn(openedFolder);
 
-    for (const port of [inWorktree, inOutputs, inOpened]) await waitForPort(daemon, sessionId, port);
-    const listed = await servers(daemon, sessionId);
+      for (const port of [inWorktree, inOutputs, inOpened]) await waitForPort(daemon, sessionId, port);
+      const listed = await servers(daemon, sessionId);
 
-    const mine = [inWorktree, inOutputs, inOpened].sort((a, b) => a - b);
-    expect(listed.map((s) => s.port)).toEqual(expect.arrayContaining(mine));
-    expect(listed.some((s) => s.port === outside)).toBe(false);
-    expect(listed.every((s) => s.session_id === sessionId)).toBe(true);
-    for (const server of listed.filter((s) => mine.includes(s.port))) expect(server.process_id).toBeNull();
-    expect(listed.map((s) => s.port)).toEqual(listed.map((s) => s.port).sort((a, b) => a - b));
-  });
+      const mine = [inWorktree, inOutputs, inOpened].sort((a, b) => a - b);
+      expect(listed.map((s) => s.port)).toEqual(expect.arrayContaining(mine));
+      expect(listed.some((s) => s.port === outside)).toBe(false);
+      expect(listed.every((s) => s.session_id === sessionId)).toBe(true);
+      for (const server of listed.filter((s) => mine.includes(s.port))) expect(server.process_id).toBeNull();
+      expect(listed.map((s) => s.port)).toEqual(listed.map((s) => s.port).sort((a, b) => a - b));
+    },
+  );
 
   it('tags a server by its process even from another folder, and only for that Session', async () => {
     const { daemon, sessionId } = await start();
@@ -154,7 +173,8 @@ describe('local servers', () => {
     const elsewhere = await tempDir('ops-console-elsewhere-');
     const started = await startProcess(daemon, other, {
       name: 'api',
-      command: `cd '${elsewhere}' && '${process.execPath}' '${fixtures.server}'`,
+      // `;`, which both shells take: Windows PowerShell has no `&&`.
+      command: `cd '${elsewhere}'; ${node(fixtures.server)}`,
     });
     const port = portIn(await (await watch(daemon, started.id)).wait('listening on'));
 
@@ -162,25 +182,28 @@ describe('local servers', () => {
     expect((await servers(daemon, sessionId)).some((s) => s.port === port)).toBe(false);
   });
 
-  it("stops a server that runs in the Session's folder though no Session process owns it, and refuses any other", async () => {
-    const { daemon, sessionId } = await start();
-    const leftover = await listenIn(WORKING_DIR);
-    const outside = await listenIn(await tempDir('ops-console-outside-'));
-    await waitForPort(daemon, sessionId, leftover);
-    const http = api(daemon);
+  it.runIf(FOLDERS)(
+    "stops a server that runs in the Session's folder though no Session process owns it, and refuses any other",
+    async () => {
+      const { daemon, sessionId } = await start();
+      const leftover = await listenIn(WORKING_DIR);
+      const outside = await listenIn(await tempDir('ops-console-outside-'));
+      await waitForPort(daemon, sessionId, leftover);
+      const http = api(daemon);
 
-    expect((await http.post(`/sessions/${sessionId}/local-servers/${outside}/stop`, {})).status).toBe(404);
-    expect(await reachable(outside)).toBe(true);
+      expect((await http.post(`/sessions/${sessionId}/local-servers/${outside}/stop`, {})).status).toBe(404);
+      expect(await reachable(outside)).toBe(true);
 
-    expect((await http.post(`/sessions/${sessionId}/local-servers/${leftover}/stop`, {})).status).toBe(204);
-    await until(
-      () => reachable(leftover),
-      (up) => !up,
-      'the leftover server to stop',
-    );
-    expect(await reachable(outside)).toBe(true);
-    expect((await http.post(`/sessions/${sessionId}/local-servers/${leftover}/stop`, {})).status).toBe(404);
-  });
+      expect((await http.post(`/sessions/${sessionId}/local-servers/${leftover}/stop`, {})).status).toBe(204);
+      await until(
+        () => reachable(leftover),
+        (up) => !up,
+        'the leftover server to stop',
+      );
+      expect(await reachable(outside)).toBe(true);
+      expect((await http.post(`/sessions/${sessionId}/local-servers/${leftover}/stop`, {})).status).toBe(404);
+    },
+  );
 
   it('leaves out a server that is not on loopback', async (ctx) => {
     const lan = Object.values(os.networkInterfaces())
@@ -188,8 +211,8 @@ describe('local servers', () => {
       .find((address) => address?.family === 'IPv4' && !address.internal)?.address;
     if (!lan) ctx.skip();
     const { daemon, sessionId } = await start();
-    const loopback = await listenIn(WORKING_DIR);
-    const onLan = await listenIn(WORKING_DIR, lan);
+    const loopback = await listenFromSession(daemon, sessionId);
+    const onLan = await listenFromSession(daemon, sessionId, lan);
 
     await waitForPort(daemon, sessionId, loopback);
     expect((await servers(daemon, sessionId)).some((s) => s.port === onLan)).toBe(false);
@@ -210,7 +233,7 @@ describe('local servers', () => {
     }
     if (bound.length === 0) ctx.skip();
     const { daemon, sessionId } = await start();
-    const marker = await listenIn(WORKING_DIR);
+    const marker = await listenFromSession(daemon, sessionId);
     await waitForPort(daemon, sessionId, marker);
     expect((await servers(daemon, sessionId)).filter((s) => bound.includes(s.port))).toEqual([]);
   });

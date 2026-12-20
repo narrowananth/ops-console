@@ -94,7 +94,8 @@ describe('Agent run options', () => {
     await converse(daemon, id, 'go');
     const options = daemon.sdk.calls.at(-1)?.options;
     expect(options?.additionalDirectories).toContain(billing.dir);
-    expect(JSON.stringify(options?.systemPrompt)).toContain(billing.dir);
+    // The text itself: JSON would double a Windows path's backslashes.
+    expect((options?.systemPrompt as { append?: string } | undefined)?.append).toContain(billing.dir);
     // Repos picked later reach the next run only.
     await api(daemon).patch(`/sessions/${id}`, { extra_repo_ids: [billing.id, orders.id] });
     await converse(daemon, id, 'again');

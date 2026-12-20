@@ -16,7 +16,8 @@ const PORTAL = {
 describe('an Identity Center profile in the AWS config', () => {
   it('reads AWS_CONFIG_FILE when set, expanding ~ and $VAR as the CLI does, else ~/.aws/config', () => {
     expect(awsConfigFile({ AWS_CONFIG_FILE: '/tmp/aws.conf' }, '/Users/operator')).toBe('/tmp/aws.conf');
-    expect(awsConfigFile({}, '/Users/operator')).toBe('/Users/operator/.aws/config');
+    // The default is joined with the OS's own separator, as the AWS CLI finds it.
+    expect(awsConfigFile({}, '/Users/operator')).toBe(path.join('/Users/operator', '.aws', 'config'));
     expect(awsConfigFile({ AWS_CONFIG_FILE: '~/.aws/work' }, '/Users/operator')).toBe('/Users/operator/.aws/work');
     expect(awsConfigFile({ AWS_CONFIG_FILE: '$CFG/aws', CFG: '/etc/ops' }, '/Users/operator')).toBe('/etc/ops/aws');
   });

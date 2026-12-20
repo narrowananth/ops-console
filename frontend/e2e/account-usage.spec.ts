@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
@@ -394,13 +396,13 @@ for (const width of [1440, 1024]) {
     await mock(page, (url) => ({ json: { data: url.searchParams.get('account') === 'a3' ? ONE : REPORT } }));
     await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
     await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toBeVisible();
-    await page.screenshot({ path: `/tmp/account-usage-accounts-${width}.png`, fullPage: true });
+    await page.screenshot({ path: path.join(tmpdir(), `account-usage-accounts-${width}.png`), fullPage: true });
     await open(page);
     await expect(page.getByText('Estimated cost')).toBeVisible();
-    await page.screenshot({ path: `/tmp/account-usage-all-${width}.png`, fullPage: true });
+    await page.screenshot({ path: path.join(tmpdir(), `account-usage-all-${width}.png`), fullPage: true });
     await open(page, '&account=a3');
     await expect(page.getByText('Agents skip it. Enable it on the Accounts tab.')).toBeVisible();
-    await page.screenshot({ path: `/tmp/account-usage-one-${width}.png`, fullPage: true });
+    await page.screenshot({ path: path.join(tmpdir(), `account-usage-one-${width}.png`), fullPage: true });
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );

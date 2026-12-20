@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { reposSettingSchema } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { Git, GitFailed } from '../src/repos/git';
@@ -85,6 +86,17 @@ describe('the clone folder', () => {
     const relative = await setFolder(daemon, 'code/clones');
     expect(relative.status).toBe(400);
     expect((await api(daemon).get('/settings')).body.data.repos).toEqual({ clone_folder: folder });
+  });
+
+  it("takes each OS's absolute paths, and no relative one", () => {
+    const absolute = (folder: string) => reposSettingSchema.safeParse({ clone_folder: folder }).success;
+    expect(['/Users/me/code', 'C:\\Users\\me\\code', 'D:/code', '\\\\server\\share'].map(absolute)).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(['code/clones', 'C:code', '~/code'].map(absolute)).toEqual([false, false, false]);
   });
 });
 

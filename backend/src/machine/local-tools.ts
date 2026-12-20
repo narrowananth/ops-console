@@ -135,7 +135,7 @@ export function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[]
       '/usr/local/bin',
       '/usr/bin',
       '/home/linuxbrew/.linuxbrew/bin',
-      path.join(home, '.linuxbrew', 'bin'),
+      path.posix.join(home, '.linuxbrew', 'bin'),
       userBinDir(platform),
     ];
   }

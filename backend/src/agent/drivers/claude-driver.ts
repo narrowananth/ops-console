@@ -309,11 +309,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         enableFileCheckpointing: true,
       })
       .catch((error: unknown) => ({ canRewind: false, error: error instanceof Error ? error.message : String(error) }));
-    // Claude Code names files by their real path; the operator reads them from the working directory.
+    // Claude Code names files by their real path; the operator reads them from the working directory, with `/` as git
+    // and the rest of the console name a Repo's files on every OS.
     const real = await realpath(workingDir).catch(() => workingDir);
     const shown = (file: string) => {
       const relative = path.relative(real, file);
-      return relative.startsWith('..') || path.isAbsolute(relative) ? file : relative;
+      return relative.startsWith('..') || path.isAbsolute(relative) ? file : relative.split(path.sep).join('/');
     };
     const reverted =
       rewind.canRewind && 'filesChanged' in rewind

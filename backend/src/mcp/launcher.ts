@@ -69,9 +69,9 @@ export function defaultLauncher(
   env: Record<string, string | undefined> = process.env,
 ): string {
   if (env.OPS_CONSOLE_LAUNCHER) return env.OPS_CONSOLE_LAUNCHER;
-  const current = path.join(machinePaths(platform, home, env).install, 'current');
-  if (platform === 'win32') return path.win32.join(current, 'node', 'node.exe');
-  return path.posix.join(current, 'bin', 'ops-console');
+  const { install } = machinePaths(platform, home, env);
+  if (platform === 'win32') return path.win32.join(install, 'current', 'node', 'node.exe');
+  return path.posix.join(install, 'current', 'bin', 'ops-console');
 }
 
 /** A launcher that is the bundled `node.exe`: a helper is then `<version>\app\<helper>.js`, run by it. */

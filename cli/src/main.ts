@@ -21,6 +21,9 @@ const START_TIMEOUT_MS = z.coerce
   .default(15_000)
   .parse(process.env.OPS_CONSOLE_START_TIMEOUT_MS);
 
+/** A daemon whose process lives but is busy, as in its first seconds, gets this long to answer health. */
+const BUSY_MS = 15_000;
+
 const USAGE = `Usage: ops-console <command>
 
   start       Start the daemon and keep it running
@@ -33,7 +36,7 @@ const USAGE = `Usage: ops-console <command>
   --version   Print the installed version`;
 
 async function start(): Promise<number> {
-  const running = await runningDaemon();
+  const running = await runningDaemon(BUSY_MS);
   if (running) {
     console.log(`ops-console is already running (pid ${running.pid}, port ${running.port}).`);
     return 0;
@@ -83,7 +86,7 @@ async function stop(): Promise<number> {
 }
 
 async function status(): Promise<number> {
-  const running = await runningDaemon();
+  const running = await runningDaemon(BUSY_MS);
   if (!running) {
     console.log('stopped');
     return 3;
@@ -97,7 +100,7 @@ health   ok`);
 }
 
 async function open(): Promise<number> {
-  const running = await runningDaemon();
+  const running = await runningDaemon(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
     return 1;
@@ -138,7 +141,7 @@ function logs(): Promise<number> {
 }
 
 async function update(): Promise<number> {
-  const before = await runningDaemon();
+  const before = await runningDaemon(BUSY_MS);
   // The installer takes the latest release; PSModulePath goes for Windows PowerShell's sake, and means nothing to sh.
   const env = powershellEnv();
   delete env.OPS_CONSOLE_VERSION;

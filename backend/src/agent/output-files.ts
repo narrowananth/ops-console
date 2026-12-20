@@ -96,8 +96,7 @@ export class OutputFiles implements FileSaver {
     const opened = await this.openPlain(sessionId, input.name);
     if (!opened) throw notFound();
     // The agent writes in the source folder and may write in the destination: neither end follows a symlink.
-    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
-    const target = await open(to, flags).catch(() => null);
+    const target = await openNoFollow(to, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC);
     if (!target) {
       await opened.handle.close();
       throw new ApiError(400, ErrorCode.ValidationFailed, `Cannot write ${to}`);
@@ -156,8 +155,7 @@ export class OutputFiles implements FileSaver {
    */
   private async openPlain(sessionId: string, name: string): Promise<{ handle: FileHandle; size: number } | null> {
     if (!bare(name)) return null;
-    const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
-    const handle = await open(path.join(this.folder(sessionId), name), flags).catch(() => null);
+    const handle = await openNoFollow(path.join(this.folder(sessionId), name), constants.O_RDONLY);
     if (!handle) return null;
     const info = await handle.stat();
     if (!info.isFile() || info.nlink !== 1) {
@@ -211,4 +209,14 @@ export class OutputFiles implements FileSaver {
       throw new ApiError(404, ErrorCode.NotFound, `No folder ${folder}`);
     return folder;
   }
+}
+
+/**
+ * Opens `file`, or null when it is a symlink or cannot be opened. Windows has no `O_NOFOLLOW`, and its `open` follows a
+ * link, so there the name is refused when `lstat` finds a link.
+ */
+async function openNoFollow(file: string, flags: number): Promise<FileHandle | null> {
+  if (constants.O_NOFOLLOW !== undefined) return open(file, flags | constants.O_NOFOLLOW).catch(() => null);
+  if ((await lstat(file).catch(() => null))?.isSymbolicLink()) return null;
+  return open(file, flags).catch(() => null);
 }

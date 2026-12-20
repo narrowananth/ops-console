@@ -69,13 +69,11 @@ jobs:
       - run: pnpm -r typecheck
       - if: runner.os != 'Windows'
         run: pnpm --filter ./backend test
-      # On Windows a test that waits for something that never comes fails sooner, with no second attempt, so the suite
-      # ends inside the job's time and reports every failure.
+      # On Windows a failing test gets no second attempt, so the suite ends inside the job's time. The waits keep their
+      # full length: a Windows runner is slower, and a shorter one failed a Scan that was still working.
       - if: runner.os == 'Windows'
         run: pnpm --filter ./backend test
         env:
-          OPS_CONSOLE_TEST_TIMEOUT_MS: "30000"
-          OPS_CONSOLE_TEST_WAIT_MS: "20000"
           OPS_CONSOLE_TEST_RETRY: "0"
       # Runs after a backend failure too, so one run reports both suites.
       - if: ${{ !cancelled() }}
@@ -132,11 +130,13 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @ops-console/frontend exec playwright install --with-deps chromium
-      - name: Chrome DevTools frontend, kept per pin
+      # Plain JS and HTML, the same on every OS: Linux builds it once and Windows, which cannot build it, restores it.
+      - name: Chrome DevTools frontend, kept per pin and shared across OSes
         uses: actions/cache@v5
         with:
           path: frontend/public/devtools-frontend
-          key: devtools-frontend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/devtools-frontend.json') }}
+          key: devtools-frontend-any-os-${{ hashFiles('scripts/devtools-frontend.json') }}
+          enableCrossOsArchive: true
       # The daemon the suite starts keeps Connection secrets in the Secret Service, which needs linux-session.sh.
       - name: Playwright
         if: runner.os == 'Linux'

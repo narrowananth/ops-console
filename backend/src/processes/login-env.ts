@@ -36,15 +36,24 @@ const CAPTURE_TIMEOUT_MS = 15_000;
 const MAX_ENTRIES = 32;
 
 /** The daemon's whole environment: on Windows, where there is no login shell, a shell starts from that. */
+/**
+ * What the daemon's environment holds of its own rather than the user's: its settings and session token, the Claude
+ * Code folder it points runs at, and the Node and libuv tuning its start command sets. A process never gets these.
+ */
+const DAEMON_OWN = /^(OPS_CONSOLE_.*|CLAUDE_CONFIG_DIR|NODE_COMPILE_CACHE|NODE_OPTIONS|UV_THREADPOOL_SIZE)$/i;
+
+/** The daemon's environment without what is its own: on Windows, which has no login shell, a process starts from it. */
 function plainEnv(): Env {
   const env: Env = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !DAEMON_OWN.test(key)) env[key] = value;
+  }
   return env;
 }
 
 /**
  * What a shell gets from the daemon before its rc files run; the shell adds PATH and the rest. Windows has no login
- * shell to build them, so there it gets the daemon's environment, which the user's own already is.
+ * shell to build them, so there it gets the daemon's environment, which the user's own already is, less the daemon's own.
  */
 export function baseEnv(shell: string, platform: string = process.platform): Env {
   if (platform === 'win32') return { ...plainEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor' };

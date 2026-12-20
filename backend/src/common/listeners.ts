@@ -1,7 +1,6 @@
-import { readFile, readlink } from 'node:fs/promises';
+import { readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { output } from '../processes/command';
 import { powershell } from '../processes/powershell';
 import {
   CIM_PROCESSES,
@@ -111,17 +110,86 @@ export async function readListeners(platform: string = process.platform): Promis
     rememberTable(table);
     return listeners;
   }
+  const options = { timeout: 5000, maxBuffer: 16 * 1024 * 1024 };
   try {
-    return parseSs((await execProgram('ss', ['-ltnpH'], { timeout: 5000, maxBuffer: 16 * 1024 * 1024 })).stdout);
+    return parseSs((await execProgram('ss', ['-ltnpH'], options)).stdout);
   } catch {
     // No `ss`, or one that failed: `lsof` reads the same sockets.
-    return parseLsof(await output('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn']));
   }
+  try {
+    return parseLsof((await execProgram('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pcn'], options)).stdout);
+  } catch (error) {
+    // `lsof` exits 1 when nothing listens: what it printed is the answer.
+    const { code, stdout } = error as { code?: unknown; stdout?: unknown };
+    if (code !== 'ENOENT' && typeof stdout === 'string') return parseLsof(stdout);
+  }
+  // A minimal machine, such as a container, with neither tool: the kernel's own tables.
+  return readProcListeners();
+}
+
+/** An address from `/proc/net/tcp` (8 hex digits) or `tcp6` (32), each 32-bit word in host order, as `lsof` writes it. */
+function procAddress(hex: string): string {
+  const words = hex.match(/.{8}/g) ?? [];
+  const bytes = words.flatMap((word) => (word.match(/../g) ?? []).reverse().map((pair) => Number.parseInt(pair, 16)));
+  if (bytes.length === 4) return lsofAddress(bytes.join('.'));
+  // An IPv4 address mapped into IPv6 (`::ffff:a.b.c.d`) is that IPv4 address.
+  if (bytes.slice(0, 10).every((byte) => byte === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return lsofAddress(bytes.slice(12).join('.'));
+  }
+  const groups: string[] = [];
+  for (let i = 0; i < 16; i += 2) groups.push((((bytes[i] ?? 0) << 8) | (bytes[i + 1] ?? 0)).toString(16));
+  const joined = groups.join(':');
+  if (joined === '0:0:0:0:0:0:0:0') return '[::]';
+  if (joined === '0:0:0:0:0:0:0:1') return '[::1]';
+  return `[${joined}]`;
+}
+
+/** The listening sockets in a `/proc/net/tcp` or `tcp6` table: state `0A`, with the inode that owns each. */
+export function parseProcNet(text: string): { inode: string; port: number; address: string }[] {
+  const found: { inode: string; port: number; address: string }[] = [];
+  for (const line of text.split('\n').slice(1)) {
+    const fields = line.trim().split(/\s+/);
+    const [local, state, inode] = [fields[1], fields[3], fields[9]];
+    if (state !== '0A' || local === undefined || inode === undefined) continue;
+    const [address, port] = local.split(':');
+    if (address === undefined || port === undefined) continue;
+    found.push({ inode, port: Number.parseInt(port, 16), address: procAddress(address) });
+  }
+  return found;
+}
+
+/**
+ * The TCP listeners from the kernel's tables under `root` (`/proc`), each owned by the process holding its socket: the
+ * `socket:[inode]` links in `/proc/<pid>/fd`, readable for the user's own processes. A socket with no owner found keeps
+ * pid 0 and no command, as `ss` gives another user's. Tests pass a fake `/proc`.
+ */
+export async function readProcListeners(root = '/proc'): Promise<Listener[]> {
+  const tables = await Promise.all(
+    ['tcp', 'tcp6'].map((name) => readFile(path.join(root, 'net', name), 'utf8').catch(() => '')),
+  );
+  const sockets = tables.flatMap(parseProcNet);
+  if (sockets.length === 0) return [];
+  const wanted = new Set(sockets.map((socket) => socket.inode));
+  const owners = new Map<string, number>();
+  const pids = (await readdir(root).catch(() => [])).filter((name) => /^\d+$/.test(name));
+  for (const pid of pids) {
+    const fds = await readdir(path.join(root, pid, 'fd')).catch(() => []);
+    for (const fd of fds) {
+      const inode = /^socket:\[(\d+)\]$/.exec(await readlink(path.join(root, pid, 'fd', fd)).catch(() => ''))?.[1];
+      if (inode !== undefined && wanted.has(inode) && !owners.has(inode)) owners.set(inode, Number(pid));
+    }
+  }
+  return Promise.all(
+    sockets.map(async ({ inode, port, address }) => {
+      const pid = owners.get(inode) ?? 0;
+      return { pid, command: pid === 0 ? '' : await procName(pid, root), port, address };
+    }),
+  );
 }
 
 /** A Linux process's working folder from `/proc`; empty when it is another user's or gone. */
-export function procCwd(pid: number): Promise<string> {
-  return readlink(`/proc/${pid}/cwd`).catch(() => '');
+export function procCwd(pid: number, root = '/proc'): Promise<string> {
+  return readlink(path.join(root, String(pid), 'cwd')).catch(() => '');
 }
 
 /**
@@ -129,9 +197,9 @@ export function procCwd(pid: number): Promise<string> {
  * argument. `ss` and `comm` give a thread's name instead, which Node sets to `MainThread`. Empty when it is another
  * user's or gone.
  */
-export async function procName(pid: number): Promise<string> {
-  const exe = await readlink(`/proc/${pid}/exe`).catch(() => '');
+export async function procName(pid: number, root = '/proc'): Promise<string> {
+  const exe = await readlink(path.join(root, String(pid), 'exe')).catch(() => '');
   if (exe !== '') return path.basename(exe.replace(/ \(deleted\)$/, ''));
-  const argv0 = (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0')[0] ?? '';
+  const argv0 = (await readFile(path.join(root, String(pid), 'cmdline'), 'utf8').catch(() => '')).split('\0')[0] ?? '';
   return argv0 === '' ? '' : path.basename(argv0);
 }

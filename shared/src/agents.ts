@@ -772,7 +772,8 @@ export function splitAttachments(message: string): { text: string; attachments: 
     .flatMap((line): ListedFile[] => {
       const facts = FILE_FACTS.exec(line);
       const bare = facts ? line.slice(0, facts.index) : line;
-      const cut = bare.lastIndexOf(': /');
+      // The path is absolute: `/…` on macOS and Linux, `C:\…` or `\\server\…` on Windows.
+      const cut = Math.max(...[...bare.matchAll(/: (?=\/|[A-Za-z]:[\\/]|\\\\)/g)].map((found) => found.index), -1);
       if (!bare.startsWith('- ') || cut <= 2) return [];
       return [
         {

@@ -236,7 +236,7 @@ export function userBinDir(
   home: string = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  if (platform !== 'win32') return path.join(home, '.local', 'bin');
+  if (platform !== 'win32') return path.posix.join(home, '.local', 'bin');
   const local = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
   return path.win32.join(local, 'Programs', 'ops-console-tools');
 }

@@ -31,15 +31,20 @@ console.log('stubborn ' + process.pid);
 setInterval(() => {}, 1000);
 `;
 
-export type Fixtures = { server: string; stubborn: string };
+/** Three lines, the first in green, as a build tool prints them. */
+const COLOURS = `process.stdout.write('\\u001b[32mline-one\\u001b[0m\\nline-two\\nline-three\\n');`;
+
+export type Fixtures = { server: string; stubborn: string; colours: string };
 
 export async function writeFixtures(): Promise<Fixtures> {
   const dir = await tempDir('ops-console-proc-');
   const server = path.join(dir, 'server.js');
   const stubborn = path.join(dir, 'stubborn.js');
+  const colours = path.join(dir, 'colours.js');
   await writeFile(server, SERVER);
   await writeFile(stubborn, STUBBORN);
-  return { server, stubborn };
+  await writeFile(colours, COLOURS);
+  return { server, stubborn, colours };
 }
 
 /**

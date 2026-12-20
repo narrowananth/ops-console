@@ -1,7 +1,7 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseLsof, parseNetTcp, parseSs, readListeners } from '../src/common/listeners';
+import { parseLsof, parseNetTcp, parseSs, readListeners, readProcListeners } from '../src/common/listeners';
 import { familyOf, parseCimTable, processTable } from '../src/processes/process-tree';
 import { tempDir } from './helpers';
 
@@ -68,16 +68,85 @@ describe('listening sockets on Linux and Windows', () => {
     ]);
   });
 
-  it.runIf(process.platform === 'linux')('finds a server this process listens on', async () => {
+  /** Whether `readListeners` finds a server this process listens on, named as the program it runs. */
+  async function findsOwnServer(): Promise<boolean> {
     const { createServer } = await import('node:net');
     const server = createServer().listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     const { port } = server.address() as { port: number };
     try {
-      expect((await readListeners()).some((one) => one.port === port && one.pid === process.pid)).toBe(true);
+      return (await readListeners()).some((one) => one.port === port && one.pid === process.pid);
     } finally {
       server.close();
     }
+  }
+
+  it.runIf(process.platform === 'linux')('finds a server this process listens on', async () => {
+    expect(await findsOwnServer()).toBe(true);
+  });
+
+  it.runIf(process.platform === 'linux')('finds it from /proc on a machine with neither ss nor lsof', async () => {
+    const saved = process.env.PATH;
+    process.env.PATH = await tempDir('no-tools-');
+    try {
+      expect(await findsOwnServer()).toBe(true);
+    } finally {
+      process.env.PATH = saved;
+    }
+  });
+});
+
+describe("Linux's own socket tables, where neither ss nor lsof is installed", () => {
+  const header = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+  const row = (sl: number, local: string, state: string, inode: number) =>
+    `   ${sl}: ${local} 00000000:0000 ${state} 00000000:00000000 00:00000000 00000000  1000        0 ${inode} 1 0000000000000000 100 0 0 10 0\n`;
+
+  /** A `/proc` with `tcp`, `tcp6`, and each process's `exe`, `cwd` and socket descriptors. */
+  async function fakeProc(processes: { pid: number; exe: string; cwd: string; sockets: number[] }[]) {
+    const root = await tempDir('proc-');
+    await mkdir(path.join(root, 'net'));
+    await writeFile(
+      path.join(root, 'net', 'tcp'),
+      header +
+        row(0, '0100007F:1435', '0A', 5001) + // 127.0.0.1:5173, node's
+        row(1, '00000000:1538', '0A', 5002) + // *:5432, another user's postgres
+        row(2, '0100007F:9C40', '01', 5003), // an established connection, not a listener
+    );
+    await writeFile(
+      path.join(root, 'net', 'tcp6'),
+      header +
+        row(0, '00000000000000000000000001000000:18EB', '0A', 5004) + // [::1]:6379
+        row(1, '0000000000000000FFFF00000100007F:1F90', '0A', 5005) + // ::ffff:127.0.0.1:8080
+        row(2, '00000000000000000000000000000000:0050', '0A', 5006), // [::]:80
+    );
+    for (const { pid, exe, cwd, sockets } of processes) {
+      await mkdir(path.join(root, String(pid), 'fd'), { recursive: true });
+      await symlink(exe, path.join(root, String(pid), 'exe'));
+      await symlink(cwd, path.join(root, String(pid), 'cwd'));
+      await symlink('/dev/null', path.join(root, String(pid), 'fd', '0'));
+      for (const [index, inode] of sockets.entries()) {
+        await symlink(`socket:[${inode}]`, path.join(root, String(pid), 'fd', String(index + 3)));
+      }
+    }
+    return root;
+  }
+
+  it('reads each listener with the process holding its socket, and pid 0 for one no readable process holds', async () => {
+    const root = await fakeProc([
+      { pid: 4321, exe: '/usr/local/bin/node', cwd: '/home/op/web', sockets: [5001, 5005] },
+      { pid: 90, exe: '/usr/bin/redis-server (deleted)', cwd: '/', sockets: [5004] },
+    ]);
+    expect(await readProcListeners(root)).toEqual([
+      { pid: 4321, command: 'node', port: 5173, address: '127.0.0.1' },
+      { pid: 0, command: '', port: 5432, address: '*' },
+      { pid: 90, command: 'redis-server', port: 6379, address: '[::1]' },
+      { pid: 4321, command: 'node', port: 8080, address: '127.0.0.1' },
+      { pid: 0, command: '', port: 80, address: '[::]' },
+    ]);
+  });
+
+  it('finds nothing where the tables cannot be read', async () => {
+    expect(await readProcListeners(await tempDir('no-proc-'))).toEqual([]);
   });
 });
 

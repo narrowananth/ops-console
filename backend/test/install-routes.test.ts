@@ -15,7 +15,7 @@ import {
 } from '../src/machine/package-manager';
 import { parseRegPath, registryPath } from '../src/machine/windows-path';
 import { mac } from './fakes/mac-host';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 const assetOf = (route: InstallRoute, version: string, platform: string, arch: string) =>
   route.kind === 'release' ? route.release.asset(version, platform, arch) : null;
@@ -255,7 +255,7 @@ describe('npm', () => {
   it('installs a package globally with npm, handing on what it prints', async () => {
     const bin = await tempDir('npm-');
     const out = path.join(bin, 'args');
-    await writeFile(path.join(bin, 'npm'), `#!/bin/sh\necho "$@" > "${out}"\necho added 1 package\n`, { mode: 0o755 });
+    await writeProgram(path.join(bin, 'npm'), `#!/bin/sh\necho "$@" > "${out}"\necho added 1 package\n`);
     const said: string[] = [];
     await new MachineHost('linux').install({ kind: 'npm', pkg: 'example-cli' }, { ...process.env, PATH: bin }, (text) =>
       said.push(text),

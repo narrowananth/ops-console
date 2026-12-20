@@ -1,6 +1,6 @@
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
 import { argvKey, filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
 import { NpmPackages } from '../src/mcp/npm-packages';
@@ -25,6 +25,14 @@ async function stub(): Promise<{ command: string; out: string }> {
   );
   return { command: script, out };
 }
+
+// GitHub's Windows runners set PGPASSWORD for their own Postgres; the secret must come from the Keychain alone.
+beforeEach(() => {
+  vi.stubEnv('PGPASSWORD', undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('ops-console mcp-exec', () => {
   it('starts the command with the env vars from the Keychain and prints nothing itself', async () => {
@@ -87,7 +95,7 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     const was = process.env.OPS_CONSOLE_DATA_DIR;
     process.env.OPS_CONSOLE_DATA_DIR = '/data/ops-console';
     try {
-      expect(filesBase()).toBe(path.join('/data/ops-console', 'mcp-files'));
+      expect(filesBase()).toBe(path.resolve('/data/ops-console', 'mcp-files'));
     } finally {
       if (was === undefined) delete process.env.OPS_CONSOLE_DATA_DIR;
       else process.env.OPS_CONSOLE_DATA_DIR = was;

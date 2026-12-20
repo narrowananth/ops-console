@@ -23,6 +23,7 @@ import { BrowserService } from '../src/browser/browser.service';
 import { findChrome } from '../src/browser/browser-options';
 import { BrowserToolsService } from '../src/browser/browser-tools.service';
 import { ApiError } from '../src/common/errors';
+import { commandLines } from '../src/processes/process-tree';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { freePort, tempDir } from './helpers';
 
@@ -269,8 +270,29 @@ function countCommands(h: Harness, tabId: string, method: string): () => number 
   return () => count;
 }
 
+/** The pids of the Chrome processes started with `profile`, from the OS's process table: Windows has no pgrep. */
+const chromePids = async (profile: string): Promise<number[]> =>
+  (await commandLines()).filter((entry) => entry.command.includes(profile)).map((entry) => entry.pid);
+
 const chromeRunning = (profile: string): Promise<boolean> =>
-  new Promise((resolve) => execFile('pgrep', ['-f', profile], (error) => resolve(!error)));
+  process.platform === 'win32'
+    ? chromePids(profile).then((pids) => pids.length > 0)
+    : new Promise((resolve) => execFile('pgrep', ['-f', profile], (error) => resolve(!error)));
+
+/** Ends every Chrome process started with `profile`, as a crash would. */
+const killChrome = async (profile: string): Promise<void> => {
+  if (process.platform !== 'win32') {
+    await new Promise((resolve) => execFile('pkill', ['-f', profile], resolve));
+    return;
+  }
+  for (const pid of await chromePids(profile)) {
+    try {
+      process.kill(pid);
+    } catch {
+      // Ended with its parent.
+    }
+  }
+};
 
 const rejection = async (work: Promise<unknown>): Promise<ApiError> => {
   const error = await work.then(
@@ -293,7 +315,8 @@ describe('Session browser without Chrome', () => {
   });
 });
 
-describe('Session browser while Chrome has an update waiting', () => {
+// The waiting update is read from a macOS app bundle's framework versions; Chrome on Linux and Windows has none.
+describe.runIf(process.platform === 'darwin')('Session browser while Chrome has an update waiting', () => {
   const WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, then try again.';
 
   /** A Chrome app named `name` whose bundle names `next`, with the framework versions `kept`; it records each launch. */
@@ -1027,7 +1050,7 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
     it('marks tabs when Chrome dies, and starts a new Chrome for the next tab', async () => {
       const created = await openTab(h, session, dev.url);
       await settled(h, session, created.id);
-      await new Promise((resolve) => execFile('pkill', ['-f', profile(session)], resolve));
+      await killChrome(profile(session));
       const dead = await until(
         async () => (await state(h, session)).tabs,
         (tabs) => tabs.length === 1 && /Chrome stopped/.test(tabs[0]?.error ?? ''),

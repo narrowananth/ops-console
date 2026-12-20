@@ -35,6 +35,11 @@ afterAll(async () => {
   await rm(path.join(WORKING_DIR, 'package.json'), { force: true });
 });
 
+/** Windows runs commands in PowerShell, so a command the test types is written for that shell there. */
+const WINDOWS = process.platform === 'win32';
+/** The working folder, as the shell prints it: `pwd -P` resolves macOS's /var link to /private/var. */
+const PWD = WINDOWS ? '(Get-Location).Path; echo pwd-done' : 'pwd -P; echo pwd-done';
+
 async function start() {
   const daemon = await startProcessDaemon();
   running.push(daemon);
@@ -52,7 +57,8 @@ describe('a Session process', () => {
     await first.wait('listening on');
     first.socket.send('not json');
     first.socket.send(JSON.stringify({ type: 'resize', cols: 1, rows: 1 }));
-    first.socket.send(JSON.stringify({ type: 'input', data: 'hello\n' }));
+    // Enter, as xterm sends it: a carriage return, which the terminal turns into the line's end on every OS.
+    first.socket.send(JSON.stringify({ type: 'input', data: 'hello\r' }));
     await first.wait('got:hello');
 
     const late = await watch(daemon, started.id);
@@ -188,7 +194,8 @@ describe('a Session process', () => {
     const started = await startProcess(daemon, sessionId, { name: 'shell' });
     expect(started.command).toBe('');
     const view = await watch(daemon, started.id);
-    view.socket.send(JSON.stringify({ type: 'input', data: 'echo typed-$((40 + 2))\n' }));
+    const typed = WINDOWS ? 'echo "typed-$(40 + 2)"' : 'echo typed-$((40 + 2))';
+    view.socket.send(JSON.stringify({ type: 'input', data: `${typed}\r` }));
     await view.wait('typed-42');
   });
 });
@@ -200,11 +207,13 @@ describe('what a process runs with', () => {
     process.env.OPS_CONSOLE_TOKEN = 'sentinel-session-token';
     process.env.CLAUDE_CONFIG_DIR = '/sentinel/claude';
     try {
-      const started = await startProcess(daemon, sessionId, { name: 'env', command: 'env; echo env-done' });
+      const listing = WINDOWS ? 'Get-ChildItem env: | ForEach-Object { "$($_.Name)=$($_.Value)" }' : 'env';
+      const started = await startProcess(daemon, sessionId, { name: 'env', command: `${listing}; echo env-done` });
       const view = await watch(daemon, started.id);
       const all = await view.wait('env-done');
-      expect(all).toContain(`HOME=${process.env.HOME}`);
-      expect(all).toMatch(/PATH=/);
+      // The operator's home: HOME on macOS and Linux, USERPROFILE on Windows.
+      expect(all).toContain(WINDOWS ? `USERPROFILE=${process.env.USERPROFILE}` : `HOME=${process.env.HOME}`);
+      expect(all).toMatch(/PATH=/i);
       expect(all).not.toContain('OPS_CONSOLE');
       expect(all).not.toContain('sentinel');
     } finally {
@@ -217,7 +226,7 @@ describe('what a process runs with', () => {
 
   it('runs in the Session’s working folder, or in an Opened Repo’s, and nowhere else', async () => {
     const { daemon, sessionId } = await start();
-    const here = await startProcess(daemon, sessionId, { name: 'here', command: 'pwd -P; echo pwd-done' });
+    const here = await startProcess(daemon, sessionId, { name: 'here', command: PWD });
     const view = await watch(daemon, here.id);
     expect(await view.wait('pwd-done')).toContain(path.basename(WORKING_DIR));
 
@@ -238,7 +247,7 @@ describe('what a process runs with', () => {
     daemon.app.get(SessionsService).write(sessionId, { extraRepoIds: JSON.stringify([repoId]) });
     const there = await startProcess(daemon, sessionId, {
       name: 'there',
-      command: 'pwd -P; echo pwd-done',
+      command: PWD,
       folder: opened,
     });
     expect(there.folder).toBe(opened);
@@ -408,7 +417,7 @@ describe('the agent’s start_process', () => {
     const service = daemon.app.get(ProcessesService);
     const started = await service.startForAgent(sessionId, {
       name: 'web',
-      command: `printf '\\033[32mline-one\\033[0m\\nline-two\\nline-three\\n'; ${node(fixtures.server)}`,
+      command: `${node(fixtures.colours)}; ${node(fixtures.server)}`,
     });
     expect(started.started_by).toBe('agent');
     await until(

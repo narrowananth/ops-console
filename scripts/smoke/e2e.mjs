@@ -116,8 +116,9 @@ function storeHolds(key) {
     return found.status === 0 && found.stdout.length > 0;
   }
   // Credential Manager lists targets, never secrets; the keyring crate names an item `<key>.<service>`.
+  // With no match cmdkey still echoes the name it was asked for ("... for <name>: * NONE *"): only a Target line counts.
   const listed = spawnSync('cmdkey', [`/list:${key}.${SERVICE}`], { encoding: 'utf8' });
-  return listed.stdout.includes(`${key}.${SERVICE}`);
+  return listed.stdout.split(/\r?\n/).some((line) => /^\s*Target:/.test(line) && line.includes(`${key}.${SERVICE}`));
 }
 
 const expectedOs = { darwin: 'darwin', linux: 'linux', win32: 'win32' }[platform];

@@ -41,6 +41,8 @@ jobs:
   build:
     needs: devtools
     strategy:
+      # Each OS reports on its own: one failed build does not cancel the others.
+      fail-fast: false
       matrix:
         include:
           - { os: darwin, arch: arm64, runner: macos-latest, artifact: ops-console-darwin-arm64.tar.gz }

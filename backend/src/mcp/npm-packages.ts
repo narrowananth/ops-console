@@ -64,7 +64,8 @@ export function isModuleMissing(stderr: string): boolean {
  * the error's require stack names. The next start installs it again.
  */
 export async function discardBroken(prepared: Prepared, stderr: string): Promise<void> {
-  const dir = prepared.dir ?? stderr.match(/(\/[^\s'"():]*\/_npx\/[0-9a-f]{16})\//)?.[1];
+  // `/…/_npx/<hash>/` on macOS and Linux, `C:\…\_npx\<hash>\` on Windows.
+  const dir = prepared.dir ?? stderr.match(/((?:[A-Za-z]:)?[\\/][^\s'"():]*[\\/]_npx[\\/][0-9a-f]{16})[\\/]/)?.[1];
   if (dir) await rm(dir, { recursive: true, force: true });
 }
 
