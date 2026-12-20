@@ -1,8 +1,12 @@
 name: Release
 
+# A tag builds, proves and publishes a release. A run by hand (`gh workflow run release.yml --ref <branch>`) is a dry run:
+# every artifact is built, installed with its own installer, started and driven end to end, then kept as a workflow
+# artifact; nothing is published and no formula or manifest is committed.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -62,13 +66,27 @@ jobs:
         with:
           name: ${{ needs.devtools.outputs.artifact }}
           path: frontend/public/devtools-frontend
+      # The tag's version. A dry run's is the branch's package.json version with a `-dryrun.<run>` suffix, which the
+      # installers, `--version` and health report alike; the daemon reads it as that version, never older than the
+      # latest release, so its auto-update leaves the smoke alone.
+      - name: Version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(node -p "require('./package.json').version")-dryrun.$GITHUB_RUN_NUMBER"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Package
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
         shell: bash
-        run: node scripts/package.mjs "${GITHUB_REF_NAME#v}"
-      - name: Install the built tarball and run it under launchd
+        run: node scripts/package.mjs "$VERSION"
+      # Each smoke installs the artifact with its own installer from a local release folder, starts it through the OS's
+      # service manager, and drives the running daemon end to end with the installed Node (scripts/smoke/e2e.mjs).
+      - name: Install the built tarball, run it under launchd and drive it end to end
         if: matrix.os == 'darwin'
         run: |
           set -eu
@@ -77,41 +95,49 @@ jobs:
           (cd release && shasum -a 256 ops-console-darwin-*.tar.gz > checksums.txt)
           OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
           export PATH="$HOME/.local/bin:$PATH"
-          test "$(ops-console --version)" = "${GITHUB_REF_NAME#v}"
+          test "$(ops-console --version)" = "$VERSION"
           ops-console start
           ops-console status
           ops-console open
+          "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION"
           ops-console stop
           code=0; ops-console status || code=$?
           test "$code" = 3
-      # A runner job has no login session, so `systemctl --user` usually reaches no user manager and `start` takes the
-      # detached path, as in a container; where one answers, the unit is used. `open` is left out: a headless runner has
-      # no desktop for xdg-open.
-      - name: Install the built tarball and run it detached
+      # The Secret Service needs a D-Bus session with an unlocked keyring, which a runner has no desktop login to give:
+      # linux-session.sh makes one, and the daemon and the smoke run inside it. A runner job has no login session either,
+      # so `systemctl --user` usually reaches no user manager and `start` takes the detached path, as in a container;
+      # where one answers, the unit is used. `open` is left out: a headless runner has no desktop for xdg-open.
+      - name: Install the built tarball, run it and drive it end to end
         if: matrix.os == 'linux'
         run: |
           set -eu
+          sudo apt-get install -y --no-install-recommends dbus dbus-x11 gnome-keyring libsecret-tools
           mkdir release
           cp "out/${{ matrix.artifact }}" release/
           (cd release && sha256sum ops-console-linux-*.tar.gz > checksums.txt)
           OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
           export PATH="$HOME/.local/bin:$PATH"
-          test "$(ops-console --version)" = "${GITHUB_REF_NAME#v}"
-          ops-console start
-          ops-console status
-          ops-console stop
-          code=0; ops-console status || code=$?
-          test "$code" = 3
+          test "$(ops-console --version)" = "$VERSION"
+          sh scripts/smoke/linux-session.sh sh -c '
+            set -eu
+            ops-console start
+            ops-console status
+            "$HOME/.ops-console/current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION"
+            ops-console stop
+            code=0; ops-console status || code=$?
+            test "$code" = 3
+          '
       # The task runs with the user's interactive logon token, as at a desktop. A runner whose job has no interactive
       # session leaves it unrun: Task Scheduler's last result is then 0x41303 (never ran) or 0x800710E0 (refused). In
-      # that case alone the step proves the install and the version only, and says so in a warning; any other failed
-      # start fails the release. `open` is left out: no one is at the runner's desktop.
-      - name: Install the built zip and run it under Task Scheduler
+      # that case alone the step starts the installed daemon itself, drives it end to end and stops it, and says in a
+      # warning that Task Scheduler was not proven; any other failed start fails the job. `open` is left out: no one is
+      # at the runner's desktop.
+      - name: Install the built zip, run it under Task Scheduler and drive it end to end
         if: matrix.os == 'win32'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:VERSION
           New-Item -ItemType Directory release | Out-Null
           Copy-Item out\${{ matrix.artifact }} release\
           $sum = (Get-FileHash release\${{ matrix.artifact }} -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -123,19 +149,29 @@ jobs:
           $env:Path = "$env:LOCALAPPDATA\ops-console\bin;$env:Path"
           $installed = (ops-console --version | Out-String).Trim()
           if ($installed -ne $version) { throw "installed $installed, not $version" }
+          $current = "$env:LOCALAPPDATA\ops-console\current"
+          $node = "$current\node\node.exe"
           ops-console start
           if ($LASTEXITCODE -ne 0) {
             $task = schtasks /query /tn ops-console /v /fo csv | ConvertFrom-Csv | Select-Object -First 1
             $task | Format-List
             # Never ran (0x41303) or refused for want of a logon session (0x800710E0), as signed decimals.
-            if ([string]$task.'Last Result' -in '267011', '-2147020576') {
-              Write-Output "::warning::Task Scheduler would not run the task in this runner's session (last result $($task.'Last Result')); install and --version checked only."
-              exit 0
+            if ([string]$task.'Last Result' -notin '267011', '-2147020576') {
+              throw "ops-console start failed; the task's last result is $($task.'Last Result')"
             }
-            throw "ops-console start failed; the task's last result is $($task.'Last Result')"
+            Write-Output "::warning::Task Scheduler would not run the task in this runner's session (last result $($task.'Last Result')); the installed daemon is started directly for the end-to-end smoke."
+            $daemon = Start-Process -FilePath $node -ArgumentList "`"$current\app\main.js`"" -PassThru -NoNewWindow `
+              -RedirectStandardOutput "$env:RUNNER_TEMP\daemon.out" -RedirectStandardError "$env:RUNNER_TEMP\daemon.err"
+            & $node scripts\smoke\e2e.mjs --version $version
+            $code = $LASTEXITCODE
+            Stop-Process -Id $daemon.Id -Force
+            if ($code -ne 0) { Get-Content "$env:RUNNER_TEMP\daemon.out", "$env:RUNNER_TEMP\daemon.err" -ErrorAction SilentlyContinue }
+            exit $code
           }
           ops-console status
           if ($LASTEXITCODE -ne 0) { throw "status exited $LASTEXITCODE while running" }
+          & $node scripts\smoke\e2e.mjs --version $version
+          if ($LASTEXITCODE -ne 0) { throw "the end-to-end smoke failed" }
           ops-console stop
           ops-console status
           if ($LASTEXITCODE -ne 3) { throw "status exited $LASTEXITCODE after stop, not 3" }
@@ -146,13 +182,17 @@ jobs:
         run: |
           cat "$HOME/Library/Logs/ops-console/daemon.log" "$HOME/.local/state/ops-console/daemon.log" \
             "${LOCALAPPDATA:-/nonexistent}/ops-console/logs/daemon.log" 2>/dev/null || true
+      # Kept on a dry run as well, to download and inspect.
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
           path: out/${{ matrix.artifact }}
+          if-no-files-found: error
 
   publish:
     needs: build
+    # Tags only: a dry run publishes nothing.
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -175,6 +215,7 @@ jobs:
   # A failure here leaves the published release as it is; rerun the job.
   tap:
     needs: publish
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     permissions:
       contents: write

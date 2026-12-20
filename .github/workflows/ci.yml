@@ -80,3 +80,77 @@ jobs:
       # Runs after a backend failure too, so one run reports both suites.
       - if: ${{ !cancelled() }}
         run: pnpm --filter ./cli test
+
+  # The daemon a pull request builds, started straight from backend/dist and driven end to end through its REST API on
+  # Linux and Windows (scripts/smoke/e2e.mjs): terminals through the OS's shell, local servers, the OS secret store and
+  # the rest, with no packaging. The release workflow drives the installed app the same way.
+  cross-platform-e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter ./backend build
+      # The Secret Service needs a D-Bus session with an unlocked keyring; linux-session.sh makes one.
+      - name: Drive the daemon end to end
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus dbus-x11 gnome-keyring libsecret-tools
+          sh scripts/smoke/linux-session.sh node scripts/smoke/dev-daemon.mjs
+      - name: Drive the daemon end to end
+        if: runner.os == 'Windows'
+        run: node scripts/smoke/dev-daemon.mjs
+
+  # The Playwright suite, which the macOS job runs inside `pnpm check`, on Linux and Windows. Its global setup builds and
+  # starts its own daemon. Windows does not block a merge yet: its first runs are for seeing what fails.
+  frontend-e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.runner == 'windows-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @ops-console/frontend exec playwright install --with-deps chromium
+      - name: Chrome DevTools frontend, kept per pin
+        uses: actions/cache@v5
+        with:
+          path: frontend/public/devtools-frontend
+          key: devtools-frontend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/devtools-frontend.json') }}
+      # The daemon the suite starts keeps Connection secrets in the Secret Service, which needs linux-session.sh.
+      - name: Playwright
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus dbus-x11 gnome-keyring libsecret-tools
+          sh scripts/smoke/linux-session.sh pnpm --filter @ops-console/frontend test
+      - name: Playwright
+        if: runner.os == 'Windows'
+        run: pnpm --filter @ops-console/frontend test
+      - name: e2e traces of the failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
