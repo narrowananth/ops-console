@@ -1,13 +1,21 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
-import { createProcessBodySchema, type LocalServer, type Scripts, type SessionProcess } from '@ops-console/shared';
+import {
+  createProcessBodySchema,
+  type LocalServer,
+  Scope,
+  type Scripts,
+  type SessionProcess,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { ProcessesService } from './processes.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 const serverParams = z.object({ id: z.string().min(1), port: z.coerce.number().int().min(1).max(65535) });
 const scriptsQuery = z.object({ folder: z.string().min(1).max(4096).optional() });
 
+@RequiresScope(Scope.Terminal)
 @Controller()
 export class ProcessesController {
   constructor(@Inject(ProcessesService) private readonly processes: ProcessesService) {}

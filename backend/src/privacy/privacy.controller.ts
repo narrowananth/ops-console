@@ -5,12 +5,15 @@ import {
   compactMonitorSchema,
   type DeletedSessions,
   deleteSessionsSchema,
+  Scope,
   type StorageReport,
 } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { PrivacyService } from './privacy.service';
 
 /** The Privacy tab: what the console keeps on this Mac, and the ways to delete it. */
+@RequiresScope(Scope.Settings)
 @Controller('privacy')
 export class PrivacyController {
   constructor(@Inject(PrivacyService) private readonly privacy: PrivacyService) {}

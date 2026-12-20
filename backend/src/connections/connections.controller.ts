@@ -3,15 +3,18 @@ import {
   type Connection,
   type ConnectionTestResult,
   createConnectionSchema,
+  Scope,
   testConnectionSchema,
   updateConnectionSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { ConnectionsService } from './connections.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
+@RequiresScope(Scope.Connections)
 @Controller('connections')
 export class ConnectionsController {
   constructor(@Inject(ConnectionsService) private readonly connections: ConnectionsService) {}

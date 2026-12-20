@@ -1,8 +1,10 @@
 import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
-import { installUpdateSchema, type UpdateState } from '@ops-console/shared';
+import { installUpdateSchema, Scope, type UpdateState } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { UpdatesService } from './updates.service';
 
+@RequiresScope(Scope.Settings)
 @Controller('updates')
 export class UpdatesController {
   constructor(@Inject(UpdatesService) private readonly updates: UpdatesService) {}

@@ -24,6 +24,7 @@ import {
   type McpScope,
   type McpTransport,
   type ModelId,
+  type PairedDeviceRoute,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -76,6 +77,28 @@ export const settings = sqliteTable(
 );
 
 const bool = (name: string) => integer(name, { mode: 'boolean' });
+
+/** A browser on another machine that paired with a Pairing code (ADR 0003). Expiry is read from `last_seen_at`. */
+export const pairedDevices = sqliteTable(
+  'paired_devices',
+  {
+    id: text().primaryKey().notNull(),
+    name: text().notNull(),
+    /** SHA-256 of the Device token, hex; the token itself is never stored. */
+    tokenHash: text('token_hash').notNull().unique(),
+    /** JSON array of Scope names; always holds `read`. */
+    scopes: text().notNull(),
+    route: text().$type<PairedDeviceRoute>().notNull(),
+    userAgent: text('user_agent'),
+    /** The address its last request came from; loopback behind Tailscale Serve. */
+    lastAddress: text('last_address'),
+    createdAt: text('created_at').notNull().default(nowIso),
+    lastSeenAt: text('last_seen_at').notNull().default(nowIso),
+    /** Set by Revoke or Forget this console. */
+    revokedAt: text('revoked_at'),
+  },
+  (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
+);
 
 export const claudeAccounts = sqliteTable(
   'claude_accounts',

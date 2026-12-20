@@ -15,10 +15,11 @@ import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
+import { PairedDeviceState, remoteAccessSchema } from './remote-access';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
-/** First WebSocket subprotocol; the session token is the second. */
+/** First WebSocket subprotocol; the session token, or a Paired device's Socket ticket, is the second. */
 export const WS_PROTOCOL = 'ops-console';
 export const WS_PATH = '/ws';
 
@@ -216,6 +217,13 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       reason: z.enum(SwitchReason),
       five_hour_pct: z.number().nullable(),
     }),
+  ),
+  /** To every client; a Paired device's copy has no device count and no `device`. */
+  event('remote_access.changed', remoteAccessSchema.omit({ device: true })),
+  /** To Loopback clients only. */
+  event(
+    'paired_device.changed',
+    z.object({ id: z.string(), state: z.union([z.enum(PairedDeviceState), z.literal('removed')]), name: z.string() }),
   ),
 ]);
 

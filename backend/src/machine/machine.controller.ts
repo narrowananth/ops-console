@@ -1,9 +1,12 @@
 import { Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
 import type { DiskAccess, StartAtLogin } from '@ops-console/shared';
+import { Scope } from '@ops-console/shared';
+import { RequiresScope } from '../remote/route-scope';
 import { DISK_ACCESS, type DiskAccessGate } from './disk-access';
 import { START_AT_LOGIN, type StartAtLoginGate } from './start-at-login';
 
 /** What the daemon needs from this Mac, shown on Settings › Accounts under On this machine. */
+@RequiresScope(Scope.Settings)
 @Controller('terminals')
 export class MachineController {
   constructor(

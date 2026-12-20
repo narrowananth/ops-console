@@ -1,0 +1,28 @@
+import { type DynamicModule, Module } from '@nestjs/common';
+import { ActionLogService } from '../action-log/action-log.service';
+import { PairedDevices } from './paired-devices';
+import { PairingCodes, SocketTickets } from './pairing-codes';
+import { RemoteAccessController } from './remote-access.controller';
+import { RemoteAccess } from './remote-access.service';
+import { TAILSCALE, type Tailscale } from './tailscale';
+
+/** Remote access and pairing (ADR 0003). Part of every daemon, since the auth middleware asks it about each request. */
+@Module({})
+export class RemoteModule {
+  static forRoot(tailscale: Tailscale): DynamicModule {
+    return {
+      module: RemoteModule,
+      global: true,
+      controllers: [RemoteAccessController],
+      providers: [
+        PairedDevices,
+        RemoteAccess,
+        ActionLogService,
+        { provide: PairingCodes, useValue: new PairingCodes() },
+        { provide: SocketTickets, useValue: new SocketTickets() },
+        { provide: TAILSCALE, useValue: tailscale },
+      ],
+      exports: [PairedDevices, RemoteAccess],
+    };
+  }
+}

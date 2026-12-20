@@ -28,6 +28,7 @@ import {
   type RunInsightsReport,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
+  Scope,
   type Session,
   SessionKind,
   sendMessageSchema,
@@ -37,6 +38,7 @@ import {
 import type { Request } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { maskFile } from '../secrets/masked-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
@@ -57,6 +59,7 @@ const fileParams = idParams.extend({ file: z.string().min(1) });
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
+@RequiresScope(Scope.Read)
 @Controller('agent-accounts/usage')
 export class AccountUsageController {
   constructor(@Inject(AccountUsage) private readonly usage: AccountUsage) {}
@@ -68,6 +71,7 @@ export class AccountUsageController {
 }
 
 /** The Running tray. */
+@RequiresScope(Scope.Sessions)
 @Controller('agent-runs')
 export class AgentRunsController {
   constructor(
@@ -143,6 +147,7 @@ export class AgentRunsController {
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
 const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
 
+@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class SessionsController {
   constructor(

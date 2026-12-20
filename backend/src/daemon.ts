@@ -26,6 +26,9 @@ import { Store } from './db/store';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
+import { MacHost, onPath } from './machine/local-tools';
+import { RemoteAccess } from './remote/remote-access.service';
+import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
 import { maskKeychainValues } from './secrets/keychain-secrets';
 import { forgetSecrets } from './secrets/secret-values';
@@ -47,6 +50,8 @@ export type DaemonOptions = {
   /** Whether the start refused the Keychain handover; give the one the handover reports to. */
   keychainHandover?: KeychainHandoverTracker;
   claudeBin?: string;
+  /** The `tailscale` CLI Remote access drives; the one on the login PATH by default. */
+  tailscale?: Tailscale;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
   startup?: StartupTiming;
 };
@@ -98,6 +103,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     cleanups.push(function closeHub() {
       hub.close();
     });
+    const expressApp = express();
     const app = await NestFactory.create(
       AppModule.forRoot({
         dataDir: options.dataDir,
@@ -110,9 +116,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychainWait,
         keychainHandover,
         claudeBin: options.claudeBin ?? 'claude',
+        tailscale: options.tailscale ?? loginPathTailscale(),
         modules: options.modules ?? [],
       }),
-      new ExpressAdapter(express()),
+      new ExpressAdapter(expressApp),
       { logger },
     );
     cleanups.push(function closeApp() {
@@ -130,6 +137,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const port = (server.address() as AddressInfo).port;
     address.port = port;
     hub.attach(server);
+
+    const remote = app.get(RemoteAccess);
+    await remote.start(expressApp);
+    cleanups.push(function closeRemoteAccess() {
+      return remote.stop();
+    });
 
     const scheduler = app.get(Scheduler);
     await scheduler.start();
@@ -165,6 +178,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     await undo();
     throw error;
   }
+}
+
+/** The `tailscale` CLI on the operator's login PATH, looked up again at each use, so installing it needs no restart. */
+function loginPathTailscale(): Tailscale {
+  const host = new MacHost();
+  return new TailscaleCli(async () => onPath('tailscale', await host.loginPath()));
 }
 
 function listen(server: Server, port: number): Promise<void> {
