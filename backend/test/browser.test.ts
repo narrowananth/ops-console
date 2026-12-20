@@ -20,18 +20,19 @@ import WebSocket from 'ws';
 import { sessionTools } from '../src/agent/session-tools';
 import { BrowserModule } from '../src/browser/browser.module';
 import { BrowserService } from '../src/browser/browser.service';
+import { findChrome } from '../src/browser/browser-options';
 import { BrowserToolsService } from '../src/browser/browser-tools.service';
 import { ApiError } from '../src/common/errors';
+import { commandLines } from '../src/processes/process-tree';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { freePort, tempDir } from './helpers';
 
-const chromePath = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  chromium.executablePath(),
-].find((candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string));
+// The Chrome the console itself finds on this OS (OPS_CONSOLE_CHROME_PATH first), else Playwright's own.
+const chromePath = [findChrome(), chromium.executablePath()].find(
+  (candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string),
+);
 
-// CI runs on macOS runners that have Google Chrome. Without it the real-browser tests would skip and pass, so it fails here.
+// CI's runners have Google Chrome. Without it the real-browser tests would skip and pass, so it fails here.
 it.runIf(!chromePath && Boolean(process.env.CI))('finds Google Chrome, so the browser tests run', () => {
   throw new Error('No Google Chrome found: the browser tests would skip. Install it or set OPS_CONSOLE_CHROME_PATH.');
 });
@@ -269,8 +270,29 @@ function countCommands(h: Harness, tabId: string, method: string): () => number 
   return () => count;
 }
 
+/** The pids of the Chrome processes started with `profile`, from the OS's process table: Windows has no pgrep. */
+const chromePids = async (profile: string): Promise<number[]> =>
+  (await commandLines()).filter((entry) => entry.command.includes(profile)).map((entry) => entry.pid);
+
 const chromeRunning = (profile: string): Promise<boolean> =>
-  new Promise((resolve) => execFile('pgrep', ['-f', profile], (error) => resolve(!error)));
+  process.platform === 'win32'
+    ? chromePids(profile).then((pids) => pids.length > 0)
+    : new Promise((resolve) => execFile('pgrep', ['-f', profile], (error) => resolve(!error)));
+
+/** Ends every Chrome process started with `profile`, as a crash would. */
+const killChrome = async (profile: string): Promise<void> => {
+  if (process.platform !== 'win32') {
+    await new Promise((resolve) => execFile('pkill', ['-f', profile], resolve));
+    return;
+  }
+  for (const pid of await chromePids(profile)) {
+    try {
+      process.kill(pid);
+    } catch {
+      // Ended with its parent.
+    }
+  }
+};
 
 const rejection = async (work: Promise<unknown>): Promise<ApiError> => {
   const error = await work.then(
@@ -293,7 +315,8 @@ describe('Session browser without Chrome', () => {
   });
 });
 
-describe('Session browser while Chrome has an update waiting', () => {
+// The waiting update is read from a macOS app bundle's framework versions; Chrome on Linux and Windows has none.
+describe.runIf(process.platform === 'darwin')('Session browser while Chrome has an update waiting', () => {
   const WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, then try again.';
 
   /** A Chrome app named `name` whose bundle names `next`, with the framework versions `kept`; it records each launch. */
@@ -351,28 +374,32 @@ describe('Session browser while Chrome has an update waiting', () => {
     }
   });
 
-  it('says so when Chrome cannot load its new version, and starts it again only once Chrome was relaunched', async () => {
-    const chrome = await fakeChrome(
-      'Google Chrome',
-      '158.0.8127.108',
-      ['158.0.8127.38', '158.0.8127.108'],
-      'dyld[1]: Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.108/Google Chrome Framework',
-    );
-    const processes = [`${chrome.executable} --flag`, chrome.helper('158.0.8127.38', '--type=renderer')];
-    const daemon = await startWith(chrome.executable, processes);
-    const session = daemon.createSession();
-    await refused(daemon, session);
-    expect(await chrome.launched()).toBe(1);
-    // The operator's Chrome opened a tab, and a headless Chrome of the console runs the new version: no relaunch.
-    processes.push(chrome.helper('158.0.8127.38', '--type=renderer --renderer-client-id=9'));
-    processes.push(chrome.helper('158.0.8127.108', '--type=renderer --headless'));
-    await refused(daemon, session);
-    expect(await chrome.launched()).toBe(1);
-    // Relaunched: its helpers run the new version, so the next tab tries again.
-    processes.splice(0, processes.length, chrome.helper('158.0.8127.108', '--type=renderer'));
-    await refused(daemon, session);
-    expect(await chrome.launched()).toBe(2);
-  });
+  // Only macOS's dyld refuses a launch for a library of a version not on disk: the update waiting it means is macOS's.
+  it.runIf(process.platform === 'darwin')(
+    'says so when Chrome cannot load its new version, and starts it again only once Chrome was relaunched',
+    async () => {
+      const chrome = await fakeChrome(
+        'Google Chrome',
+        '158.0.8127.108',
+        ['158.0.8127.38', '158.0.8127.108'],
+        'dyld[1]: Library not loaded: @executable_path/../Frameworks/Google Chrome Framework.framework/Versions/158.0.8127.108/Google Chrome Framework',
+      );
+      const processes = [`${chrome.executable} --flag`, chrome.helper('158.0.8127.38', '--type=renderer')];
+      const daemon = await startWith(chrome.executable, processes);
+      const session = daemon.createSession();
+      await refused(daemon, session);
+      expect(await chrome.launched()).toBe(1);
+      // The operator's Chrome opened a tab, and a headless Chrome of the console runs the new version: no relaunch.
+      processes.push(chrome.helper('158.0.8127.38', '--type=renderer --renderer-client-id=9'));
+      processes.push(chrome.helper('158.0.8127.108', '--type=renderer --headless'));
+      await refused(daemon, session);
+      expect(await chrome.launched()).toBe(1);
+      // Relaunched: its helpers run the new version, so the next tab tries again.
+      processes.splice(0, processes.length, chrome.helper('158.0.8127.108', '--type=renderer'));
+      await refused(daemon, session);
+      expect(await chrome.launched()).toBe(2);
+    },
+  );
 });
 
 describe('Session browser kinds', () => {
@@ -784,12 +811,19 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
         await until(t.field, ([, from, to]) => from === 12 && to === 17, 'Option+Shift+Left to select a word');
         t.press('ArrowLeft', META, ['moveToLeftEndOfLine']);
         await until(t.field, ([, from, to]) => from === 0 && to === 0, 'Command+Left to reach the start');
+        // Chrome moves by word as its OS does: to the end of the word on macOS and Linux, to the start of the next one
+        // on Windows.
+        const word = process.platform === 'win32' ? 6 : 5;
         t.press('ArrowRight', ALT, ['moveWordRight']);
-        await until(t.field, ([, from]) => from === 5, 'Option+Right to move a word');
+        await until(t.field, ([, from]) => from === word, 'Option+Right to move a word');
         t.press('ArrowRight', META | SHIFT, ['moveToRightEndOfLineAndModifySelection']);
-        await until(t.field, ([, from, to]) => from === 5 && to === 17, 'Command+Shift+Right to select to the end');
+        await until(t.field, ([, from, to]) => from === word && to === 17, 'Command+Shift+Right to select to the end');
         t.press('Backspace', ALT, ['deleteWordBackward']);
-        await until(t.field, ([value]) => value === 'hello', 'Option+Backspace to delete the selection');
+        await until(
+          t.field,
+          ([value]) => value === 'hello brave world'.slice(0, word),
+          'Option+Backspace to delete the selection',
+        );
       });
 
       it('repeats a held key', async () => {
@@ -1023,7 +1057,7 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
     it('marks tabs when Chrome dies, and starts a new Chrome for the next tab', async () => {
       const created = await openTab(h, session, dev.url);
       await settled(h, session, created.id);
-      await new Promise((resolve) => execFile('pkill', ['-f', profile(session)], resolve));
+      await killChrome(profile(session));
       const dead = await until(
         async () => (await state(h, session)).tabs,
         (tabs) => tabs.length === 1 && /Chrome stopped/.test(tabs[0]?.error ?? ''),

@@ -36,7 +36,7 @@ function Step({ number, title, children }: { number: number; title: string; chil
 }
 
 /**
- * A Claude account's sign-in by link: the link to open in any browser, on this Mac or someone else's computer, and a
+ * A Claude account's sign-in by link: the link to open in any browser, on this machine or someone else's computer, and a
  * box for the code Anthropic shows after the sign-in. Closing it keeps the sign-in waiting in the account's row,
  * whose Show link opens it again, until the link runs out and a new account is removed; Delete sign-in stops it now.
  * Escape, Close and a click on the dimmed page close it.

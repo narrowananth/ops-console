@@ -217,6 +217,8 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   /** The versions the operator's Chromes of this app run, the console's own headless ones left out. */
   private async chromes(executable: string): Promise<string> {
+    // Only a macOS Chrome app names its framework versions; elsewhere there is nothing to compare.
+    if (process.platform !== 'darwin') return '';
     const processes = await (this.options.processes ?? runningProcesses)().catch(() => []);
     const profiles = path.join(this.dataDir, 'browser');
     return runningChromeVersions(

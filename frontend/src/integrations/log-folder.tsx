@@ -11,7 +11,7 @@ export function savedFolder(connector: Connector): string {
 }
 
 const NOTES = {
-  local: 'Local reads a folder on this Mac your Collector writes to.',
+  local: 'Local reads a folder on this machine your Collector writes to.',
   prod: "Prod reads the folder your production Collector's files reach: a mounted share or a copy.",
 };
 
@@ -45,7 +45,10 @@ function FolderSetup({
       <ChoiceCard label="Log folder">
         <div className="flex items-center gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
-            <span className="font-semibold" title="The folder on this Mac that Monitor reads OpenTelemetry logs from.">
+            <span
+              className="font-semibold"
+              title="The folder on this machine that Monitor reads OpenTelemetry logs from."
+            >
               Log folder
             </span>
             <span className={`truncate font-mono text-[13px] ${folder === '' ? 'text-neutral-700' : ''}`}>

@@ -114,6 +114,29 @@ test('markdown turns headings, lists, tables, code and links into HTML, and esca
   assert.match(html, /<pre><code>&lt;script&gt;<\/code><\/pre>/);
 });
 
+test('markdown passes HTML blocks through with Markdown between their tags, and allows only kbd inline', () => {
+  const { html } = markdown(
+    [
+      '<div class="os-tabs">',
+      '<div data-os="Windows">',
+      '',
+      '```',
+      'irm x | iex',
+      '```',
+      '',
+      '</div>',
+      '</div>',
+      '',
+      'Press <kbd>Esc</kbd>, not <i>this</i>.',
+    ].join('\n'),
+  );
+  assert.match(
+    html,
+    /<div class="os-tabs">\n<div data-os="Windows">\n<pre><code>irm x \| iex<\/code><\/pre>\n<\/div>\n<\/div>/,
+  );
+  assert.match(html, /<p>Press <kbd>Esc<\/kbd>, not &lt;i&gt;this&lt;\/i&gt;\.<\/p>/);
+});
+
 test("the repo's own links point at the site or at GitHub", () => {
   assert.equal(siteHref('PRIVACY.md'), '/privacy/');
   assert.equal(siteHref('TERMS.md'), '/terms/');
@@ -148,17 +171,18 @@ test('the troubleshooting page has its place, its sections and its links', async
   const slugs = DOCS.map(({ slug }) => slug);
   const at = slugs.indexOf('troubleshooting');
   assert.ok(at > -1, 'DOCS lists troubleshooting');
-  assert.equal(slugs[at - 1], 'safety');
+  assert.equal(slugs[at - 1], 'glossary');
   assert.equal(slugs[at + 1], 'develop');
   await build();
   const page = await readFile(path.join(dist, 'docs', 'troubleshooting', 'index.html'), 'utf8');
   const sections = [...page.matchAll(/<h2 id="[^"]+">([^<]+)<\/h2>/g)].map(([, text]) => text);
   assert.deepEqual(sections, [
-    'Install',
-    'Start and stop',
-    'Keychain',
-    'Permissions',
-    'Integrations',
+    'Install fails',
+    "The console won't start",
+    "Secrets can't be saved or read",
+    "Administrator access won't turn on",
+    "The agent can't read a folder (macOS)",
+    "A Connector won't connect",
     'When it is not here',
   ]);
   const install = await readFile(path.join(dist, 'docs', 'install', 'index.html'), 'utf8');
@@ -191,20 +215,23 @@ test('the data-flow summary in PRIVACY.md comes before the table of what leaves,
   const source = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'PRIVACY.md'), 'utf8');
   const flow = source.indexOf('\n## Data flow\n');
   assert.ok(flow > -1, 'PRIVACY.md has a Data flow section');
-  assert.ok(flow < source.indexOf('\n## What leaves your Mac\n'), 'Data flow comes before What leaves your Mac');
+  assert.ok(
+    flow < source.indexOf('\n## What leaves your machine\n'),
+    'Data flow comes before What leaves your machine',
+  );
   for (const heading of ['## Google data', '## Your control']) {
     assert.ok(source.includes(`\n${heading}\n`), `${heading} stays`);
   }
-  const section = source.slice(flow, source.indexOf('\n## What leaves your Mac\n'));
+  const section = source.slice(flow, source.indexOf('\n## What leaves your machine\n'));
   assert.match(section, /https:\/\/opsconsole\.org\/docs\/data-flow\//);
 });
 
-test('the data-flow docs page sits between Agent accounts and Safety, and the site links it', async () => {
+test('the data-flow docs page sits between Safety and Glossary, and the site links it', async () => {
   const slugs = DOCS.map(({ slug }) => slug);
   const at = slugs.indexOf('data-flow');
   assert.ok(at > -1, 'DOCS lists data-flow');
-  assert.equal(slugs[at - 1], 'claude-accounts');
-  assert.equal(slugs[at + 1], 'safety');
+  assert.equal(slugs[at - 1], 'safety');
+  assert.equal(slugs[at + 1], 'glossary');
   await build();
   const page = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
   assert.match(page, /<h1 id="data-flow">Data flow<\/h1>/);
@@ -281,30 +308,26 @@ test('the Connectors page lists thirty Connectors and has OpenTelemetry logs, Cl
   assert.match(newRelic, /from the Keychain if you used one/, 'and that Disconnect removes the key');
 });
 
-test('the home page, the Connectors page and the data-flow page name the nine Local tools, nginx last', async () => {
+test('the Connectors page and the data-flow page name the nine Local tools, nginx last', async () => {
   await build();
-  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
-  const [chips] = home.match(/<h3>On this Mac, no sign-in<\/h3><ul[^>]*>[\s\S]*?<\/ul>/) ?? [];
-  assert.ok(chips, 'the home page has the On this Mac chips');
-  assert.deepEqual(
-    [...chips.matchAll(/<li>([^<]+)<\/li>/g)].map((match) => match[1]),
-    ['Docker', 'kubectl', 'Helm', 'Terraform', 'OpenTofu', 'AWS', 'gcloud', 'az', 'nginx'],
-  );
   const connectors = await readFile(path.join(dist, 'docs', 'connectors', 'index.html'), 'utf8');
-  assert.match(connectors, /On this Mac lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx,/);
+  assert.match(
+    connectors,
+    /On this machine lists Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az and nginx,/,
+  );
   assert.match(connectors, /nginx its log folder/);
   const flow = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
-  const [row] = flow.match(/<tr><td>Program on your Mac<\/td>[\s\S]*?<\/tr>/) ?? [];
-  assert.ok(row, 'the By route table has a Program on your Mac row');
+  const [row] = flow.match(/<tr><td>Program on your machine<\/td>[\s\S]*?<\/tr>/) ?? [];
+  assert.ok(row, 'the By route table has a Program on your machine row');
   assert.match(row, /Docker, kubectl, Helm, Terraform, OpenTofu, AWS, gcloud, az, nginx</);
 });
 
-test('the data-flow page puts the Log folder on the Mac and its records in a prompt only as Samples', async () => {
+test('the data-flow page puts the Log folder on the machine and its records in a prompt only as Samples', async () => {
   await build();
   const page = await readFile(path.join(dist, 'docs', 'data-flow', 'index.html'), 'utf8');
   const [row] = page.match(/<tr><td>Log folder<\/td>[\s\S]*?<\/tr>/) ?? [];
   assert.ok(row, 'the By route table has a Log folder row');
-  assert.match(row, /on your Mac/);
+  assert.match(row, /on your machine/);
   assert.match(row, /only as Samples/);
 });
 
@@ -452,9 +475,9 @@ test('the docs name the Console relay as how runs sign in, run recovery, Full ac
   assert.match(secrets, /<code>\[redacted\]<\/code>/, 'that says stored secrets read [redacted]');
   assert.match(secrets, /Masking never stops a run/);
   assert.match(safety, /<code>runtime\.json<\/code>/, 'and says a run can read the session token');
-  const monitor = await readFile(path.join(dist, 'docs', 'monitor', 'index.html'), 'utf8');
-  assert.match(monitor, /<strong>Insights<\/strong>/);
-  assert.match(monitor, /<strong>Failures<\/strong>/);
+  const runs = await readFile(path.join(dist, 'docs', 'agent-runs', 'index.html'), 'utf8');
+  assert.match(runs, /Settings › Insights/, 'the Agent runs page names Insights');
+  assert.match(runs, /Settings › Failures/, 'and Failures');
 });
 
 test('search.json indexes every docs page by section, with anchors that exist on the page', async () => {
@@ -511,7 +534,7 @@ test('each docs page lists its sections on this page, each h3 under its h2, with
   );
 });
 
-test('the home page Connectors explorer lists every Connector the app has, in its Integrations groups', async () => {
+test("the home page counts every Connector the app has, and its install tabs copy the install page's own commands", async () => {
   await build();
   const source = await readFile(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared', 'src', 'connectors.ts'),
@@ -520,27 +543,22 @@ test('the home page Connectors explorer lists every Connector the app has, in it
   const block = source.slice(source.indexOf('export const CONNECTOR_NAMES'));
   const names = [...block.slice(0, block.indexOf('};')).matchAll(/\]:\s*'([^']+)'/g)].map(([, name]) => name);
   assert.equal(names.length, 30);
-  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
-  const listed = [...home.matchAll(/<li class="cx-card"[^>]*>[\s\S]*?<b>([^<]+)<\/b>/g)].map(([, name]) => name);
-  assert.deepEqual(listed.toSorted(), names.toSorted());
-  const groups = [
-    ...home.matchAll(
-      /<section class="cx-group" data-group="[^"]+"[^>]*><div class="cx-group-head"><h3[^>]*>([^<]+)<\/h3>/g,
-    ),
-  ].map(([, title]) => title);
-  assert.deepEqual(groups, [
-    'Code &amp; tickets',
-    'Logs &amp; monitoring',
-    'Docs &amp; design',
-    'Run &amp; ship',
-    'Chat',
-  ]);
-  const [code] = home.match(/data-group="code-tickets"[\s\S]*?<\/section>/) ?? [];
-  assert.match(code, /<b>GitHub<\/b><small>gh CLI \+ GitHub MCP<\/small>/, 'each card says how the console reaches it');
-  assert.match(home, /data-filter="all" aria-pressed="true">All <span class="filter-n">30<\/span>/);
   assert.deepEqual(
     (await connectorGroups()).map(({ connectors }) => connectors.length),
     [6, 6, 6, 8, 4],
   );
-  assert.doesNotMatch(home, /\{\{|<!-- connectors -->/, 'no placeholder is left');
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  assert.match(home, /<h3>30 Connectors<\/h3>/);
+  assert.doesNotMatch(home, /\{\{/, 'no placeholder is left');
+  const install = await readFile(path.join(dist, 'docs', 'install', 'index.html'), 'utf8');
+  const tabs = [...home.matchAll(/role="tabpanel" id="install-(\w+)"[^>]*data-copy-text="([^"]+)"/g)];
+  assert.deepEqual(
+    tabs.map(([, id]) => id),
+    ['sh', 'ps', 'brew', 'scoop'],
+  );
+  for (const [, id, text] of tabs) {
+    const lines = text.split('&#10;');
+    assert.deepEqual(lines.slice(-2), ['ops-console start', 'ops-console open'], `${id} starts and opens the console`);
+    for (const line of lines) assert.ok(install.includes(line), `${id}: the install page has ${line}`);
+  }
 });

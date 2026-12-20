@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import { ErrorCode, type LogGroupPick, type Sample, type ScanWindow, WINDOW_HOURS } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
+import { execProgram } from '../common/platform';
 import {
   entryKey,
   FATAL_ERROR_LEVEL,
@@ -22,7 +21,7 @@ import {
   statusKept,
 } from './log-reader';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 /** The names a JSON log line may use for each field, first present wins. */
 const STATUS_FIELDS = ['status', 'statusCode', 'status_code', 'http.status_code'];

@@ -125,22 +125,52 @@ export interface SetupTools {
   run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown>;
 }
 
+/** Where database apps keep their saved connections on each OS, for the agent to look when the operator names none. */
+const PLACES: Record<'darwin' | 'linux' | 'win32', string> = {
+  darwin:
+    "- Places worth a look on macOS when the operator names none: TablePro (~/Library/Application Support/TablePro/connections.json), TablePlus, DBeaver (~/Library/DBeaverData/workspace6/General/.dbeaver/data-sources.json), DataGrip, pgAdmin, MongoDB Compass, RedisInsight, ~/.pgpass, ~/.my.cnf, and .env or docker-compose.yml files in the operator's projects.",
+  linux:
+    "- Places worth a look on Linux when the operator names none: DBeaver (~/.local/share/DBeaverData/workspace6/General/.dbeaver/data-sources.json, or under ~/.config/DBeaverData), DataGrip (~/.config/JetBrains), pgAdmin (~/.pgadmin), MongoDB Compass (~/.config/MongoDB Compass), RedisInsight, ~/.pgpass, ~/.my.cnf, and .env or docker-compose.yml files in the operator's projects.",
+  win32:
+    "- Places worth a look on Windows when the operator names none: DBeaver (%APPDATA%\\DBeaverData\\workspace6\\General\\.dbeaver\\data-sources.json), TablePlus, DataGrip (%APPDATA%\\JetBrains), pgAdmin (%APPDATA%\\pgAdmin), MongoDB Compass (%APPDATA%\\MongoDB Compass), RedisInsight, %APPDATA%\\postgresql\\pgpass.conf, and .env or docker-compose.yml files in the operator's projects.",
+};
+
+/** Where other apps keep saved passwords on each OS, and who may be asked when one is read. */
+const KEYCHAIN_STORE: Record<'darwin' | 'linux' | 'win32', { store: string; asks: string }> = {
+  darwin: { store: 'the macOS Keychain', asks: 'after macOS asks the operator to allow it' },
+  linux: {
+    store: 'the Secret Service (GNOME Keyring or KWallet)',
+    asks: 'after the operator unlocks the keyring when it is locked',
+  },
+  win32: { store: 'Windows Credential Manager', asks: 'without a prompt' },
+};
+
+function keychainImport(os: 'darwin' | 'linux' | 'win32'): string {
+  const { store, asks } = KEYCHAIN_STORE[os];
+  return `- Many apps keep passwords in ${store}. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder ${asks}. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.`;
+}
+
 /**
- * What the agent is told about the Setup tools, after its Session's instructions. A run that has the tools gets it; no
- * other run does.
+ * What the agent is told about the Setup tools, after its Session's instructions, for the OS the daemon runs on. A run
+ * that has the tools gets it; no other run does.
  */
-export const SETUP_INSTRUCTIONS = `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: the operator creates, changes and deletes Connections by asking you.
+export function setupInstructions(platform: string = process.platform): string {
+  const os = platform === 'darwin' || platform === 'win32' ? platform : 'linux';
+  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: the operator creates, changes and deletes Connections by asking you.
 - Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user and Access Level from what the operator wrote, and ask for what is missing.
 - Pick the Connection yourself. Call list_connections first. Before saving one, look for a Connection that already reaches the same database (same type, host, port and database) or has the name the operator used, and change that one with update_connection instead of saving a second. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
-- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; say why it failed and ask what to change. When the operator asks to store without a check, or the database cannot be reached from this Mac, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a kafka Connection, which has no server to check with yet, is stored unchecked. test_connection only tries settings and stores nothing.
+- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; say why it failed and ask what to change. When the operator asks to store without a check, or the database cannot be reached from this machine, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a kafka Connection, which has no server to check with yet, is stored unchecked. test_connection only tries settings and stores nothing.
 - delete_connection removes the Connection, its Keychain item and its MCP Server. check_connection runs a saved Connection's check again and records its status. When a Connection's tools fail with a sign-in or connection error, call check_connection, tell the operator what failed, and offer to change it.
 - A Connection you save or change reaches the operator's next message, not this one.
 - A secret from a file, a page, a Keychain item or a masked field reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value. When the operator already wrote one in the chat, pass it on as it is.
-- find_local_databases lists databases on this Mac, in Docker or installed, that are not Connections yet. To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
-- Places worth a look on macOS when the operator names none: TablePro (~/Library/Application Support/TablePro/connections.json), TablePlus, DBeaver (~/Library/DBeaverData/workspace6/General/.dbeaver/data-sources.json), DataGrip, pgAdmin, MongoDB Compass, RedisInsight, ~/.pgpass, ~/.my.cnf, and .env or docker-compose.yml files in the operator's projects.
-- Many apps keep passwords in the Keychain. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder after macOS asks the operator to allow it. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.
+- find_local_databases lists databases on this machine, in Docker or installed, that are not Connections yet. To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
+${PLACES[os]}
+${keychainImport(os)}
 - List what you found and ask which to bring in, then save them one at a time. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash. For mongodb the secret is the whole connection string; a clickhouse port is its http_port. For firebase the config is project_id, services (any of realtime_database, firestore, auth, storage) and, for realtime_database, database_url (the address Firebase shows on the Realtime Database page, such as https://my-project-default-rtdb.firebaseio.com; ask for it), and the secret is the service-account key, as JSON or base64, for that same project.
 - A database URL (postgres://, mongodb+srv://, redis://) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
+}
+
+export const SETUP_INSTRUCTIONS = setupInstructions();
 
 const DESCRIPTIONS: Record<SetupToolName, string> = {
   test_connection: 'Starts the database server with the given secret and runs one read. Stores nothing.',
@@ -151,7 +181,7 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
   delete_connection: 'Deletes a Connection by name: its Keychain item, its settings and its MCP Server.',
   check_connection: "Runs a saved Connection's check again and records its status and why it failed.",
   find_local_databases:
-    'Finds databases on this Mac, in Docker or installed, that are not Connections yet: type, host, port and where it was found.',
+    'Finds databases on this machine, in Docker or installed, that are not Connections yet: type, host, port and where it was found.',
   connect_connector:
     'Starts the sign-in of a Connector. The operator finishes it in the browser. Answers with the one-time code and page when the sign-in shows one: give both to the operator.',
   authenticate_mcp_server:
@@ -167,9 +197,9 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
   list_local_folder: "Lists a folder on the operator's machine: each entry's name, kind and size.",
   fetch_url: 'Fetches an http or https page as text, up to 1 MB. Secrets in it come back as `{{secret:<n>}}`.',
   list_keychain_items:
-    "Finds the operator's macOS Keychain items by service, account or label. Never returns a secret.",
+    "Finds other apps' saved passwords by service, account or label: the macOS Keychain, the Secret Service on Linux, Credential Manager on Windows. Never returns a secret.",
   read_keychain_secret:
-    "Reads one Keychain item's secret, after macOS asks the operator to allow it. Returns its `{{secret:<n>}}` placeholder.",
+    "Reads one item's secret from the OS's password store, after the OS asks the operator when it does. Returns its `{{secret:<n>}}` placeholder.",
   add_mcp_server:
     'Registers a remote MCP Server by URL for every account. Start its sign-in with authenticate_mcp_server.',
 };

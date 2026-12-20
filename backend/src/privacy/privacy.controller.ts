@@ -10,7 +10,7 @@ import {
 import { parseInput } from '../common/errors';
 import { PrivacyService } from './privacy.service';
 
-/** The Privacy tab: what the console keeps on this Mac, and the ways to delete it. */
+/** The Privacy tab: what the console keeps on this machine, and the ways to delete it. */
 @Controller('privacy')
 export class PrivacyController {
   constructor(@Inject(PrivacyService) private readonly privacy: PrivacyService) {}

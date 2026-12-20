@@ -6,24 +6,33 @@ import { StdioRpc } from './stdio-rpc';
 /** What starts the Codex CLI: a program and the arguments that come before `app-server`. */
 export type CodexCommand = { command: string; args: string[] };
 
-/** The platform package each Mac and Linux build of `@openai/codex` ships its binary in, by target triple. */
+/** The platform package each build of `@openai/codex` ships its binary in, by target triple. */
 const PLATFORMS: Record<string, { triple: string; pkg: string }> = {
   'darwin-arm64': { triple: 'aarch64-apple-darwin', pkg: '@openai/codex-darwin-arm64' },
   'darwin-x64': { triple: 'x86_64-apple-darwin', pkg: '@openai/codex-darwin-x64' },
   'linux-arm64': { triple: 'aarch64-unknown-linux-musl', pkg: '@openai/codex-linux-arm64' },
   'linux-x64': { triple: 'x86_64-unknown-linux-musl', pkg: '@openai/codex-linux-x64' },
+  'win32-arm64': { triple: 'aarch64-pc-windows-msvc', pkg: '@openai/codex-win32-arm64' },
+  'win32-x64': { triple: 'x86_64-pc-windows-msvc', pkg: '@openai/codex-win32-x64' },
 };
+
+/** Where the Codex binary for an OS and CPU sits: its platform package and the path inside it. */
+export function codexBinary(platform: string, arch: string): { pkg: string; file: string } {
+  const found = PLATFORMS[`${platform}-${arch}`];
+  if (!found) throw new Error(`Codex does not run on ${platform} ${arch}`);
+  const file = path.join('vendor', found.triple, 'bin', platform === 'win32' ? 'codex.exe' : 'codex');
+  return { pkg: found.pkg, file };
+}
 
 /**
  * The pinned Codex CLI's binary, found as `@openai/codex` finds it: its platform package's
  * `vendor/<triple>/bin/codex`, resolved from the main package, which lists the platform packages as its own.
  */
 export function pinnedCodex(): CodexCommand {
-  const platform = PLATFORMS[`${process.platform}-${process.arch}`];
-  if (!platform) throw new Error(`Codex does not run on ${process.platform} ${process.arch}`);
+  const { pkg, file } = codexBinary(process.platform, process.arch);
   const main = createRequire(import.meta.url).resolve('@openai/codex/package.json');
-  const vendor = path.dirname(createRequire(main).resolve(`${platform.pkg}/package.json`));
-  return { command: path.join(vendor, 'vendor', platform.triple, 'bin', 'codex'), args: [] };
+  const vendor = path.dirname(createRequire(main).resolve(`${pkg}/package.json`));
+  return { command: path.join(vendor, file), args: [] };
 }
 
 export { RpcError as CodexRpcError, type ServerRequestHandler } from './stdio-rpc';

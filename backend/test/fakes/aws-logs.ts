@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { tempDir } from '../helpers';
+import { fakeProgram, tempDir } from '../helpers';
 
-export const AWS_BIN = path.join(import.meta.dirname, 'aws.mjs');
+export const AWS_BIN = fakeProgram(path.join(import.meta.dirname, 'aws.mjs'));
 
 type Behavior = 'throttle' | 'signed_out' | 'unreachable' | 'hang' | null;
 type State = {

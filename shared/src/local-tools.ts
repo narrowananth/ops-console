@@ -59,18 +59,18 @@ export const localToolSchema = z.object({
   found: z.boolean(),
   version: z.string().nullable(),
   detail: z.string().nullable(),
-  /** True while Homebrew installs it, or waits to. */
+  /** True while the OS's package manager or the program's release installs it, or waits to. */
   installing: z.boolean(),
   items: z.array(localToolItemSchema),
   /** The fields below default, so an older daemon still parses. */
   kind: localToolKindSchema.default('tool'),
   /** The Connectors that use it, by name; empty for a Local tool. */
   used_by: z.array(z.string()).default([]),
-  /** Whether the console can install it with Homebrew. */
+  /** Whether the console can install it on this OS: Homebrew, winget or the program's own release. */
   installable: z.boolean().default(true),
   /** Where to get a program the console cannot install; null otherwise. */
   hint: z.string().nullable().default(null),
-  /** Homebrew's last lines while it installs this program and after its install failed; empty otherwise. */
+  /** The installer's last lines while it installs this program and after its install failed; empty otherwise. */
   output: z.array(z.string()).default([]),
   /** Its last install failed; `detail` says why. Stays until the next install or Sync. */
   install_failed: z.boolean().default(false),
@@ -78,7 +78,7 @@ export const localToolSchema = z.object({
 
 export type LocalTool = z.infer<typeof localToolSchema>;
 
-/** The tools the operator asks to install; each has a fixed Homebrew command in the daemon. */
+/** The tools the operator asks to install; each has a fixed install route in the daemon. */
 export const localToolInstallSchema = z.object({ ids: z.array(localToolIdSchema).min(1).max(PROGRAM_IDS.length) });
 
 export type LocalToolInstall = z.infer<typeof localToolInstallSchema>;

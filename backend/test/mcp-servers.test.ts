@@ -565,7 +565,12 @@ describe('authenticating and reconnecting', () => {
 
     // Reconnect signs in the account that is active now, and only that one.
     await api(ctx.daemon).post('/mcp-servers/sentry/auth');
-    await expect.poll(async () => (await find(ctx, 'sentry'))?.status).toBe('ok');
+    // The sign-in runs `claude mcp login` in a pseudo-terminal, which takes more than a second to start on Windows.
+    await until(
+      async () => (await find(ctx, 'sentry'))?.status,
+      (status) => status === 'ok',
+      'the sign-in of the active account',
+    );
     expect(existsSync(path.join(active, 'fake-mcp-auth.json'))).toBe(false);
     expect(JSON.parse(await readFile(path.join(other, 'fake-mcp-auth.json'), 'utf8'))).toContain('sentry');
   });

@@ -11,7 +11,13 @@ The daemon reads that environment once per folder, in the background, by running
 again when an rc file or one of the folder's version files changes. A command then runs as `$SHELL -c` with the saved
 environment, so PATH, nvm, mise and the like resolve as in the operator's terminal without the 0.6 to 0.8 seconds the
 rc files cost on every start. Until the first read of a folder has finished, a command runs as `$SHELL -ilc`. A terminal
-the operator types in is always a login shell.
+the operator types in is always a login shell. On Windows there is no login environment to read: a process runs in
+`pwsh`, or Windows PowerShell when `pwsh` is missing, with the daemon's environment.
+
+With Administrator access on ([ADR 0015](0015-administrator-access-by-default.md)), a Session process gets the console's
+`sudo` too. On Linux and macOS the wrapper's folder goes first on its PATH and `SUDO_ASKPASS` names the askpass helper;
+for a command run in a login shell, and for a terminal, both are set after the rc files have run, since those rebuild
+PATH. A `sudo` there asks nothing. On Windows the process runs elevated, as the daemon does.
 
 The operator starts a process, or the agent does with `start_process`, which runs at once in every Access mode, as the
 operator with the Repo's environment. The agent drives the panel in a chat the operator started with the `browser_*`
@@ -47,7 +53,7 @@ A run's commands also run as the operator and reach any host and `localhost`
   as the operator and a page script can send data out. It lost with the console's other asks: the operator wants runs to
   be seamless, as on other agent platforms ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
 - **Chrome with `--remote-debugging-port`, DevTools pointed at it**: no relay to write. It lost because any process on the
-  Mac, the agent's own commands included, could then drive the Session's Chrome and read its cookies around the mediated
+  machine, the agent's own commands included, could then drive the Session's Chrome and read its cookies around the mediated
   `browser_*` tools and the token (ADR 0003).
 - **A DevTools frontend from a package or a Google host**: `chrome-devtools-frontend` on npm is 68 MB of source with no
   built files; `devtools-frontend-prebuilt` is a 2021 build by one person with no licence file; the copy at
@@ -62,8 +68,8 @@ A run's commands also run as the operator and reach any host and `localhost`
   because every process start and restart paid the full rc-file start-up, which the operator waits for. The saved
   environment matches a login shell's while the rc files and the folder's version files stay unchanged, and those are
   what a login shell reads.
-- **One environment for the whole Mac**: a single read at daemon start. It lost because version managers such as mise
-  set PATH from the folder's own files, so two folders of one Mac can have different `node`.
+- **One environment for the whole machine**: a single read at daemon start. It lost because version managers such as
+  mise set PATH from the folder's own files, so two folders of one machine can have different `node`.
 
 ## Consequences
 

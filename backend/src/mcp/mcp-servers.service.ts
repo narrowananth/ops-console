@@ -61,7 +61,17 @@ import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
 import { RegistrationRefused } from './hosted-sign-in';
 import { type HostedConfig, HostedSignIns, type IdentityReading } from './hosted-sign-ins';
-import { argvKey, launcherArgv, parseEnv, secretsKey, unwrapLauncher } from './launcher';
+import {
+  argvKey,
+  helperArgv,
+  helperNamed,
+  launcherArgv,
+  parseEnv,
+  secretsKey,
+  shellFree,
+  unwrapLauncher,
+  withoutCmd,
+} from './launcher';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -409,7 +419,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
     if (transport !== McpTransport.Stdio || target === undefined) return;
     const [command = ''] = splitCommand(target);
-    if (command === this.config.launcher || path.basename(command) === 'ops-console') {
+    if (command === this.config.launcher || /^ops-console(\.cmd)?$/i.test(path.basename(command))) {
       throw new ApiError(400, ErrorCode.ValidationFailed, "a server cannot run the console's own ops-console command");
     }
   }
@@ -1438,11 +1448,18 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     oauth: McpOAuthClient | null = null,
   ): Promise<McpServerToAdd> {
     if (transport === McpTransport.Stdio) {
-      const [first, ...args] = splitCommand(target);
+      const [first, ...words] = splitCommand(target);
       if (!first) throw new ApiError(400, ErrorCode.ValidationFailed, 'a stdio server needs a command');
       // The console's own command, by the path of the launcher that runs it.
-      const command = first === 'ops-console' ? this.config.launcher : first;
-      if (Object.keys(env).length === 0) return { name, scope, transport: 'stdio', command, args };
+      const helper = first === 'ops-console' ? helperNamed(words[0] ?? '') : null;
+      const own = first === 'ops-console';
+      const [command, args] = helper
+        ? helperArgv(this.config.launcher, helper, words.slice(1))
+        : [own ? this.config.launcher : first, words];
+      if (Object.keys(env).length === 0) {
+        const [direct, directArgs] = own ? [command, args] : shellFree(command, args);
+        return { name, scope, transport: 'stdio', command: direct, args: directArgs };
+      }
       const [launcher, launcherArgs] = launcherArgv(this.config.launcher, name, command, args);
       return { name, scope, transport: 'stdio', command: launcher, args: launcherArgs };
     }
@@ -1807,7 +1824,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const entry = owner?.entries.get(name) ?? projectItem?.entry;
       if (!entry) continue;
       const unwrapped = unwrapLauncher(this.config.launcher, entry.command, entry.args);
-      const own = unwrapped ?? entry;
+      const own = unwrapped ?? withoutCmd(entry.command, entry.args);
       // A Hosted bridge reads as the hosted server it relays to.
       const bridged = this.bridgeOf(entry);
       const transport = bridged ? (bridged.transport as McpTransport) : entry.transport;

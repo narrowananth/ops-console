@@ -2,7 +2,7 @@
  * xAI (Grok) sign-in. Ported from CLIProxyAPI (MIT, router-for-me/CLIProxyAPI at be4991ff):
  * internal/auth/xai and sdk/auth/xai*.go, browser_login.go.
  *
- * `browser`: authorization code + PKCE, xAI sends the browser back to a loopback server on this Mac.
+ * `browser`: authorization code + PKCE, xAI sends the browser back to a loopback server on this machine.
  * `link`: device authorization; the operator opens `verification_uri` anywhere and types `user_code`.
  *
  * Endpoint keys (`options.endpoints`):
@@ -336,7 +336,7 @@ async function startBrowser(endpoints: Endpoints): Promise<PendingSignIn> {
     paste: false,
     expiresAt: new Date(Date.now() + BROWSER_WAIT_MS).toISOString(),
     done,
-    /** Takes the address the browser ended on, for when the callback could not reach this Mac. */
+    /** Takes the address the browser ended on, for when the callback could not reach this machine. */
     submit(pasted: string) {
       try {
         callback(new URL(pasted.trim()).searchParams);

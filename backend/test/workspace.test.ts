@@ -240,7 +240,8 @@ describe('Sessions in a Repo', () => {
       [worktree(ctx, first), path.join(ctx.daemon.dataDir, 'session-worktrees', second)].sort(),
     );
     // Each worktree belongs to its own Repo, and the Repo folders keep their branch.
-    expect(git(worktree(ctx, first), 'rev-parse', '--git-common-dir').toString().trim()).toBe(
+    // Git for Windows prints the folder with `/`; resolved, it reads as the OS writes it.
+    expect(path.resolve(git(worktree(ctx, first), 'rev-parse', '--git-common-dir').toString().trim())).toBe(
       path.join(await realpath(ctx.dir), '.git'),
     );
     expect(git(ctx.dir, 'branch', '--show-current').toString().trim()).toBe('main');

@@ -1,8 +1,5 @@
-import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
+import { commandLines } from '../processes/process-tree';
 
 /**
  * Ends a Chrome that an earlier daemon left behind after it was killed: any process whose command line names a profile
@@ -10,17 +7,15 @@ const run = promisify(execFile);
  */
 export async function killOrphanChromes(dataDir: string): Promise<number> {
   const marker = `--user-data-dir=${path.join(dataDir, 'browser')}${path.sep}`;
-  let listing: string;
+  let listing: Awaited<ReturnType<typeof commandLines>>;
   try {
-    listing = (await run('ps', ['-axo', 'pid=,command='], { maxBuffer: 20_000_000 })).stdout;
+    listing = await commandLines();
   } catch {
     return 0;
   }
   let killed = 0;
-  for (const line of listing.split('\n')) {
-    if (!line.includes(marker)) continue;
-    const pid = Number(line.trim().split(/\s+/, 1)[0]);
-    if (!Number.isInteger(pid) || pid === process.pid) continue;
+  for (const { pid, command } of listing) {
+    if (!command.includes(marker) || pid === process.pid) continue;
     try {
       process.kill(pid, 'SIGKILL');
       killed++;

@@ -117,7 +117,7 @@ describe('Keychain call limits', () => {
     const failed = pending.catch((error: unknown) => error as Error);
     await vi.advanceTimersByTimeAsync(60_000);
     const error = (await failed) as Error;
-    expect(error.message).toBe("Keychain is waiting for the Mac's password prompt");
+    expect(error.message).toBe('Keychain is waiting for its password prompt');
     expect(error.message).not.toContain('hunter2');
     expect(error.message).not.toContain('connection:1');
   });
@@ -190,7 +190,9 @@ describe('Keychain reads and writes in memory', () => {
   it('asks the Mac once for a key it read, and again after a delete', async () => {
     let asked = 0;
     const entry = new PromptingEntry();
+    // One item per key, as on the Mac: Windows splits a key across several items, each one more call to answer.
     const keychain = new LoginKeychain('t', undefined, {
+      platform: 'darwin',
       entry: () => ({
         setPassword: (value) => entry.setPassword(value),
         getPassword: () => {
@@ -304,7 +306,12 @@ describe('the list of keys the console holds', () => {
     const file = path.join(await mkdtemp(path.join(tmpdir(), 'manifest-')), 'keychain-manifest.json');
     const open = () => {
       const entry = new PromptingEntry();
-      const keychain = new LoginKeychain('t', undefined, { entry: () => entry, manifestFile: file });
+      // One item per key, as on the Mac: Windows splits a key across several items, each one more call to answer.
+      const keychain = new LoginKeychain('t', undefined, {
+        platform: 'darwin',
+        entry: () => entry,
+        manifestFile: file,
+      });
       const answer = async <T>(call: Promise<T>): Promise<T> => {
         await vi.advanceTimersByTimeAsync(0);
         entry.answers.shift()?.();

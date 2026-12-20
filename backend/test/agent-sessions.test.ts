@@ -348,6 +348,13 @@ describe('attachments', () => {
       text: 'why does this page break?',
       attachments: [{ name: 'shot one.png', path: saved.body.data.path, type: 'image/png', sizeLabel: '9 B' }],
     });
+    // Each OS's absolute paths come back out, a Windows one too.
+    for (const file of ['/Users/op/a.png', 'C:\\Users\\op\\a.png', '\\\\server\\share\\a.png']) {
+      const listed = withAttachments('see', [{ name: 'a: b.png', path: file, type: 'image/png', size: 9 }]);
+      expect(splitAttachments(listed).attachments).toEqual([
+        { name: 'a: b.png', path: file, type: 'image/png', sizeLabel: '9 B' },
+      ]);
+    }
 
     const missing = await request(daemon.url)
       .post('/api/sessions/nope/attachments?name=a.txt')

@@ -110,7 +110,7 @@ export class LocalDatabasesScanner {
         host: 'localhost',
         port: listener.port,
         source: FoundSource.Installed,
-        detail: listener.command,
+        detail: listener.command || `port ${listener.port}`,
         runtime: null,
       });
     }
@@ -118,9 +118,12 @@ export class LocalDatabasesScanner {
   }
 }
 
+/** The database a listener is; one with no command (another user's socket on Linux) goes by its port alone. */
 function matchProgram({ command, port, address }: Listener) {
   if (!LOCAL_ADDRESSES.has(address) || DOCKER_PROGRAM.test(command)) return undefined;
-  return KINDS.find((kind) => kind.ports.includes(port) && kind.program.test(command.toLowerCase()));
+  return KINDS.find(
+    (kind) => kind.ports.includes(port) && (command === '' || kind.program.test(command.toLowerCase())),
+  );
 }
 
 /** The `host:port` a Connection reaches, as far as its config says; a MongoDB Connection keeps its address in the Keychain. */
@@ -146,7 +149,7 @@ function endpoints(config: Record<string, unknown>): { host: string; port: numbe
   });
 }
 
-/** The databases found on this Mac, kept in memory: scanned on the first read after the daemon starts and on Rescan. */
+/** The databases found on this machine, kept in memory: scanned on the first read after the daemon starts and on Rescan. */
 @Injectable()
 export class LocalDatabasesService {
   private scanned: { at: string; found: Found[] } | null = null;

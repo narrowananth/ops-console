@@ -102,7 +102,7 @@ export class AgentSignIns {
       throw new ApiError(
         409,
         ErrorCode.ClientSecretMissing,
-        `${AGENT_NAME[agent]}'s sign-in needs its OAuth client secret, entered once on this Mac`,
+        `${AGENT_NAME[agent]}'s sign-in needs its OAuth client secret, entered once on this machine`,
       );
     }
     this.cancel(accountId);

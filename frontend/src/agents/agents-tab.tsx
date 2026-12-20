@@ -555,7 +555,7 @@ function ProviderGroup({
       title={`${name} accounts`}
       icon={groupIcon(agent)}
       level={3}
-      sub="Signed in by the console. Their tokens stay in the macOS Keychain."
+      sub="Signed in by the console. Their tokens stay in the Keychain."
     >
       <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
         {ascending(list, (account) => account.label).map((account, index) => (

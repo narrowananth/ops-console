@@ -2,12 +2,12 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PupDatadog } from '../src/monitor/datadog';
-import { tempDir } from './helpers';
+import { fakeProgram, tempDir } from './helpers';
 import { alertLines, alertList, type Ctx, scanSource, startMonitor, stopAll } from './monitor-no-service-support';
 
 afterEach(stopAll);
 
-const PUP = path.join(import.meta.dirname, 'fakes/pup.mjs');
+const PUP = fakeProgram(path.join(import.meta.dirname, 'fakes/pup.mjs'));
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 
 type Log = {

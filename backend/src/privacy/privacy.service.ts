@@ -57,8 +57,20 @@ const LABELS: Record<StorageKind, string> = {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** The sizes of the files under a path, added up, for Windows, which has no `du`; links are not followed. */
+async function fileSizes(target: string): Promise<number> {
+  const info = await lstat(target).catch(() => null);
+  if (info === null) return 0;
+  if (!info.isDirectory()) return info.size;
+  const entries = await readdir(target).catch(() => []);
+  let total = 0;
+  for (const entry of entries) total += await fileSizes(path.join(target, entry));
+  return total;
+}
+
 /** The bytes a path holds, as `du` counts them; 0 when it is not there. */
 async function diskUse(target: string): Promise<number> {
+  if (process.platform === 'win32') return fileSizes(target);
   try {
     const { stdout } = await run('du', ['-sk', target], { timeout: 60_000 });
     return Number(stdout.split(/\s/, 1)[0]) * 1024 || 0;
@@ -74,7 +86,7 @@ const fileBytes = (file: string) =>
   );
 
 /**
- * What the Privacy tab shows and does: how much the console keeps on this Mac, deleting Sessions with everything saved
+ * What the Privacy tab shows and does: how much the console keeps on this machine, deleting Sessions with everything saved
  * for them, clearing what no Session holds any more, and trimming the Monitor's Alerts. Only paths built from a Session's id
  * inside the data folder are ever deleted.
  */

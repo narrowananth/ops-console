@@ -94,7 +94,7 @@ function windowOf(info: RateLimitInfo, name: 'five_hour' | 'seven_day'): Window 
 }
 
 /**
- * How long a sign-in by link waits. Longer than one in this Mac's browser: the link goes to someone else, who signs in
+ * How long a sign-in by link waits. Longer than one in this machine's browser: the link goes to someone else, who signs in
  * and sends the code back.
  */
 const LINK_LOGIN_TIMEOUT_MS = 15 * 60_000;
@@ -460,7 +460,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /**
    * Starts Anthropic's sign-in for the account; the account is checked when it finishes. `browser` opens the page in
-   * a browser tab on this Mac. `link` opens nothing: the account carries a link to sign in on from any browser, and
+   * a browser tab on this machine. `link` opens nothing: the account carries a link to sign in on from any browser, and
    * the code Anthropic shows there comes back through `submitCode`. One already waiting is stopped and replaced.
    */
   async startLogin(id: string, via: SignInVia = SignInVia.Browser, given: SignInGiven = {}): Promise<ClaudeAccount> {

@@ -2,7 +2,7 @@ import { KEYCHAIN_WAIT_MESSAGE } from '@ops-console/shared';
 import { useKeychainWait } from '../lib/queries';
 
 /**
- * Above every page while a Keychain call has waited past 10 seconds: the Mac is asking for the login password, and agent
+ * Above every page while a Keychain call has waited past 10 seconds: the OS is asking for a password, and agent
  * runs that need a secret stand still until someone answers. It goes when every pending call has ended.
  */
 export function KeychainWaitBanner() {
@@ -19,7 +19,7 @@ export function KeychainWaitBanner() {
       </span>
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{KEYCHAIN_WAIT_MESSAGE}</div>
-        <div className="mt-0.5">Answer it on the Mac.</div>
+        <div className="mt-0.5">Answer it on this machine.</div>
       </div>
     </div>
   );

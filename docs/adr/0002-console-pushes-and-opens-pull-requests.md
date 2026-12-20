@@ -161,5 +161,5 @@ session token and call the console's API as the operator, and nothing asks first
 code change through a comment the operator ticked; the operator's tick, the worktree and the pushed commits, never
 forced, bound that. On a teammate's pull request the commit lands on their branch under the operator's git identity,
 for the teammate to see. The PR Session may run the pull request's own build and tests, so pressing a button runs that
-branch's code on the operator's Mac, in the worktree, as the operator, under the Session's Access mode. A pull request
+branch's code on the operator's machine, in the worktree, as the operator, under the Session's Access mode. A pull request
 from a fork has no branch on origin to fetch, so its review fails before any code runs.

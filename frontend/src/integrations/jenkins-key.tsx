@@ -5,7 +5,7 @@ import { ChoiceCard, type ConnectPane } from './sign-in-step';
 
 const field = 'w-full border border-divider bg-card px-2 py-1.5 text-[13px] text-text';
 
-/** A plain `http://` URL to a host other than this Mac: the header crosses the network in the clear. */
+/** A plain `http://` URL to a host other than this machine: the header crosses the network in the clear. */
 function inTheClear(typed: string): boolean {
   try {
     const url = new URL(typed.trim());
@@ -69,8 +69,8 @@ export function JenkinsStep({ connector, pending, cancelling, onConnect, onCance
         />
       </label>
       <p className="m-0 text-xs text-neutral-700">
-        Create a token in Jenkins under your user › Security › API Token. The console keeps it in the macOS Keychain and
-        never shows it again.
+        Create a token in Jenkins under your user › Security › API Token. The console keeps it in the Keychain and never
+        shows it again.
         {connected && ' Reconnect uses the token it holds; paste a new token to replace it.'}
       </p>
       {connector.status_detail && !waiting && (

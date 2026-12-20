@@ -22,11 +22,12 @@ import { classifyCall } from '../../action-log/classify';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { alerts, cursorTurns } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
-import { defaultLauncher } from '../../mcp/launcher';
+import { defaultLauncher, helperArgv } from '../../mcp/launcher';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { handoffText } from '../handoff';
+import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
 import { ReachableConnections } from '../reachable-connections';
 import { runMcpServers } from '../run-mcp-servers';
@@ -146,6 +147,7 @@ export class CursorDriver implements AgentDriver {
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
+    @Inject(LocalToolsNote) private readonly machineNote: LocalToolsNote,
   ) {}
 
   models(): AgentModel[] {
@@ -336,7 +338,12 @@ export class CursorDriver implements AgentDriver {
   private withInstructions(run: Run, session: SessionRow, setup: boolean, prompt: string): string {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, setup ? SETUP_INSTRUCTIONS : undefined]
+    const instructions = [
+      kind?.instructions,
+      connectionsNote,
+      setup ? SETUP_INSTRUCTIONS : undefined,
+      this.machineNote.adminText(),
+    ]
       .filter((part) => part !== undefined && part !== '')
       .join('\n\n');
     return instructions === '' ? prompt : `<instructions>\n${instructions}\n</instructions>\n\n${prompt}`;
@@ -348,7 +355,8 @@ export class CursorDriver implements AgentDriver {
    */
   private async mcpServers(run: Run, bridgeKey: string | null, logSource: LogSource | null): Promise<unknown[]> {
     const env = (values: Record<string, string>) => Object.entries(values).map(([name, value]) => ({ name, value }));
-    const launch = this.config.consoleToolsBridge ?? { command: defaultLauncher(), args: [CONSOLE_BRIDGE_COMMAND] };
+    const [command, args] = helperArgv(defaultLauncher(), CONSOLE_BRIDGE_COMMAND, []);
+    const launch = this.config.consoleToolsBridge ?? { command, args };
     const bridge =
       bridgeKey === null
         ? []

@@ -67,7 +67,7 @@ export function AwsStep({ connector, pending, cancelling, onConnect, onCancel }:
           )}
           {profiles.isSuccess && found.length === 0 && (
             <p className="m-0 text-neutral-700">
-              No AWS profile on this Mac. Create one with <code className="font-mono">aws configure sso</code> or{' '}
+              No AWS profile on this machine. Create one with <code className="font-mono">aws configure sso</code> or{' '}
               <code className="font-mono">aws login</code>, then come back.
             </p>
           )}

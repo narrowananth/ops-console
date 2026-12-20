@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { asClipboardText } from './clipboard';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -322,7 +323,7 @@ test('Markdown draws as elements with GitHub’s HTML, runs no script, loads an 
   await viewer.getByRole('button', { name: 'Source' }).click();
   await expect(viewer.locator('pre')).toContainText('# Weekly report');
   await viewer.getByRole('button', { name: 'Copy', exact: true }).first().click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(REPORT);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(asClipboardText(REPORT));
   await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'report.md');
   await page.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);

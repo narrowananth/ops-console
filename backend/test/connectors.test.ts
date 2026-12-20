@@ -10,6 +10,7 @@ import {
   DEFAULT_CONNECTOR_CONFIG,
   ErrorCode,
   HealthStatus,
+  type LocalToolId,
   McpTransport,
   type WsEvent,
 } from '@ops-console/shared';
@@ -21,9 +22,11 @@ import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { ConnectorsService } from '../src/connectors/connectors.service';
 import { LoopbackGoogleAuth } from '../src/connectors/google-auth';
 import { microsoftTokenEnv } from '../src/connectors/microsoft-365';
+import type { ProgramInstaller } from '../src/connectors/program-installer';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN } from '../src/keychain/keychain';
+import { type InstallRoute, installRoute } from '../src/machine/package-manager';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
@@ -38,6 +41,7 @@ import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
+import { registeredNpx } from './helpers';
 
 const running: AgentDaemon[] = [];
 const googles: FakeGoogle[] = [];
@@ -67,14 +71,48 @@ type Ctx = {
   nerdgraph: FakeNerdGraph;
   /** Softeria's Microsoft 365 server, for its `--login`, `--verify-login` and `--logout`. */
   ms365: FakeMicrosoft365;
+  /** The installs a Connector asked for off macOS. */
+  programs: FakePrograms;
 };
+
+/**
+ * The machine's installs as the console routes them for `platform`, with Homebrew there or not. An install puts the
+ * program on the PATH. On macOS the Connector tools' Homebrew installs instead, as before.
+ */
+class FakePrograms implements ProgramInstaller {
+  readonly routes: InstallRoute[] = [];
+  private asked: LocalToolId | null = null;
+
+  constructor(
+    readonly platform: string,
+    private readonly tools: FakeConnectorTools,
+    private readonly hasBrew = false,
+  ) {}
+
+  async route(id: LocalToolId): Promise<InstallRoute> {
+    this.asked = id;
+    return installRoute(id, this.platform, this.hasBrew, 'x64');
+  }
+
+  async install(route: InstallRoute): Promise<void> {
+    this.routes.push(route);
+    if (this.asked) this.tools.missing.delete(this.asked);
+  }
+}
 type Row = Record<string, unknown> & { id: string; status: string };
 
 /** `google`: Google is the stand-in, with a client the build ships or with none; `signInMs` shortens the wait for a sign-in. */
 async function start(
-  options: { google?: 'shipped' | 'none'; signInMs?: number; keychain?: FakeKeychain } = {},
+  options: {
+    google?: 'shipped' | 'none';
+    signInMs?: number;
+    keychain?: FakeKeychain;
+    /** The OS the installs are for, macOS unless a test says, and whether Homebrew is there. */
+    os?: { platform: string; brew: boolean };
+  } = {},
 ): Promise<Ctx> {
   const tools = new FakeConnectorTools();
+  const programs = new FakePrograms(options.os?.platform ?? 'darwin', tools, options.os?.brew);
   const probe = new FakeProbe();
   const google = options.google === undefined ? null : await FakeGoogle.start();
   if (google) googles.push(google);
@@ -104,6 +142,7 @@ async function start(
         },
         grafanaSignInMs: options.signInMs,
         microsoft365: ms365.cli,
+        programs,
       }),
     ],
   });
@@ -125,6 +164,7 @@ async function start(
     newrelic,
     nerdgraph,
     ms365,
+    programs,
   };
 }
 
@@ -299,6 +339,50 @@ describe('connecting', () => {
     expect(JSON.parse(ctx.keychain.values.get('mcp:github') ?? '{}')).toEqual({
       GITHUB_PERSONAL_ACCESS_TOKEN: 'gho_example_token',
     });
+  });
+
+  it('installs what GitHub needs on Linux with Homebrew on Linux, and from their releases without it', async () => {
+    const withBrew = await start({ os: { platform: 'linux', brew: true } });
+    withBrew.tools.missing = new Set(['gh', 'github-mcp-server']);
+    await api(withBrew.daemon).post('/connectors/github/connect', {});
+    await until(
+      () => one(withBrew, 'github'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    expect(withBrew.programs.routes).toEqual([
+      { kind: 'brew', args: ['install', 'gh'] },
+      { kind: 'brew', args: ['install', 'github-mcp-server'] },
+    ]);
+    expect(withBrew.tools.brewed).toEqual([]);
+
+    const bare = await start({ os: { platform: 'linux', brew: false } });
+    bare.tools.missing = new Set(['gh', 'github-mcp-server']);
+    await api(bare.daemon).post('/connectors/github/connect', {});
+    await until(
+      () => one(bare, 'github'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    expect(bare.programs.routes.map((route) => (route.kind === 'release' ? route.release.repo : route.kind))).toEqual([
+      'cli/cli',
+      'github/github-mcp-server',
+    ]);
+  });
+
+  it('says to install Homebrew on Linux when glab needs it and it is missing, and installs nothing', async () => {
+    const ctx = await start({ os: { platform: 'linux', brew: false } });
+    ctx.tools.missing = new Set(['glab']);
+    await api(ctx.daemon).post('/connectors/gitlab/connect', {});
+    const row = await until(
+      () => one(ctx, 'gitlab'),
+      (row) => row.status === 'auth',
+      'the refusal',
+    );
+    expect(row.status_detail).toBe(
+      'glab is not installed. Install Homebrew on Linux from brew.sh first, then Connect again',
+    );
+    expect(ctx.programs.routes).toEqual([]);
   });
 
   it('says to install Homebrew when GitHub needs an install and brew is missing', async () => {
@@ -706,6 +790,54 @@ describe('config', () => {
     const key = await api(ctx.daemon).patch('/connectors/new_relic_logs', { config: { secret: 'NRAK-EXAMPLE' } });
     expect(key.status).toBe(400);
     expect(JSON.stringify(await one(ctx, 'new_relic_logs'))).not.toContain('NRAK-EXAMPLE');
+  });
+});
+
+describe('checks that overlap', () => {
+  /** A `pup` status read the test settles: `ok` signs in, `fail` is pup failing. */
+  const answer = () => {
+    let settle: (signedIn: boolean | Error) => void = () => {};
+    const read = new Promise<{ signedIn: boolean; org: string | null }>((resolve, reject) => {
+      settle = (outcome) =>
+        outcome instanceof Error ? reject(outcome) : resolve({ signedIn: outcome, org: 'example-org' });
+    });
+    return { read, settle };
+  };
+
+  it.each([
+    ['the older check finishes first', true],
+    ['the newer check finishes first', false],
+  ])('keeps the reading of the check that started last when %s', async (_name, olderFirst) => {
+    const ctx = await start();
+    ctx.tools.datadog = { signedIn: true, org: 'example-org' };
+    await api(ctx.daemon).post('/connectors/datadog/connect', {});
+    await until(
+      () => one(ctx, 'datadog'),
+      (row) => row.status === 'ok',
+      'the sign-in',
+    );
+    const service = ctx.daemon.app.get(ConnectorsService);
+    const older = answer();
+    const newer = answer();
+    ctx.tools.datadogAnswers.push(older.read, newer.read);
+    const first = service.check(ConnectorId.Datadog);
+    const second = service.check(ConnectorId.Datadog);
+    // Each finish then comes after both starts on the clock as well.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The older check read pup before it broke; the newer one after.
+    const broke = new ApiError(502, ErrorCode.UpstreamFailed, '`pup` failed');
+    if (olderFirst) {
+      older.settle(true);
+      await first;
+      newer.settle(broke);
+      await second;
+    } else {
+      newer.settle(broke);
+      await second;
+      older.settle(true);
+      await first;
+    }
+    expect((await one(ctx, 'datadog')).status).toBe('fail');
   });
 });
 
@@ -3109,7 +3241,7 @@ describe('Azure DevOps Connector', () => {
       config: { organization: 'example-org', auth: 'interactive' },
     });
     for (const dir of ctx.dirs) {
-      expect(serverIn(dir)).toMatchObject({ command: 'npx', args: ['-y', '@azure-devops/mcp', 'example-org'] });
+      expect(serverIn(dir)).toMatchObject(registeredNpx('-y', '@azure-devops/mcp', 'example-org'));
     }
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
     expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
@@ -3195,7 +3327,7 @@ describe('Azure DevOps Connector', () => {
     expect((await connect(ctx, { organization: 'other-org', auth: 'interactive' })).status).toBe(202);
     await until(
       async () => ctx.dirs.map((dir) => serverIn(dir)),
-      (entries) => entries.every((entry) => entry?.command === 'npx'),
+      (entries) => entries.every((entry) => entry?.command === registeredNpx().command),
       'the server registered for the Microsoft sign-in',
     );
     const signedIn = await ready(ctx, 'the switch');
@@ -3203,7 +3335,8 @@ describe('Azure DevOps Connector', () => {
       via: 'Azure DevOps MCP',
       config: { organization: 'other-org', auth: 'interactive' },
     });
-    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['-y', '@azure-devops/mcp', 'other-org']);
+    for (const dir of ctx.dirs)
+      expect(serverIn(dir).args).toEqual(registeredNpx('-y', '@azure-devops/mcp', 'other-org').args);
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
 
     // The token went with the switch: the token route needs one again.
@@ -3496,6 +3629,12 @@ describe('Outlook and Teams Connectors', () => {
     await waiting(ctx);
     const cancelled = await api(ctx.daemon).delete('/connectors/outlook/sign-in');
     expect(cancelled.body.data).toMatchObject({ status: 'off', status_detail: null, sign_in: null });
+    // Windows ends the command with `taskkill`, which takes a moment to start.
+    await until(
+      () => ctx.ms365.state().logins.filter(alive),
+      (left) => left.length === 0,
+      'the stopped sign-in to end',
+    );
     // The stopped command signs nobody in when Microsoft finishes afterwards.
     ctx.ms365.set({ finish: 'ok' });
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3820,14 +3959,17 @@ describe('OpenTelemetry logs Connector', () => {
       status_detail: 'Folder not found',
     });
     await mkdir(logs);
-    await chmod(logs, 0o000);
-    try {
-      expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
-        status: 'fail',
-        status_detail: 'Folder not readable',
-      });
-    } finally {
-      await chmod(logs, 0o755);
+    // chmod takes no read access away on Windows, where only an ACL refuses a read.
+    if (process.platform !== 'win32') {
+      await chmod(logs, 0o000);
+      try {
+        expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
+          status: 'fail',
+          status_detail: 'Folder not readable',
+        });
+      } finally {
+        await chmod(logs, 0o755);
+      }
     }
     expect((await api(ctx.daemon).post('/connectors/otel_logs/checks')).body.data).toMatchObject({
       status: 'ok',

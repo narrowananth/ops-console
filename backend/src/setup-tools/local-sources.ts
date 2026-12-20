@@ -38,9 +38,13 @@ async function openable(given: string): Promise<{ shown: string; real: string }>
   return { shown, real: await resolved(shown) };
 }
 
-function fileError(error: unknown, where: string): ApiError {
+function fileError(error: unknown, where: string, platform: string = process.platform): ApiError {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === 'ENOENT') return new ApiError(404, ErrorCode.NotFound, `nothing at ${where}`);
+  // Only macOS has Full Disk Access; elsewhere the operator's own account lacks the permission.
+  if ((code === 'EACCES' || code === 'EPERM') && platform !== 'darwin') {
+    return validationFailed(`no permission to read ${where}: the operator's account cannot read it`);
+  }
   if (code === 'EACCES' || code === 'EPERM') {
     return validationFailed(
       `no permission to read ${where}. Tell the operator to turn on Full Disk Access under Settings › Accounts, On this machine, then read it again.`,
@@ -155,15 +159,18 @@ export const LOCAL_KEYCHAIN = Symbol('LOCAL_KEYCHAIN');
 
 export type KeychainItem = { kind: 'generic' | 'internet'; service: string; account: string; label: string };
 
-/** The operator's login Keychain, every app's items, unlike the console's own `Keychain` (ADR 0004). */
+/**
+ * Every app's saved passwords in the OS secret store (the login Keychain, the Secret Service, Credential Manager),
+ * unlike the console's own `Keychain` (ADR 0004).
+ */
 export interface LocalKeychain {
   /** Items whose service, account or label holds `filter`: names only, never a secret. */
   items(filter: string): Promise<KeychainItem[]>;
-  /** One item's secret, or null when there is none. macOS asks the operator to allow it. */
+  /** One item's secret, or null when there is none. macOS asks the operator to allow it; Linux may ask to unlock. */
   read(item: Pick<KeychainItem, 'kind' | 'service' | 'account'>): Promise<string | null>;
 }
 
-/** `security`, the macOS Keychain command. */
+/** `security`, the macOS Keychain command. Linux and Windows have their own in `os-keychains`. */
 export class SecurityCliKeychain implements LocalKeychain {
   async items(filter: string): Promise<KeychainItem[]> {
     this.check();
@@ -204,6 +211,12 @@ export class SecurityCliKeychain implements LocalKeychain {
   }
 
   private check(): void {
-    if (process.platform !== 'darwin') throw new ApiError(409, ErrorCode.InvalidState, 'the Keychain is macOS only');
+    if (process.platform !== 'darwin') {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        "Reading other apps' passwords from the Keychain works only on macOS: ask for the secret with request_secret",
+      );
+    }
   }
 }

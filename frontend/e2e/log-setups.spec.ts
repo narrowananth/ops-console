@@ -157,7 +157,7 @@ test('choosing the folder of the tab that is not active sends its setup and leav
   const { card, pane, local, prod, switches } = await openPane(page, connector);
   await local.check();
   await expect(pane.getByText('No folder chosen')).toBeVisible();
-  await expect(pane).toContainText('Local reads a folder on this Mac your Collector writes to.');
+  await expect(pane).toContainText('Local reads a folder on this machine your Collector writes to.');
   await pane.getByRole('button', { name: 'Choose folder…' }).click();
 
   const sent = connectRequest(page, 'otel_logs');
@@ -232,7 +232,7 @@ test('Loki saved before setups shows Prod on Grafana Cloud, and Local is not set
   await local.check();
   await expect(pane.getByRole('radio', { name: 'Direct Loki' })).toBeChecked();
   await expect(pane.getByLabel('Loki URL')).toHaveValue('http://localhost:3100');
-  await expect(pane).toContainText('Local reads a Loki or Grafana on this Mac');
+  await expect(pane).toContainText('Local reads a Loki or Grafana on this machine');
   await expect(card).toContainText('Prod · Grafana Cloud');
 });
 

@@ -1,12 +1,12 @@
 # OpenTelemetry logs are read from a folder, not received
 
-The console reads OpenTelemetry logs from a Log folder on the Mac: OTLP JSON lines files (`.json` or `.jsonl`) that a Collector's `file` exporter writes. The operator chooses the folder with the macOS folder dialog, as on the Repos page, and types no path. The daemon pulls them on each Scan and runs no ingest endpoint. The server stays on `127.0.0.1` with its per-start session token ([ADR 0003](0003-local-only-server.md)), and a Collector holds no token that changes at every start.
+The console reads OpenTelemetry logs from a Log folder on the operator's machine: OTLP JSON lines files (`.json` or `.jsonl`) that a Collector's `file` exporter writes. The operator chooses the folder with the OS's folder dialog, as on the Repos page, and types no path. The daemon pulls them on each Scan and runs no ingest endpoint. The server stays on `127.0.0.1` with its per-start session token ([ADR 0003](0003-local-only-server.md)), and a Collector holds no token that changes at every start.
 
 A Log folder is a local source, so [ADR 0005](0005-claude-code-is-the-integration-layer.md) does not apply to it: no MCP server or CLI sits between the console and the files. The daemon reads them as the operator, read only. The agent has no tool for the folder and works from the Samples in its brief. A command the agent writes can still read the folder, as it can read any file the operator can ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 
 ## Consequences
 
-Logs are as fresh as the Collector's file and the last Scan. The operator runs a Collector on the same Mac and sets its exporter to plain JSON lines in one folder. Gzip, protobuf and subfolders are not read.
+Logs are as fresh as the Collector's file and the last Scan. The operator runs a Collector on the same machine and sets its exporter to plain JSON lines in one folder. Gzip, protobuf and subfolders are not read.
 
 Records reach Anthropic's API as Samples in a prompt, like any text the agent reads.
 

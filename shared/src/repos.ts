@@ -70,7 +70,8 @@ export const reposSettingSchema = z.object({
     .trim()
     .min(1)
     .max(1000)
-    .refine((folder) => folder.startsWith('/'), 'an absolute path')
+    // `/…` on macOS and Linux; `C:\…` or a `\\server\share` path on Windows.
+    .refine((folder) => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(folder), 'an absolute path')
     .nullable(),
 });
 

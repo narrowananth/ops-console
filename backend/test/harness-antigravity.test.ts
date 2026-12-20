@@ -197,7 +197,7 @@ describe('Antigravity through the Claude Code harness', () => {
       fallbacks: { account_id: string; reason: string }[];
     };
     expect(relay.fallbacks.find((one) => one.account_id === id)?.reason).toBe(
-      "Antigravity's OAuth client secret is not on this Mac: sign the account in again to enter it",
+      "Antigravity's OAuth client secret is not on this machine: sign the account in again to enter it",
     );
     expect(claudeId).not.toBe('');
   });

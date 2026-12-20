@@ -162,7 +162,7 @@ export class SetupToolsService implements SetupTools {
       case 'list_mcp_servers':
         return { target: 'console', command: call.tool };
       case 'find_local_databases':
-        return { target: 'this Mac', command: call.tool };
+        return { target: 'this machine', command: call.tool };
     }
   }
 

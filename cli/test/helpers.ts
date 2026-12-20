@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promis
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { consolePaths } from '@ops-console/shared';
 
 export const REPO = path.resolve(import.meta.dirname, '../..');
 const FAKES = path.join(import.meta.dirname, 'fakes');
@@ -21,11 +22,18 @@ export async function freePort(): Promise<number> {
   return address.port;
 }
 
+/** The host's CPU as release file names spell it. */
+export const HOST_ARCH = process.arch === 'arm64' ? 'arm64' : 'x64';
+
 /**
  * A release folder shaped like a GitHub Release: the tarball and checksums.txt. The tarball's Node is a
  * link to the Node running the tests, and its native modules come from the backend's node_modules.
  */
-export async function makeRelease(version: string, arch: 'arm64' | 'x64' = 'arm64'): Promise<string> {
+export async function makeRelease(
+  version: string,
+  arch: 'arm64' | 'x64' = 'arm64',
+  os: 'darwin' | 'linux' = 'darwin',
+): Promise<string> {
   const stage = await tempDir('stage-');
   await writeFile(path.join(stage, 'VERSION'), `${version}\n`);
   await mkdir(path.join(stage, 'bin'));
@@ -43,7 +51,7 @@ export async function makeRelease(version: string, arch: 'arm64' | 'x64' = 'arm6
   await cp(path.join(REPO, 'install.sh'), path.join(stage, 'install.sh'));
 
   const release = await tempDir('release-');
-  const tarball = `ops-console-darwin-${arch}.tar.gz`;
+  const tarball = `ops-console-${os}-${arch}.tar.gz`;
   const tar = spawnSync('tar', ['-czf', path.join(release, tarball), '-C', stage, '.']);
   if (tar.status !== 0) throw new Error(String(tar.stderr));
   const sum = createHash('sha256')
@@ -63,16 +71,21 @@ export type Machine = {
   opened(): Promise<string[]>;
 };
 
-/** A fresh HOME with fake launchctl, open, sysctl and uname first on PATH. */
+/**
+ * A fresh HOME with fake launchctl, systemctl, open, xdg-open, sysctl, sw_vers, ldd and uname first on PATH. The
+ * folders are the host's: the CLI under test picks its service manager from the OS it runs on. uname says Darwin
+ * unless a test says otherwise, so install.sh takes the macOS path on any host.
+ */
 export async function machine(release: string, port: number): Promise<Machine> {
   const home = await tempDir('home-');
   const state = path.join(home, '.fake-launchctl');
   const openRecord = path.join(home, '.fake-open');
+  const folders = consolePaths(process.platform === 'linux' ? 'linux' : 'darwin', home, {});
   return {
     home,
-    installDir: path.join(home, '.ops-console'),
-    dataDir: path.join(home, 'Library/Application Support/ops-console'),
-    logFile: path.join(home, 'Library/Logs/ops-console/daemon.log'),
+    installDir: folders.install,
+    dataDir: folders.data,
+    logFile: path.join(folders.logs, 'daemon.log'),
     env: {
       HOME: home,
       PATH: [FAKES, path.dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
@@ -80,12 +93,14 @@ export async function machine(release: string, port: number): Promise<Machine> {
       OPS_CONSOLE_PORT: String(port),
       OPS_CONSOLE_START_TIMEOUT_MS: '15000',
       FAKE_LAUNCHCTL_STATE: state,
+      FAKE_SYSTEMCTL_STATE: path.join(home, '.fake-systemctl'),
       FAKE_OPEN_RECORD: openRecord,
       FAKE_UNAME_S: 'Darwin',
       FAKE_UNAME_M: 'arm64',
     },
     async calls() {
-      return (await readFile(path.join(state, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n');
+      const fake = process.platform === 'linux' ? path.join(home, '.fake-systemctl') : state;
+      return (await readFile(path.join(fake, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n');
     },
     async opened() {
       return (await readFile(openRecord, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
@@ -95,9 +110,16 @@ export async function machine(release: string, port: number): Promise<Machine> {
 
 export type Result = { code: number | null; stdout: string; stderr: string };
 
+/**
+ * Runs a command in its own session, with no controlling terminal, as in CI: install.sh and `start` would otherwise ask
+ * for a sudo password on the terminal running the tests. Windows has no such terminal to leave, and a detached child
+ * there gets a console of its own, so its output never reaches the pipes.
+ */
+const NO_TERMINAL = process.platform !== 'win32';
+
 export function run(command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<Result> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { env, cwd });
+    const child = spawn(command, args, { env, cwd, detached: NO_TERMINAL });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {
@@ -120,6 +142,16 @@ export function opsConsole(m: Machine, ...args: string[]): Promise<Result> {
 
 /** Stops a daemon a test left running. */
 export async function cleanup(m: Machine): Promise<void> {
+  if (process.platform === 'linux') {
+    await run('systemctl', ['--user', 'stop', 'ops-console.service'], m.env);
+    const pid = Number.parseInt(await readFile(path.join(m.dataDir, 'daemon.pid'), 'utf8').catch(() => ''), 10);
+    try {
+      if (pid > 0) process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone.
+    }
+    return;
+  }
   await run('launchctl', ['bootout', `gui/${process.getuid?.()}/dev.ops-console`], m.env);
 }
 
@@ -149,7 +181,8 @@ export async function makeCellar(release: string, version: string, installScript
 
 export function brewEntry(cellar: Cellar, m: Machine, args: string[], env: NodeJS.ProcessEnv = {}, input?: string) {
   return new Promise<Result>((resolve) => {
-    const child = spawn('sh', [cellar.entry, ...args], { env: { ...m.env, ...env } });
+    // No controlling terminal, as `run` gives.
+    const child = spawn('sh', [cellar.entry, ...args], { env: { ...m.env, ...env }, detached: NO_TERMINAL });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {

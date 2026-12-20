@@ -1,6 +1,6 @@
 # ops-console
 
-Ops Console is a local web app on top of Claude Code. It runs on your Mac, shows how your services are doing, and
+Ops Console is a local web app on top of Claude Code. It runs on your computer (macOS, Linux or Windows), shows how your services are doing, and
 lets a Claude agent work on your code and tools. The agent reproduces a failing route and writes a report. You read
 it. Only after you confirm does the agent fix the code and open a pull request. It is for developers who own services
 in production and want an agent to investigate failures and fix them.
@@ -32,34 +32,37 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   sources besides Datadog, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook and Teams), each with a real signed-in check. CloudWatch logs has no MCP Server: the daemon reads it with the `aws` CLI, and Sessions reach CloudWatch through the AWS Connector. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks, and a Session that used a failing Connection says so.
 - **Set up from a Session.** Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from
-  what it finds in your files, other apps' Keychain items and the databases running on your Mac. Accounts & Privacy
-  shows whether Full Disk Access and Start at login work.
+  what it finds in your files, other apps' saved passwords in the OS secret store and the databases running on your
+  machine. Settings › General shows Start at login, Administrator access and, on macOS, Full Disk Access.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
   made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
   Session. A run cut by a passing failure retries after 5 s, 30 s and 2 min, and one a restart cut off carries on while Auto-switch or Smart
   usage is on.
-- **Accounts & Privacy.** Add several Claude accounts, see each one's usage in the sidebar and its tokens and cost, and
+- **Agent accounts.** Add several Claude accounts, see each one's usage in the sidebar and its tokens and cost, and
   let Auto-switch or Smart usage move work between them, then spend each to 100% and resume at the first reset. Runs
   reach Anthropic through the Console relay, which picks the account per request, or through CLIProxy while it is on;
   every MCP Server stays registered where runs work. Usage history stays on
-  the Mac; run detail is kept 90 days.
+  this machine; run detail is kept 90 days.
 
 ## How the agent runs
 
 - **As you.** A run's commands run as you, as in your own terminal, and nothing in a run blocks or asks on the console's
   account ([ADR 0006](docs/adr/0006-agent-runs-are-not-sandboxed.md)). The Access mode is Full by default; pick
   Supervised, Auto-accept edits or Auto to have Claude Code ask before edits and commands.
-- **Secrets are masked.** A password or key the console keeps in the macOS Keychain shows as `[redacted]` on every page,
+- **With administrator access.** On by default, a run can also run commands as the machine's administrator: `sudo -A`
+  with no prompt on macOS and Linux, from your sudo password in the OS secret store, and an elevated console on Windows
+  ([ADR 0015](docs/adr/0015-administrator-access-by-default.md)). Programs you start outside the console still ask.
+- **Secrets are masked.** A password or key the console keeps in the OS secret store shows as `[redacted]` on every page,
   in the transcript, the logs, Terminals output and the text the console posts to a Git host
   ([ADR 0004](docs/adr/0004-secrets-in-keychain.md)).
 - **The console pushes.** It pushes branches, opens pull requests and posts replies with your git access, and records
   what it pushed ([ADR 0002](docs/adr/0002-console-pushes-and-opens-pull-requests.md)).
-- **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the macOS Keychain. The
-  agent's requests go from your Mac to Anthropic; nothing goes to a server the project runs.
+- **Local only.** The server and the Console relay listen on 127.0.0.1, and secrets stay in the OS secret store. The
+  agent's requests go from your machine to Anthropic; nothing goes to a server the project runs.
 
 ## Install
 
-On macOS 13.5 or later, on Apple silicon or Intel, with no sudo:
+macOS and Linux:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh
@@ -67,39 +70,17 @@ ops-console start
 ops-console open
 ```
 
-`OPS_CONSOLE_VERSION=<version>` installs a given release instead of the latest.
-
-With Homebrew instead:
+Windows, in PowerShell:
 
 ```
-brew tap narrowananth/ops-console https://github.com/narrowananth/ops-console
-brew trust narrowananth/ops-console
-brew install ops-console
+irm https://raw.githubusercontent.com/narrowananth/ops-console/main/install.ps1 | iex
 ops-console start
 ops-console open
 ```
 
-Current Homebrew refuses a formula from a tap you have not trusted. If `brew trust` is not found, your Homebrew does not
-ask for it: skip that line.
-
-Homebrew installs the `ops-console` command. The first command you run installs the app into `~/.ops-console`, and
-`brew upgrade` brings the app up to the formula's version on the next command. `ops-console update` still installs the
-newest release. `brew uninstall` removes only the command: run `ops-console uninstall` first to remove the app.
-
-launchd starts the console at login and again if it stops. macOS lists it as Ops Console under System Settings ›
-General › Login Items & Extensions › App Background Activity; keep it switched on there. Several browsers can use
-it at once: `ops-console open "Google Chrome"` signs in a browser other than the default.
-
-| Command | What |
-|---|---|
-| `ops-console start` | Start the daemon under launchd and keep it running |
-| `ops-console stop` | Stop it until the next `start` |
-| `ops-console status` | Running or stopped, with pid, version, port and health |
-| `ops-console open [app]` | Open the console signed in, in the default browser or the browser app named |
-| `ops-console logs` | Follow the daemon log |
-| `ops-console update` | Install the latest release; restarts a running daemon |
-| `ops-console uninstall` | Remove the install; data and logs stay |
-| `ops-console --version` | Print the installed version |
+Homebrew, Scoop, Administrator access, updates and every command are in the user docs:
+[Install](https://opsconsole.org/docs/install/), [CLI and files](https://opsconsole.org/docs/cli/) and
+[Platforms](https://opsconsole.org/docs/platforms/).
 
 ## Layout
 
@@ -109,9 +90,9 @@ it at once: `ops-console open "Google Chrome"` signs in a browser other than the
 | `backend/` | NestJS daemon: API, WebSocket, agent runtime, terminals, scheduled jobs; SQLite store |
 | `cli/` | The `ops-console` command |
 | `shared/` | Zod schemas and types both sides import: REST bodies, WebSocket events |
-| `install.sh` | The installer |
-| `Formula/` | The Homebrew formula, which the release workflow commits |
-| `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and the DevTools build |
+| `install.sh`, `install.ps1` | The installers: macOS and Linux, Windows |
+| `Formula/`, `bucket/` | The Homebrew formula and the Scoop manifest, which the release workflow commits |
+| `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and Scoop manifest renders, and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |
 | `design/` | Claude Design export |
 | `docs/` | Architecture, ADRs, diagrams, specs |
@@ -144,20 +125,22 @@ opens an empty window in dev.
 ```
 pnpm check             # lint, typecheck and tests in every package
 pnpm db:generate       # write a migration after changing backend/src/db/schema.ts
-pnpm package           # build out/ops-console-darwin-<arch>.tar.gz on this Mac
+pnpm package           # build out/ops-console-<os>-<arch>.tar.gz (.zip on Windows) for this machine
 ```
 
 To try the install flow from your build (it replaces the installed app, and `pnpm dev` can keep running):
 
 ```
 pnpm build && pnpm package
-(cd out && shasum -a 256 ops-console-darwin-*.tar.gz > checksums.txt)
+(cd out && shasum -a 256 ops-console-*.tar.gz > checksums.txt)
 OPS_CONSOLE_RELEASE_URL="file://$PWD/out" sh install.sh
 ops-console stop && ops-console start
 ```
 
-Pushing a `v*` tag builds both tarballs on macOS runners, installs and runs each, then attaches them
-to the GitHub Release.
+Pushing a `v*` tag builds the five packages (macOS arm64 and Intel, Linux x64 and arm64, Windows x64), each on its own
+OS's runner, installs and starts each with its own installer, turns Administrator access on and drives it end to end,
+then attaches them to the GitHub Release and commits the Homebrew formula and the Scoop manifest. Running the workflow by
+hand (`gh workflow run release.yml --ref <branch>`) is a dry run: the same builds and checks, with nothing published.
 
 Google Docs, Sheets, Drive and Gmail sign in with a Google OAuth client the build ships. The release reads it from the repo
 secrets `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`; `pnpm dev` reads `OPS_CONSOLE_GOOGLE_CLIENT_ID` and

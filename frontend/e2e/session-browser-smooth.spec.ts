@@ -8,14 +8,12 @@ import { type Draw, installProbe, LabServer, type ProbeData, summary } from './s
  * canvas shows while the panel or a window is resized, and what it shows on first paint. `OC_SMOOTH_OUT` names a file for
  * the numbers. The asserts count frames and messages; they carry no latency bound that a slow runner would break.
  */
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
 
 function needsChrome(): void {
   if (hasChrome) return;

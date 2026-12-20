@@ -1,6 +1,6 @@
 # SQLite file for console state
 
-The console runs as a daemon on one Mac. It keeps the state only it knows in one SQLite file,
+The console runs as a daemon on one machine: macOS, Linux or Windows. It keeps the state only it knows in one SQLite file,
 `state.db`, in its data folder. Everything that already has an owner stays there: messages in the
 Claude Code transcript, pull requests on the Git host, MCP servers in the `claude` CLI.
 
@@ -8,11 +8,13 @@ Claude Code transcript, pull requests on the Git host, MCP servers in the `claud
 
 There is no offline pull request list, and no message history apart from Claude Code's. Only the
 daemon opens `state.db`. Small records sit beside it as files: `runtime.json` (what the CLI reads to reach the
-daemon, with the session token), `update.json`, `keychain-owner.json`, `keychain-manifest.json` (the names of the
-Keychain items, never their values), `keychain-handover.pending` while a start takes the Keychain items over, and `daemon.lock` while a daemon runs.
+daemon, with the session token), `update.json` and `daemon.lock` while a daemon runs. On macOS there are also
+`keychain-owner.json`, `keychain-manifest.json` (the names of the Keychain items, never their values) and
+`keychain-handover.pending` while a start takes the Keychain items over. On Windows `stop-requested` tells the task's
+wrapper that the daemon was asked to stop, until the next `start` deletes it.
 
 The run detail (each run's steps, subagents, cost and outcome) is kept 90 days, and a prune that frees 5% of the file or
 20 MB rebuilds it once no run is going. The Usage history, a few rows per day, is kept as long as the console runs on the
-Mac: no delete, clean-up or retention removes it, because the Usage tab and Insights read it.
+machine: no delete, clean-up or retention removes it, because the Usage tab and Insights read it.
 
 The file grows with the Monitor: a resolved Alert keeps up to 9 KB of sample log lines, which was most of one install's 180 MB. The Privacy tab shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep theirs, because Verify reads them.

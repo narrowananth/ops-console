@@ -87,7 +87,7 @@ export function AzureDevOpsStep({ connector, pending, cancelling, onConnect, onC
             <a href={tokenPage} target="_blank" rel="noreferrer" className="underline">
               Create one in User settings › Personal access tokens
             </a>
-            . The console keeps it in the macOS Keychain and never shows it again.
+            . The console keeps it in the Keychain and never shows it again.
             {holdsToken && ' Reconnect uses the token it holds; paste a new token to replace it.'}
           </p>
         </>

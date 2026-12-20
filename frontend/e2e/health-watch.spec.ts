@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
@@ -603,11 +605,11 @@ test('screenshots: fifteen failing integrations, and the interval menu open', as
   await expect(chip).toBeVisible();
   await page.getByRole('button', { name: 'Check every' }).click();
   await expect(page.getByRole('listbox', { name: 'Check every' })).toBeVisible();
-  await page.screenshot({ path: '/tmp/health-many-menu-1440.png' });
+  await page.screenshot({ path: path.join(tmpdir(), 'health-many-menu-1440.png') });
   await page.keyboard.press('Escape');
   await chip.click();
   await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
-  await page.screenshot({ path: '/tmp/health-many-open-1440.png' });
+  await page.screenshot({ path: path.join(tmpdir(), 'health-many-open-1440.png') });
 });
 
 for (const width of [1440, 1024]) {
@@ -621,7 +623,7 @@ for (const width of [1440, 1024]) {
     const box = await popover.boundingBox();
     expect(box?.x).toBeGreaterThanOrEqual(0);
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
-    await page.screenshot({ path: `/tmp/health-integrations-${width}.png` });
+    await page.screenshot({ path: path.join(tmpdir(), `health-integrations-${width}.png`) });
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );

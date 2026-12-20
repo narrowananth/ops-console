@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { ErrorCode, NO_ENV, NO_SERVICE, type Sample, type ScanWindow } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
+import { execProgram } from '../common/platform';
 import { normalizePath } from './fingerprint';
 import {
   groupEntries,
@@ -15,7 +14,7 @@ import {
   type ServiceReading,
 } from './log-reader';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 /** The requests that failed: every HTTP status code from 400 up, or only `codes`. */
 const failingQuery = (codes: number[]) =>

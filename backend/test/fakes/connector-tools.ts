@@ -6,6 +6,8 @@ import type { ConnectorTools, SignInPrompt } from '../../src/connectors/connecto
 export class FakeConnectorTools implements ConnectorTools {
   datadog: { signedIn: boolean; org: string | null } = { signedIn: false, org: null };
   datadogMcp = true;
+  /** Answers for the next `pup` status reads, in turn, each settled when the test says; then `datadog`. */
+  readonly datadogAnswers: Promise<{ signedIn: boolean; org: string | null }>[] = [];
   github: string | null = null;
   gitlab: string | null = null;
   bitbucket: string | null = null;
@@ -53,7 +55,7 @@ export class FakeConnectorTools implements ConnectorTools {
 
   async datadogStatus() {
     this.check();
-    return this.datadog;
+    return this.datadogAnswers.shift() ?? this.datadog;
   }
 
   async datadogLogin(_site: string, signal: AbortSignal, _onPrompt: (prompt: SignInPrompt) => void): Promise<void> {

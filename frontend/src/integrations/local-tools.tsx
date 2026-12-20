@@ -46,7 +46,7 @@ function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disable
   );
 }
 
-/** Homebrew's last lines, while it installs the program or after its install failed. */
+/** The installer's last lines, while it installs the program or after its install failed. */
 function InstallOutput({ tool }: { tool: LocalTool }) {
   if (tool.output.length === 0) return null;
   return (
@@ -158,7 +158,7 @@ function useProgramGroup(kind: LocalTool['kind']) {
   const install = useInstallLocalTools();
   const all = tools.data ?? [];
   const group = all.filter((tool) => tool.kind === kind);
-  // Only what the console can install: pup, bkt, slashdocs, Node and Homebrew say where to get them instead.
+  // Only what the console can install on this OS: the rest say where to get them instead.
   const missing = group.filter((tool) => !tool.found && tool.installable && !tool.installing);
   // A request while an install runs queues behind it, so only the request in flight holds the buttons.
   const busy = install.isPending;
@@ -192,13 +192,13 @@ function SectionMessages({ state }: { state: ReturnType<typeof useProgramGroup> 
   );
 }
 
-/** On this Mac: the command line tools the Mac has, each with what it reports, or an Install button when it is missing. */
+/** On this machine: the command line tools this machine has, each with what it reports, or an Install button when it is missing. */
 export function LocalTools() {
   const state = useProgramGroup('tool');
   const { tools, install, group, busy } = state;
   return (
-    <section aria-label="On this Mac">
-      <GroupHeader title="On this Mac" sub="Programs already on your Mac. Nothing to sign in to.">
+    <section aria-label="On this machine">
+      <GroupHeader title="On this machine" sub="Programs already on this machine. Nothing to sign in to.">
         <SectionButtons state={state} />
       </GroupHeader>
       <SectionMessages state={state} />
@@ -209,7 +209,7 @@ export function LocalTools() {
       ) : (
         <>
           <ul
-            aria-label="On this Mac"
+            aria-label="On this machine"
             className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2.5 p-0"
           >
             {group.map((tool) => (

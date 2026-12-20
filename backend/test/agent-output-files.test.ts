@@ -28,7 +28,8 @@ describe('Output files (agent-output-files)', () => {
     await converse(ctx.daemon, ctx.id, 'make a pdf');
     const call = ctx.daemon.sdk.calls[0];
     expect(call?.options.additionalDirectories).toContain(ctx.folder);
-    const prompt = JSON.stringify(call?.options.systemPrompt);
+    // The text itself: JSON would double a Windows path's backslashes.
+    const prompt = (call?.options.systemPrompt as { append?: string } | undefined)?.append;
     expect(prompt).toContain(ctx.folder);
     expect(prompt).toContain(SAVE_FILE_TOOL);
     expect(Object.keys(call?.options.mcpServers ?? {})).toEqual(['ops-console']);
@@ -165,8 +166,10 @@ describe('save_file', () => {
     await runSaveFile(outputs, ctx.id, { name: 'b.txt', folder: downloads });
     expect(await readFile(path.join(downloads, 'b.txt'), 'utf8')).toBe('new');
     const home = await tempDir('ops-console-home-');
+    // The home folder is HOME on macOS and Linux and USERPROFILE on Windows.
     vi.stubEnv('HOME', home);
-    expect(await said(ctx, { name: 'b.txt', folder: '~/' })).toMatch(/^Saved the file to \//);
+    vi.stubEnv('USERPROFILE', home);
+    expect(await said(ctx, { name: 'b.txt', folder: '~/' })).toBe(`Saved the file to ${path.join(home, 'b.txt')}`);
     expect(await readFile(path.join(home, 'b.txt'), 'utf8')).toBe('new');
   });
 
@@ -258,7 +261,7 @@ describe('save_file', () => {
       const secret = path.join(ctx.daemon.dataDir, 'secret.txt');
       await writeFile(secret, 'token');
       await symlink(secret, path.join(dir, 'css', 'soft.txt'));
-      expect(await said(ctx, { name: 'sample-project', folder: documents })).toMatch(/css\/soft.txt/);
+      expect(await said(ctx, { name: 'sample-project', folder: documents })).toContain(path.join('css', 'soft.txt'));
       await rm(path.join(dir, 'css', 'soft.txt'));
       await link(secret, path.join(dir, 'hard.txt'));
       expect(await said(ctx, { name: 'sample-project', folder: documents })).toMatch(/hard.txt/);

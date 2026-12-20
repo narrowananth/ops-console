@@ -10,6 +10,9 @@ import { tempDir } from './helpers';
 const DAY = 24 * 60 * 60 * 1000;
 const PKG = '@bytebase/dbhub';
 const root = (base: string) => path.join(base, '@bytebase_dbhub');
+/** What a start runs for an installed bin: the bin itself, and on Windows, which runs no script by its first line, node on it. */
+const runs = (bin: string, args: string[] = []) =>
+  process.platform === 'win32' ? { command: process.execPath, args: [bin, ...args] } : { command: bin, args };
 const dirs = async (base: string) =>
   (await readdir(root(base)).catch(() => [])).filter((name) => !name.startsWith('.') && name !== 'current.json').sort();
 
@@ -20,8 +23,9 @@ describe('npm package installs', () => {
     const packages = new NpmPackages(base, { npm: fake.npm });
 
     const first = await packages.prepare('npx', ['-y', `${PKG}@latest`, '--transport', 'stdio']);
-    expect(first.command).toBe(path.join(root(base), '1.0.0', 'node_modules', PKG, 'server.js'));
-    expect(first.args).toEqual(['--transport', 'stdio']);
+    expect({ command: first.command, args: first.args }).toEqual(
+      runs(path.join(root(base), '1.0.0', 'node_modules', PKG, 'server.js'), ['--transport', 'stdio']),
+    );
     expect(fake.state.installs).toBe(1);
 
     fake.calls.length = 0;
@@ -35,7 +39,10 @@ describe('npm package installs', () => {
     const fake = fakeNpm();
     const packages = new NpmPackages(base, { npm: fake.npm });
 
-    expect((await packages.prepare('npx', ['firebase-tools', 'mcp'])).args).toEqual(['mcp']);
+    const firebase = await packages.prepare('npx', ['firebase-tools', 'mcp']);
+    expect({ command: firebase.command, args: firebase.args }).toEqual(
+      runs(path.join(base, 'firebase-tools', '1.0.0', 'node_modules', 'firebase-tools', 'server.js'), ['mcp']),
+    );
     for (const [command, args] of [
       ['uvx', ['mcp-clickhouse']],
       ['pup', ['--version']],
@@ -161,7 +168,9 @@ describe('npm package installs', () => {
   ])('starts the bin given as %s', async (_name, bin, file) => {
     const base = await tempDir();
     const started = await new NpmPackages(base, { npm: fakeNpm({ bin }).npm }).prepare('npx', ['-y', `${PKG}@latest`]);
-    expect(started.command).toBe(path.join(root(base), '1.0.0', 'node_modules', PKG, file));
+    expect({ command: started.command, args: started.args }).toEqual(
+      runs(path.join(root(base), '1.0.0', 'node_modules', PKG, file)),
+    );
   });
 
   it('falls back to npx when the package has no bin', async () => {
@@ -205,7 +214,7 @@ describe('npm package installs', () => {
 
     const cache = path.join(await tempDir(), '_npx', '57c35de36e7d43c4');
     await mkdir(path.join(cache, 'node_modules'), { recursive: true });
-    const stack = `Error: Cannot find module 'es-abstract'\nRequire stack:\n- ${cache}/node_modules/x/index.js`;
+    const stack = `Error: Cannot find module 'es-abstract'\nRequire stack:\n- ${path.join(cache, 'node_modules', 'x', 'index.js')}`;
     await discardBroken({ command: 'npx', args: [], dir: null }, stack);
     await expect(stat(cache)).rejects.toThrow();
 

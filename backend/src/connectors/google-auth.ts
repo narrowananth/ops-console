@@ -73,7 +73,7 @@ function emailOf(idToken: string | undefined): string | null {
   }
 }
 
-/** The authorization code flow with PKCE, to a loopback page on this Mac. */
+/** The authorization code flow with PKCE, to a loopback page on this machine. */
 export class LoopbackGoogleAuth implements GoogleAuth {
   constructor(
     private readonly shipped: GoogleClient | null,

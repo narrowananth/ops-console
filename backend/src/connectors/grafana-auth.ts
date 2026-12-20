@@ -25,7 +25,7 @@ export interface GrafanaAuth {
   signIn(signal: AbortSignal, onUrl: (url: string) => void): Promise<void>;
 }
 
-/** Grafana's sign-in with the MCP SDK's OAuth client, to a loopback page on this Mac that lives for one callback. */
+/** Grafana's sign-in with the MCP SDK's OAuth client, to a loopback page on this machine that lives for one callback. */
 export class LoopbackGrafanaAuth implements GrafanaAuth {
   private readonly signInOf: KeychainSignIn;
 

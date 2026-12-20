@@ -5,6 +5,7 @@ import { Empty } from '../components/ui/empty';
 import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
+import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { Page } from './page';
@@ -54,6 +55,7 @@ export function Shell() {
       <UpdateNotice />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
+        <AdminAccessBanner />
         <main className="flex min-h-0 min-w-0 flex-1">
           <Routes>
             <Route
@@ -93,7 +95,7 @@ export function Shell() {
               element={
                 <Page
                   title="Settings"
-                  sub="Agent accounts, what they spent, what this Mac keeps, and the agents' runs, insights and failures"
+                  sub="Agent accounts, what they spent, what this machine keeps, and the agents' runs, insights and failures"
                   width="full"
                 >
                   <Loading>

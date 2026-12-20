@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import path from 'node:path';
 import { ErrorCode, type MicrosoftAccount } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { killTree, machinePaths, spawnProgram } from '../common/platform';
 import type { SignInPrompt } from './connector-tools';
 
 export const MICROSOFT_365 = Symbol('MICROSOFT_365');
@@ -26,12 +26,25 @@ export class Microsoft365Down extends ApiError {
 /** The Microsoft apps a Connector reaches, each one of Softeria's app-scoped presets. */
 export type MicrosoftApp = 'outlook' | 'teams';
 
+/** Paths as `platform` writes them, whichever OS this runs on. */
+const pathFor = (platform: string) => (platform === 'win32' ? path.win32 : path.posix);
+
+/** The server's folder in the OS's settings folder: `~/Library/Application Support` on macOS, `%APPDATA%` on Windows. */
+export function microsoftTokenRoot(home: string = homedir(), platform: string = process.platform): string {
+  return pathFor(platform).join(machinePaths(platform, home).appSupport, 'ms-365-mcp-server');
+}
+
 /**
  * Where each app's sign-in is kept: a token file and a selected-account file of its own, in a folder of its own beside
  * the server's default one, so signing one app out leaves the other signed in. The server reads both from its env.
  */
-export function microsoftTokenEnv(app: MicrosoftApp, home: string = homedir()): Record<string, string> {
-  const folder = join(home, 'Library', 'Application Support', 'ms-365-mcp-server', `ops-console-${app}`);
+export function microsoftTokenEnv(
+  app: MicrosoftApp,
+  home: string = homedir(),
+  platform: string = process.platform,
+): Record<string, string> {
+  const { join } = pathFor(platform);
+  const folder = join(microsoftTokenRoot(home, platform), `ops-console-${app}`);
   return {
     MS365_MCP_TOKEN_CACHE_PATH: join(folder, '.token-cache.json'),
     MS365_MCP_SELECTED_ACCOUNT_PATH: join(folder, '.selected-account.json'),
@@ -163,17 +176,13 @@ export class NpxMicrosoft365 implements Microsoft365Cli {
       let stopping: NodeJS.Timeout | undefined;
       const output = { stdout: '', stderr: '' };
       // Its own process group, so a stop reaches the server `npx` started as well.
-      const child = spawn(command, [...args, ...PACKAGE, ...modeArgs(account), '--preset', app, flag], {
+      const child = spawnProgram(command, [...args, ...PACKAGE, ...modeArgs(account), '--preset', app, flag], {
         env: { ...process.env, ...microsoftTokenEnv(app, this.options.home), ...env },
-        detached: true,
+        detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const kill = (signal: NodeJS.Signals) => {
-        try {
-          if (child.pid !== undefined) process.kill(-child.pid, signal);
-        } catch {
-          // Already gone.
-        }
+        if (child.pid !== undefined) killTree(child.pid, signal);
       };
       const stop = () => {
         if (stopping !== undefined) return;
@@ -281,12 +290,13 @@ const CONSENT = /AADSTS(?:65001|90094|90095)\b|admin approval|not consented/i;
 const REASON_CAP = 300;
 const npxFailed = (app: MicrosoftApp) => `npx could not start the ${APP_NAMES[app]} server`;
 
-/** A line of output with the paths on this Mac taken out and the trace ids cut, capped. */
+/** A line of output with the paths on this machine taken out and the trace ids cut, capped. */
 function shown(line: string): string {
   const cut = line
     .replace(/\s*Trace ID:.*$/, '')
     .replace(/'(?:~|\/)[^']*'/g, "'[path]'")
-    .replace(/(?:~|\/(?:Users|home|private|var|tmp|opt|Library|Volumes))\/[^\s'"()]*/g, '[path]');
+    .replace(/(?:~|\/(?:Users|home|private|var|tmp|opt|Library|Volumes))\/[^\s'"()]*/g, '[path]')
+    .replace(/\b[A-Za-z]:\\[^\s'"()]*/g, '[path]');
   return cut.length > REASON_CAP ? `${cut.slice(0, REASON_CAP)}…` : cut;
 }
 

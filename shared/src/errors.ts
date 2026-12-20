@@ -16,6 +16,7 @@ export enum ErrorCode {
   ServiceUnlinked = 'service_unlinked',
   ConnectionNoAccess = 'connection_no_access',
   KeychainTimeout = 'keychain_timeout',
+  KeychainUnavailable = 'keychain_unavailable',
   BranchMoved = 'branch_moved',
   SkillNotFound = 'skill_not_found',
   ReadOnly = 'read_only',

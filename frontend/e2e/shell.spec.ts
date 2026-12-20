@@ -108,7 +108,7 @@ test('a daemon that is no app reads off · dev build, with nothing to open', asy
 
 test('Start at login shows in the On this machine section, after Notifications', async ({ page }) => {
   await page.route('**/api/terminals/start-at-login', (route) =>
-    route.fulfill({ json: { data: { on: true, dev_build: false } } }),
+    route.fulfill({ json: { data: { on: true, dev_build: false, os: 'darwin' } } }),
   );
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const main = page.getByRole('main');
@@ -117,6 +117,142 @@ test('Start at login shows in the On this machine section, after Notifications',
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toBeVisible();
   const headings = await main.getByRole('heading', { level: 2 }).allTextContents();
   expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
+});
+
+/** Answers `/api/machine/admin` from `state`, as the daemon would; a PUT runs `answer` and records its body. */
+async function mockAdmin(
+  page: Page,
+  state: { current: Record<string, unknown> },
+  answer: (body: { on: boolean; password?: string }) => { status: number; json: unknown } | null = () => null,
+) {
+  const sent: unknown[] = [];
+  await page.route('**/api/machine/admin', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as { on: boolean; password?: string };
+      sent.push(body);
+      const refused = answer(body);
+      if (refused) return route.fulfill(refused);
+    }
+    await route.fulfill({ json: { data: state.current } });
+  });
+  return sent;
+}
+
+const admin = (state: string, extra: Record<string, unknown> = {}) => ({
+  on: state === 'on',
+  state,
+  os: 'linux',
+  mechanism: 'sudo',
+  problem: state === 'not_working' ? 'password no longer accepted' : null,
+  ...extra,
+});
+
+test('a banner on every page asks for the sudo password while Administrator access waits for it, and Save fixes it', async ({
+  page,
+}) => {
+  const state = { current: admin('waiting_for_password') };
+  const sent = await mockAdmin(page, state, (body) => {
+    if (body.password !== 'right') {
+      return { status: 409, json: { error: { code: 'invalid_state', message: 'sudo did not accept that password' } } };
+    }
+    state.current = admin('on');
+    return null;
+  });
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  const banner = page.getByRole('region', { name: 'Administrator access' });
+  await expect(banner).toContainText('Administrator access is on but needs your sudo password');
+  await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
+  await expect(banner).toBeVisible();
+
+  await banner.getByLabel('Your sudo password').fill('wrong');
+  await banner.getByRole('button', { name: 'Save' }).click();
+  await expect(banner.getByRole('alert')).toHaveText('sudo did not accept that password');
+  await banner.getByLabel('Your sudo password').fill('right');
+  await banner.getByRole('button', { name: 'Save' }).click();
+  await expect(banner).toHaveCount(0);
+  expect(sent).toEqual([
+    { on: true, password: 'wrong' },
+    { on: true, password: 'right' },
+  ]);
+
+  // The Accounts & Privacy row reads the same state.
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await expect(page.getByRole('main').getByRole('listitem', { name: 'Administrator access' })).toContainText('● on');
+});
+
+test('the banner closes until the page loads again, reads not_working, and Turn off turns it off', async ({ page }) => {
+  const state = { current: admin('not_working') };
+  const sent = await mockAdmin(page, state, (body) => {
+    state.current = admin(body.on ? 'on' : 'off');
+    return null;
+  });
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  const banner = page.getByRole('region', { name: 'Administrator access' });
+  await expect(banner).toContainText('sudo no longer accepts the password the console keeps.');
+  await banner.getByRole('button', { name: 'Close' }).click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(banner).toBeVisible();
+
+  await banner.getByRole('button', { name: 'Turn off' }).click();
+  await expect(banner).toHaveCount(0);
+  expect(sent).toEqual([{ on: false }]);
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  const row = page.getByRole('main').getByRole('listitem', { name: 'Administrator access' });
+  await expect(row).toContainText('○ off');
+  await row.getByRole('button', { name: 'Turn on' }).click();
+  await expect(row).toContainText('● on');
+  expect(sent).toEqual([{ on: false }, { on: true }]);
+});
+
+test('on Windows the banner asks for approval, and Approve (UAC) asks the daemon to raise it', async ({ page }) => {
+  const state = { current: admin('waiting_for_approval', { os: 'win32', mechanism: 'elevated_task' }) };
+  const sent = await mockAdmin(page, state);
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  const banner = page.getByRole('region', { name: 'Administrator access' });
+  await expect(banner).toContainText('Administrator access is on but needs your approval');
+  await expect(banner.getByLabel('Your sudo password')).toHaveCount(0);
+  await banner.getByRole('button', { name: 'Approve (UAC)' }).click();
+  await expect.poll(() => sent).toEqual([{ on: true }]);
+});
+
+test('no banner while Administrator access works or is off', async ({ page }) => {
+  const state = { current: admin('on') };
+  await mockAdmin(page, state);
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  await expect(page.getByRole('navigation')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Administrator access' })).toHaveCount(0);
+});
+
+test('off macOS, On this machine has no Full Disk Access, and Start at login turns on and off in place', async ({
+  page,
+}) => {
+  await page.route('**/api/terminals/disk-access', (route) =>
+    route.fulfill({ json: { data: { granted: null, app_path: null } } }),
+  );
+  const asked: unknown[] = [];
+  let on = false;
+  await page.route('**/api/terminals/start-at-login', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as { on: boolean };
+      asked.push(body);
+      on = body.on;
+    }
+    await route.fulfill({ json: { data: { on, dev_build: false, os: 'linux' } } });
+  });
+  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  const main = page.getByRole('main');
+  const login = main.getByRole('listitem', { name: 'Start at login' });
+  await expect(login).toContainText('systemd starts it when you log in.');
+  await expect(login.getByRole('button', { name: 'Open Login Items' })).toHaveCount(0);
+  await expect(main.getByRole('listitem', { name: 'Full Disk Access' })).toHaveCount(0);
+  await expect(main.getByRole('listitem', { name: 'Keychain' })).not.toContainText('macOS');
+
+  await login.getByRole('button', { name: 'Turn on' }).click();
+  await expect(login).toContainText('● on');
+  await login.getByRole('button', { name: 'Turn off' }).click();
+  await expect(login).toContainText('✕ off');
+  expect(asked).toEqual([{ on: true }, { on: false }]);
 });
 
 test('General leaves the same gap above On this machine as between its other sections (Behavior 1)', async ({

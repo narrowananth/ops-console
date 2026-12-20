@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { MacHost, onPath } from '../../machine/local-tools';
+import { MachineHost, onPath } from '../../machine/local-tools';
 
 /** What starts Cursor's CLI: a program and the arguments that come before its own. */
 export type CursorCommand = { command: string; args: string[] };
@@ -13,7 +13,7 @@ export const CURSOR_PROGRAM = 'cursor-agent';
  * null when it is not installed.
  */
 export async function findCursorAgent(): Promise<CursorCommand | null> {
-  const found = await onPath(CURSOR_PROGRAM, await new MacHost().loginPath());
+  const found = await onPath(CURSOR_PROGRAM, await new MachineHost().loginPath());
   return found === null ? null : { command: found, args: [] };
 }
 

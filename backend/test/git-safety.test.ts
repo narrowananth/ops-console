@@ -16,6 +16,9 @@ async function makeRepo(): Promise<string> {
   const dir = path.join(await tempDir('ops-console-git-safety-'), 'repo');
   await mkdir(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
+  // The operator's git identity, which a fresh CI machine has none of: the console commits as the operator.
+  sh(dir, 'config', 'user.name', 'Test');
+  sh(dir, 'config', 'user.email', 'test@example.com');
   await writeFile(path.join(dir, 'a.txt'), 'one\n');
   sh(dir, 'add', '.');
   sh(dir, 'commit', '-q', '-m', 'first');
@@ -32,7 +35,8 @@ async function plant(repo: string): Promise<{ hook: string; monitor: string }> {
   const program = path.join(path.dirname(repo), 'monitor.sh');
   await writeFile(program, `#!/bin/sh\ntouch '${monitor}'\nexit 1\n`);
   await chmod(program, 0o755);
-  sh(repo, 'config', 'core.fsmonitor', program);
+  // Git runs the value as a shell command, where a Windows path's backslashes would be read as escapes.
+  sh(repo, 'config', 'core.fsmonitor', program.replaceAll('\\', '/'));
   return { hook, monitor };
 }
 
@@ -65,6 +69,13 @@ describe('the daemon’s git, in folders an agent run wrote in', () => {
 });
 
 describe('a scratch copy the daemon’s git runs in', () => {
+  /** Puts `text` in the worktree's `.git` file as a run would. Git for Windows hides that file, and Windows refuses to
+   * open a hidden file for a rewrite, so it is replaced. */
+  const rewrite = async (dir: string, text: string) => {
+    await rm(path.join(dir, '.git'), { force: true });
+    await writeFile(path.join(dir, '.git'), text);
+  };
+
   async function scratch() {
     const repo = await makeRepo();
     const git = new Git();
@@ -83,13 +94,13 @@ describe('a scratch copy the daemon’s git runs in', () => {
     const other = path.join(path.dirname(repo), 'other');
     await mkdir(other);
     sh(other, 'init', '-q');
-    await writeFile(path.join(dir, '.git'), `gitdir: ${path.join(other, '.git')}\n`);
+    await rewrite(dir, `gitdir: ${path.join(other, '.git')}\n`);
     await expect(git.requireWorktree(dir, repo)).rejects.toThrow('changed outside the console');
   });
 
   it('is refused when .git is no longer a file, or names nothing', async () => {
     const { repo, dir, git } = await scratch();
-    await writeFile(path.join(dir, '.git'), 'not a gitfile\n');
+    await rewrite(dir, 'not a gitfile\n');
     await expect(git.requireWorktree(dir, repo)).rejects.toThrow(GitFailed);
     await rm(path.join(dir, '.git'));
     await mkdir(path.join(dir, '.git'));

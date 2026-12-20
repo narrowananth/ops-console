@@ -82,7 +82,8 @@ describe('daemon', () => {
       started_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
       token: daemon.token,
     });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // Windows keeps no POSIX mode: the file sits in the user's own profile folder.
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
 
     await daemon.stop();
     await expect(stat(file)).rejects.toThrow(/ENOENT/);

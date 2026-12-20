@@ -15,13 +15,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { BrowserModule } from '../src/browser/browser.module';
 import { BrowserService } from '../src/browser/browser.service';
+import { findChrome } from '../src/browser/browser-options';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 
-const chromePath = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  chromium.executablePath(),
-].find((candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string));
+// The Chrome the console itself finds on this OS (OPS_CONSOLE_CHROME_PATH first), else Playwright's own.
+const chromePath = [findChrome(), chromium.executablePath()].find(
+  (candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string),
+);
 
 // Without Chrome the real-browser tests would skip and pass; CI has it, so there a missing Chrome fails here.
 it.runIf(!chromePath && Boolean(process.env.CI))('finds Google Chrome, so the pick tests run', () => {
@@ -387,13 +387,11 @@ describe.runIf(chromePath)('element pick over the page stream', () => {
     const h = await start();
     const plain = await h.shot();
     const { x, y } = await h.centre('buy');
+    // Compared by pixels, as the other tests here: a page drawn again encodes to other JPEG bytes on Linux's Chrome.
+    const away = async () => h.differ(await h.shot().catch(() => ''), plain).catch(() => 1);
     h.send({ type: 'pick', action: 'start' });
     h.send({ type: 'pick', action: 'hover', x, y });
-    await until(
-      () => h.shot(),
-      (now) => now !== plain,
-      'the outline',
-    );
+    await until(away, (moved) => moved >= 0.004, 'the outline');
     // The new document numbers its nodes again, so the element under the pointer has the id the outline had.
     await h.evaluate('setTimeout(() => location.reload(), 0)');
     await until(
@@ -401,17 +399,9 @@ describe.runIf(chromePath)('element pick over the page stream', () => {
       (state) => state === 'complete',
       'the reload',
     );
-    await until(
-      () => h.shot().catch(() => ''),
-      (now) => now === plain,
-      'the reloaded page without an outline',
-    );
+    await until(away, (moved) => moved < 0.002, 'the reloaded page without an outline');
     h.send({ type: 'pick', action: 'hover', x, y });
-    await until(
-      () => h.shot(),
-      (now) => now !== plain,
-      'the outline on the reloaded page',
-    );
+    await until(away, (moved) => moved >= 0.004, 'the outline on the reloaded page');
   });
 
   it('ends a pick when the page reloads while its crop is taken, and the stream goes on', async () => {

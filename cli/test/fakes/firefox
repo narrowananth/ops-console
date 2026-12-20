@@ -1,0 +1,3 @@
+#!/bin/sh
+# A browser named to `ops-console open` on Linux: records how it was run.
+echo "firefox $*" >> "$FAKE_OPEN_RECORD"

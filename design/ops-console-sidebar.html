@@ -1743,7 +1743,7 @@ git push</pre></details>
 <button class="" data-go="icat:run"><span class="l">Run &amp; ship</span><span class="c">8</span></button>
 <button class="" data-go="icat:chat"><span class="l">Chat</span><span class="c">4</span></button>
 <div class="icat-h">Programs</div>
-<button class="" data-go="icat:mac"><span class="l">On this Mac</span><span class="c">9</span></button>
+<button class="" data-go="icat:mac"><span class="l">On this machine</span><span class="c">9</span></button>
 <button class="" data-go="icat:programs"><span class="l">Used by Connectors</span><span class="c">9</span></button>
 <button class="" data-go="icat:mcp"><span class="l">Other MCP servers</span><span class="c">2</span></button>
 </nav>
@@ -1789,7 +1789,7 @@ git push</pre></details>
   <li class="irow icard bad" data-go="intg:slack" aria-label="Slack"><span class="ib"><span class="bi lg slack">S</span><span class="grow" style="min-width:0"><span class="nm">Slack</span><span class="ln">Slack MCP</span><span class="st bad">✕ failed</span></span></span><button class="ract del" title="Remove everything the console keeps for Slack. Asks first.">Delete…</button><button class="ract attn">Reconnect</button></li>
   <li class="irow icard" data-go="intg:teams" aria-label="Teams"><span class="ib"><span class="bi lg" style="background:#5e5e5e;color:#fff">MS</span><span class="grow" style="min-width:0"><span class="nm">Teams</span><span class="ln">Teams MCP (Softeria)</span><span class="st ">○ not connected</span></span></span><button class="ract">Connect</button></li>
 </ul></section>
-<section aria-label="On this Mac"><div class="igrp-h"><h2>On this Mac</h2><span>Programs already on your Mac. Nothing to sign in to.</span><span class="acts"><button class="btn xs" style="padding:4px 12px">Sync</button><button class="btn xs" style="padding:4px 12px">Install 1 missing</button></span></div><ul class="itiles" aria-label="On this Mac">
+<section aria-label="On this machine"><div class="igrp-h"><h2>On this machine</h2><span>Programs already on this machine. Nothing to sign in to.</span><span class="acts"><button class="btn xs" style="padding:4px 12px">Sync</button><button class="btn xs" style="padding:4px 12px">Install 1 missing</button></span></div><ul class="itiles" aria-label="On this machine">
   <li class="ttile"><div class="row" style="gap:10px"><span class="bi sm" style="background:#2496ed;color:#fff">DK</span><strong class="trunc" style="font-size:14px">Docker</strong></div><div class="trow"><span class="xs muted">27.3.1</span></div></li>
   <li class="ttile"><div class="row" style="gap:10px"><span class="bi sm" style="background:#326ce5;color:#fff">K8</span><strong class="trunc" style="font-size:14px">kubectl</strong></div><div class="trow"><span class="xs muted">v1.33.9</span><ul class="tchips" aria-label="kubectl items"><li class="tchip cur">dev (current)</li><li class="tchip">staging</li><li class="tchip">prod</li></ul></div></li>
   <li class="ttile"><div class="row" style="gap:10px"><span class="bi sm" style="background:#0f1689;color:#fff">HL</span><strong class="trunc" style="font-size:14px">Helm</strong></div><div class="trow"><span class="xs muted">v4.3.2</span></div></li>
@@ -2060,21 +2060,45 @@ git push</pre></details>
               <div class="set"><div class="grow"><div class="xb">Alert when a connection or integration breaks</div><div class="s muted">A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers.</div></div><button class="toggle on" role="switch" aria-label="Alert when a connection or integration breaks"></button></div>
             </div>
           </section>
+          <!-- On this machine (machine-section.tsx), macOS. Full Disk Access shows only on macOS. Administrator access reads "● on", "✕ not working" (the problem under it) or "○ off"; off or not working shows the Masked password field and Turn on, on shows Turn off. Start at login on macOS is switched in Login Items; "○ off · dev build" under pnpm dev. -->
           <section class="sec" aria-label="On this machine" id="on-this-machine">
             <div class="sec-h"><div class="grow"><h2>On this machine</h2><p>What macOS lets the console do.</p></div></div>
             <div class="card">
               <ul style="display:flex;flex-direction:column">
               <li class="perm" aria-label="Full Disk Access"><div class="row"><strong class="grow" style="font-size:14px">Full Disk Access</strong><span class="status bad" style="font-size:12px;padding:2px 8px">&#10005; off</span></div><span class="muted">Reads every folder on this Mac.</span><span class="muted">Drag Ops Console from the Finder window into the list and switch it on, then run <code>ops-console stop</code> and <code>ops-console start</code>.</span><div class="row"><button class="btn xs primary">Open System Settings</button><button class="btn xs">Check again</button></div></li>
               <li class="perm" aria-label="Start at login"><div class="row"><strong class="grow" style="font-size:14px">Start at login</strong><span class="status ok" style="font-size:12px;padding:2px 8px">&#9679; on</span></div><span class="muted">Runs in the background. macOS lists it under App Background Activity.</span><div class="row"><button class="btn xs">Open Login Items</button></div></li>
+              <li class="perm" aria-label="Administrator access"><div class="row"><strong class="grow" style="font-size:14px">Administrator access</strong><span class="status ok" style="font-size:12px;padding:2px 8px">&#9679; on</span></div><span class="muted">What the console starts finds a sudo that asks nothing, with your password from the login Keychain. Your other programs still ask.</span><div class="row"><button class="btn xs" title="Deletes the stored password">Turn off</button></div></li>
               <li class="perm" aria-label="Keychain"><div class="row"><strong class="grow" style="font-size:14px">Keychain</strong><span class="status" style="font-size:12px;padding:2px 8px">&#9680; asks each time</span></div><span class="muted">macOS asks before each saved password.</span><div role="alert" aria-label="Keychain handover" style="color:var(--accent-700)"><span>Handover refused: previous app failed its check</span><br><span class="mono xs">its bundle fails `codesign --verify --strict`</span></div></li>
+              </ul>
+            </div>
+          </section>
+          <!-- The same section on Linux: no Full Disk Access row; Start at login turns the systemd user unit on and off; Administrator access here is not working after the operator changed their password. -->
+          <section class="sec" aria-label="On this machine, Linux">
+            <div class="sec-h"><div class="grow"><h2>On this machine</h2><p>What this machine lets the console do.</p></div></div>
+            <div class="card">
+              <ul style="display:flex;flex-direction:column">
+              <li class="perm" aria-label="Start at login"><div class="row"><strong class="grow" style="font-size:14px">Start at login</strong><span class="status ok" style="font-size:12px;padding:2px 8px">&#9679; on</span></div><span class="muted">Runs in the background. systemd starts it when you log in.</span><div class="row"><button class="btn xs" title="The console keeps running now and does not start at your next login">Turn off</button></div></li>
+              <li class="perm" aria-label="Administrator access"><div class="row"><strong class="grow" style="font-size:14px">Administrator access</strong><span class="status bad" style="font-size:12px;padding:2px 8px">&#10005; not working</span></div><span class="muted">What the console starts finds a sudo that asks nothing, with your password from the Secret Service (GNOME Keyring or KWallet). Your other programs still ask.</span><span role="alert" style="color:var(--accent-700)">sudo no longer accepts the stored password: enter it again to turn it on.</span><form class="row" style="gap:8px"><input class="iinput" type="password" aria-label="Your sudo password" placeholder="Your sudo password" autocomplete="off" spellcheck="false" style="width:224px;font-size:12px;padding:4px 8px"><button class="btn xs primary" title="Checks the password with sudo, then keeps it" disabled>Turn on</button></form></li>
+              <li class="perm" aria-label="Keychain"><div class="row"><strong class="grow" style="font-size:14px">Keychain</strong><span class="status" style="font-size:12px;padding:2px 8px">&#9679; ready</span></div><span class="muted">Saved passwords live in the Secret Service (GNOME Keyring or KWallet).</span></li>
+              </ul>
+            </div>
+          </section>
+          <!-- The same section on Windows: Start at login turns the scheduled task on and off; Administrator access has no password field, and Turn on and Turn off raise one UAC prompt, then the console restarts. -->
+          <section class="sec" aria-label="On this machine, Windows">
+            <div class="sec-h"><div class="grow"><h2>On this machine</h2><p>What this machine lets the console do.</p></div></div>
+            <div class="card">
+              <ul style="display:flex;flex-direction:column">
+              <li class="perm" aria-label="Start at login"><div class="row"><strong class="grow" style="font-size:14px">Start at login</strong><span class="status bad" style="font-size:12px;padding:2px 8px">&#10005; off</span></div><span class="muted">Runs in the background. Task Scheduler starts it when you log in.</span><div class="row"><button class="btn xs primary" title="The console starts at your next login, and again if it stops">Turn on</button></div></li>
+              <li class="perm" aria-label="Administrator access"><div class="row"><strong class="grow" style="font-size:14px">Administrator access</strong><span class="status" style="font-size:12px;padding:2px 8px">&#9675; off</span></div><span class="muted">The console runs elevated through Task Scheduler, and so does everything it starts.</span><div class="row"><button class="btn xs primary" title="Windows asks to allow it, then the console restarts">Turn on</button></div></li>
+              <li class="perm" aria-label="Keychain"><div class="row"><strong class="grow" style="font-size:14px">Keychain</strong><span class="status" style="font-size:12px;padding:2px 8px">&#9679; ready</span></div><span class="muted">Saved passwords live in Credential Manager.</span></li>
               </ul>
             </div>
           </section>
           </div>
 
           <div data-pane="agtab:privacy" hidden>
-          <section class="sec" aria-label="What this Mac keeps">
-            <div class="sec-h"><div class="grow"><h2>What this Mac keeps</h2><p>6.1 GB in all, for 34 Sessions.</p></div><button class="btn xs" style="padding:5px 12px">Measure again</button></div>
+          <section class="sec" aria-label="What this machine keeps">
+            <div class="sec-h"><div class="grow"><h2>What this machine keeps</h2><p>6.1 GB in all, for 34 Sessions.</p></div><button class="btn xs" style="padding:5px 12px">Measure again</button></div>
             <div class="card"><ul aria-label="What the console keeps" style="margin:0;padding:0;list-style:none">
               <li aria-label="Session worktrees" style="display:flex;align-items:center;gap:16px;padding:12px 20px;border-top:1px solid var(--line)"><span class="xb" style="width:176px;flex:none">Session worktrees</span><span aria-hidden="true" style="flex:1;height:8px;border-radius:99px;background:var(--n200);overflow:hidden"><span style="display:block;height:100%;width:100%;border-radius:99px;background:var(--accent-500)"></span></span><span class="mono s" style="width:96px;flex:none;text-align:right">3.3 GB</span><span class="xs muted" style="width:170px;flex:none"></span></li>
               <li aria-label="Claude transcripts" style="display:flex;align-items:center;gap:16px;padding:12px 20px;border-top:1px solid var(--line)"><span class="xb" style="width:176px;flex:none">Claude transcripts</span><span aria-hidden="true" style="flex:1;height:8px;border-radius:99px;background:var(--n200);overflow:hidden"><span style="display:block;height:100%;width:45%;border-radius:99px;background:var(--accent-500)"></span></span><span class="mono s" style="width:96px;flex:none;text-align:right">1.5 GB</span><span class="xs muted" style="width:170px;flex:none"></span></li>

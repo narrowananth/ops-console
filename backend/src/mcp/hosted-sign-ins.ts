@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
 import { timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { openExternal } from '../common/platform';
 import { HostedAuthError, HostedFailed, type HostedToolInfo, hostedMcp } from '../connectors/hosted-mcp';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
@@ -50,8 +49,6 @@ const settingSchema = z.object({
   /** Servers that refused to register the console, with the reason, so Connect goes straight to Claude Code's sign-in. */
   refused: z.record(z.string(), z.string()),
 });
-
-const run = promisify(execFile);
 
 /** What one identity call found. */
 export type IdentityReading = {
@@ -121,10 +118,10 @@ export class HostedSignIns {
     await this.keychain.delete(signInKey(name));
   }
 
-  /** Opens a sign-in page in the browser: https, or http on this Mac, and nothing else. */
+  /** Opens a sign-in page in the browser: https, or http on this machine, and nothing else. */
   async openPage(url: string): Promise<void> {
     if (!openable(url)) throw new Error('not a sign-in page the console opens');
-    await (this.config?.openPage ? this.config.openPage(url) : run('open', [url]));
+    await (this.config?.openPage ? this.config.openPage(url) : openExternal(url));
   }
 
   /** Compares a bridge's key with the one the launcher handed it, in constant time. */

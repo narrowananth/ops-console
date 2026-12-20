@@ -15,7 +15,7 @@ const clean = (text: string) =>
   text
     .trim()
     .toLowerCase()
-    .replace(/\/+$/, '')
+    .replace(/[\\/]+$/, '')
     .replace(/\.git$/, '');
 
 /**
@@ -28,7 +28,8 @@ export function matchRepos(query: string, rows: RepoFacts[]): RepoFacts[] {
   const where = (test: (row: RepoFacts) => boolean) => rows.filter(test);
   const byPath = where((row) => {
     const folder = clean(row.path);
-    return q === folder || q.startsWith(`${folder}/`);
+    // A Windows path may come with either separator.
+    return q === folder || q.startsWith(`${folder}/`) || q.startsWith(`${folder}\\`);
   });
   if (byPath.length > 0) return byPath;
   const bySlug = where((row) => {
@@ -37,7 +38,7 @@ export function matchRepos(query: string, rows: RepoFacts[]): RepoFacts[] {
     return q === slug || q.endsWith(`/${slug}`) || q.endsWith(`:${slug}`);
   });
   if (bySlug.length > 0) return bySlug;
-  const last = q.split('/').filter(Boolean).at(-1) ?? q;
+  const last = q.split(/[\\/]/).filter(Boolean).at(-1) ?? q;
   return where((row) => clean(row.name) === q || clean(row.name) === last);
 }
 

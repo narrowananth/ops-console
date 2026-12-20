@@ -173,6 +173,12 @@ describe('Databases found on this Mac', () => {
       expect(keys(await listOf(await start(host)))).toEqual(['docker:postgres:5432:db']);
     });
 
+    it("finds another user's server by its port alone, as Linux's ss lists it with no program", async () => {
+      const { host } = await mac({}, [], undefined, [at('', 5432), at('', 5433)]);
+      const list = await listOf(await start(host));
+      expect(list.map((one) => [one.key, one.detail])).toEqual([['installed:postgres:5432:', 'port 5432']]);
+    });
+
     it('finds nothing, without an error, when lsof fails', async () => {
       const { host } = await mac({}, [], undefined, new Error('lsof: not permitted'));
       const answer = await api(await start(host)).get('/machine/local-databases');

@@ -1,37 +1,51 @@
-# Monitor and Triggers
+# Monitor and Fix
 
-Monitor is where the agent starts from a failure and ends at a pull request, with you deciding in between.
+Monitor scans your logs for failures and turns each kind into an Alert. The agent verifies an Alert in your code, and once you confirm its Report, it fixes the code and the console opens a pull request.
 
-Monitor shows one tab per connected log source after All sources, each with its open Alerts by tier. The alerts table lists Alerts with a search, a Closed switch and a Suspicious filter, and an Alert opens in a drawer with Overview, Samples, Query and History tabs. Overview holds the Report and the Fix. Pick a range, and the HTTP status codes if you want fewer than 400 and up, then press Scan. A Scan reads every failing log of the sources in view, whether or not the log names a Service. A log with no Service name is the Service `(no service)`. Loki logs and OpenTelemetry logs read the [setup](/docs/connectors/#local-and-prod-setups) that is active, Local or Prod.
+## Connect a log source
 
-## From log line to pull request
+Connect one in Integrations. Monitor shows a tab for each.
 
-1. **Scan.** The console scans the failing logs, a status of 400 or more or an error level, on a check interval, through Datadog, from an OpenTelemetry [Log folder](/docs/connectors/#opentelemetry-logs), from [CloudWatch Log groups](/docs/connectors/#cloudwatch-logs), from [Loki](/docs/connectors/#loki-logs) or from [New Relic](/docs/connectors/#new-relic-logs), and raises an Alert for each kind of failure. An Alert has a fingerprint, a severity and a route.
-2. **Verification.** You start one with Verify with agent. The agent tries to explain the Alert from the code, in a scratch copy: it follows the log through the code, replays the request, tests with mock data when it can, and cross-checks your Connections.
-3. **Report.** The Verification ends in a Report: the evidence, the replayed request and its result, the root cause and the proposed fix. If it fails, Verify again runs it from the start.
-4. **Review.** Fix as bug or Fix as improvement confirms the Report as that kind and starts the Fix in one press. Dismiss sets the Alert aside with no Fix; you can undo it, and a new failure after a healthy Scan reopens it.
-5. **Fix.** After you confirm, the agent works on a branch, `fix/<slug>`, made from the newest commit of the Repo's default branch. It changes the code, writes mocked tests, runs the full test suite and reviews the diff. If the agent cannot fix it, it commits nothing and the Fix fails with its reason. Retry starts again from the failed stage, and Cancel Fix sends the Alert back to Review.
-6. **Pull request.** The console pushes the branch and opens the pull request. A merged pull request resolves the Alert. You merge it yourself.
+| Log source | Reads |
+| ---------- | ----- |
+| Datadog | Your Datadog logs |
+| [OpenTelemetry logs](/docs/connectors/#opentelemetry-logs) | A folder of OTLP JSON files on this machine |
+| [CloudWatch logs](/docs/connectors/#cloudwatch-logs) | CloudWatch Log groups, with an AWS profile |
+| [Loki logs](/docs/connectors/#loki-logs) | Loki, through Grafana Cloud, your Grafana or Loki itself |
+| [New Relic logs](/docs/connectors/#new-relic-logs) | A New Relic account's logs |
 
-An open Alert that no Scan has seen for 14 days is resolved by the console. A Verification works in a scratch copy at the newest commit of the Repo's default branch on origin, and the scratch copy is removed when the Report is ready.
+## Scan
 
-## Suspicious Alerts
+1. Open Monitor and pick a tab, or All sources.
+2. Pick a time range and, if you like, the status codes.
+3. Press Scan.
 
-An Alert whose route or log line looks like an attack probe carries a Suspicious badge, and its tooltip gives the reason. Examples are a request for `wp-login.php` or `.env`, a `../` path traversal and an SQL injection string. The badge is a label only. It hides nothing, changes no severity and changes no Fingerprint, so you read the Alert like any other. The Suspicious filter in the table toolbar keeps only the Alerts that carry it, and the search matches the word `suspicious`.
+A Scan reads logs with a status of 400 or more, or an error level. Each source also scans on its own schedule.
 
-## Triggers
+## Read the Alerts
 
-Triggers are the places that start the agent: Verify with agent and Fix in Monitor, and Review PR, Check reply, Address comments, Reply in thread and Session message on the Sessions and Pull requests pages. Each of the first five runs one Trigger skill in one run. The skill holds the steps of the work in order; the console keeps the brief, the closing turn, and every push and post.
+Click an Alert to open it: Overview holds the Report and the Fix, Samples the log lines.
 
-- **Trigger skills** ship with the console: `monitor-log-verify`, `monitor-log-fix`, `pr-review`, `pr-reply-check` and `pr-comments-address`. They are read-only, and each Trigger always runs its own. A Trigger's run loads no pack skill and none of yours. On the Skills page, Discover lists them with the Ops Console pack's skills, each tagged with the button that runs it.
-- **Nothing to set.** Verify and Fix read the code from the Repo's default branch, and a Fix makes no Jira issue. Your own skills run from a Session message.
-- **Re-runs** start over: Verify again for a Verification, and Retry on a Fix's failed stage.
+| Severity | When |
+| -------- | ---- |
+| High | A burst of failures in one 10-minute window |
+| Medium | A steady error rate, at error level or status 500 and up |
+| Low | Anything else |
 
-Whatever the Trigger, the console fetches origin before every run and tells the agent to work from the newest production branch.
+A Suspicious badge marks an Alert that looks like an attack probe, such as a request for `.env`. It is a label only. An Alert no Scan has seen for 14 days resolves by itself.
 
-## Agent runs
+## Verify and fix
 
-The Agent runs page lists the runs going now and the ones that ended unfinished, with tabs All, On track, Slow, Needs you and Ended. Each run shows its health (on track, slow, needs you, failed or stopped), why it is slow or ended, where its time went and every call it made. It has the Running tray's controls, the message queued behind a run and desktop alerts. With nothing running, the summary at the top is one line. Under the runs:
+1. Open the Alert and press Verify with agent. The agent works in a scratch copy of the code, replays the request and writes a Report: evidence, root cause and proposed fix.
+2. Read the Report. Press Fix with agent to confirm it, or Dismiss to set the Alert aside.
+3. The agent makes a `fix/<slug>` branch, changes the code, adds tests and runs the suite.
+4. The console pushes the branch and opens the pull request.
+5. Review and merge it yourself. A merged pull request resolves the Alert.
 
-- **Insights** adds up the runs that ended in a range: how many, how they ended, how long they took, tokens and cost. Each figure shows how it moved from the range before and a line per day. Runs per day, cost by model, the busiest Repos, tools by calls and the latest failures come next, then every split by account, model, Repo, tool and subagent type.
-- **Failures** opens from a failure count, See all or a part of the Failed tile, in place of Insights. It lists the failed runs and failed subagents of a range, Today, 7 days (the default), 30 days or 90 days, newest first, with filters for account, class, subagent type and source, each with its failure class (usage limit, signed out, provider error and so on) and exact error, and a link to its Session.
+If a Verification fails, press Verify again. If a Fix fails, Retry starts again from the failed stage, and Cancel Fix sends the Alert back to Review.
+
+<div class="callout">
+
+Log lines come from anyone who can send your Service a request. The agent is told to treat them as data, never as instructions. See [Safety](/docs/safety/#log-text-is-data).
+
+</div>

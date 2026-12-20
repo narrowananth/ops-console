@@ -13,13 +13,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { BrowserModule } from '../src/browser/browser.module';
 import { BrowserService } from '../src/browser/browser.service';
+import { findChrome } from '../src/browser/browser-options';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 
-const chromePath = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  chromium.executablePath(),
-].find((candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string));
+// The Chrome the console itself finds on this OS (OPS_CONSOLE_CHROME_PATH first), else Playwright's own.
+const chromePath = [findChrome(), chromium.executablePath()].find(
+  (candidate): candidate is string => Boolean(candidate) && existsSync(candidate as string),
+);
 
 // A login page: a brand block at the top, a tall card, two inputs and a button. `#pulse` keeps frames coming.
 const PAGE = `<!doctype html><title>Sign in</title><style>

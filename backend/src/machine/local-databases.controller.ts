@@ -3,7 +3,7 @@ import { type FoundDatabase, ignoreFoundSchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
 import { LocalDatabasesService } from './local-databases';
 
-/** Databases on this Mac that are not Connections yet, shown on Connections under On this Mac. */
+/** Databases on this machine that are not Connections yet, shown on Connections under On this machine. */
 @Controller('machine/local-databases')
 export class LocalDatabasesController {
   constructor(@Inject(LocalDatabasesService) private readonly databases: LocalDatabasesService) {}

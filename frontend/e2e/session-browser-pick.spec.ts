@@ -5,14 +5,18 @@ import path from 'node:path';
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
+
+// Each test drives a real headless Chrome and waits up to 30 s for a tab on its own; the default 30 s test budget would
+// end the test before that wait can, on a slow runner.
+test.beforeEach(() => {
+  test.slow();
+});
 
 // Set PICK_SHOTS to a folder to keep screenshots of the toolbar, pick mode and the composer chip.
 const shots = process.env.PICK_SHOTS;
@@ -339,7 +343,10 @@ test.describe('picking an element', () => {
     expect(text).toContain('background-color: rgb(230, 230, 240)');
     expect(text).toContain('</picked-element>');
     expect(text).toContain('selector="#pw"');
-    expect(text).toMatch(/Attached files \(open each with the Read tool\):\n- button#sign-in: Sign in\.jpg: \//);
+    // The file's absolute path on this OS: `/…` on macOS and Linux, `C:\…` on Windows.
+    expect(text).toMatch(
+      /Attached files \(open each with the Read tool\):\n- button#sign-in: Sign in\.jpg: (\/|[A-Z]:\\)/,
+    );
     expect(text).not.toContain('hunter2');
     // Sent: the chips are gone.
     await expect(chips).toHaveCount(0);
@@ -441,7 +448,9 @@ const strays = async (page: Page, steady: string) => {
 
 function needsDevtools(): void {
   if (existsSync(path.join(import.meta.dirname, '../public/devtools-frontend/PIN'))) return;
-  if (process.env.CI) throw new Error('DevTools are not built: run pnpm devtools-frontend.');
+  // On Windows CI the build is restored from the Linux job's cache when there is one; the global setup says when not.
+  if (process.env.CI && !process.env.OC_E2E_NO_DEVTOOLS)
+    throw new Error('DevTools are not built: run pnpm devtools-frontend.');
   test.skip(true, 'needs pnpm devtools-frontend');
 }
 

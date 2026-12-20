@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { redact } from '../action-log/redact';
+import { execProgram } from '../common/platform';
 
-const exec = promisify(execFile);
+const exec = execProgram;
 
 /** The integration CLIs a run may ask the console to run for it, as the operator. */
 const INTEGRATION_CLIS = ['pup', 'gh', 'glab', 'bkt', 'slashdocs'] as const;
@@ -25,18 +24,37 @@ export interface IntegrationRunner {
 const OUTPUT_CHARS = 100_000;
 const TIMEOUT_MS = 60_000;
 
+/** Folders a CLI may sit in that the daemon's PATH can lack: Homebrew's on macOS, the system's and the user's on Linux. */
+function usualBins(platform: string, home: string | undefined): string[] {
+  if (platform === 'darwin') return ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
+  if (platform === 'win32') return [];
+  return ['/usr/local/bin', '/usr/bin', '/bin', ...(home ? [`${home}/.local/bin`] : []), '/snap/bin'];
+}
+
+/**
+ * What Windows programs need to find the user's folders and the system's; HOME and the rest are POSIX names. PATHEXT
+ * lets a CLI find the commands it runs.
+ */
+const WINDOWS_NAMES = ['USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'ComSpec'];
+
 /** The environment a CLI gets: where to find itself and its own sign-in, and nothing of the daemon's. */
-export function cliEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function cliEnv(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: string = process.platform,
+): Record<string, string> {
   const pick = (name: string) => (source[name] ? { [name]: source[name] as string } : {});
-  const bins = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
-  const base = (source.PATH ?? '').split(':').filter(Boolean);
+  const separator = platform === 'win32' ? ';' : ':';
+  const base = (source.PATH ?? '').split(separator).filter(Boolean);
   return {
     ...pick('HOME'),
     ...pick('USER'),
     ...pick('LOGNAME'),
     ...pick('LANG'),
     ...pick('TMPDIR'),
-    PATH: [...new Set([...base, ...bins])].join(':'),
+    // Administrator access: `sudo -A` reads the stored password through the console's helper.
+    ...pick('SUDO_ASKPASS'),
+    ...(platform === 'win32' ? Object.assign({}, ...WINDOWS_NAMES.map(pick)) : {}),
+    PATH: [...new Set([...base, ...usualBins(platform, source.HOME)])].join(separator),
     NO_COLOR: '1',
     GH_PROMPT_DISABLED: '1',
     GIT_TERMINAL_PROMPT: '0',

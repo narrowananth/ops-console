@@ -48,7 +48,7 @@ export class ConnectorsController {
     return { data: await this.connectors.newRelicAccountList(), meta: { next_cursor: null } };
   }
 
-  /** The AWS profiles on this Mac, for the CloudWatch picker. */
+  /** The AWS profiles on this machine, for the CloudWatch picker. */
   @Get('cloudwatch_logs/profiles')
   async awsProfiles(): Promise<{ data: AwsProfile[]; meta: { next_cursor: null } }> {
     return { data: await this.connectors.awsProfileList(), meta: { next_cursor: null } };

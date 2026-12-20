@@ -5,14 +5,12 @@ import path from 'node:path';
 import { type APIRequestContext, expect, type Frame, type Locator, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
 
 const PAGE = `<!doctype html><title>Inspect me</title><style>body { font: 16px sans-serif; margin: 24px }</style>
 <h1 id="heading">Hello from the page</h1><ul><li>First</li><li>Second</li></ul>
@@ -27,7 +25,9 @@ function needsChrome(): void {
 /** CI builds DevTools; elsewhere `pnpm devtools-frontend` does. */
 function needsDevtools(): void {
   if (existsSync(path.join(import.meta.dirname, '../public/devtools-frontend/PIN'))) return;
-  if (process.env.CI) throw new Error('DevTools are not built: run pnpm devtools-frontend.');
+  // On Windows CI the build is restored from the Linux job's cache when there is one; the global setup says when not.
+  if (process.env.CI && !process.env.OC_E2E_NO_DEVTOOLS)
+    throw new Error('DevTools are not built: run pnpm devtools-frontend.');
   test.skip(true, 'needs pnpm devtools-frontend');
 }
 

@@ -7,9 +7,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 const [, , group, command, ...rest] = process.argv;
-const here = path.dirname(new URL(import.meta.url).pathname);
+const server = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mcp-server.mjs');
 const warning =
   '⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set · Unset it to load them';
 
@@ -70,7 +71,7 @@ if (command === 'list') {
   console.log(`${warning}
 Checking MCP server health...
 
-fake-stdio: ${process.execPath} ${here}/mcp-server.mjs - ✓ Connected
+fake-stdio: ${process.execPath} ${server} - ✓ Connected
 sentry: https://mcp.sentry.dev/mcp (HTTP) - ⚠ Needs authentication
 pg-prod: npx -y @example/pg-mcp - ✗ Failed to connect
 `);
@@ -81,7 +82,7 @@ fake-stdio:
   Status: ✓ Connected
   Type: stdio
   Command: ${process.execPath}
-  Args: ${here}/mcp-server.mjs
+  Args: ${server}
   Environment:
     GREETING=hello from env
 
@@ -155,7 +156,17 @@ To remove this server, run: claude mcp remove "sentry" -s local
     // Renamed into place, as Claude Code writes it: a test polling the file never reads half of it.
     const temp = `${file}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify(config, null, 2));
-    renameSync(temp, file);
+    // Windows refuses the rename for a moment while another process has the file open; tried again, as Claude Code
+    // on Windows must.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temp, file);
+        break;
+      } catch (error) {
+        if (attempt >= 30 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
   }
 } else if (command === 'login' || command === 'logout') {
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'fake-mcp-auth.json');

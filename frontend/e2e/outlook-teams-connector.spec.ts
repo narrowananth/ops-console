@@ -164,7 +164,7 @@ for (const app of APPS) {
       await pane.getByRole('button', { name: 'Disconnect…' }).click();
       await expect(
         pane.getByText(
-          `Signs the ${app.name} server out on this Mac. ${app.other} stays signed in. Remove its access in My Apps to revoke it at Microsoft.`,
+          `Signs the ${app.name} server out on this machine. ${app.other} stays signed in. Remove its access in My Apps to revoke it at Microsoft.`,
         ),
       ).toBeVisible();
       await pane.getByRole('button', { name: 'Disconnect', exact: true }).click();

@@ -1,4 +1,6 @@
 import { mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, type Page, type Route, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
@@ -793,10 +795,10 @@ for (const size of [
     await page.getByRole('heading', { name: /^Steps/ }).scrollIntoViewIfNeeded();
     await expect(head).toBeInViewport();
 
-    mkdirSync('/tmp/ops-console-shots', { recursive: true });
+    mkdirSync(path.join(tmpdir(), 'ops-console-shots'), { recursive: true });
     // A window tall enough for the whole card, so the sticky header does not cover the rest in the picture.
     await page.setViewportSize({ width: size.width, height: 3400 });
-    await page.screenshot({ path: `/tmp/ops-console-shots/limit-${size.width}.png` });
+    await page.screenshot({ path: path.join(tmpdir(), 'ops-console-shots', `limit-${size.width}.png`) });
   });
 }
 

@@ -29,7 +29,7 @@ export function RenderStep({ connector, pending, cancelling, onConnect, onCancel
         <a href={KEY_PAGE} target="_blank" rel="noreferrer" className="underline">
           Create an API key in the Render dashboard
         </a>
-        . The console keeps it in the macOS Keychain and never shows it again.
+        . The console keeps it in the Keychain and never shows it again.
         {connected && ' Reconnect uses the key it holds; paste a new key to replace it.'}
       </p>
       {connector.status_detail && !waiting && (

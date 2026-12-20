@@ -56,9 +56,9 @@ async function openIntegrations(page: Page, answer: () => Tool[]) {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   await page.getByRole('navigation').getByRole('link', { name: 'Integrations' }).click();
   return {
-    section: page.getByRole('region', { name: 'On this Mac' }),
+    section: page.getByRole('region', { name: 'On this machine' }),
     row: (id: string) =>
-      page.getByRole('list', { name: 'On this Mac' }).getByRole('listitem', { name: id, exact: true }),
+      page.getByRole('list', { name: 'On this machine' }).getByRole('listitem', { name: id, exact: true }),
   };
 }
 
@@ -392,19 +392,33 @@ test('the side tab has On this Mac with the nine tools and Used by Connectors wi
 }) => {
   await openIntegrations(page, () => WITH_PROGRAMS);
   const categories = page.getByRole('navigation', { name: 'Categories' });
-  await expect(categories.getByRole('button', { name: /^On this Mac/ })).toHaveText(/^On this Mac\s*9$/);
+  await expect(categories.getByRole('button', { name: /^On this machine/ })).toHaveText(/^On this machine\s*9$/);
   await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveText(/^Used by Connectors\s*9$/);
 
   await categories.getByRole('button', { name: /^Used by Connectors/ }).click();
   await expect(categories.getByRole('button', { name: /^Used by Connectors/ })).toHaveAttribute('aria-current', 'true');
   await expect(programsSection(page)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'On this Mac' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'On this machine' })).toHaveCount(0);
 
-  await categories.getByRole('button', { name: /^On this Mac/ }).click();
-  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await categories.getByRole('button', { name: /^On this machine/ }).click();
+  await expect(page.getByRole('region', { name: 'On this machine' })).toBeVisible();
   await expect(programsSection(page)).toHaveCount(0);
 
   await categories.getByRole('button', { name: 'All', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'On this Mac' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On this machine' })).toBeVisible();
   await expect(programsSection(page)).toBeVisible();
+});
+
+test('on Linux with no Homebrew, a tool says to install Homebrew instead of an Install button, and Install missing leaves it out', async ({
+  page,
+}) => {
+  const linux = list({ docker: {}, helm: {}, aws: {}, gcloud: {}, az: {}, nginx: {}, tofu: {} }).map((tool) =>
+    tool.id === 'kubectl' || tool.id === 'terraform'
+      ? { ...tool, installable: false, hint: 'Install Homebrew on Linux from brew.sh first' }
+      : tool,
+  );
+  const { section, row } = await openIntegrations(page, () => linux);
+  await expect(row('kubectl')).toContainText('Install Homebrew on Linux from brew.sh first');
+  await expect(row('kubectl').getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('button', { name: /^Install \d+ missing$/ })).toHaveCount(0);
 });

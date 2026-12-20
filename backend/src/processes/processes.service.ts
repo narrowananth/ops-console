@@ -19,7 +19,9 @@ import { OutputFiles } from '../agent/output-files';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
+import { adminBin, withAdminPath } from '../common/admin-path';
 import { ApiError } from '../common/errors';
+import { defaultShell } from '../common/platform';
 import { loadPty } from '../common/pty';
 import { repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -38,6 +40,8 @@ const MAX_OUTPUT_LINES = 500;
 /** Claude Code's own process: a port it listens on serves no page. */
 const AGENT_PROCESS = 'claude';
 const LISTEN_POLL_MS = 500;
+/** Each read on Windows starts PowerShell, which costs far more than `lsof`: it polls less often. */
+const WINDOWS_LISTEN_POLL_MS = 2500;
 const LISTEN_WATCH_MS = 30_000;
 /** A scan or process table this old is reused by a read. */
 const SCAN_CACHE_MS = 1500;
@@ -79,9 +83,26 @@ const SUPPORTED_KINDS: string[] = [SessionKind.Repo, SessionKind.Anonymous];
 /**
  * A command runs as `-c` with the login environment read earlier, or as `-ilc` (a login shell that reads the operator's
  * rc files) while that is not ready. A shell with no command is always the login shell, for the operator to type in.
+ * PowerShell on Windows reads its profile either way and takes the command after `-Command`.
  */
-export const shellArgs = (command: string, env: Env | null = null): string[] =>
-  command ? [env ? '-c' : '-ilc', command] : ['-il'];
+export const shellArgs = (
+  command: string,
+  env: Env | null = null,
+  platform: string = process.platform,
+  /**
+   * While Administrator access is on, the folder of the console's `sudo` and the shell: a login shell's rc files build
+   * PATH anew, so the folder goes first after they ran, and a terminal then becomes the interactive shell itself.
+   */
+  admin: { bin: string; shell: string } | null = null,
+): string[] => {
+  if (platform === 'win32') return command ? ['-NoLogo', '-Command', command] : ['-NoLogo'];
+  if (admin === null || env !== null) return command ? [env ? '-c' : '-ilc', command] : ['-il'];
+  const first = `export PATH=${quoted(admin.bin)}:"$PATH" SUDO_ASKPASS=${quoted(path.join(admin.bin, 'askpass'))}`;
+  return ['-ilc', command ? `${first}; ${command}` : `${first}; exec ${quoted(admin.shell)} -i`];
+};
+
+/** `value` as one word of a POSIX shell, whatever it holds. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal escape sequences
 const ANSI = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[()][0-9A-Za-z]|\u001b[=>]/g;
@@ -371,7 +392,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private shell(): string {
-    return process.env.SHELL || '/bin/zsh';
+    return defaultShell();
   }
 
   private serversChanged(sessionId: string): void {
@@ -409,9 +430,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async watchListening(row: ProcessRow, live: Live): Promise<void> {
     const until = Date.now() + LISTEN_WATCH_MS;
     while (Date.now() < until && !this.stopped) {
-      await new Promise((resolve) => setTimeout(resolve, LISTEN_POLL_MS).unref());
+      const windows = process.platform === 'win32';
+      await new Promise((resolve) => setTimeout(resolve, windows ? WINDOWS_LISTEN_POLL_MS : LISTEN_POLL_MS).unref());
       if (this.live.get(row.id) !== live || live.state !== ProcessState.Running) return;
-      const listening = await this.scanner.scan().catch(() => []);
+      // On Windows a reading the panel just took serves here too, so a poll starts no PowerShell of its own.
+      const listening = await this.scanner.scan(windows ? SCAN_CACHE_MS : 0).catch(() => []);
       const family = familyOf(await processTable(SCAN_CACHE_MS).catch(() => []), live.pid);
       if (listening.some((server) => family.has(server.pid))) {
         this.serversChanged(row.sessionId);
@@ -490,13 +513,23 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async spawn(row: ProcessRow): Promise<void> {
     const shell = this.shell();
     const [nodePty, login] = await Promise.all([loadPty(), row.command ? this.loginEnv.get(shell, row.folder) : null]);
-    const pty = nodePty.spawn(shell, shellArgs(row.command, login), {
-      name: 'xterm-256color',
-      cols: 120,
-      rows: 30,
-      cwd: row.folder,
-      env: login ? { ...login, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell),
-    });
+    const bin = process.platform === 'win32' ? null : adminBin();
+    // With the login environment read, the `sudo` folder goes first on its PATH; without, the shell puts it there.
+    const ready =
+      login && bin !== null
+        ? { ...login, PATH: withAdminPath(login.PATH ?? ''), SUDO_ASKPASS: path.join(bin, 'askpass') }
+        : login;
+    const pty = nodePty.spawn(
+      shell,
+      shellArgs(row.command, ready, process.platform, bin === null ? null : { bin, shell }),
+      {
+        name: 'xterm-256color',
+        cols: 120,
+        rows: 30,
+        cwd: row.folder,
+        env: ready ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell),
+      },
+    );
     let finished: () => void = () => {};
     const live: Live = {
       sessionId: row.sessionId,
@@ -569,6 +602,15 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private async terminate(live: Live, graceMs = STOP_GRACE_MS): Promise<void> {
     if (live.state !== ProcessState.Running) return;
     live.stopRequested = true;
+    if (process.platform === 'win32') {
+      // Windows has no hangup or process groups. ConPTY's kill ends what is attached to the terminal; a child that left
+      // it, such as one started detached, is found by its parent in the CIM table and ended too.
+      const family = familyOf(await processTable().catch(() => []), live.pid);
+      live.pty.kill();
+      for (const pid of family) if (pid !== live.pid) signal(pid, 'SIGKILL');
+      await live.exited;
+      return;
+    }
     const family = familyOf(await processTable(), live.pid);
     signal(live.pid, 'SIGHUP');
     for (const pid of family) if (pid !== live.pid) signal(pid, 'SIGTERM');

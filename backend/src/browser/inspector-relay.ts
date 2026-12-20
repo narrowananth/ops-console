@@ -62,7 +62,7 @@ const ALLOWED_METHODS = new Set([
   'Target.getTargetInfo',
 ]);
 
-/** In an allowed domain, but a way out of what the operator sees: the page would read any file on this Mac, or requests would stall. */
+/** In an allowed domain, but a way out of what the operator sees: the page would read any file on this machine, or requests would stall. */
 const REFUSED_METHODS = new Set(['DOM.setFileInputFiles', 'Network.setRequestInterception']);
 
 /**

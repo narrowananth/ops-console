@@ -1,6 +1,7 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
+import { spawnProgram } from '../../common/platform';
 
 /** One line from the server: a response to the console's request, a request of its own, or a notification. */
 const incomingSchema = z.object({
@@ -78,7 +79,7 @@ export class StdioRpc {
     label: string,
     versioned: boolean,
   ): StdioRpc {
-    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawnProgram(command, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     return new StdioRpc(child, label, versioned);
   }
 

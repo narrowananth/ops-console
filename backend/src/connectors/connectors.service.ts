@@ -1,4 +1,5 @@
 import { opendir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
@@ -26,6 +27,7 @@ import {
   HealthStatus,
   isGoogleConnector,
   jenkinsServer,
+  type LocalToolId,
   type LogGroupPick,
   type LogSetup,
   type McpServer,
@@ -91,9 +93,11 @@ import {
   Microsoft365Down,
   type MicrosoftApp,
   microsoftTokenEnv,
+  microsoftTokenRoot,
 } from './microsoft-365';
 import { NEW_RELIC_KEY } from './new-relic-api';
 import { NEW_RELIC_SERVER } from './new-relic-mcp';
+import { PROGRAM_INSTALLER, type ProgramInstaller } from './program-installer';
 
 type Row = typeof connectors.$inferSelect;
 
@@ -110,6 +114,10 @@ export class ConnectorsService implements OnModuleDestroy {
   private readonly signIns = new Map<ConnectorId, AbortController>();
   private readonly prompts = new Map<ConnectorId, SignInPrompt>();
   private readonly rechecking = new Set<ConnectorId>();
+  /** Checks begun so far: a check's place in this count is when it started. */
+  private checksStarted = 0;
+  /** The check whose reading each Connector's row holds: when it started, and when it recorded. */
+  private readonly checkHeld = new Map<ConnectorId, { order: number; at: string }>();
   /** Every sign-in still running, stopped or not: shutdown waits for them to let go of the store. */
   private readonly running = new Set<Promise<void>>();
   /** Connectors signed in that wait on the operator's choice of a data source or an account. */
@@ -127,6 +135,7 @@ export class ConnectorsService implements OnModuleDestroy {
     @Inject(HostedServers) private readonly hosted: HostedServers,
     @Inject(FOLDER_PICKER) private readonly picker: FolderPicker,
     @Inject(MICROSOFT_365) private readonly microsoft365: Microsoft365Cli,
+    @Inject(PROGRAM_INSTALLER) private readonly programs: ProgramInstaller,
     @Inject(StartupRecovery) recovery: StartupRecovery,
   ) {
     recovery.register('remove retired log source Keychain items', () => this.dropRetiredKeys());
@@ -367,21 +376,28 @@ export class ConnectorsService implements OnModuleDestroy {
   }
 
   async check(id: ConnectorId): Promise<ConnectorCheck> {
+    const order = ++this.checksStarted;
     const started = new Date().toISOString();
     const row = this.row(id);
     const reading = await this.read(id, row).catch((error): Reading => unreachable(error));
-    // A sign-in that ended while this check ran recorded what it found; this older reading must not replace it.
     const now = this.row(id);
-    if (now.lastCheckedAt !== null && now.lastCheckedAt > started) {
+    // A check's reading is as new as its start. One that started later and is already recorded wins; one that started
+    // earlier and finished later loses to this one. Anything else recorded since this check started, such as a sign-in
+    // that ended meanwhile, wins over this reading.
+    const held = this.checkHeld.get(id);
+    const at = now.lastCheckedAt;
+    if (at !== null && (held !== undefined && held.at === at ? held.order > order : at > started)) {
       return {
         status: now.status,
         status_detail: now.statusDetail,
         account_label: now.accountLabel,
         login: now.login,
-        last_checked_at: now.lastCheckedAt,
+        last_checked_at: at,
       };
     }
-    return this.record(id, reading);
+    const checked = this.record(id, reading);
+    this.checkHeld.set(id, { order, at: checked.last_checked_at });
+    return checked;
   }
 
   /** Clears what the console stored. The CLIs stay signed in for the operator's terminal. */
@@ -454,7 +470,7 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /**
    * What Disconnect and Delete both do first: a sign-in still waiting stops, and Outlook's or Teams's server signs out on
-   * this Mac. False when that sign-out failed.
+   * this machine. False when that sign-out failed.
    */
   private async stopUsing(id: ConnectorId): Promise<boolean> {
     this.signIns.get(id)?.abort();
@@ -525,7 +541,7 @@ export class ConnectorsService implements OnModuleDestroy {
   private async prepareCloudWatch(input: ConnectInput): Promise<boolean> {
     await this.requireTools(['aws']);
     const stored = cloudWatchLogsConfig(this.store.db);
-    // With no profile on this Mac, the sign-in creates `default`.
+    // With no profile on this machine, the sign-in creates `default`.
     const profile = input.profile?.trim() || stored.profile || 'default';
     const region =
       input.region?.trim() ||
@@ -1053,7 +1069,7 @@ export class ConnectorsService implements OnModuleDestroy {
         if (client === null) {
           throw new ApiError(409, ErrorCode.InvalidState, 'Google sign-in is not set up in this build');
         }
-        // Google's account chooser and consent screen, in the operator's browser; the code comes back to this Mac.
+        // Google's account chooser and consent screen, in the operator's browser; the code comes back to this machine.
         const signedIn = await this.google
           .signIn(GOOGLE_SCOPES[id] as string[], signal, (url) => {
             onPrompt({ code: null, url });
@@ -1365,7 +1381,7 @@ export class ConnectorsService implements OnModuleDestroy {
     });
   }
 
-  /** For the picker: the AWS profiles on this Mac. */
+  /** For the picker: the AWS profiles on this machine. */
   async awsProfileList(): Promise<AwsProfile[]> {
     await this.requireTools(['aws']);
     return this.tools.awsProfiles();
@@ -1436,11 +1452,33 @@ export class ConnectorsService implements OnModuleDestroy {
     else await this.check(id);
   }
 
-  /** Installs each command not on the PATH from Homebrew; its formula has the command's name. */
-  private async installMissing(commands: string[]): Promise<void> {
+  /**
+   * Installs each command not on the PATH: from Homebrew on macOS, where its formula has the command's name; on Linux and
+   * Windows by the route Integrations uses for the same program (Homebrew on Linux, winget, or its own release).
+   */
+  private async installMissing(commands: LocalToolId[]): Promise<void> {
     const present = await Promise.all(commands.map((command) => this.tools.installed(command)));
     const missing = commands.filter((_, index) => !present[index]);
     if (missing.length === 0) return;
+    if (this.programs.platform !== 'darwin') {
+      for (const command of missing) {
+        const route = await this.programs.route(command);
+        if (route.kind === 'manual') {
+          throw new ApiError(
+            409,
+            ErrorCode.InvalidState,
+            `${command} is not installed. ${route.hint}, then Connect again`,
+          );
+        }
+        try {
+          await this.programs.install(route);
+        } catch (error) {
+          const why = error instanceof Error ? error.message.split('\n')[0] : 'it failed';
+          throw new ApiError(502, ErrorCode.UpstreamFailed, `Installing ${command} failed: ${why}`);
+        }
+      }
+      return;
+    }
     if (!(await this.tools.installed('brew'))) {
       throw new ApiError(
         409,
@@ -2035,9 +2073,13 @@ const OWN_KEYS: Partial<Record<ConnectorId, string[]>> = {
   [ConnectorId.NewRelicLogs]: [NEW_RELIC_KEY],
 };
 
+/** A folder under the home folder as `~/…`, as a POSIX shell takes it. */
+const shownFolder = (folder: string): string =>
+  process.platform !== 'win32' && folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder;
+
 /** What an Outlook or Teams Connector reads when its server could not sign out. */
 const signInKept = (id: ConnectorId): string =>
-  `The server could not sign out, so its saved sign-in may remain on this Mac. Delete ${CONNECTOR_NAMES[id]}'s folder ops-console-${microsoftApp(id)} under ~/Library/Application Support/ms-365-mcp-server to clear it.`;
+  `The server could not sign out, so its saved sign-in may remain on this machine. Delete ${CONNECTOR_NAMES[id]}'s folder ops-console-${microsoftApp(id)} under ${shownFolder(microsoftTokenRoot())} to clear it.`;
 
 /** Signed in as the email `--verify-login` names. */
 const microsoftReading = (email: string | null): Reading => ({

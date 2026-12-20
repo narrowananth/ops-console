@@ -7,7 +7,7 @@ import type { KeychainWaitTracker } from './keychain-wait';
 
 export const KEYCHAIN = Symbol('KEYCHAIN');
 
-/** Secrets by key in the login Keychain (ADR 0004). Values are read at the moment of use and never logged. */
+/** Secrets by key in the OS secret store (ADR 0004). Values are read at the moment of use and never logged. */
 export interface Keychain {
   set(key: string, value: string): Promise<void>;
   get(key: string): Promise<string | null>;
@@ -18,28 +18,127 @@ export interface Keychain {
   watchValues?(listener: (key: string, value: string) => void): void;
 }
 
-/** One call waits this long for the Mac to answer, then fails. */
+/** One call waits this long for the secret store to answer, then fails. */
 const CALL_LIMIT_MS = 60_000;
 /** A call waits this long for the handover of the items to this app, then fails. */
 export const HANDOVER_LIMIT_MS = 90_000;
 /**
- * Native calls in flight at once. Each holds a libuv thread while the Mac waits for a password, so a few prompts
+ * Native calls in flight at once. Each holds a libuv thread while the OS waits for a password, so a few prompts
  * cannot take every thread the daemon's files, DNS and crypto share.
  */
 const NATIVE_CALLS = 2;
 
-/** A Keychain call the Mac did not answer in time, usually because it waits for the login password. */
+/** A Keychain call the secret store did not answer in time, usually because it waits for the login password. */
 export class KeychainTimeout extends ApiError {
   constructor() {
     super(503, ErrorCode.KeychainTimeout, KEYCHAIN_WAIT_MESSAGE);
   }
 }
 
+/**
+ * On Linux with no Secret Service, GNOME Keyring or KWallet, to start. `@napi-rs/keyring` 2.1.2 says
+ * `Couldn't access platform storage: PermissionDenied` from the item's constructor, with no D-Bus session and with one
+ * that has no Secret Service on it (seen in `node:24-bookworm`).
+ */
+export const KEYCHAIN_UNAVAILABLE_MESSAGE =
+  'No secret store is running on this machine: start GNOME Keyring or KWallet so the console can keep secrets';
+/** keyring-rs's errors that mean no store can be reached at all: its NoStorageAccess and no default store. */
+const NO_STORE = /^Couldn't access platform storage|NoStorageAccess|No default (credential )?store/i;
+/**
+ * A platform failure that is D-Bus finding no Secret Service to talk to. Any other platform failure, such as a locked
+ * collection, and a missing entry pass on as they are.
+ */
+const NO_SECRET_SERVICE = /org\.freedesktop\.DBus|Failed to connect to socket|ServiceUnknown|org\.freedesktop\.secrets/;
+
+/** Whether a Linux store error means no Secret Service runs, rather than a failure of one that does. */
+export const noSecretService = (message: string): boolean => NO_STORE.test(message) || NO_SECRET_SERVICE.test(message);
+
+/** A Linux machine with no Secret Service: nothing can be kept, and nothing is written in plain text instead. */
+export class KeychainUnavailable extends ApiError {
+  constructor() {
+    super(503, ErrorCode.KeychainUnavailable, KEYCHAIN_UNAVAILABLE_MESSAGE);
+  }
+}
+
+/**
+ * Credential Manager holds at most 2,560 bytes a value: a longer value is split into parts of this many UTF-16 code
+ * units, kept as `<key>#1`, `<key>#2`… while `<key>` holds `SPLIT_HEADER` and the count.
+ */
+export const SPLIT_PART_LENGTH = 1000;
+/** Starts a split value's header. A secret never starts with NUL, so a whole value is never read as a header. */
+export const SPLIT_HEADER = '\u0000ops-console-parts:';
+
 /** The part of a Keychain item `LoginKeychain` uses; tests pass a fake that never answers. */
 export interface KeychainEntry {
   setPassword(value: string): Promise<void>;
   getPassword(): Promise<string | null | undefined>;
   deletePassword(): Promise<unknown>;
+}
+
+/** `value` in parts of at most `SPLIT_PART_LENGTH` code units, never cutting a surrogate pair in two. */
+function splitValue(value: string): string[] {
+  const parts: string[] = [];
+  for (let at = 0; at < value.length; ) {
+    let end = Math.min(at + SPLIT_PART_LENGTH, value.length);
+    const last = value.charCodeAt(end - 1);
+    if (end < value.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    parts.push(value.slice(at, end));
+    at = end;
+  }
+  return parts;
+}
+
+/**
+ * One key's value over Credential Manager items: whole in `<key>` when it fits, else a header in `<key>` and the parts
+ * in `<key>#1`…`<key>#n`. The parts are written before the header, so a reader never meets a header without its
+ * parts, and parts past the value's count are deleted after it. `deletePassword` resolves `false` for an item that
+ * does not exist, which ends the sweep of old parts.
+ */
+class SplitEntry implements KeychainEntry {
+  constructor(
+    private readonly item: (key: string) => KeychainEntry,
+    private readonly key: string,
+  ) {}
+
+  private part(index: number): KeychainEntry {
+    return this.item(`${this.key}#${index}`);
+  }
+
+  async setPassword(value: string): Promise<void> {
+    if (value.length <= SPLIT_PART_LENGTH) {
+      await this.item(this.key).setPassword(value);
+      await this.deleteParts(1);
+      return;
+    }
+    const parts = splitValue(value);
+    for (const [index, part] of parts.entries()) await this.part(index + 1).setPassword(part);
+    await this.item(this.key).setPassword(`${SPLIT_HEADER}${parts.length}`);
+    await this.deleteParts(parts.length + 1);
+  }
+
+  async getPassword(): Promise<string | null> {
+    const head = (await this.item(this.key).getPassword()) ?? null;
+    if (head === null || !head.startsWith(SPLIT_HEADER)) return head;
+    const count = Number.parseInt(head.slice(SPLIT_HEADER.length), 10);
+    const parts: string[] = [];
+    for (let index = 1; index <= count; index++) {
+      const part = (await this.part(index).getPassword()) ?? null;
+      if (part === null) throw new Error(`part ${index} of ${count} of a Keychain value is missing`);
+      parts.push(part);
+    }
+    return parts.join('');
+  }
+
+  async deletePassword(): Promise<unknown> {
+    const deleted = await this.item(this.key).deletePassword();
+    await this.deleteParts(1);
+    return deleted;
+  }
+
+  /** Deletes `<key>#from` and each part after it, up to the first that is not there. */
+  private async deleteParts(from: number): Promise<void> {
+    for (let index = from; (await this.part(index).deletePassword()) === true; index++);
+  }
 }
 
 export type LoginKeychainOptions = {
@@ -50,6 +149,8 @@ export type LoginKeychainOptions = {
   nativeCalls?: number;
   /** Where the keys this console holds are listed, so the next handover reads them directly. Never holds a value. */
   manifestFile?: string;
+  /** The OS the store belongs to: Windows splits long values, Linux reports a missing Secret Service. */
+  platform?: NodeJS.Platform;
 };
 
 const manifestSchema = z.object({ keys: z.array(z.string()) });
@@ -110,6 +211,7 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
  */
 export class LoginKeychain implements Keychain {
   private readonly entry: (service: string, key: string) => KeychainEntry;
+  private readonly platform: NodeJS.Platform;
   private readonly callMs: number;
   private readonly handoverMs: number;
   private readonly gate: Gate;
@@ -126,6 +228,7 @@ export class LoginKeychain implements Keychain {
     private readonly options: LoginKeychainOptions = {},
   ) {
     this.entry = options.entry ?? ((name, key) => new AsyncEntry(name, key));
+    this.platform = options.platform ?? process.platform;
     this.callMs = options.callMs ?? CALL_LIMIT_MS;
     this.handoverMs = options.handoverMs ?? HANDOVER_LIMIT_MS;
     this.slots = new Slots(options.nativeCalls ?? NATIVE_CALLS);
@@ -217,7 +320,7 @@ export class LoginKeychain implements Keychain {
       if (gated) await within(this.gate.waitFor(key), this.handoverMs);
       // A call that gave up while it queued does not start its native call afterwards.
       return await within(
-        this.slots.run(() => (abandoned ? Promise.reject(new KeychainTimeout()) : use(this.entry(this.service, key)))),
+        this.slots.run(() => (abandoned ? Promise.reject(new KeychainTimeout()) : this.use(use, key))),
         this.callMs,
       );
     } catch (error) {
@@ -225,6 +328,19 @@ export class LoginKeychain implements Keychain {
       throw error;
     } finally {
       done?.();
+    }
+  }
+
+  /** Runs `use` on the item of `key`: whole on macOS and Linux, split into parts on Windows. */
+  private async use<T>(use: (entry: KeychainEntry) => Promise<T>, key: string): Promise<T> {
+    try {
+      const item = (name: string) => this.entry(this.service, name);
+      return await use(this.platform === 'win32' ? new SplitEntry(item, key) : item(key));
+    } catch (error) {
+      if (this.platform === 'linux' && error instanceof Error && noSecretService(error.message)) {
+        throw new KeychainUnavailable();
+      }
+      throw error;
     }
   }
 }

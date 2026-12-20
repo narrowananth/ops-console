@@ -52,7 +52,7 @@ const trimmed = (pick: LogGroupPick): LogGroupPick => ({
 
 const FIELD = 'w-full border border-divider bg-card px-2 py-1.5 font-mono text-[13px] text-text';
 
-/** The profiles on this Mac for the picker: `default` first, the rest A to Z. */
+/** The profiles on this machine for the picker: `default` first, the rest A to Z. */
 export const profileOrder = (profiles: AwsProfile[]): AwsProfile[] => [
   ...profiles.filter((profile) => profile.name === 'default'),
   ...ascending(
@@ -107,7 +107,7 @@ export function CloudWatchStep({ connector, pending, cancelling, onConnect, onCa
               </p>
             )}
             {profiles.isSuccess && found.length === 0 && (
-              <p className="m-0 text-neutral-700">No AWS profile on this Mac. Connect creates `default`.</p>
+              <p className="m-0 text-neutral-700">No AWS profile on this machine. Connect creates `default`.</p>
             )}
             {found.length > 0 && (
               <Dropdown

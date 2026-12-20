@@ -243,7 +243,12 @@ describe("every Session's chat gets the Setup tools", () => {
     const ctx = await start();
     const id = await ctx.session();
     const held = await ctx.call(id, 'test_connection', { ...PG, secret: 'plain-pw' });
-    const rows = (await ctx.http.get('/action-log')).body.data as { command: string; outcome: string }[];
+    // The run reaches the tool a moment after it starts; the row is there while the call is still held, before it runs.
+    const rows = await until(
+      async () => (await ctx.http.get('/action-log')).body.data as { command: string; outcome: string }[],
+      (found) => found.length > 0,
+      'the Action Log row',
+    );
     expect(rows.map((row) => row.command)).toEqual(['test_connection postgres db.example.com:5432/orders']);
     await held.run();
     expect(JSON.stringify((await ctx.http.get('/action-log')).body)).not.toContain('plain-pw');

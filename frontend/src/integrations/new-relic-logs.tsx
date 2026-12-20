@@ -35,7 +35,7 @@ export function NewRelicStep({ connector, pending, cancelling, onConnect, onCanc
           options={NEW_RELIC_REGIONS.map((value) => ({ value, label: value, disabled: connector.sign_in !== null }))}
         />
         <p className="m-0 text-xs text-neutral-700">
-          Connect signs in to New Relic through Claude Code. macOS may ask for this Mac's login password once, so the
+          Connect signs in to New Relic through Claude Code. On a Mac, macOS may ask for the login password once, so the
           console can read that sign-in.
         </p>
         <p className="m-0 text-xs text-neutral-700">
@@ -82,7 +82,7 @@ export function NewRelicStep({ connector, pending, cancelling, onConnect, onCanc
           </label>
           <p className="m-0 text-xs text-neutral-700">
             Needs a User API key with read access to the account's logs: not an ingest or browser key. The Region above
-            applies. The console keeps the key in the macOS Keychain and never shows it again.
+            applies. The console keeps the key in the Keychain and never shows it again.
           </p>
           <div>
             <Button

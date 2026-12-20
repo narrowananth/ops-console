@@ -1,5 +1,5 @@
 // Bundles the daemon into dist/main.js, the `mcp-exec` launcher into dist/mcp-exec.js, which loads only the Keychain,
-// the Google bridge into dist/google-mcp.js, the Hosted bridge into dist/hosted-mcp.js and the Console tools bridge into dist/console-mcp.js. Native modules, the Agent SDK (it spawns the Claude Code binary from its
+// the Google bridge into dist/google-mcp.js, the sudo wrapper's askpass helper into dist/askpass.js, the Hosted bridge into dist/hosted-mcp.js and the Console tools bridge into dist/console-mcp.js. Native modules, the Agent SDK (it spawns the Claude Code binary from its
 // platform package) and Nest's unused optional packages stay external; the release tarball installs the first two
 // next to it.
 import { cp, rm } from 'node:fs/promises';
@@ -15,6 +15,7 @@ await build({
     'google-mcp': 'src/google-mcp.ts',
     'hosted-mcp': 'src/hosted-mcp.ts',
     'console-mcp': 'src/console-mcp.ts',
+    askpass: 'src/askpass.ts',
   },
   outdir: 'dist',
   bundle: true,

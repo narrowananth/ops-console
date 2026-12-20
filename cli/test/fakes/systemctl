@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Stands in for `systemctl --user`: `restart` runs the unit's ExecStart in the background with its Environment and
+// its append: log, `stop` ends it and waits, like systemd. With FAKE_SYSTEMCTL_NO_MANAGER set there is no user manager,
+// as in a container. State lives in $FAKE_SYSTEMCTL_STATE; every call is appended to calls.log.
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const state = process.env.FAKE_SYSTEMCTL_STATE;
+mkdirSync(state, { recursive: true });
+const args = process.argv.slice(2);
+appendFileSync(path.join(state, 'calls.log'), `${args.join(' ')}\n`);
+if (process.env.FAKE_SYSTEMCTL_NO_MANAGER) {
+  console.error('Failed to connect to bus: No medium found');
+  process.exit(1);
+}
+if (args[0] !== '--user') {
+  console.error('fake systemctl: only --user');
+  process.exit(64);
+}
+const [command, unit] = args.slice(1);
+const pidFile = path.join(state, 'pid');
+// The manager's own environment, which `import-environment` adds to and every unit it starts inherits.
+const managerEnvFile = path.join(state, 'environment.json');
+const managerEnv = () => (existsSync(managerEnvFile) ? JSON.parse(readFileSync(managerEnvFile, 'utf8')) : {});
+const enabledFile = path.join(state, 'enabled');
+const unitDir = path.join(process.env.HOME, '.config/systemd/user');
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const runningPid = () => {
+  if (!existsSync(pidFile)) return null;
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  return alive(pid) ? pid : null;
+};
+const stopJob = async () => {
+  const pid = runningPid();
+  if (pid === null) return;
+  process.kill(pid, 'SIGTERM');
+  while (alive(pid)) await new Promise((resolve) => setTimeout(resolve, 50));
+  rmSync(pidFile, { force: true });
+};
+
+/** Unquotes a unit value: C-style escapes in quotes, `%%` and `$$` for one `%` and `$`. */
+const words = (text) =>
+  [...text.matchAll(/"((?:[^"\\]|\\.)*)"|(\S+)/g)].map((m) =>
+    (m[1] ?? m[2]).replace(/\\(.)/g, '$1').replaceAll('%%', '%').replaceAll('$$', '$'),
+  );
+const startJob = (file) => {
+  const lines = readFileSync(file, 'utf8').split('\n');
+  const value = (key) => lines.filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1));
+  const [program, ...programArgs] = words(value('ExecStart')[0]);
+  const env = {};
+  for (const assignment of value('Environment').flatMap(words)) {
+    const at = assignment.indexOf('=');
+    env[assignment.slice(0, at)] = assignment.slice(at + 1);
+  }
+  const log = value('StandardOutput')[0].replace(/^append:/, '').replaceAll('%%', '%');
+  const out = openSync(log, 'a');
+  // Like the user manager: its own environment, the unit's variables and the user's HOME, nothing of the caller's shell.
+  const jobEnv = { HOME: process.env.HOME, ...managerEnv(), ...env };
+  writeFileSync(path.join(state, 'job-env.json'), JSON.stringify(jobEnv));
+  const child = spawn(program, programArgs, {
+    env: jobEnv,
+    stdio: ['ignore', out, out],
+    detached: true,
+  });
+  writeFileSync(pidFile, String(child.pid));
+  child.unref();
+};
+
+if (command === 'show-environment' || command === 'daemon-reload') {
+  process.exit(0);
+} else if (command === 'import-environment') {
+  // Takes each named variable's value from systemctl's own environment.
+  const names = args.slice(2);
+  const imported = Object.fromEntries(names.filter((n) => n in process.env).map((n) => [n, process.env[n]]));
+  writeFileSync(managerEnvFile, JSON.stringify({ ...managerEnv(), ...imported }));
+} else if (command === 'enable') {
+  writeFileSync(enabledFile, unit);
+} else if (command === 'disable') {
+  rmSync(enabledFile, { force: true });
+} else if (command === 'is-enabled') {
+  const on = existsSync(enabledFile);
+  console.log(on ? 'enabled' : 'disabled');
+  process.exit(on ? 0 : 1);
+} else if (command === 'restart' || command === 'start') {
+  const file = path.join(unitDir, unit);
+  if (!existsSync(file)) {
+    console.error(`Failed to ${command} ${unit}: Unit ${unit} not found.`);
+    process.exit(5);
+  }
+  if (command === 'restart') await stopJob();
+  if (runningPid() === null) startJob(file);
+} else if (command === 'stop') {
+  await stopJob();
+} else {
+  console.error(`fake systemctl: unsupported ${args.join(' ')}`);
+  process.exit(64);
+}

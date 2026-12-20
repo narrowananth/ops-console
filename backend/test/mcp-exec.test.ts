@@ -1,12 +1,12 @@
-import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
 import { argvKey, filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
 import { NpmPackages } from '../src/mcp/npm-packages';
 import { FakeKeychain } from './fakes/keychain';
 import { fakeNpm } from './fakes/npm';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 /** A server's env vars in the Keychain, bound to the command the console registered for it. */
 async function store(keychain: FakeKeychain, name: string, env: Record<string, string>, argv: string[]): Promise<void> {
@@ -25,6 +25,14 @@ async function stub(): Promise<{ command: string; out: string }> {
   );
   return { command: script, out };
 }
+
+// GitHub's Windows runners set PGPASSWORD for their own Postgres; the secret must come from the Keychain alone.
+beforeEach(() => {
+  vi.stubEnv('PGPASSWORD', undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('ops-console mcp-exec', () => {
   it('starts the command with the env vars from the Keychain and prints nothing itself', async () => {
@@ -58,7 +66,9 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     await store(keychain, 'fb', env, [process.execPath, script, '{{files}}']);
     expect(await runMcpExec(['fb', '--', process.execPath, script, '{{files}}'], keychain, await tempDir())).toBe(0);
     const seen = JSON.parse(await readFile(out, 'utf8'));
-    expect(seen).toMatchObject({ key: '{"k":1}', mode: '600', folderMode: '700', same: true, names: ['key.json'] });
+    expect(seen).toMatchObject({ key: '{"k":1}', same: true, names: ['key.json'] });
+    // Windows keeps no POSIX mode: the folder sits under the user's own data folder.
+    if (process.platform !== 'win32') expect(seen).toMatchObject({ mode: '600', folderMode: '700' });
     // The folder, key included, is gone once the command ends.
     await expect(stat(seen.folder)).rejects.toThrow();
   });
@@ -85,7 +95,7 @@ writeFileSync(${JSON.stringify(out)}, JSON.stringify({ key: readFileSync(file, '
     const was = process.env.OPS_CONSOLE_DATA_DIR;
     process.env.OPS_CONSOLE_DATA_DIR = '/data/ops-console';
     try {
-      expect(filesBase()).toBe('/data/ops-console/mcp-files');
+      expect(filesBase()).toBe(path.resolve('/data/ops-console', 'mcp-files'));
     } finally {
       if (was === undefined) delete process.env.OPS_CONSOLE_DATA_DIR;
       else process.env.OPS_CONSOLE_DATA_DIR = was;
@@ -177,9 +187,7 @@ describe('ops-console mcp-exec of npx servers', () => {
   async function onPath(name: string): Promise<{ out: string; restore: () => void }> {
     const dir = await tempDir();
     const out = path.join(dir, `${name}.json`);
-    const file = path.join(dir, name);
-    await writeFile(file, `#!/usr/bin/env node\n${recording(out)}\n`);
-    await chmod(file, 0o755);
+    await writeProgram(path.join(dir, name), `#!/usr/bin/env node\n${recording(out)}\n`);
     const was = process.env.PATH;
     process.env.PATH = `${dir}${path.delimiter}${was}`;
     return {

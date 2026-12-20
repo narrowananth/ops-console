@@ -72,7 +72,7 @@ type Urls = typeof DEFAULTS & { secret: string };
 function urls(endpoints: SignInEndpoints | undefined, secret: string | undefined): Urls {
   if (!secret)
     throw new ClientSecretMissingError(
-      `Antigravity's OAuth client secret is not on this Mac: sign the account in again to enter it`,
+      `Antigravity's OAuth client secret is not on this machine: sign the account in again to enter it`,
     );
   return {
     authUrl: endpoint(endpoints, 'authUrl', DEFAULTS.authUrl),

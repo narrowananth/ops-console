@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { LOCAL_KEYCHAIN, type LocalKeychain, SecurityCliKeychain } from './local-sources';
+import { LOCAL_KEYCHAIN, type LocalKeychain } from './local-sources';
+import { systemLocalKeychain } from './os-keychains';
 import { SetupToolsController } from './setup-tools.controller';
 import { SetupToolsService } from './setup-tools.service';
 
@@ -13,7 +14,7 @@ export class SetupToolsModule {
       controllers: [SetupToolsController],
       providers: [
         SetupToolsService,
-        { provide: LOCAL_KEYCHAIN, useValue: options.localKeychain ?? new SecurityCliKeychain() },
+        { provide: LOCAL_KEYCHAIN, useValue: options.localKeychain ?? systemLocalKeychain() },
       ],
     };
   }

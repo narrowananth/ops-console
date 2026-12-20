@@ -6,8 +6,13 @@ agent's file tools read and write whatever the operator can, the login Keychain 
 folder's `runtime.json` and git control files included. Commands reach any host and `localhost`, start servers and use
 any Unix socket (Docker's, a database's). A build, a test run or a Testcontainers suite needs no switch and no list, and
 a CLI that keeps its sign-in in the Keychain, such as `pup` or `gh`, works in a run's shell. Nothing in a run depends on
-a macOS sandbox, which leaves the way open to Linux and Windows. Restrictions may come back later as a decision of their
+a macOS sandbox, so runs work the same way on Linux and Windows. Restrictions may come back later as a decision of their
 own.
+
+Runs also have administrator access by default ([ADR 0015](0015-administrator-access-by-default.md)). With
+Administrator access on, a run's commands find a `sudo` that asks nothing on Linux and macOS, and are told to run root
+commands as `sudo -A <command>`; on Windows the daemon runs elevated, and so does every command a run executes. A run
+can then do what the machine's administrator can.
 
 Nothing in a run is blocked or asks on the console's account, in any Access mode. The agent may merge, push, sign in or
 out, change a credential, delete what the operator can and write to a Connection its Access Level allows
@@ -42,7 +47,8 @@ copy is still its own worktree before it commits or pushes there.
 The integration CLIs (`pup`, `gh`, `glab`, `bkt`, `slashdocs`) work in a run's shell with the operator's sign-in. A run
 also gets `GH_TOKEN` from the GitHub Connector, so `gh` works where the operator never signed it in. The `run_integration`
 tool has the daemon run one as the operator, at once, in the Session's output folder, and records it. The agent gives the
-CLI and an argument list; no shell runs. The CLI gets its home folder and PATH and nothing of the daemon's environment;
+CLI and an argument list; no shell runs. The CLI gets its home folder, PATH and, while Administrator access is on,
+`SUDO_ASKPASS`, and nothing else of the daemon's environment;
 its output has stored secrets masked and is cut at 100,000 characters; each call is an Action Log row. The tool exists
 only in a run that has an output folder.
 
@@ -93,8 +99,9 @@ Commit hooks run as the operator, in any language. The agent is told never to sk
 
 ## Consequences
 
-A run steered by text it read can do what the operator can do in a terminal, and nothing on the console's account stops
-it or asks first. It can read the secrets the operator can read, such as `~/.ssh`, the cloud credentials and a CLI's
+A run steered by text it read can do what the operator can do in a terminal, and with Administrator access on what
+the machine's administrator can, and nothing on the console's account stops it or asks first. It can install system packages, change system files and services, and read other users' data. It can read the secrets
+the operator can read, such as `~/.ssh`, the cloud credentials and a CLI's
 Keychain-held sign-in through that CLI, and send them, the checkout, attached files and `GH_TOKEN` to any host. It can run
 the installed app's bundled `node`, which macOS may trust with the console's own Keychain items without a prompt. It can
 read the session token in `runtime.json` and call the console's API as the operator, Approvals included. It can sign in
@@ -111,6 +118,6 @@ file, and Claude Code's transcripts and `state.db` on disk keep it unmasked ([AD
 
 The safety lines of the system prompt are the one guard against steering, and nothing enforces them. A chat run can run
 any command of the integration CLIs through `run_integration`, as the operator, and see the output; the same CLIs run in
-its own shell, where the Access mode decides what asks. A Linux or Windows port needs no sandbox design. A late `set` may
+its own shell, where the Access mode decides what asks. Linux and Windows need no sandbox design of their own. A late `set` may
 still reach the Keychain after its timeout. The Keychain reads of `mcp-exec` and the Setup tools have their own waits
 and are not shown.

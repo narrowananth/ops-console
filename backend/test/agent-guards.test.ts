@@ -1592,6 +1592,6 @@ describe('Local tools', () => {
   it('adds no note to the prompt on a Mac with none of the tools', async () => {
     const daemon = await start();
     await runTool(daemon, AccessMode.Full, cmd('pnpm build'));
-    expect(append(daemon)).not.toContain('Tools on this Mac');
+    expect(append(daemon)).not.toContain('Tools on this machine');
   });
 });

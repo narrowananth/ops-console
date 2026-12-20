@@ -1,4 +1,5 @@
 import {
+  type AdminAccessChange,
   type Agent,
   type AgentAccountsSetting,
   ApprovalStatus,
@@ -6,6 +7,7 @@ import {
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
+  adminAccessSchema,
   agentAccountsSettingSchema,
   agentModelSchema,
   agentRunSchema,
@@ -181,6 +183,7 @@ export const queryKeys = {
   sessionPullRequest: (id: string) => ['session-pull-request', id] as const,
   diskAccess: ['disk-access'] as const,
   startAtLogin: ['start-at-login'] as const,
+  adminAccess: ['admin-access'] as const,
   localTools: ['local-tools'] as const,
   foundDatabases: ['found-databases'] as const,
   keychainWait: ['keychain-wait'] as const,
@@ -459,7 +462,7 @@ export function useReadUsage() {
 }
 
 /**
- * Starts the account's sign-in: in a browser tab on this Mac, or by a link to open in any browser. `account.updated`
+ * Starts the account's sign-in: in a browser tab on this machine, or by a link to open in any browser. `account.updated`
  * arrives over `/ws` when the link is ready and when the account is checked.
  */
 export function useStartLogin() {
@@ -737,7 +740,7 @@ export function useSwitchLogSetup() {
   });
 }
 
-/** Opens the macOS folder dialog for the Log folder. The path is not stored; Connect sends it. Null when cancelled. */
+/** Opens the OS's folder dialog for the Log folder. The path is not stored; Connect sends it. Null when cancelled. */
 export function usePickLogFolder() {
   return useMutation({
     mutationFn: () =>
@@ -765,7 +768,7 @@ export function usePickables(id: ConnectorId.LokiLogs | ConnectorId.NewRelicLogs
   });
 }
 
-/** The AWS profiles on this Mac, for CloudWatch's picker. */
+/** The AWS profiles on this machine, for CloudWatch's picker. */
 export function useAwsProfiles() {
   return useQuery({
     queryKey: queryKeys.awsProfiles,
@@ -869,6 +872,34 @@ export function useStartAtLogin() {
   });
 }
 
+/** Turns starting at login on or off on Linux and Windows; the answer is the new state. */
+export function useSetStartAtLogin() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) =>
+      apiSend('PUT', '/terminals/start-at-login', { on }, z.object({ data: startAtLoginSchema })).then((r) => r.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.startAtLogin, state),
+  });
+}
+
+/** Administrator access: on or off, how this OS gives it, and what is wrong with it. */
+export function useAdminAccess() {
+  return useQuery({
+    queryKey: queryKeys.adminAccess,
+    queryFn: () => apiGet('/machine/admin', z.object({ data: adminAccessSchema })).then((r) => r.data),
+  });
+}
+
+/** Turns Administrator access on (with the sudo password on Linux and macOS) or off; the answer is the new state. */
+export function useSetAdminAccess() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (change: AdminAccessChange) =>
+      apiSend('PUT', '/machine/admin', change, z.object({ data: adminAccessSchema })).then((r) => r.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.adminAccess, state),
+  });
+}
+
 export function useOpenLoginItemsSettings() {
   return useMutation({
     mutationFn: () => apiSend('POST', '/terminals/start-at-login/settings', undefined, z.undefined()),
@@ -877,7 +908,7 @@ export function useOpenLoginItemsSettings() {
 
 const LOCAL_TOOLS_INSTALL_POLL_MS = 3000;
 
-/** The command line tools this Mac has set up, found on the login PATH; read again every 3 seconds while one installs. */
+/** The command line tools this machine has set up, found on the login PATH; read again every 3 seconds while one installs. */
 export function useLocalTools() {
   return useQuery({
     queryKey: queryKeys.localTools,
@@ -912,7 +943,7 @@ export function useInstallLocalTools() {
   });
 }
 
-/** The databases found on this Mac that are not Connections yet, ignored ones included (each says so). Read once. */
+/** The databases found on this machine that are not Connections yet, ignored ones included (each says so). Read once. */
 export function useFoundDatabases() {
   return useQuery({
     queryKey: queryKeys.foundDatabases,
@@ -2247,7 +2278,7 @@ export function useProcessAction(sessionId: string) {
   });
 }
 
-/** What the console keeps on this Mac, measured when asked: the Privacy tab reads it when it opens and after each cleanup. */
+/** What the console keeps on this machine, measured when asked: the Privacy tab reads it when it opens and after each cleanup. */
 export function useStorage() {
   return useQuery({
     queryKey: queryKeys.privacyStorage,

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { killTree } from '../src/common/platform';
 import type { SignInPrompt } from '../src/connectors/connector-tools';
 import { deviceSignInPrompt, loginFailure, microsoftTokenEnv, verifiedSignIn } from '../src/connectors/microsoft-365';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
@@ -146,13 +147,7 @@ describe('how long `--login` waits', () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    for (const pid of ms365?.state().logins ?? []) {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
-    }
+    for (const pid of ms365?.state().logins ?? []) killTree(pid, 'SIGKILL');
   });
 
   it("waits as long as Microsoft's code lives, 15 minutes from when it shows, then stops and says the code expired", async () => {
@@ -188,13 +183,13 @@ describe('how long `--login` waits', () => {
 
 describe("each app's own sign-in", () => {
   it('keeps the token and selected-account files of each app in a folder of its own', () => {
-    expect(microsoftTokenEnv('outlook', '/Users/operator')).toEqual({
+    expect(microsoftTokenEnv('outlook', '/Users/operator', 'darwin')).toEqual({
       MS365_MCP_TOKEN_CACHE_PATH:
         '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.token-cache.json',
       MS365_MCP_SELECTED_ACCOUNT_PATH:
         '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-outlook/.selected-account.json',
     });
-    expect(microsoftTokenEnv('teams', '/Users/operator').MS365_MCP_TOKEN_CACHE_PATH).toBe(
+    expect(microsoftTokenEnv('teams', '/Users/operator', 'darwin').MS365_MCP_TOKEN_CACHE_PATH).toBe(
       '/Users/operator/Library/Application Support/ms-365-mcp-server/ops-console-teams/.token-cache.json',
     );
   });

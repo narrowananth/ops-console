@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import {
   ErrorCode,
   PrChecks,
@@ -11,6 +9,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { execProgram } from '../common/platform';
 import { hostCliPool } from '../common/spawn-pool';
 import type {
   GitHostAdapter,
@@ -22,7 +21,7 @@ import type {
 } from './git-host';
 import { encodePath } from './github-host';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 const STATES: Record<PrState, string> = {
   [PrState.Open]: 'OPEN',

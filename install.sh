@@ -4,6 +4,10 @@
 # OPS_CONSOLE_VERSION       install this version instead of the latest release
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
 # OPS_CONSOLE_NO_LINK       make no link in ~/.local/bin and print no PATH hint
+# OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
+#
+# Administrator access is on unless turned off. In a terminal the first install asks for the sudo password; with none,
+# it waits, and the first `ops-console start` in a terminal asks.
 #
 # Needs no sudo and writes only under $HOME.
 set -eu
@@ -24,17 +28,26 @@ if [ "$os/$cpu" = Darwin/x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/de
   cpu=arm64
 fi
 case "$os/$cpu" in
-  Darwin/arm64) arch=arm64 ;;
-  Darwin/x86_64) arch=x64 ;;
-  *) fail "unsupported platform $os $cpu; ops-console runs on macOS on Apple silicon or Intel" ;;
+  Darwin/arm64) platform=darwin arch=arm64 ;;
+  Darwin/x86_64) platform=darwin arch=x64 ;;
+  Linux/x86_64) platform=linux arch=x64 ;;
+  Linux/aarch64 | Linux/arm64) platform=linux arch=arm64 ;;
+  *) fail "unsupported platform $os $cpu; ops-console runs on macOS (Apple silicon or Intel) and on Linux (x86_64 or arm64)" ;;
 esac
 
-# The bundled Node and its native modules are built for macOS 13.5 and later.
-macos=$(sw_vers -productVersion)
-major=$(echo "$macos" | cut -d. -f1)
-minor=$(echo "$macos.0" | cut -d. -f2)
-if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
-  fail "ops-console needs macOS 13.5 or later; this Mac runs $macos"
+if [ "$platform" = darwin ]; then
+  # The bundled Node and its native modules are built for macOS 13.5 and later.
+  macos=$(sw_vers -productVersion)
+  major=$(echo "$macos" | cut -d. -f1)
+  minor=$(echo "$macos.0" | cut -d. -f2)
+  if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
+    fail "ops-console needs macOS 13.5 or later; this Mac runs $macos"
+  fi
+else
+  # The bundled Node and its native modules link against glibc.
+  if ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; then
+    fail "unsupported platform $os $cpu with musl libc (such as Alpine); ops-console runs on glibc Linux"
+  fi
 fi
 
 if [ -n "${OPS_CONSOLE_RELEASE_URL:-}" ]; then
@@ -44,7 +57,7 @@ elif [ -n "${OPS_CONSOLE_VERSION:-}" ]; then
 else
   base=https://github.com/$repo/releases/latest/download
 fi
-tarball=ops-console-darwin-$arch.tar.gz
+tarball=ops-console-$platform-$arch.tar.gz
 
 mkdir -p "$install_dir/versions"
 work=$(mktemp -d "$install_dir/.install.XXXXXX")
@@ -104,5 +117,25 @@ if [ -z "${OPS_CONSOLE_NO_LINK:-}" ]; then
       echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
       ;;
   esac
+fi
+
+# Administrator access is on unless the operator turned it off (ADR 0015). OPS_CONSOLE_NO_ADMIN turns it off, and it
+# stays off across updates. Otherwise the first install asks for the sudo password on the terminal, even when this
+# script itself arrives on stdin through `curl | sh`, by starting the console; with no terminal it waits for the first
+# `ops-console start` in one. A preference already off is left off: only `admin on` turns it back on.
+cli=$install_dir/current/bin/ops-console
+if [ -n "${OPS_CONSOLE_NO_ADMIN:-}" ]; then
+  if "$cli" admin off >/dev/null 2>&1; then
+    echo "Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked. Turn it on with: ops-console admin on"
+  else
+    echo "Administrator access could not be turned off; run: ops-console admin off"
+  fi
+elif [ -z "$previous" ]; then
+  if (exec </dev/tty) 2>/dev/null; then
+    # start asks only while Administrator access waits for the password, never when it was turned off.
+    "$cli" start </dev/tty || echo "ops-console did not start; run: ops-console start"
+  else
+    echo "Administrator access waits for your sudo password, unless you turned it off: the first ops-console start in a terminal asks for it."
+  fi
 fi
 echo "Run: ops-console start && ops-console open"

@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { FolderTarget } from '@ops-console/shared';
+import { findOnPath, launch, openExternal } from '../common/platform';
 
 const exec = promisify(execFile);
 
@@ -10,18 +13,28 @@ export const FOLDER_OPENER = Symbol('FOLDER_OPENER');
 export type FolderOpener = (dir: string, target: FolderTarget) => Promise<void>;
 
 /**
+ * VS Code's own program off macOS. On Windows `code` is `bin\code.cmd`, which only a shell runs, so the editor is the
+ * `Code.exe` beside that folder. Null when VS Code is not on the PATH.
+ */
+export function vsCode(platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
+  const found = findOnPath('code', platform, env);
+  if (found === null || platform !== 'win32' || !/\.(cmd|bat)$/i.test(found)) return found;
+  const app = path.join(path.dirname(path.dirname(found)), 'Code.exe');
+  return existsSync(app) ? app : null;
+}
+
+/**
  * The daemon runs on the operator's machine and takes no address from outside (ADR 0003), so it opens a folder it
- * chose itself: the Session's worktree. Fixed programs, the folder as the only argument, no shell.
+ * chose itself: the Session's worktree. Fixed programs, the folder as the only argument, no shell. Off macOS the editor
+ * is VS Code when it is on the PATH, else the folder opens in the file manager.
  */
 export const openFolder: FolderOpener = async (dir, target) => {
   const editor = target === FolderTarget.Editor;
-  const [bin, args]: [string, string[]] =
-    process.platform === 'darwin'
-      ? editor
-        ? ['open', ['-a', 'Visual Studio Code', dir]]
-        : ['open', [dir]]
-      : editor
-        ? ['code', [dir]]
-        : ['xdg-open', [dir]];
-  await exec(bin, args, { timeout: 10_000 });
+  if (process.platform === 'darwin') {
+    await exec('open', editor ? ['-a', 'Visual Studio Code', dir] : [dir], { timeout: 10_000 });
+    return;
+  }
+  const code = editor ? vsCode() : null;
+  if (code === null) await openExternal(dir);
+  else await launch(code, [dir]);
 };

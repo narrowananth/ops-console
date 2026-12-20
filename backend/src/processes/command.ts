@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execProgram } from '../common/platform';
 
-const run = promisify(execFile);
+const run = execProgram;
 
 /** Runs a program with no shell and returns its output. `lsof` and `ps` exit non-zero when nothing matches; that is an empty answer. */
 export async function output(file: string, args: string[]): Promise<string> {

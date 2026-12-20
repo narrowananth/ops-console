@@ -15,6 +15,10 @@ import {
 import { HandoverGate } from '../src/keychain/handover-gate';
 import { FakeKeychain } from './fakes/keychain';
 
+// The handover between versions, with its `codesign` check of the old app bundle, runs only on macOS
+// (linux-and-windows item 11).
+const MAC = process.platform === 'darwin';
+
 const APP = 'Ops Console.app/Contents/MacOS/Ops Console';
 
 /** Installed versions with an app each, under a fresh `versions` folder; the last one is the newest. */
@@ -67,7 +71,7 @@ function fakeCodesign(options: { identifier?: string; fail?: (args: string[]) =>
 /** What every handover test hands `adoptKeychainItems` besides its own folders. */
 const checked = (root: string) => ({ versionsDir: root, codesign: fakeCodesign().codesign });
 
-describe('Keychain items after an update', () => {
+describe.runIf(MAC)('Keychain items after an update', () => {
   it("moves every item from the previous version's app to this one, then records this one", async () => {
     const { root, app } = await versions('0.1.0', '0.1.1');
     const held = new Map([
@@ -167,7 +171,7 @@ describe('Keychain items after an update', () => {
   });
 });
 
-describe('the handover of the keys the console lists', () => {
+describe.runIf(MAC)('the handover of the keys the console lists', () => {
   const base = async () => {
     const { root, app } = await versions('0.1.0', '0.1.1');
     return { root, app, ownerFile: path.join(root, 'keychain-owner.json') };
@@ -285,7 +289,7 @@ describe('the handover of the keys the console lists', () => {
   });
 });
 
-describe('the check on the previous app', () => {
+describe.runIf(MAC)('the check on the previous app', () => {
   /** Versions `names` (the last is this app) and everything `adoptKeychainItems` takes; `held` is the old app's items. */
   async function setup(codesign: Codesign, names = ['0.1.0', '0.1.1'], held = new Map([['connection:db', 'pw-1']])) {
     const { root, app } = await versions(...names);
@@ -444,7 +448,7 @@ describe('the check on the previous app', () => {
   });
 });
 
-describe('the system `codesign`', () => {
+describe.runIf(MAC)('the system `codesign`', () => {
   const SECRET = 'pw-1';
 
   /** A `codesign` program in a fresh folder, the only one on PATH while `work` runs. */

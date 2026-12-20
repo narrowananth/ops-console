@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
@@ -32,14 +35,14 @@ export type StoredSignIn = { token: StoredToken } | { none: true } | { unread: s
 export interface ClaudeCredentials {
   /**
    * The token for the server registered under `name` at `url`, from the item of the Claude Code folder `configDir`, or
-   * Claude Code's unsuffixed item when `null`; null when Claude Code holds none, or macOS refused the read.
+   * Claude Code's unsuffixed item when `null`; null when Claude Code holds none, or the OS refused the read.
    */
   mcpToken(name: string, url: string, configDir?: string | null): Promise<StoredToken | null>;
   /** The same, from the item of the Claude account whose folder is `configDir`, with why it could not be read. */
   mcpSignIn(name: string, url: string, configDir: string): Promise<StoredSignIn>;
   /**
    * The Claude sign-in Claude Code keeps for the account whose folder is `configDir`: its OAuth access token and when it
-   * ends. `null` when there is none or macOS refused the read. Read only; Claude Code alone refreshes it.
+   * ends. `null` when there is none or the OS refused the read. Read only; Claude Code alone refreshes it.
    */
   claudeToken(configDir: string): Promise<StoredToken | null>;
 }
@@ -60,8 +63,8 @@ const asMilliseconds = (at: number): number => (at < 1e11 ? at * 1000 : at);
 
 const sameUrl = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
-/** Claude Code's item in the login Keychain, read through the `security` tool. The first read shows a macOS prompt. */
-export class MacClaudeCredentials implements ClaudeCredentials {
+/** Reads Claude Code's sign-ins from wherever this OS keeps them; subclasses say where with `item`. */
+abstract class StoredClaudeCredentials implements ClaudeCredentials {
   async mcpToken(name: string, url: string, configDir: string | null = null): Promise<StoredToken | null> {
     const read = await this.read(name, url, configDir);
     return 'token' in read ? read.token : null;
@@ -86,7 +89,12 @@ export class MacClaudeCredentials implements ClaudeCredentials {
   }
 
   /** The item's text, or why it could not be read. */
-  private async item(configDir: string | null): Promise<string | { unread: string }> {
+  protected abstract item(configDir: string | null): Promise<string | { unread: string }>;
+}
+
+/** Claude Code's item in the login Keychain, read through the `security` tool. The first read shows a macOS prompt. */
+export class MacClaudeCredentials extends StoredClaudeCredentials {
+  protected async item(configDir: string | null): Promise<string | { unread: string }> {
     if (process.platform !== 'darwin') return { unread: 'only macOS keeps Claude Code sign-ins in the Keychain' };
     try {
       const { stdout } = await run('security', ['find-generic-password', '-s', credentialsItem(configDir), '-w'], {
@@ -101,6 +109,35 @@ export class MacClaudeCredentials implements ClaudeCredentials {
         : { unread: "macOS did not let the console read Claude Code's sign-in" };
     }
   }
+}
+
+/**
+ * Claude Code's sign-ins on Linux and Windows: `.credentials.json` in its config folder, which is `configDir`, else
+ * `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+ */
+export class FileClaudeCredentials extends StoredClaudeCredentials {
+  constructor(
+    private readonly home: string = homedir(),
+    private readonly env: Record<string, string | undefined> = process.env,
+  ) {
+    super();
+  }
+
+  protected async item(configDir: string | null): Promise<string | { unread: string }> {
+    const folder = configDir ?? (this.env.CLAUDE_CONFIG_DIR || path.join(this.home, '.claude'));
+    try {
+      return await readFile(path.join(folder, '.credentials.json'), 'utf8');
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { unread: 'Claude Code keeps no sign-in item for this account' }
+        : { unread: "the console could not read Claude Code's sign-in file" };
+    }
+  }
+}
+
+/** Claude Code's sign-ins where it keeps them on `platform`: the Keychain item on macOS, a file elsewhere. */
+export function systemClaudeCredentials(platform: NodeJS.Platform = process.platform): ClaudeCredentials {
+  return platform === 'darwin' ? new MacClaudeCredentials() : new FileClaudeCredentials();
 }
 
 /** What Claude Code's item says of the server registered under `name` at `url`: its name and address both must match. */

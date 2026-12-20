@@ -64,7 +64,7 @@ in those runs is in Insights, which the Usage page links to for the account pick
 
 **Usage history**:
 The tokens, estimated cost, runs and subagents of ended runs, added up per day, account, work,
-model, subagent type and outcome as each run ends, with the cost priced then. It is kept on this Mac
+model, subagent type and outcome as each run ends, with the cost priced then. It is kept on this machine
 for as long as Ops Console runs here: deleting Sessions, the daily clean-up and retention never touch it.
 _Avoid_: analytics, rollups
 
@@ -91,14 +91,14 @@ The console's own scheduled check of a Connection, Connector or MCP server, kept
 the alert when one breaks or recovers. An MCP server a Connector stands for counts under that Connector.
 
 **Sign-in by link**:
-Adding a Claude account without a browser tab on this Mac: the console shows Anthropic's sign-in
+Adding a Claude account without a browser tab on this machine: the console shows Anthropic's sign-in
 link, anyone opens it in any browser, and the one-time code Anthropic shows comes back to the
 console. The other way is signing in in this browser.
 _Avoid_: remote login, shared login, callback URL
 
 **Claude account hub**:
 What signs the agents in: the Console relay and the console's own sign-ins, or CLIProxy while Use CLIProxy is on. No
-setting picks between them. With CLIProxy, every agent's runs send CLIProxy's API key to a CLIProxy server on this Mac,
+setting picks between them. With CLIProxy, every agent's runs send CLIProxy's API key to a CLIProxy server on this machine,
 and CLIProxy picks the account and tracks the quota; every agent's accounts, Auto-switch and Smart usage pause, and
 DeepSeek, which CLIProxy has no sign-in for, does not run.
 _Avoid_: proxy mode, account manager
@@ -193,7 +193,7 @@ An imported Repo, other than the Session's own, that the operator tagged `&name`
 
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
-in the transcript on the turn that wrote it and opens in the console, never launched on this Mac. The agent saves a copy, or a
+in the transcript on the turn that wrote it and opens in the console, never launched on this machine. The agent saves a copy, or a
 folder of them, in another folder through `save_file`, which runs at once.
 _Avoid_: artifact, download
 
@@ -343,7 +343,7 @@ with the reason; reachable, sign-in not checked only when no token can be read. 
 or every account for a sign-in they share.
 
 **Log folder**:
-The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this Mac.
+The folder the OpenTelemetry logs Connector reads: OTLP JSON log files a Collector's `file` exporter writes on this machine.
 The console reads it and never writes in it. The agent has no tool for it and works from the Samples in its brief.
 _Avoid_: log directory, log drop
 
@@ -473,13 +473,13 @@ own browser, opened by Inspect. It reads and edits the tab's page through the da
 and refuses the rest.
 
 **Found database**:
-A database on this Mac, in a Docker container or installed on the Mac itself, that is not a Connection yet. No page lists
+A database on this machine, in a Docker container or installed on the machine itself, that is not a Connection yet. No page lists
 them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and sets one up when
 the operator asks, asking for its login.
 
 **Local tool**:
-A command line tool the Mac already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
-it, lists it under On this Mac in Integrations and names it in a Session's prompt. A command of it runs as any other
+A command line tool the machine already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
+it, lists it under On this machine in Integrations and names it in a Session's prompt. A command of it runs as any other
 command does. It is not a Connector: there is nothing to sign in to.
 _Avoid_: integration, plugin
 
@@ -488,12 +488,13 @@ A folder in the data folder that was kept for a Session, such as its attached fi
 _Avoid_: orphan, garbage
 
 **Connector program**:
-A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this Mac beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones Homebrew has; for the rest the tile says where to get it.
+A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this machine beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones it has a route for on this OS (Homebrew, winget, `apt-get` or `dnf` with Administrator access, or the program's own release); for the rest the tile says where to get it.
 _Avoid_: dependency, local tool
 
 **Local server**:
 A Session's process listening on a loopback port, with its port, name and folder: one a Session process started, or one
-running in the Session's folders. Other listeners on the Mac are not shown.
+running in the Session's folders; Windows gives no folder, so there the Session's process tree decides. Other listeners
+on the machine are not shown.
 
 **Session process**:
 A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
@@ -717,21 +718,39 @@ _Avoid_: audit trail, history
 
 ### Console
 
+**Service manager**:
+What keeps the installed daemon running and starts it at login: launchd on macOS, the systemd user manager on Linux and
+Task Scheduler on Windows. `ops-console start` and `stop` act through it. On Linux with no systemd user manager the
+daemon runs as a plain background process until logout.
+
 **Start at login**:
-launchd starting the installed console when the operator logs in, and again if it stops. macOS lists it as Ops
-Console under App Background Activity. A dev build never starts at login.
+The Service manager starting the installed console when the operator logs in, and again if it stops. macOS lists it as
+Ops Console under App Background Activity, where the operator switches it; on Linux and Windows Accounts & Privacy turns it
+on and off. A dev build never starts at login.
+
+**Administrator access**:
+The console's power to run commands as the machine's administrator: password-free `sudo` for what the console starts on
+Linux and macOS, from the sudo password kept in the Keychain, and an elevated daemon on Windows. On Linux and macOS a run
+is told to use `sudo -A`, which reads the password through `SUDO_ASKPASS`. On by default on every OS and every install,
+waiting for the operator's one-time grant until given; only `ops-console admin off`, Turn off or `OPS_CONSOLE_NO_ADMIN=1`
+turns it off.
+
+**Keychain**:
+The OS secret store the console keeps its secrets in: the login Keychain on macOS, the Secret Service (GNOME Keyring or
+KWallet) on Linux and Credential Manager on Windows.
+_Avoid_: vault, secret file
 
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped
 daemon missed. It opens once the port listens and runs two tasks at a time.
 
 **Keychain wait**:
-A Keychain call the Mac has not answered, usually because it waits for the login password. The console shows it after
+A Keychain call the OS has not answered, usually because it waits for the login password. The console shows it after
 10 seconds and fails the call after 60.
 
 **Keychain handover**:
 The first start of a new version taking the Keychain items from the previous version's app, so macOS does not ask for the
-login password once per item.
+login password once per item. macOS only: on Linux and Windows the items belong to the user.
 
 **Handover refusal**:
 The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Privacy,
@@ -743,6 +762,10 @@ an upgrade, then runs the command typed.
 
 **Tap**:
 This repository's `Formula` folder, which holds the console's Homebrew formula and which `brew tap` adds by URL.
+
+**Bucket**:
+This repository's `bucket` folder, which holds the console's Scoop manifest and which `scoop bucket add` adds by URL. Its
+entry command works on Windows as the Brew entry command does.
 
 **Tip**:
 The words a control, status or label shows on hover or keyboard focus: what it means, what pressing it makes the

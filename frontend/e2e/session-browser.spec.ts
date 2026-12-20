@@ -1,18 +1,16 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type APIRequestContext, expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
+const daemon: { url: string; token: string; chrome: boolean } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
 const api = (path: string) => `${daemon.url}/api${path}`;
 
-const hasChrome = [
-  process.env.OPS_CONSOLE_CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].some((candidate) => candidate && existsSync(candidate));
+// The daemon's own answer, by its rule for this OS: OPS_CONSOLE_CHROME_PATH, else Google Chrome or Chromium where the OS keeps it.
+const hasChrome = daemon.chrome;
 
 // A page with CSS and script that calls a host outside this Mac, and writes its click count into its own title.
 const PAGE = `<!doctype html><title>Dev shop</title><link rel="stylesheet" href="/app.css">
@@ -22,7 +20,7 @@ const JS = `let n = 0;
 document.getElementById('add').addEventListener('click', () => { n += 1; document.title = 'clicks: ' + n; });
 fetch('https://assets.example.invalid/font.css').catch(() => {});`;
 
-// CI runs on macOS runners that have Google Chrome; a missing one fails there instead of skipping.
+// CI's runners have Google Chrome; a missing one fails there instead of skipping.
 function needsChrome(): void {
   if (hasChrome) return;
   if (process.env.CI) throw new Error('No Google Chrome found: set OPS_CONSOLE_CHROME_PATH or install it.');
@@ -404,6 +402,9 @@ test("a server left running in the Session's folder shows in Local servers with 
   request,
 }) => {
   needsChrome();
+  // Windows shows no other process's working folder (the spec's Not required): a server no Session process started
+  // cannot be told to be the Session's there.
+  test.skip(process.platform === 'win32', "Windows cannot read a server's folder");
   const id = await newSession(request);
   const shell = await request.post(api(`/sessions/${id}/processes`), { headers: auth, data: { name: 'shell' } });
   const { folder } = ((await shell.json()) as { data: ProcessView }).data;

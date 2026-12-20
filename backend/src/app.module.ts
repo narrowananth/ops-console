@@ -1,8 +1,10 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { ActionLogService } from './action-log/action-log.service';
 import { AuthModule } from './auth/auth.module';
 import { ClaudeCliModule } from './claude-cli/claude-cli.module';
 import { DAEMON_ADDRESS, type DaemonAddress } from './common/daemon-address';
+import { DaemonStop, DaemonStopController } from './common/daemon-stop';
 import { DATA_DIR } from './common/data-dir';
 import { ErrorFilter } from './common/error.filter';
 import { HealthController } from './common/health.controller';
@@ -48,7 +50,7 @@ export class AppModule {
         ClaudeCliModule.forRoot(parts.claudeBin),
         ...parts.modules,
       ],
-      controllers: [HealthController],
+      controllers: [HealthController, DaemonStopController],
       providers: [
         { provide: DATA_DIR, useValue: parts.dataDir },
         { provide: DAEMON_ADDRESS, useValue: parts.address },
@@ -56,11 +58,13 @@ export class AppModule {
         { provide: STORE, useValue: parts.store },
         { provide: WsHub, useValue: parts.hub },
         StartupRecovery,
+        DaemonStop,
+        ActionLogService,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },
         { provide: APP_INTERCEPTOR, useClass: MaskSecretsInterceptor },
       ],
-      exports: [DATA_DIR, DAEMON_ADDRESS, SESSION, STORE, WsHub, StartupRecovery, StartupQueue],
+      exports: [DATA_DIR, DAEMON_ADDRESS, SESSION, STORE, WsHub, StartupRecovery, StartupQueue, DaemonStop],
     };
   }
 }

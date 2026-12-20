@@ -88,7 +88,7 @@ function Usage({
 }
 
 /**
- * Privacy: what the console keeps on this Mac, and the ways to delete it: every Session with its files, what no Session
+ * Privacy: what the console keeps on this machine, and the ways to delete it: every Session with its files, what no Session
  * holds any more, the Monitor's saved log lines, and what the console cleans up by itself.
  */
 export function PrivacyPane() {
@@ -155,7 +155,7 @@ export function PrivacyPane() {
   return (
     <div className="text-sm">
       <Section
-        title="What this Mac keeps"
+        title="What this machine keeps"
         sub={
           report
             ? `${formatBytes(report.total_bytes)} in all, for ${sessions.total} Sessions${

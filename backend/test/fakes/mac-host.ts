@@ -1,7 +1,7 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Listener, LocalToolsHost } from '../../src/machine/local-tools';
-import { tempDir } from '../helpers';
+import { tempDir, writeProgram } from '../helpers';
 
 /** A Mac with some tools: each name is an executable in a folder that is the whole PATH, and `answers` is what it prints. */
 export async function mac(
@@ -18,9 +18,7 @@ export async function mac(
   const bin = await tempDir('local-tools-bin');
   await mkdir(bin, { recursive: true });
   for (const name of installed) {
-    const file = path.join(bin, name);
-    await writeFile(file, '#!/bin/sh\n');
-    await chmod(file, 0o755);
+    await writeProgram(path.join(bin, name), '#!/bin/sh\n');
   }
   const calls: string[] = [];
   /** The time each command was given, by `tool args`. */
@@ -29,16 +27,19 @@ export async function mac(
   const host: LocalToolsHost = {
     loginPath: async () => bin,
     nginxLogFolders,
-    brew: async (args, _env, onOutput) => {
-      brewed.push(args);
-      await brew(bin, args, onOutput);
+    platform: 'darwin',
+    install: async (route, _env, onOutput) => {
+      if (route.kind !== 'brew') throw new Error(`a Mac installs with Homebrew, not ${route.kind}`);
+      brewed.push(route.args);
+      await brew(bin, route.args, onOutput);
     },
     listeners: async () => {
       if (listening instanceof Error) throw listening;
       return listening;
     },
     exec: async (file, args, _env, timeoutMs) => {
-      const key = `${path.basename(file)} ${args.join(' ')}`;
+      // Windows finds the `.cmd` that `writeProgram` puts beside each script.
+      const key = `${path.basename(file).replace(/\.cmd$/, '')} ${args.join(' ')}`;
       calls.push(key);
       limits[key] = timeoutMs;
       const answer = answers[key];
