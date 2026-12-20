@@ -112,11 +112,14 @@ export type Result = { code: number | null; stdout: string; stderr: string };
 
 /**
  * Runs a command in its own session, with no controlling terminal, as in CI: install.sh and `start` would otherwise ask
- * for a sudo password on the terminal running the tests.
+ * for a sudo password on the terminal running the tests. Windows has no such terminal to leave, and a detached child
+ * there gets a console of its own, so its output never reaches the pipes.
  */
+const NO_TERMINAL = process.platform !== 'win32';
+
 export function run(command: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<Result> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { env, cwd, detached: true });
+    const child = spawn(command, args, { env, cwd, detached: NO_TERMINAL });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {
@@ -179,7 +182,7 @@ export async function makeCellar(release: string, version: string, installScript
 export function brewEntry(cellar: Cellar, m: Machine, args: string[], env: NodeJS.ProcessEnv = {}, input?: string) {
   return new Promise<Result>((resolve) => {
     // No controlling terminal, as `run` gives.
-    const child = spawn('sh', [cellar.entry, ...args], { env: { ...m.env, ...env }, detached: true });
+    const child = spawn('sh', [cellar.entry, ...args], { env: { ...m.env, ...env }, detached: NO_TERMINAL });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {

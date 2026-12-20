@@ -71,7 +71,8 @@ export function cli(dataDir: string, args: string[], input = ''): Promise<Result
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...args], {
       env: { ...process.env, OPS_CONSOLE_DATA_DIR: dataDir },
-      detached: true,
+      // Windows has no terminal to leave, and detaching there gives the child its own console and loses its output.
+      detached: process.platform !== 'win32',
     });
     let stdout = '';
     let stderr = '';

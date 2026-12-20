@@ -10,7 +10,7 @@ import { installRoute } from '../src/machine/package-manager';
 import { ProcessesModule } from '../src/processes/processes.module';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 import { startProcess, watch } from './process-fixtures';
 
 const POSIX = process.platform !== 'win32';
@@ -240,8 +240,8 @@ describe('Administrator access on Windows', () => {
   });
 
   it('waits for UAC approval when not elevated; the CLI records a choice it made, and the console raises UAC itself', async () => {
-    const cli = path.join(fakes, 'ops-console-cli');
-    await writeFile(cli, `#!/bin/sh\necho "$@" >> "${fakes}/cli-ran"\n`, { mode: 0o755 });
+    // The installed `ops-console.cmd` on a real Windows host; a shell script on macOS and Linux.
+    const cli = await writeProgram(path.join(fakes, 'ops-console-cli'), `#!/bin/sh\necho "$@" >> "${fakes}/cli-ran"\n`);
     const { daemon, http } = await start('win32', false, cli);
     expect((await http.get('/machine/admin')).body.data).toMatchObject({ on: false, state: 'waiting_for_approval' });
     expect(daemon.app.get(LocalToolsNote).text(true)).toContain('Administrator access is waiting for the operator');
