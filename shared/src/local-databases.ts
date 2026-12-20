@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ConnectionType } from './connections';
+import { connectionTypeSchema } from './connection-catalog';
 
 /** Where the console found a database on this Mac: in a Docker container, or a server installed on the Mac itself. */
 export enum FoundSource {
@@ -13,7 +13,7 @@ export enum FoundSource {
  */
 const foundDatabaseSchema = z.object({
   key: z.string(),
-  type: z.enum(ConnectionType),
+  type: connectionTypeSchema,
   /** A name to offer for the Connection: the container's name, or the kind and port. */
   name: z.string(),
   host: z.string(),

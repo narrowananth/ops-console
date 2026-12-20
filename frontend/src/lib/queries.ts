@@ -152,6 +152,7 @@ export const queryKeys = {
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
   connections: ['connections'] as const,
+  connectionTypes: ['connection-types'] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
   agentRuns: ['sessions', 'runs'] as const,

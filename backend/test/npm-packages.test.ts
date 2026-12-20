@@ -48,6 +48,25 @@ describe('npm package installs', () => {
     expect(fake.state.installs).toBe(1);
   });
 
+  it('installs on demand into the folder a start uses, says the version, and rejects with the reason', async () => {
+    const base = await tempDir();
+    let fail = true;
+    const fake = fakeNpm({ failHalfway: () => fail });
+    const packages = new NpmPackages(base, { npm: fake.npm });
+
+    expect(await packages.installedVersion(PKG)).toBeNull();
+    await expect(packages.ensure(PKG)).rejects.toThrow();
+    expect(await packages.installedVersion(PKG)).toBeNull();
+    fail = false;
+    expect(await packages.ensure(PKG)).toBe('1.0.0');
+    expect(await packages.installedVersion(PKG)).toBe('1.0.0');
+    fake.calls.length = 0;
+    expect(await packages.ensure(PKG)).toBe('1.0.0');
+    expect((await packages.prepare('npx', ['-y', `${PKG}@latest`])).dir).toBe(path.join(root(base), '1.0.0'));
+    expect(fake.calls).toEqual([]);
+    await expect(packages.ensure('../evil')).rejects.toThrow('not an npm package name');
+  });
+
   it('installs once when many starts of one package begin together', async () => {
     const base = await tempDir();
     const fake = fakeNpm({ delayMs: 150 });

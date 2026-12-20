@@ -5,6 +5,7 @@ import {
   createMcpServerSchema,
   ErrorCode,
   HealthStatus,
+  hasServer,
   type SecretRequest,
   type UpdateConnection,
 } from '@ops-console/shared';
@@ -13,7 +14,6 @@ import { SessionsService } from '../agent/sessions.service';
 import { type SetupCall, type SetupTools, type ToolPlan } from '../agent/setup-tools';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { ConnectionsService } from '../connections/connections.service';
-import { hasServer } from '../connections/launch';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { STORE, type Store } from '../db/store';
 import { LocalDatabasesService } from '../machine/local-databases';

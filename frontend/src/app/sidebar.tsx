@@ -6,6 +6,7 @@ import {
   useAgentAccounts,
   useAgentRuns,
   useAlertSummary,
+  useConnections,
   useConnectors,
   useHealthWatch,
   useMcpServers,
@@ -62,6 +63,12 @@ const ICONS = {
     </>,
   ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
+  connections: icon(
+    <>
+      <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+      <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+    </>,
+  ),
   repos: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
   settings: icon(
     <>
@@ -78,6 +85,7 @@ const PAGES = [
   { group: 'Work', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
   { group: 'Work', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
   { group: 'Set up', path: '/repos', label: 'Repos', icon: ICONS.repos },
+  { group: 'Set up', path: '/connections', label: 'Connections', icon: ICONS.connections },
   { group: 'Set up', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
   { group: 'Set up', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
@@ -99,9 +107,10 @@ function useBadges(): Record<string, Badge | undefined> {
   const servers = useMcpServers().data?.data ?? [];
   const repos = useRepos().data?.data;
   const watched = useHealthWatch().data?.items ?? [];
-  const brokenIntegrations = watched.filter(
-    (item) => item.area === HealthArea.Integrations && isFailing(item.status),
-  ).length;
+  const connections = useConnections().data?.data;
+  const failingIn = (area: HealthArea) => watched.filter((item) => item.area === area && isFailing(item.status)).length;
+  const brokenIntegrations = failingIn(HealthArea.Integrations);
+  const brokenConnections = failingIn(HealthArea.Connections);
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
@@ -130,6 +139,16 @@ function useBadges(): Record<string, Badge | undefined> {
           }
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
+          : undefined,
+    '/connections':
+      brokenConnections > 0
+        ? {
+            text: String(brokenConnections),
+            tip: `${brokenConnections} Connections failing their automatic check`,
+            tone: 'alert',
+          }
+        : connections?.length
+          ? { text: String(connections.length), tip: `${connections.length} Connections`, tone: 'count' }
           : undefined,
     '/settings':
       waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'alert' } : undefined,

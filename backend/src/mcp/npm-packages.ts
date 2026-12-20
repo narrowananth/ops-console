@@ -94,7 +94,7 @@ export class NpmPackages {
     const plain = { command, args, dir: null };
     const parsed = command === 'npx' ? parseNpx(args) : null;
     if (!parsed) return plain;
-    const root = path.join(this.base, parsed.name.replace('/', '_'));
+    const root = this.rootOf(parsed.name);
     try {
       const current = (await readCurrent(root)) ?? (await this.installFirst(parsed.name, root));
       const bin = await binOf(current.dir, parsed.name);
@@ -105,6 +105,26 @@ export class NpmPackages {
       // No npm, no network with nothing installed, or a lock that stayed held: start as before.
       return plain;
     }
+  }
+
+  /** The version a start of the package would use; null when it is not installed here. */
+  async installedVersion(name: string): Promise<string | null> {
+    return (await readCurrent(this.rootOf(name)))?.version ?? null;
+  }
+
+  /**
+   * Installs the package's latest version unless one is there, as a first start would; resolves with the version.
+   * Unlike `prepare`, a failure rejects with npm's reason.
+   */
+  async ensure(name: string): Promise<string> {
+    if (!PACKAGE_NAME.test(name)) throw new Error(`${name} is not an npm package name`);
+    const root = this.rootOf(name);
+    const current = (await readCurrent(root)) ?? (await this.installFirst(name, root));
+    return path.basename(current.dir);
+  }
+
+  private rootOf(name: string): string {
+    return path.join(this.base, name.replace('/', '_'));
   }
 
   /** Resolves when the background refreshes started so far are done. */

@@ -1,15 +1,16 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
   AccessLevel,
+  allowsAccess,
   CheckTarget,
   type Connection,
   type ConnectionTestResult,
-  ConnectionType,
+  type ConnectionType,
   type CreateConnection,
-  connectionConfigSchemas,
+  catalogEntry,
+  defaultAccess,
   ErrorCode,
   HealthStatus,
-  SECRET_REQUIRED,
   type UpdateConnection,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -22,7 +23,7 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
 import { CONNECTION_TESTER, type ConnectionTester } from './connection-tester';
-import { hasServer, type Launch, launchFor, parseServiceAccount, supportsReadOnly } from './launch';
+import { type Launch, launchFor, secretProblem } from './launch';
 
 type Row = typeof connections.$inferSelect;
 
@@ -145,7 +146,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
 
   async create(body: CreateConnection): Promise<Connection> {
     const config = this.validConfig(body.type, body.config);
-    if (SECRET_REQUIRED.includes(body.type) && !body.secret) throw validationFailed('invalid body: secret');
+    if (catalogEntry(body.type).secret.required && !body.secret) throw validationFailed('invalid body: secret');
     this.checkKey(body.type, config, body.secret ?? null);
     if (await this.taken(body.name)) throw new ApiError(409, ErrorCode.Duplicate, `${body.name} is already used`);
     const access = this.accessFor(body.type, body.access);
@@ -287,7 +288,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     // A server started with no password or key falls back to whatever the machine has, such as a Firebase CLI login,
     // and fails with that tool's own words. Say what is wrong here instead.
     const result =
-      secret === null && SECRET_REQUIRED.includes(row.type)
+      secret === null && catalogEntry(row.type).secret.required
         ? {
             status: HealthStatus.Auth,
             latency_ms: null,
@@ -323,31 +324,23 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     else await this.mcp.registerConnectionServer(name, launch.target, launch.env);
   }
 
-  /** A Firebase secret is a service-account key for the Connection's own project. */
+  /** A secret the type's Recipe can tell is not this Connection's, such as a Firebase key for another project. */
   private checkKey(type: ConnectionType, config: Record<string, unknown>, secret: string | null): void {
-    if (type !== ConnectionType.Firebase || !secret) return;
-    const key = parseServiceAccount(secret);
-    if (!key) throw validationFailed('invalid body: secret (a Firebase service-account key, as JSON or base64)');
-    if (key.project_id !== config.project_id)
-      throw validationFailed(
-        `invalid body: secret (the key is for project ${key.project_id}, not ${String(config.project_id)})`,
-      );
+    const problem = secret ? secretProblem(type, config, secret) : null;
+    if (problem) throw validationFailed(`invalid body: secret (${problem})`);
   }
 
-  /** The Access Level the operator picked, as far as the type's MCP Servers allow. */
+  /** The Access Level the operator picked, as far as the type's catalog entry allows; refused with the entry's reason. */
   private accessFor(type: ConnectionType, requested: AccessLevel | undefined): AccessLevel {
-    const access = requested ?? (supportsReadOnly(type) ? AccessLevel.Read : AccessLevel.None);
-    if (access === AccessLevel.Read && !supportsReadOnly(type)) {
-      throw validationFailed(`invalid body: access (no read-only server for ${type})`);
-    }
-    if (access !== AccessLevel.None && !hasServer(type)) {
-      throw validationFailed(`invalid body: access (no MCP server for ${type} yet)`);
+    const access = requested ?? defaultAccess(type);
+    if (!allowsAccess(type, access)) {
+      throw validationFailed(`invalid body: access (${catalogEntry(type).accessNote ?? `not allowed for ${type}`})`);
     }
     return access;
   }
 
   private validConfig(type: ConnectionType, config: Record<string, unknown>): Record<string, unknown> {
-    const parsed = connectionConfigSchemas[type].safeParse(config);
+    const parsed = catalogEntry(type).config.safeParse(config);
     if (!parsed.success) {
       const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.') || 'config'))];
       throw validationFailed(`invalid config: ${fields.join(', ')}`);

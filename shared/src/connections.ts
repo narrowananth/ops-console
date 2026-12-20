@@ -1,114 +1,42 @@
 import { z } from 'zod';
+import { AccessLevel, CONNECTION_CATALOG, type ConnectionType, connectionTypeSchema } from './connection-catalog';
 import { HealthStatus } from './mcp';
 
-export enum ConnectionType {
-  Postgres = 'postgres',
-  Mongodb = 'mongodb',
-  Redis = 'redis',
-  Clickhouse = 'clickhouse',
-  Firebase = 'firebase',
-  Kafka = 'kafka',
-}
+export * from './connection-catalog';
 
-export enum AccessLevel {
+/** Each type's config schema, by type id. */
+export const connectionConfigSchemas = Object.fromEntries(
+  CONNECTION_CATALOG.map((entry) => [entry.id, entry.config]),
+) as Record<ConnectionType, z.ZodType<Record<string, unknown>>>;
+
+/** Whether a Connection type's server package is on this Mac; `none` for a type with no server. */
+export enum ServerInstall {
+  Installed = 'installed',
+  Missing = 'missing',
+  Installing = 'installing',
+  Failed = 'failed',
   None = 'none',
-  Read = 'read',
-  Write = 'write',
 }
 
-const port = z.number().int().min(1).max(65535);
-
-/** The Firebase products a Firebase Connection reaches. */
-export enum FirebaseService {
-  RealtimeDatabase = 'realtime_database',
-  Firestore = 'firestore',
-  Auth = 'auth',
-  Storage = 'storage',
-}
-
-/** Names the agent or the operator may write for each product. */
-const FIREBASE_NAMES: Record<string, FirebaseService> = {
-  realtime_database: FirebaseService.RealtimeDatabase,
-  realtimedatabase: FirebaseService.RealtimeDatabase,
-  rtdb: FirebaseService.RealtimeDatabase,
-  database: FirebaseService.RealtimeDatabase,
-  firestore: FirebaseService.Firestore,
-  auth: FirebaseService.Auth,
-  authentication: FirebaseService.Auth,
-  storage: FirebaseService.Storage,
-};
-
-/** A product's name, read loosely (`realtime-database`, `Realtime Database`), as a `FirebaseService`. */
-const firebaseService = z.string().transform((name, ctx) => {
-  const service =
-    FIREBASE_NAMES[
-      name
-        .trim()
-        .toLowerCase()
-        .replace(/[\s-]+/g, '_')
-    ];
-  if (service) return service;
-  ctx.addIssue({ code: 'custom', message: `one of ${Object.values(FirebaseService).join(', ')}` });
-  return z.NEVER;
+/** `GET /connection-types` and `connection_type.install`: a type's Server install state. */
+export const connectionTypeStateSchema = z.object({
+  id: connectionTypeSchema,
+  server: z.object({ runner: z.enum(['npx', 'uvx']), package: z.string() }).nullable(),
+  install: z.enum(ServerInstall),
+  /** Why the last install failed; null otherwise. */
+  detail: z.string().nullable(),
+  /** The installer's last lines while it installs and after it failed; empty otherwise. */
+  output: z.array(z.string()),
 });
 
-export const connectionConfigSchemas = {
-  [ConnectionType.Postgres]: z.strictObject({
-    host: z.string().min(1),
-    port,
-    database: z.string().min(1),
-    user: z.string().min(1),
-  }),
-  [ConnectionType.Mongodb]: z.strictObject({ database: z.string() }),
-  [ConnectionType.Redis]: z.strictObject({ host: z.string().min(1), port, db_index: z.number().int().min(0) }),
-  [ConnectionType.Clickhouse]: z.strictObject({
-    host: z.string().min(1),
-    http_port: port,
-    database: z.string().min(1),
-    user: z.string().min(1),
-  }),
-  [ConnectionType.Firebase]: z.strictObject({
-    project_id: z.string().min(1),
-    services: z.array(firebaseService).min(1),
-    /** The Realtime Database's own address, when it is not the project's default one. */
-    database_url: z.url().optional(),
-  }),
-  [ConnectionType.Kafka]: z.strictObject({
-    bootstrap_servers: z.string().min(1),
-    sasl_mechanism: z.string(),
-    schema_registry_url: z.string(),
-    kafbat_url: z.string(),
-  }),
-} satisfies Record<ConnectionType, z.ZodType>;
+export type ConnectionTypeState = z.infer<typeof connectionTypeStateSchema>;
 
-/** Types with an MCP Server picked for them. The others can be saved with Access Level `none` only. */
-export const SERVER_TYPES: ConnectionType[] = [
-  ConnectionType.Postgres,
-  ConnectionType.Mongodb,
-  ConnectionType.Redis,
-  ConnectionType.Clickhouse,
-  ConnectionType.Firebase,
-];
-
-/** Types whose server enforces read-only at launch (a flag, a read-only transaction, or only the read tools loaded). */
-export const READ_ONLY_TYPES: ConnectionType[] = [
-  ConnectionType.Postgres,
-  ConnectionType.Mongodb,
-  ConnectionType.Clickhouse,
-  ConnectionType.Firebase,
-];
-
-/** Types whose secret is required. */
-export const SECRET_REQUIRED: ConnectionType[] = [
-  ConnectionType.Postgres,
-  ConnectionType.Mongodb,
-  ConnectionType.Firebase,
-];
+export const connectionTypeListSchema = z.object({ data: z.array(connectionTypeStateSchema) });
 
 export const connectionSchema = z.object({
   id: z.string(),
   name: z.string(),
-  type: z.enum(ConnectionType),
+  type: connectionTypeSchema,
   access: z.enum(AccessLevel),
   config: z.record(z.string(), z.unknown()),
   status: z.enum(HealthStatus),
@@ -130,7 +58,7 @@ const nameSchema = z.string().regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, 
 
 export const createConnectionSchema = z.object({
   name: nameSchema,
-  type: z.enum(ConnectionType),
+  type: connectionTypeSchema,
   access: z.enum(AccessLevel).optional(),
   config: z.record(z.string(), z.unknown()),
   secret: z.string().min(1).optional(),
@@ -148,7 +76,7 @@ export const updateConnectionSchema = z.object({
 export type UpdateConnection = z.infer<typeof updateConnectionSchema>;
 
 export const testConnectionSchema = z.object({
-  type: z.enum(ConnectionType),
+  type: connectionTypeSchema,
   config: z.record(z.string(), z.unknown()),
   secret: z.string().min(1).optional(),
 });
