@@ -102,6 +102,41 @@ export type ReposSetting = z.infer<typeof reposSettingSchema>;
 export const REPOS_SETTING_DEFAULT: ReposSetting = { clone_folder: null };
 
 /** Clones the repository at `url` into a new folder of the clone folder. `name` replaces the folder name the address gives. */
+/** `GET /repos/browse`: the folders inside `path`, absolute or under `~`, for the command palette's Local folder. */
+export const browseFoldersQuerySchema = z.object({ path: z.string().trim().min(1).max(4096) });
+
+export const folderEntrySchema = z.object({
+  name: z.string(),
+  /** Absolute. */
+  path: z.string(),
+  /** The folder is the top of a git repository. */
+  repo: z.boolean(),
+});
+
+export const folderBrowseSchema = z.object({
+  /** The folder listed, absolute. */
+  path: z.string(),
+  /** The folder above it; null at the top. */
+  parent: z.string().nullable(),
+  /** Its folders, by name, hidden ones left out. */
+  entries: z.array(folderEntrySchema),
+});
+export type FolderBrowse = z.infer<typeof folderBrowseSchema>;
+
+/** `POST /repos/new`: a new git repository in the clone folder, with a README and a first commit, imported. */
+export const newRepoSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Also make it a private repository on GitHub, through `gh`, and push to it. */
+  publish: z.boolean().default(false),
+});
+
+export const newRepoResultSchema = z.object({
+  repo: z.lazy(() => repoSchema),
+  /** Why publishing to GitHub failed; null when it was not asked for or worked. The Repo is imported either way. */
+  publish_error: z.string().nullable(),
+});
+export type NewRepoResult = z.infer<typeof newRepoResultSchema>;
+
 export const cloneRepoSchema = z.object({
   url: z.string().trim().min(1).max(1000),
   name: z.string().trim().min(1).max(100).optional(),

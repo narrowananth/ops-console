@@ -533,10 +533,23 @@ export const fileMenuSchema = z.object({ items: z.array(fileMenuItemSchema) });
 export type FileMenu = z.infer<typeof fileMenuSchema>;
 
 /** `GET /project-search`: the lines of a Repo Session's files that hold `q`, any case. */
+const searchFlag = z
+  .enum(['true', 'false'])
+  .optional()
+  .transform((value) => value === 'true');
+
 export const projectSearchQuerySchema = z.object({
   session_id: z.string().min(1),
   q: z.string().trim().min(2).max(200),
+  /** Match case: off matches any case. */
+  case_sensitive: searchFlag,
+  /** Match whole word: `q` only where no letter, digit or `_` touches it. */
+  whole_word: searchFlag,
+  /** Use regular expression: `q` is a POSIX extended expression, else the text as written. */
+  regex: searchFlag,
 });
+
+export type ProjectSearchQuery = z.infer<typeof projectSearchQuerySchema>;
 
 const projectSearchMatchSchema = z.object({
   /** Relative to the Session's folder. */

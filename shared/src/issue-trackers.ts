@@ -60,7 +60,8 @@ export function issueTrackerKindOf(url: string): IssueTrackerKind {
   if (host === 'app.shortcut.com' || host.endsWith('.shortcut.com')) return IssueTrackerKind.Shortcut;
   if (host === 'dev.azure.com' || host.endsWith('.visualstudio.com')) return IssueTrackerKind.AzureBoards;
   if (host === 'github.com') return IssueTrackerKind.Github;
-  if (host === 'gitlab.com' || host.includes('gitlab') || pathname.includes('/-/issues')) return IssueTrackerKind.Gitlab;
+  if (host === 'gitlab.com' || host.includes('gitlab') || pathname.includes('/-/issues'))
+    return IssueTrackerKind.Gitlab;
   if (host === 'bitbucket.org') return IssueTrackerKind.Bitbucket;
   if (host === 'codeberg.org' || host.includes('forgejo') || host.includes('gitea')) return IssueTrackerKind.Forgejo;
   return IssueTrackerKind.Other;
@@ -74,7 +75,11 @@ function remoteParts(remote: string): { host: string; path: string; https: boole
   try {
     const url = new URL(value);
     if (!['https:', 'http:', 'ssh:', 'git:'].includes(url.protocol)) return null;
-    return { host: url.hostname.toLowerCase(), path: url.pathname.replace(/^\//, ''), https: url.protocol === 'https:' };
+    return {
+      host: url.hostname.toLowerCase(),
+      path: url.pathname.replace(/^\//, ''),
+      https: url.protocol === 'https:',
+    };
   } catch {
     return null;
   }

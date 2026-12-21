@@ -237,6 +237,17 @@ describe('Sessions in a Repo', () => {
       [],
     );
     expect((await ctx.http.get(`/project-search?session_id=${session}&q=r`)).body.error.code).toBe('validation_failed');
+    const paths = async (query: string) =>
+      ((await ctx.http.get(`/project-search?session_id=${session}&${query}`)).body.data.matches as { path: string }[])
+        .map((match) => match.path)
+        .sort();
+    // Match case, Match whole word and Use regular expression narrow the search as t3code's do.
+    expect(await paths('q=retryWebhook&case_sensitive=true')).toEqual(['src/retry.ts']);
+    expect(await paths('q=retry&whole_word=true')).toEqual([]);
+    expect(await paths('q=function%20retry%5BA-Za-z%5D%2B%5C(&regex=true')).toEqual(['src/retry.ts']);
+    const invalid = await ctx.http.get(`/project-search?session_id=${session}&q=retry(&regex=true`);
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.message).toMatch(/regular expression/);
     const anonymous = (await ctx.http.post('/sessions', { kind: 'anonymous' })).body.data.id;
     expect((await ctx.http.get(`/project-search?session_id=${anonymous}&q=retry`)).body.error.code).toBe(
       'invalid_state',
@@ -251,14 +262,18 @@ describe('Sessions in a Repo', () => {
       kind: 'github',
       from: 'origin',
     });
-    const set = await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: 'https://acme.atlassian.net/jira/software/projects/OPS' });
+    const set = await ctx.http.patch(`/repos/${ctx.repoId}`, {
+      issue_tracker_url: 'https://acme.atlassian.net/jira/software/projects/OPS',
+    });
     expect(set.body.data.issue_tracker_url).toBe('https://acme.atlassian.net/jira/software/projects/OPS');
     expect(await tracker(ctx.repoId)).toEqual({
       url: 'https://acme.atlassian.net/jira/software/projects/OPS',
       kind: 'jira',
       from: 'setting',
     });
-    expect((await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: 'http://example.com' })).status).toBe(400);
+    expect((await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: 'http://example.com' })).status).toBe(
+      400,
+    );
     await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: null });
 
     const azure = await makeRepo('boards', 'https://dev.azure.com/acme/Payments/_git/boards');

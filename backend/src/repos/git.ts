@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -371,13 +371,15 @@ export class Git {
   }
 
   /**
-   * The lines of `dir`'s files that hold `literal`, any case: tracked files and untracked ones no ignore rule hides,
-   * binary files left out. At most `perFile` lines a file. Empty when nothing matches or git refuses.
+   * The lines of `dir`'s files that hold `pattern`: tracked files and untracked ones no ignore rule hides, binary files
+   * left out. Any case unless `caseSensitive`; the text as written unless `regex`, a POSIX extended expression. At
+   * most `perFile` lines a file. Empty when nothing matches or git refuses.
    */
   async grep(
     dir: string,
-    literal: string,
+    pattern: string,
     perFile: number,
+    options: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean } = {},
   ): Promise<{ path: string; line: number; column: number; text: string }[]> {
     const out = await this.try(dir, [
       '-c',
@@ -387,14 +389,15 @@ export class Git {
       '-n',
       '--column',
       '-I',
-      '-F',
-      '-i',
+      options.regex ? '-E' : '-F',
+      ...(options.caseSensitive ? [] : ['-i']),
+      ...(options.wholeWord ? ['-w'] : []),
       '--untracked',
       '--no-color',
       '-m',
       String(perFile),
       '-e',
-      literal,
+      pattern,
     ]);
     return (out ?? '').split('\n').flatMap((row) => {
       const [path, line, column, ...text] = row.split('\0');
@@ -461,6 +464,36 @@ export class Git {
       });
     } catch (error) {
       if (signal?.aborted) throw new GitFailed('Cancelled');
+      const { stderr } = error as { stderr?: unknown };
+      throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
+    }
+  }
+
+  /**
+   * Makes `dir` a new repository on `main` holding `files`, in one first commit by the operator's own git identity.
+   * Throws with git's first line when it refuses, such as when no identity is set.
+   */
+  async createRepository(dir: string, files: Record<string, string>): Promise<void> {
+    await mkdir(dir, { recursive: true });
+    await this.must(dir, ['init', '--quiet', '-b', 'main']);
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(dir, name), text);
+    await this.must(dir, ['add', '--', ...Object.keys(files)]);
+    await this.must(dir, ['commit', '--quiet', '-m', 'Initial commit']);
+  }
+
+  /**
+   * Makes a private GitHub repository named `name` for `dir` with the operator's `gh` login, sets it as `origin` and
+   * pushes. Throws with `gh`'s last line when it refuses.
+   */
+  async publishToGithub(dir: string, name: string): Promise<void> {
+    try {
+      await exec('gh', ['repo', 'create', name, '--private', '--source', dir, '--remote', 'origin', '--push'], {
+        encoding: 'utf8',
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: CLONE_TIMEOUT_MS,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
+    } catch (error) {
       const { stderr } = error as { stderr?: unknown };
       throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
     }

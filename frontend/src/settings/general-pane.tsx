@@ -18,18 +18,20 @@ import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
 import { LanguageSection } from './language-section';
 import { MaintenanceSection } from './maintenance-section';
 
-/** The sections a link may name after `#`: the page scrolls to it once drawn. */
-export const GENERAL_SECTIONS = [
-  '#display',
-  '#language',
-  '#handoff',
-  '#chat',
-  '#confirmations',
-  '#notifications',
-  '#screen-reader',
-  '#on-this-machine',
-  '#maintenance',
-];
+/** The sections a link may name after `#`, with their titles: the page scrolls to it once drawn. */
+export const GENERAL_SECTION_LABELS: Record<string, string> = {
+  '#display': 'Display',
+  '#language': 'Language',
+  '#handoff': 'Handoff',
+  '#chat': 'Chat',
+  '#confirmations': 'Confirmations',
+  '#notifications': 'Notifications',
+  '#screen-reader': 'Screen reader',
+  '#on-this-machine': 'On this machine',
+  '#maintenance': 'Maintenance',
+};
+
+export const GENERAL_SECTIONS = Object.keys(GENERAL_SECTION_LABELS);
 
 /** Settings › General: how this browser draws the console, what it does when the agent is done, this machine and its upkeep. */
 export function GeneralPane() {

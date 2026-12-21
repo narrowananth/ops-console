@@ -17,14 +17,18 @@ import {
 } from '@nestjs/common';
 import {
   type Branch,
+  browseFoldersQuerySchema,
   cloneRepoSchema,
   ErrorCode,
+  type FolderBrowse,
   type FolderImport,
   type IssueTracker,
   importFolderSchema,
   importRepoSchema,
   LayoutCommandKind,
   layoutApprovalBodySchema,
+  type NewRepoResult,
+  newRepoSchema,
   PROJECT_FILE_NAME,
   pickFolderSchema,
   type Repo,
@@ -85,6 +89,18 @@ export class ReposController {
   @Post()
   async import(@Body() body: unknown): Promise<{ data: Repo }> {
     return { data: await this.repos.import(parseInput(importRepoSchema, body, 'body').path) };
+  }
+
+  /** The folders inside a folder of this machine, for the command palette's Local folder. */
+  @Get('browse')
+  async browse(@Query() query: unknown): Promise<{ data: FolderBrowse }> {
+    return { data: await this.repos.browse(parseInput(browseFoldersQuerySchema, query, 'query').path) };
+  }
+
+  /** A new repository in the clone folder, imported, and published to GitHub when asked. */
+  @Post('new')
+  async create(@Body() body: unknown): Promise<{ data: NewRepoResult }> {
+    return { data: await this.repos.create(parseInput(newRepoSchema, body, 'body')) };
   }
 
   @Get(':id')

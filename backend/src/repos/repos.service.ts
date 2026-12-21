@@ -1,15 +1,17 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
   applyRepoWorktreeCleanup,
   ErrorCode,
+  type FolderBrowse,
   type FolderImport,
   type IssueTracker,
   isCloneFolderName,
   issueTrackerFromRemote,
   issueTrackerKindOf,
+  type NewRepoResult,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
@@ -231,6 +233,65 @@ export class ReposService implements OnApplicationBootstrap {
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not clone${why}`);
     }
     return this.import(dir);
+  }
+
+  /**
+   * A new repository named `input.name` in the clone folder: a README and a first commit, then imported. With
+   * `publish`, also a private GitHub repository it pushes to; the Repo stays imported when that fails.
+   */
+  async create(input: { name: string; publish: boolean }): Promise<NewRepoResult> {
+    const { clone_folder: folder } = this.settings.get(REPOS_SETTING, reposSettingSchema);
+    if (folder === null) throw validationFailed('Choose a clone folder first');
+    if (!isCloneFolderName(input.name)) {
+      throw validationFailed('A folder name takes letters, digits, dots, dashes and underscores');
+    }
+    const dir = path.join(path.resolve(folder), input.name);
+    if (await isTaken(dir)) throw new ApiError(409, ErrorCode.Duplicate, `${dir} already exists`);
+    try {
+      await this.git.createRepository(dir, { 'README.md': `# ${input.name}\n` });
+    } catch (error) {
+      const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not make the repository${why}`);
+    }
+    let publishError: string | null = null;
+    if (input.publish) {
+      try {
+        await this.git.publishToGithub(dir, input.name);
+      } catch (error) {
+        publishError = `Not published to GitHub${error instanceof GitFailed && error.message ? `: ${error.message}` : ''}`;
+      }
+    }
+    return { repo: await this.import(dir), publish_error: publishError };
+  }
+
+  /**
+   * The folders inside `rawPath` (absolute, or under `~`), by name, each marked when it is a repository's top; hidden
+   * ones left out. 400 for a relative path, 404 for no folder.
+   */
+  async browse(rawPath: string): Promise<FolderBrowse> {
+    const expanded = expandHome(rawPath);
+    if (!path.isAbsolute(expanded)) throw validationFailed('Type a folder from / or ~');
+    const dir = path.resolve(expanded);
+    const names = await readdir(dir, { withFileTypes: true }).catch(() => {
+      throw new ApiError(404, ErrorCode.NotFound, `${dir} is not a folder this machine can read`);
+    });
+    const folders = names.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+    const entries = await Promise.all(
+      folders.map(async (entry) => {
+        const full = path.join(dir, entry.name);
+        const repo = await stat(path.join(full, '.git')).then(
+          () => true,
+          () => false,
+        );
+        return { name: entry.name, path: full, repo };
+      }),
+    );
+    const parent = path.dirname(dir);
+    return {
+      path: dir,
+      parent: parent === dir ? null : parent,
+      entries: entries.sort((left, right) => left.name.localeCompare(right.name)),
+    };
   }
 
   /** Changes the display name, the Repo's own Worktree cleanup, or both. */
