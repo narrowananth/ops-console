@@ -15,6 +15,7 @@ import { Page } from './page';
 import { Sidebar } from './sidebar';
 import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
+import { useWebLinks } from './web-links';
 
 /**
  * A page's code loads when the page opens, so the first screen carries only the shell and the page the operator
@@ -57,6 +58,7 @@ export function Shell() {
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
+  useWebLinks();
   const navigate = useNavigate();
   const toggleTheme = useUi((state) => state.toggleTheme);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));

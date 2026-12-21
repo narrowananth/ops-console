@@ -69,7 +69,7 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   },
   frontend: {
     state: () => ipcRenderer.invoke(FRONTEND_CHANNEL, 'state'),
-    useBundled: () => void ipcRenderer.invoke(FRONTEND_CHANNEL, 'bundled'),
+    restoreBundled: () => void ipcRenderer.invoke(FRONTEND_CHANNEL, 'bundled'),
     choose: () => void ipcRenderer.invoke(FRONTEND_CHANNEL, 'choose'),
   },
   revealWindow(name: string): void {

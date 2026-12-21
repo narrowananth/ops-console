@@ -30,6 +30,7 @@ import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
+import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
 
 function Logo({ size = 28 }: { size?: number }) {
@@ -413,6 +414,7 @@ export function Sidebar() {
       <div className="flex flex-none flex-col gap-3 p-3.5">
         <ResourceNotice collapsed={collapsed} />
         <RunningTasks collapsed={collapsed} />
+        {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
         <SidebarUsage collapsed={collapsed} />
         <RemoteChip collapsed={collapsed} />

@@ -256,7 +256,7 @@ main{max-width:34rem;padding:2rem}code{font-size:12px}button{font:inherit;paddin
 </head><body><main role="alert"><h1 style="font-size:1.15rem">Custom frontend unavailable</h1><p>${escapeHtml(detail)}</p>
 <p><code>${escapeHtml(where)}</code></p>
 <button type="button" onclick="location.reload()">Try again</button>
-<button type="button" onclick="window.opsConsoleDesktop?.frontend?.useBundled()">Use bundled frontend</button>
+<button type="button" onclick="window.opsConsoleDesktop?.frontend?.restoreBundled()">Use bundled frontend</button>
 </main></body></html>`;
 }
 

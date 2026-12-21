@@ -1,9 +1,4 @@
-import type {
-  DesktopCliState,
-  DesktopFrontendState,
-  DesktopUpdateState,
-  ReleaseChannel,
-} from '@ops-console/shared';
+import type { DesktopCliState, DesktopFrontendState, DesktopUpdateState, ReleaseChannel } from '@ops-console/shared';
 
 /**
  * What the desktop app adds to a console page: `window.opsConsoleDesktop`. A browser tab has none. Parts after `signIn`
@@ -28,19 +23,21 @@ export type DesktopBridge = {
     download: () => Promise<DesktopUpdateState>;
     /** Quits and installs the downloaded update; the app opens again on it. */
     install: () => void;
-    /** Moves the Desktop app to `channel`; `allowDowngrade` lets Stable take an older build than a nightly. */
-    setChannel: (channel: ReleaseChannel, allowDowngrade?: boolean) => Promise<DesktopUpdateState>;
+    /** Moves the Desktop app to `channel` and checks it at once; a build of the other track may be older. */
+    setChannel: (channel: ReleaseChannel) => Promise<DesktopUpdateState>;
   };
-  /** Settings › About › Add to PATH. */
+  /** Settings › About › ops-console command: its link, Remove, and Add to PATH. */
   cli?: {
     state: () => Promise<DesktopCliState>;
+    install: () => Promise<DesktopCliState>;
+    remove: () => Promise<DesktopCliState>;
     addToPath: () => Promise<DesktopCliState>;
-    removeFromPath: () => Promise<DesktopCliState>;
   };
-  /** The Custom frontend this window shows, and the way back to the daemon's own. */
+  /** The Custom frontend this window shows, the way back to the daemon's own, and the picker. */
   frontend?: {
     state: () => Promise<DesktopFrontendState>;
-    useBundled: () => void;
+    restoreBundled: () => void;
+    choose: () => void;
   };
   /** Brings the app window this page opened under `name` (a Session window) to the front. */
   revealWindow?: (name: string) => void;

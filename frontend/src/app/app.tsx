@@ -9,6 +9,7 @@ import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
 import { PairPage } from '../remote/pair-page';
+import { CrashBoundary } from './crash-screen';
 import { Shell } from './shell';
 import { type Theme, useUi } from './ui-store';
 
@@ -149,7 +150,9 @@ export function App() {
   }, [theme]);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
-      <Gate />
+      <CrashBoundary>
+        <Gate />
+      </CrashBoundary>
       <TipLayer />
     </div>
   );

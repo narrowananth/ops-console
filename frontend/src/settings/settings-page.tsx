@@ -14,13 +14,13 @@ import { useScopes } from '../lib/remote-queries';
 import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
+import { AboutPane } from './about-pane';
 import { ArchivePane } from './archive-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
-import { AboutPane } from './about-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
 

@@ -1,7 +1,9 @@
 import {
   type AdminAccessChange,
+  AGENT_CLI_AUTO_UPDATE,
   type Agent,
   type AgentAccountsSetting,
+  type AgentCliId,
   ApprovalStatus,
   type AwsSsoProfile,
   accountListSchema,
@@ -9,6 +11,7 @@ import {
   addedAccountSchema,
   adminAccessSchema,
   agentAccountsSettingSchema,
+  agentClisSchema,
   agentModelSchema,
   agentRunSchema,
   alertDetailSchema,
@@ -57,6 +60,7 @@ import {
   healthChecksSettingSchema,
   healthOverviewSchema,
   healthSchema,
+  type InstallUpdate,
   type KeybindingRule,
   type KeybindingSave,
   keybindingsStateSchema,
@@ -94,6 +98,7 @@ import {
   type QuestionAnswers,
   questionRequestSchema,
   queuedMessageSchema,
+  type ReleaseChannel,
   RemovedRepoSessions,
   type Repo,
   type ReposSetting,
@@ -233,21 +238,73 @@ export function useUpdates() {
   });
 }
 
-/** Check now: asks GitHub for the newest release. */
+/** Check now: asks for the newest release of the console's track, and of `channel` too for Update track. */
 export function useCheckUpdates() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => apiSend('POST', '/updates/checks', {}, updatesBody),
+    mutationFn: (channel?: ReleaseChannel) =>
+      apiSend('POST', '/updates/checks', channel ? { channel } : {}, updatesBody),
     onSuccess: (state) => client.setQueryData(queryKeys.updates, state),
   });
 }
 
-/** Installs the newest release now, or once no agent run is going; the console then restarts on it. */
+/**
+ * Installs now (the runs going stop and carry on after the restart), or once no agent run is going: the track's newest,
+ * another track's, or an exact version; the console then restarts on it.
+ */
 export function useInstallUpdate() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (when: UpdateWhen) => apiSend('POST', '/updates', { when }, updatesBody),
+    mutationFn: (asked: UpdateWhen | InstallUpdate) =>
+      apiSend('POST', '/updates', typeof asked === 'string' ? { when: asked } : asked, updatesBody),
     onSuccess: (state) => client.setQueryData(queryKeys.updates, state),
+  });
+}
+
+/** Settings › General › Maintenance › Carry on runs after a restart. */
+export function useContinueAfterRestart() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { continue_after_restart: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.updates }),
+  });
+}
+
+const agentClisBody = z.object({ data: agentClisSchema });
+
+/** The agents' CLIs: versions, the newest ones, how each updates. */
+export function useAgentClis() {
+  return useQuery({
+    queryKey: queryKeys.agentClis,
+    queryFn: () => apiGet('/updates/agent-clis', agentClisBody).then((body) => body.data),
+    enabled: sessionToken() !== null,
+    retry: false,
+  });
+}
+
+export function useCheckAgentClis() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/updates/agent-clis/checks', {}, agentClisBody).then((body) => body.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.agentClis, state),
+  });
+}
+
+/** Starts one CLI's Update; its outcome arrives with `agent_clis.changed`. */
+export function useUpdateAgentCli() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: AgentCliId) => apiSend('POST', `/updates/agent-clis/${id}`, {}, agentClisBody).then((b) => b.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.agentClis, state),
+  });
+}
+
+/** Settings › About › Update agent CLIs automatically. */
+export function useAgentCliAutoUpdate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_AUTO_UPDATE]: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
   });
 }
 
