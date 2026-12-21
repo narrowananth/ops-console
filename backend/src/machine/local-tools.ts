@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +10,7 @@ import {
   ErrorCode,
   LOCAL_TOOL_IDS,
   type LocalTool,
+  type LocalToolCommand,
   type LocalToolId,
   type LocalToolItem,
   PROGRAM_IDS,
@@ -21,11 +22,15 @@ import { readListeners } from '../common/listeners';
 import { defaultShell, execProgram, findOnPath, killTree, spawnProgram } from '../common/platform';
 import { STORE, type Store } from '../db/store';
 import { powershell } from '../processes/powershell';
+import { installAwsCli } from './aws-cli';
 import {
   download,
   type InstallRoute,
+  installCommands,
   installRelease,
   installRoute,
+  type LinuxSystem,
+  linuxManager,
   type SystemManager,
   USER_PATH_SCRIPT,
   userBinDir,
@@ -110,6 +115,8 @@ export interface LocalToolsHost {
   listeners(): Promise<Listener[]>;
   /** Where nginx keeps its logs: Homebrew's folders on macOS, Apple silicon's first; `/var/log/nginx` on Linux. */
   nginxLogFolders: readonly string[];
+  /** Linux's `/etc/os-release`, which names the distribution; empty where there is none. */
+  osRelease?(): Promise<string>;
 }
 
 /** Reads `lsof -F pcn`: a `p` line starts a process, `c` names its command, each `n` is `address:port`. */
@@ -197,6 +204,15 @@ export class MachineHost implements LocalToolsHost {
     }
   }
 
+  async osRelease(): Promise<string> {
+    if (this.platform !== 'linux') return '';
+    for (const file of ['/etc/os-release', '/usr/lib/os-release']) {
+      const text = await readFile(file, 'utf8').catch(() => null);
+      if (text !== null) return text;
+    }
+    return '';
+  }
+
   async exec(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = CHECK_MS): Promise<string> {
     try {
       const { stdout, stderr } = await execProgram(file, args, { env, timeout: timeoutMs, maxBuffer: 1024 * 1024 });
@@ -234,8 +250,19 @@ export class MachineHost implements LocalToolsHost {
     if (route.kind === 'system') {
       // `sudo` is the console's own, first on this PATH: it asks nothing. apt's package lists may be missing or stale.
       const sudo = (args: string[]) => this.stream('sudo', args, env, onOutput, INSTALL_MS, SUDO_MISSING);
+      if (route.manager === 'pacman') return sudo(['pacman', '-S', '--needed', '--noconfirm', ...route.pkgs]);
       if (route.manager === 'apt-get') await sudo(['apt-get', 'update']);
-      return sudo([route.manager, 'install', '-y', route.pkg]);
+      return sudo([route.manager, 'install', '-y', ...route.pkgs]);
+    }
+    if (route.kind === 'aws-cli') {
+      return installAwsCli({
+        arch: process.arch,
+        home: os.homedir(),
+        binDir: userBinDir(this.platform),
+        download,
+        run: (file, args) => this.stream(file, args, env, onOutput, INSTALL_MS, `${file} is missing`),
+        onOutput,
+      });
     }
     if (route.kind === 'release') {
       const binDir = userBinDir(this.platform);
@@ -404,8 +431,11 @@ const PROBES: Record<LocalToolId, Probe> = {
 
 const isTool = (id: LocalToolId) => (LOCAL_TOOL_IDS as readonly string[]).includes(id);
 
+/** How this machine installs each program: the console's route, and the commands the operator can run instead. */
+type Routes = { route: (id: LocalToolId) => InstallRoute; commands: (id: LocalToolId) => LocalToolCommand[] };
+
 /** A program's row before anything is known about it; `route` is how this OS installs it. */
-function blank(id: LocalToolId, found: boolean, route: InstallRoute): LocalTool {
+function blank(id: LocalToolId, found: boolean, route: InstallRoute, commands: LocalToolCommand[]): LocalTool {
   const probe = PROBES[id];
   const installable = route.kind !== 'manual';
   return {
@@ -420,6 +450,8 @@ function blank(id: LocalToolId, found: boolean, route: InstallRoute): LocalTool 
     used_by: (probe.usedBy ?? []).map((connector) => CONNECTOR_NAMES[connector]),
     installable,
     hint: route.kind === 'manual' ? route.hint : null,
+    queued: false,
+    commands,
     output: [],
     install_failed: false,
   };
@@ -470,14 +502,21 @@ export class LocalToolsScanner {
   }
 
   private async routeOn(id: LocalToolId, searchPath: string): Promise<InstallRoute> {
-    return (await this.routes(searchPath))(id);
+    return (await this.routes(searchPath)).route(id);
   }
 
-  /** The route of each program, from what the login PATH holds: Homebrew, and apt-get or dnf for the console's `sudo`. */
-  private async routes(searchPath: string): Promise<(id: LocalToolId) => InstallRoute> {
+  /**
+   * The route of each program, from what the login PATH holds: Homebrew, and the distribution's package manager for the
+   * console's `sudo`; and the commands for this OS, CPU and distribution.
+   */
+  private async routes(searchPath: string): Promise<Routes> {
+    const { platform } = this.host;
     const brew = (await onPath('brew', searchPath)) !== null;
-    const system = await systemManager(this.host.platform, searchPath);
-    return (id) => installRoute(id, this.host.platform, brew, process.arch, system);
+    const linux = await linuxSystem(platform, searchPath, (await this.host.osRelease?.()) ?? '');
+    return {
+      route: (id) => installRoute(id, platform, brew, process.arch, linux),
+      commands: (id) => installCommands(id, platform, process.arch, linux.manager),
+    };
   }
 
   async hasHomebrew(): Promise<boolean> {
@@ -495,14 +534,14 @@ export class LocalToolsScanner {
     id: LocalToolId,
     searchPath: string,
     env: NodeJS.ProcessEnv,
-    routes: (id: LocalToolId) => InstallRoute,
+    routes: Routes,
   ): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);
-    const route = routes(id);
-    if (!bin) return blank(id, false, route);
-    const tool = blank(id, true, route);
+    const [route, commands] = [routes.route(id), routes.commands(id)];
+    if (!bin) return blank(id, false, route, commands);
+    const tool = blank(id, true, route, commands);
     try {
       tool.version = version(await this.host.exec(bin, probe.versionArgs, env, limit));
     } catch (error) {
@@ -554,6 +593,8 @@ export class LocalToolsService implements OnApplicationBootstrap {
   /** Installing or waiting to, in the order asked. */
   private readonly installing = new Set<LocalToolId>();
   private readonly queue: LocalToolId[] = [];
+  /** The one being installed now; the rest of `installing` wait in `queue`. */
+  private running: LocalToolId | null = null;
   private draining = false;
   /** Homebrew's last lines, for the program it installs and for each whose install failed. */
   private readonly output = new Map<LocalToolId, OutputTail>();
@@ -644,6 +685,8 @@ export class LocalToolsService implements OnApplicationBootstrap {
   private async installOne(id: LocalToolId): Promise<void> {
     const tail = new OutputTail();
     this.output.set(id, tail);
+    this.running = id;
+    this.changed(id);
     let failure: string | null = null;
     try {
       await this.scanner.install(id, (text) => {
@@ -663,6 +706,7 @@ export class LocalToolsService implements OnApplicationBootstrap {
       this.failed.set(id, `install failed: ${(tail.lastError ?? firstLine(failure)).slice(0, 160)}`);
     }
     this.installing.delete(id);
+    this.running = null;
     this.changed(id);
   }
 
@@ -675,7 +719,8 @@ export class LocalToolsService implements OnApplicationBootstrap {
   private view(tools: LocalTool[]): LocalTool[] {
     return tools.map((tool) => ({
       ...tool,
-      installing: this.installing.has(tool.id),
+      installing: this.running === tool.id,
+      queued: this.installing.has(tool.id) && this.running !== tool.id,
       detail: this.failed.get(tool.id) ?? tool.detail,
       output: this.output.get(tool.id)?.lines ?? [],
       install_failed: this.failed.has(tool.id),
@@ -752,11 +797,15 @@ export function pathWithUsualFolders(platform: string, env: NodeJS.ProcessEnv): 
 }
 
 /**
- * The Linux package manager the console's `sudo` can run: apt-get, else dnf, on the login PATH, while Administrator
- * access is on; null otherwise and off Linux.
+ * The package manager of this Linux distribution, named by `/etc/os-release`, else the first of apt-get, dnf and pacman on
+ * the login PATH; and whether the console's `sudo` can run it: Administrator access is on and the manager is there.
  */
-export async function systemManager(platform: string, searchPath: string): Promise<SystemManager | null> {
-  if (platform !== 'linux' || adminBin() === null) return null;
-  if ((await onPath('apt-get', searchPath)) !== null) return 'apt-get';
-  return (await onPath('dnf', searchPath)) !== null ? 'dnf' : null;
+export async function linuxSystem(platform: string, searchPath: string, osRelease: string): Promise<LinuxSystem> {
+  if (platform !== 'linux') return { manager: null, sudo: false };
+  const named = linuxManager(osRelease);
+  const candidates: SystemManager[] = named === null ? ['apt-get', 'dnf', 'pacman'] : [named];
+  for (const manager of candidates) {
+    if ((await onPath(manager, searchPath)) !== null) return { manager, sudo: adminBin() !== null };
+  }
+  return { manager: named, sudo: false };
 }
