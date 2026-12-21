@@ -505,6 +505,12 @@ opens only loopback pages in it.
 One tab of the Browser panel in a popup window of the operator's own browser, with the toolbar and the page. The panel
 shows a placeholder for that tab until the window closes.
 
+**Session window**:
+One Session in a window of its own, with no sidebar, opened by Open in a window in the Session's header: a popup in a
+browser, an app window in the Desktop app. The Sessions page shows a stand-in for that Session until the window closes.
+A link in it to another page opens in the window that opened it.
+_Avoid_: pop-out, detached Session
+
 **Inspector**:
 One tab's Chrome DevTools, docked in the Browser panel (under the page or beside it) or in a popup window of the operator's
 own browser, opened by Inspect. It reads and edits the tab's page through the daemon, which passes DevTools' own requests
@@ -939,3 +945,14 @@ A 30-second, one-use credential a Paired device swaps its Device token for, to o
 
 **Session token**:
 The per-start credential in the runtime file. Accepted only on the daemon's own port, never on the Remote port.
+
+**Desktop app**:
+The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
+through the installed command if needed, opens Desktop links, has native menus and updates itself from GitHub Releases.
+It holds no daemon of its own (ADR 0016).
+_Avoid_: Electron app, desktop client
+
+**Desktop link**:
+An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
+machine.
+_Avoid_: deep link, protocol link

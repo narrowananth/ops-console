@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readDesktopLink } from '@ops-console/shared';
 import { expect, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
@@ -33,6 +34,13 @@ test('Remote access: turn on This network, pair a device by typed code, it sees 
   await page.getByRole('button', { name: 'Make code' }).click();
   await expect(page.getByRole('img', { name: 'QR code of the pairing link' })).toBeVisible();
   const code = (await page.locator('code', { hasText: /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{2}$/ }).textContent()) ?? '';
+  // The desktop app's link carries the same pairing link.
+  const link = (await page.locator('code', { hasText: '/pair#code=' }).textContent()) ?? '';
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy desktop link' }).click();
+  const desktopLink = await page.evaluate(() => navigator.clipboard.readText());
+  expect(desktopLink).toMatch(/^ops-console:\/\/pair\?url=/);
+  expect(readDesktopLink(desktopLink)).toEqual({ kind: 'pair', url: link });
 
   // Another device: its own browser context, on the Remote port's address, with nothing stored.
   const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });

@@ -10,6 +10,7 @@ import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-address
 import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
+import { useOpenRequests } from './open-requests';
 import { Page } from './page';
 import { Sidebar } from './sidebar';
 import { useUi } from './ui-store';
@@ -55,6 +56,7 @@ export function Shell() {
   useHealthAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
+  useOpenRequests();
   const navigate = useNavigate();
   const toggleTheme = useUi((state) => state.toggleTheme);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));

@@ -24,7 +24,7 @@ import { PageStage } from './page-stage';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
 import { Toolbar } from './toolbar';
-import { usePopOuts } from './use-pop-outs';
+import { browserWindowPath, usePopOuts } from './use-pop-outs';
 
 /** The Browser panel's size: its width until the operator drags it, its narrowest, and the room the conversation keeps. */
 export const BROWSER_PANEL = { key: 'workspace.session-browser-width', initial: 640, narrowest: 360, keep: 360 };
@@ -62,7 +62,7 @@ export function BrowserPanel({
   const [clearing, setClearing] = useState(false);
   // The tab in pick mode: leaving it for another tab ends the mode.
   const [pickTab, setPickTab] = useState<string | null>(null);
-  const windows = usePopOuts();
+  const windows = usePopOuts('ops-console-tab-');
 
   const tabs = state.data?.tabs ?? [];
   const active = tabs.find((tab) => tab.id === picked) ?? tabs[0];
@@ -102,7 +102,7 @@ export function BrowserPanel({
     if (!active) return;
     setRefused(null);
     if (windows.out.has(active.id)) windows.show(active.id);
-    else if (!windows.open(sessionId, active.id))
+    else if (!windows.open(active.id, browserWindowPath(sessionId, active.id)))
       setRefused('The browser blocked the window. Allow pop-ups for this page.');
   };
 

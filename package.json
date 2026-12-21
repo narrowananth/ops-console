@@ -16,6 +16,8 @@
     "db:generate": "pnpm --filter @ops-console/backend db:generate",
     "devtools-frontend": "node scripts/devtools-frontend.mjs",
     "package": "node scripts/package.mjs",
+    "desktop": "pnpm --filter @ops-console/desktop start",
+    "desktop:package": "pnpm --filter @ops-console/desktop package",
     "site": "node site/build.mjs"
   },
   "devDependencies": {

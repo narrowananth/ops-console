@@ -1,16 +1,17 @@
-import { GitHost, type PullRequestDetail } from '@ops-console/shared';
+import { GitHost, type PullRequestDetail, pullRequestPagePath, sessionPagePath } from '@ops-console/shared';
 import type { HostRefs } from '../components/ui/markdown-parse';
 
-/** The address of a Session on the Sessions page. */
-export const sessionPath = (sessionId: string) => `/sessions?${new URLSearchParams({ session: sessionId })}`;
+/** The address of a Session on the Sessions page. The desktop app's links open the same address. */
+export const sessionPath = (sessionId: string) => sessionPagePath(sessionId);
 
 /** The address of one message in a Session: the Sessions page opens the Session with that message in view. */
-export const messageLink = (sessionId: string, messageId: string) =>
-  `/sessions?${new URLSearchParams({ session: sessionId, message: messageId })}`;
+export const messageLink = (sessionId: string, messageId: string) => sessionPagePath(sessionId, messageId);
 
 /** The address of a pull request in an imported Repo, on the Pull requests page. */
-export const pullRequestPath = (repoId: string, number: number) =>
-  `/pull-requests?${new URLSearchParams({ pr: `${repoId}/${number}` })}`;
+export const pullRequestPath = pullRequestPagePath;
+
+/** A Session's own window, with no sidebar: one Session per window. */
+export const sessionWindowPath = (sessionId: string) => `/session-window/${encodeURIComponent(sessionId)}`;
 
 /** The Monitor address of an Alert. */
 export const alertPath = (alertId: string) => `/monitor?${new URLSearchParams({ alert: alertId })}`;

@@ -4,13 +4,14 @@ const WINDOW_FEATURES = 'popup=yes,width=1280,height=860';
 const CLOSED_CHECK_MS = 500;
 
 /** The address of a tab's own window. It names the Session and the tab; the token stays in local storage. */
-const browserWindowPath = (sessionId: string, tabId: string) => `/browser-window/${sessionId}/${tabId}`;
+export const browserWindowPath = (sessionId: string, tabId: string) => `/browser-window/${sessionId}/${tabId}`;
 
 /**
- * The tabs of this panel that sit in a window of their own. A window has no event for its closing, so it is checked
- * twice a second while one is open. Naming the window by its tab makes a second open reuse the first.
+ * The things this page shows that sit in a window of their own, by key: a browser tab, or a Session. A window has no
+ * event for its closing, so it is checked twice a second while one is open. Naming the window `<prefix><key>` makes a
+ * second open reuse the first.
  */
-export function usePopOuts() {
+export function usePopOuts(prefix: string) {
   const windows = useRef(new Map<string, Window>());
   const [out, setOut] = useState<ReadonlySet<string>>(new Set());
 
@@ -25,23 +26,26 @@ export function usePopOuts() {
     return () => clearInterval(timer);
   }, [out]);
 
-  /** Opens the tab in a window; false when the browser refused to. */
-  const open = useCallback((sessionId: string, tabId: string): boolean => {
-    const opened = window.open(browserWindowPath(sessionId, tabId), `ops-console-tab-${tabId}`, WINDOW_FEATURES);
-    if (!opened) return false;
-    windows.current.set(tabId, opened);
-    setOut((now) => new Set(now).add(tabId));
-    return true;
-  }, []);
+  /** Opens `address` in the key's window; false when the browser refused to. */
+  const open = useCallback(
+    (key: string, address: string): boolean => {
+      const opened = window.open(address, `${prefix}${key}`, WINDOW_FEATURES);
+      if (!opened) return false;
+      windows.current.set(key, opened);
+      setOut((now) => new Set(now).add(key));
+      return true;
+    },
+    [prefix],
+  );
 
-  const show = useCallback((tabId: string) => windows.current.get(tabId)?.focus(), []);
+  const show = useCallback((key: string) => windows.current.get(key)?.focus(), []);
 
-  const bringBack = useCallback((tabId: string) => {
-    windows.current.get(tabId)?.close();
-    windows.current.delete(tabId);
+  const bringBack = useCallback((key: string) => {
+    windows.current.get(key)?.close();
+    windows.current.delete(key);
     setOut((now) => {
       const next = new Set(now);
-      next.delete(tabId);
+      next.delete(key);
       return next;
     });
   }, []);
