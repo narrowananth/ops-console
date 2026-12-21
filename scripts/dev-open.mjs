@@ -12,4 +12,13 @@ try {
   console.error('The backend is not running. Run `pnpm dev` first.');
   process.exit(1);
 }
-execFileSync('open', [`http://127.0.0.1:4555/#token=${token}`]);
+const address = `http://127.0.0.1:4555/#token=${token}`;
+try {
+  execFileSync('open', [address], { stdio: ['ignore', 'ignore', 'pipe'] });
+} catch (error) {
+  // macOS's -600 means the default browser could not take the address, as while it relaunches to update.
+  const reason = String(error.stderr ?? '').match(/error (-?\d+)/)?.[1];
+  console.error(`The browser did not open${reason ? ` (macOS error ${reason})` : ''}. Open this address yourself:`);
+  console.error(address);
+  process.exit(1);
+}
