@@ -46,6 +46,7 @@ import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionCommands } from './session-commands';
+import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
 import { SessionGroups } from './session-groups';
 import { SessionGroupsController } from './session-groups.controller';
@@ -102,6 +103,7 @@ export class AgentModule {
         Transcripts,
         TurnCheckpoints,
         SessionForks,
+        SessionFanOut,
         SideChats,
         SessionCommands,
         Attachments,

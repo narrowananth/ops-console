@@ -23,7 +23,8 @@ import { PaperClip } from '../components/ui/attachment-viewer';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useFollowUpBehavior } from '../lib/follow-up';
-import { useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
+import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
+import { modelShortName } from '../lib/model-names';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
@@ -35,6 +36,7 @@ import { GoalRow } from './goal-row';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
+import { takesSeveralModels, useModelSelection } from './model-selection';
 import type { MessageEditorHandle } from './message-editor';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
@@ -108,6 +110,10 @@ export function SessionComposer({
 }) {
   const id = session.id;
   const send = useSendMessage(id);
+  const fanOut = useFanOut(id);
+  // The models Shift picked for a new Repo Session's first message (t3code's multiple-model send).
+  const [several, setSeveral] = useModelSelection(id);
+  const fanning = takesSeveralModels(session) && several !== null && several.length > 1 ? several : null;
   const startSideChat = useStartSideChat(id);
   const sideChats =
     (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
@@ -290,6 +296,28 @@ export function SessionComposer({
       }, refused);
       return true;
     }
+    if (fanning) {
+      const skill = message.skill ? { skill: message.skill } : {};
+      fanOut.mutateAsync({ text: outgoingText, models: fanning, ...skill }).then(({ started }) => {
+        const failed = started.filter((one) => one.session_id === null);
+        const others = started.filter((one) => one.session_id !== null && one.session_id !== id).length;
+        if (failed.length === started.length) return refused();
+        sent();
+        // The models that could not start stay picked, and the words come back for them.
+        setSeveral(failed.length > 1 ? failed.map((one) => one.model) : null);
+        if (failed.length > 0) putBack(typed);
+        setNote({
+          text: [
+            others > 0 ? `Started ${others} more ${others === 1 ? 'Session' : 'Sessions'} in the background.` : '',
+            ...failed.map((one) => `${modelShortName(one.model, [])} did not start: ${one.error ?? 'unknown error'}`),
+          ]
+            .filter(Boolean)
+            .join(' '),
+          tone: failed.length > 0 ? 'warning' : 'info',
+        });
+      }, refused);
+      return true;
+    }
     send.mutateAsync({ text: outgoingText, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
     return true;
   };
@@ -379,7 +407,8 @@ export function SessionComposer({
   });
 
   const busy =
-    send.isPending || startSideChat.isPending || queue.queue.isPending || queue.steer.isPending || queue.edit.isPending;
+    send.isPending ||
+    fanOut.isPending || startSideChat.isPending || queue.queue.isPending || queue.steer.isPending || queue.edit.isPending;
   const resumable = empty && held && !edit;
   const sendLabel = edit
     ? 'Update queued message'
@@ -517,7 +546,10 @@ export function SessionComposer({
           }
           toolbar={
             <>
-              <ComposerSettings session={session} />
+              <ComposerSettings
+                session={session}
+                several={takesSeveralModels(session) ? { selected: several, onChange: setSeveral } : undefined}
+              />
               <PlayRun sessionId={id} />
               {running && <StopRun sessionId={id} round />}
               {edit && (

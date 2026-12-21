@@ -503,8 +503,11 @@ export const queuedMessageSchema = z.object({
 
 export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 
+/** The longest message the operator may send, its files' list, cited passages and review comments included (t3code). */
+export const MESSAGE_MAX_CHARS = 120_000;
+
 /** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
-export const followUpBodySchema = z.object({ text: z.string().trim().min(1) });
+export const followUpBodySchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS) });
 
 /** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
 export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
@@ -599,7 +602,7 @@ export const sideChatSchema = z.object({
 export type SideChat = z.infer<typeof sideChatSchema>;
 
 /** `POST /sessions/:id/side-chats`: a side chat, sending `text` when given. */
-export const createSideChatSchema = z.object({ text: z.string().trim().min(1).optional() }).strict();
+export const createSideChatSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS).optional() }).strict();
 
 /** `/side <question>` or `/btw <question>`: the question, or null for any other message; `''` for a bare command. */
 export function sideChatCommand(text: string): string | null {
@@ -948,7 +951,32 @@ export type PlanBody = z.infer<typeof planBodySchema>;
  * A message the operator sends, or the edit of their last one: the text with its attached files listed in it
  * (`withAttachments`), and the skill picked from the menu.
  */
-export const sendMessageSchema = z.object({ text: z.string().trim().min(1), skill: skillRefSchema.optional() });
+export const sendMessageSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MESSAGE_MAX_CHARS, `A message holds at most ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`),
+  skill: skillRefSchema.optional(),
+});
+
+/**
+ * `POST /sessions/:id/fan-out`: a new Repo Session's first message sent to several models, one Session and worktree
+ * each (docs/specs/multiple-model-send.md).
+ */
+export const fanOutSchema = sendMessageSchema.extend({
+  models: z
+    .array(modelIdSchema)
+    .min(2)
+    .refine((models) => new Set(models).size === models.length, 'each model once'),
+});
+
+export type FanOutInput = z.infer<typeof fanOutSchema>;
+
+/** What each picked model became: the Session it runs in, or why it could not start. */
+export type FanOutResult = {
+  started: { model: ModelId; session_id: string | null; error: string | null }[];
+};
 
 /** One question of an Agent question. */
 export const agentQuestionSchema = z.object({

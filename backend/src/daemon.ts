@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { type DynamicModule, type INestApplication, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter } from '@nestjs/platform-express';
+import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import { API_PREFIX, WS_PATH } from '@ops-console/shared';
 import type Database from 'better-sqlite3';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -156,6 +156,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return app.close();
     });
     app.setGlobalPrefix(API_PREFIX);
+    // A message may hold 120,000 characters (MESSAGE_MAX_CHARS), past the parser's 100 kB default.
+    (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
     app.use(requestSpans(spans));
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
