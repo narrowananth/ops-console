@@ -125,10 +125,11 @@ describe('settle', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
+    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
     await until(
-      () => read(daemon, id),
-      (session) => session.state === 'working',
-      'the run to start',
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the run to reach Claude Code',
     );
     const busy = await api(daemon).post(`/sessions/${id}/settle`);
     expect(busy.status).toBe(409);
@@ -227,10 +228,11 @@ describe('snooze', () => {
       { text: 'On it.' },
     );
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
+    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
     await until(
-      () => read(daemon, id),
-      (session) => session.state === 'working',
-      'the run to start',
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the run to reach Claude Code',
     );
     // A snoozed Session keeps working.
     expect((await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) })).status).toBe(200);
@@ -265,10 +267,11 @@ describe('snooze', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { executionError: 'boom' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
+    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
     await until(
-      () => read(daemon, id),
-      (session) => session.state === 'working',
-      'the run to start',
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the run to reach Claude Code',
     );
     await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) });
     held.open();
@@ -319,10 +322,11 @@ describe('archive', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
+    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
     await until(
-      () => read(daemon, id),
-      (session) => session.state === 'working',
-      'the run to start',
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the run to reach Claude Code',
     );
     await api(daemon).post(`/sessions/${id}/queue`, { text: 'next' });
     expect((await api(daemon).post(`/sessions/${id}/archive`)).status).toBe(200);

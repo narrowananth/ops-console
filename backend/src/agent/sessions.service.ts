@@ -75,10 +75,15 @@ export type NewSession = {
   sideChatOf?: string;
 };
 
+/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
+type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
+const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
+
 /**
  * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
  * messages, oldest first.
  */
+
 export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], queued: QueuedMessage[] = []): Session {
   return {
     id: row.id,
@@ -285,8 +290,11 @@ export class SessionsService {
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
     const queued = this.queuedOf(rows.map((row) => row.id));
+    const links = this.linksOf(rows);
     return toPage(
-      rows.map((row) => this.view(row, pulls.get(row.id), queued.get(row.id) ?? [])),
+      rows.map((row) =>
+        this.view(row, pulls.get(row.id) ?? [], queued.get(row.id) ?? [], links.get(row.id) ?? noLinks()),
+      ),
       query.limit,
       (row) => `${archived ? row.archived_at : row.last_active_at}|${row.id}`,
     );
@@ -360,12 +368,12 @@ export class SessionsService {
     row: SessionRow,
     pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
     queued: QueuedMessage[] = this.queuedFor(row.id),
+    links: SessionLinks = this.linksOf([row]).get(row.id) ?? noLinks(),
   ): Session {
     return {
       ...toSession(row, pullRequests, queued),
       last_error: this.failures.get(row.id) ?? null,
-      ...this.spawnLinks(row),
-      ...this.sideChatLinks(row),
+      ...links,
     };
   }
 
@@ -506,55 +514,71 @@ export class SessionsService {
     });
   }
 
-  /** The Session that started this one and the Sessions this one started, with where each stands. */
-  /** A side chat's Session, and a Session's side chats, oldest first (docs/specs/side-chats.md). */
-  private sideChatLinks(row: SessionRow): Pick<Session, 'side_chat_of' | 'side_chats'> {
-    const parent =
-      row.sideChatOf === null
-        ? null
-        : (this.store.db
-            .select({ id: sessions.id, title: sessions.title })
-            .from(sessions)
-            .where(eq(sessions.id, row.sideChatOf))
-            .get() ?? null);
-    const children = this.store.db
-      .select({ id: sessions.id, title: sessions.title, state: sessions.state, runStartedAt: sessions.runStartedAt })
-      .from(sessions)
-      .where(eq(sessions.sideChatOf, row.id))
-      .orderBy(sessions.createdAt)
-      .all();
-    return {
-      side_chat_of: parent,
-      side_chats: children.map((child) => ({
-        id: child.id,
-        title: child.title,
-        state: child.state,
-        used: child.runStartedAt !== null,
-      })),
-    };
-  }
-
   /** The Side chats of a Session, oldest first. */
   sideChatsOf(id: string): SessionRow[] {
     return this.store.db.select().from(sessions).where(eq(sessions.sideChatOf, id)).orderBy(sessions.createdAt).all();
   }
 
-  private spawnLinks(row: SessionRow): Pick<Session, 'spawned_by' | 'spawned'> {
-    const parent =
-      row.spawnedBySessionId === null
-        ? null
-        : this.store.db.select().from(sessions).where(eq(sessions.id, row.spawnedBySessionId)).get();
+  /**
+   * For each Session, the Session that spawned it and those it spawned, with where each stands, and its side chats'
+   * Session and its own side chats (docs/specs/side-chats.md); a Session with none has no entry. A fixed number of
+   * reads however many Sessions.
+   */
+  private linksOf(rows: SessionRow[]): Map<string, SessionLinks> {
+    const ids = rows.map((row) => row.id);
+    const parentIds = rows.flatMap((row) => [row.spawnedBySessionId, row.sideChatOf].filter((id) => id !== null));
+    const parents = new Map(
+      this.store.db
+        .select({ id: sessions.id, title: sessions.title })
+        .from(sessions)
+        .where(inArray(sessions.id, parentIds))
+        .all()
+        .map((parent) => [parent.id, parent]),
+    );
     const children = this.store.db
       .select({ row: sessions, repoName: repos.name })
       .from(sessions)
       .leftJoin(repos, eq(repos.id, sessions.repoId))
-      .where(eq(sessions.spawnedBySessionId, row.id))
+      .where(inArray(sessions.spawnedBySessionId, ids))
+      .orderBy(sessions.createdAt)
+      .all();
+    const sideChats = this.store.db
+      .select({
+        id: sessions.id,
+        title: sessions.title,
+        state: sessions.state,
+        runStartedAt: sessions.runStartedAt,
+        sideChatOf: sessions.sideChatOf,
+      })
+      .from(sessions)
+      .where(inArray(sessions.sideChatOf, ids))
       .orderBy(sessions.createdAt)
       .all();
     const pulls = this.pullRequestsOf(children.map(({ row: child }) => child.id));
-    return {
-      spawned_by: parent ? { id: parent.id, title: parent.title } : null,
-      spawned: children.map(({ row: child, repoName }) => ({
+    const links = new Map<string, SessionLinks>();
+    const own = (id: string): SessionLinks => {
+      const found = links.get(id) ?? noLinks();
+      links.set(id, found);
+      return found;
+    };
+    for (const row of rows) {
+      const spawnedBy = row.spawnedBySessionId === null ? undefined : parents.get(row.spawnedBySessionId);
+      if (spawnedBy) own(row.id).spawned_by = spawnedBy;
+      const chatOf = row.sideChatOf === null ? undefined : parents.get(row.sideChatOf);
+      if (chatOf) own(row.id).side_chat_of = chatOf;
+    }
+    for (const chat of sideChats) {
+      if (chat.sideChatOf === null) continue;
+      own(chat.sideChatOf).side_chats.push({
+        id: chat.id,
+        title: chat.title,
+        state: chat.state,
+        used: chat.runStartedAt !== null,
+      });
+    }
+    for (const { row: child, repoName } of children) {
+      if (child.spawnedBySessionId === null) continue;
+      own(child.spawnedBySessionId).spawned.push({
         id: child.id,
         title: child.title,
         call_id: child.spawnCallId,
@@ -563,8 +587,9 @@ export class SessionsService {
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
-      })),
-    };
+      });
+    }
+    return links;
   }
 
   /** Model, effort, Access mode and interaction mode apply from the Session's next run. */

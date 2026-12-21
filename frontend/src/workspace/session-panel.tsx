@@ -1,4 +1,5 @@
 import {
+  ErrorCode,
   type LocalServer,
   PrChecks,
   type PrState,
@@ -10,6 +11,7 @@ import {
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isRunning, SUBAGENT_WORD, SubagentAvatar, WithSubagentCard } from '../agents/subagent-look';
+import { ActionIcon } from '../components/ui/action-icon';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
@@ -32,6 +34,8 @@ import {
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
+import { ApiError } from '../lib/api';
+import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
 import { wantsMainView } from './side-chats';
@@ -179,6 +183,57 @@ const Section = ({ label, children }: { label?: string; children: ReactNode }) =
     {children}
   </div>
 );
+
+/**
+ * The Session Repo's Actions, its own and its `ops-console.json`'s, each a row that runs it as a Session process and
+ * opens the Terminals. An invalid file shows its error in one line.
+ */
+function ActionList({ sessionId, onRan }: { sessionId: string; onRan: () => void }) {
+  const actions = useSessionActions(sessionId);
+  const run = useRunAction(sessionId);
+  const list = actions.data?.actions ?? [];
+  // A Session the daemon no longer has is gone from the page in a moment; nothing to say here.
+  const failed = actions.isError && !(actions.error instanceof ApiError && actions.error.code === ErrorCode.NotFound);
+  if (actions.isPending || (list.length === 0 && !actions.data?.error && !failed)) return null;
+  return (
+    <Section label="Actions">
+      {failed && (
+        <p role="alert" className="m-0 px-3 pb-1 text-xs text-accent-700">
+          Could not read the Actions: {actions.error?.message}
+        </p>
+      )}
+      {actions.data?.error && (
+        <p role="alert" className="m-0 px-3 pb-1 text-xs text-warn">
+          ops-console.json is invalid: {actions.data.error}
+        </p>
+      )}
+      {list.map((action) => (
+        <Row
+          key={action.id}
+          icon={<ActionIcon icon={action.icon} />}
+          disabled={run.isPending}
+          label={`Run ${action.name}`}
+          title={`${action.command}\nRuns as a Session process · script.${action.id}.run`}
+          onClick={() => run.mutate(action.id, { onSuccess: onRan })}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{action.name}</span>
+            <span className="block truncate text-xs text-neutral-600">
+              {action.source === 'repo' ? 'This Repo' : 'ops-console.json'}
+              {action.run_on_worktree_create ? ' · setup' : ''}
+              {action.run_on_settle ? ' · on settle' : ''}
+            </span>
+          </span>
+        </Row>
+      ))}
+      {run.isError && (
+        <p role="alert" className="m-0 px-3 pb-1 text-xs text-accent-700">
+          {run.error.message}
+        </p>
+      )}
+    </Section>
+  );
+}
 
 /** Rows shown before "Show N more". */
 const OUTPUT_FILES_SHOWN = 5;
@@ -624,6 +679,14 @@ export function SessionPanel({
               </Row>
             ))}
           </Section>
+        )}
+        {hasBrowser && session.repo_id !== null && session.pr_number === null && (
+          <ActionList
+            sessionId={session.id}
+            onRan={() => {
+              if (!terminalsOpen) onOpen('terminal');
+            }}
+          />
         )}
         {openedRepos.length > 0 && (
           <Section label="Repos">

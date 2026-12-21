@@ -50,7 +50,8 @@ export function SessionsPage() {
           onGone={() => setAddress({ session: null }, { replace: true })}
           onPopOut={() => popOut(sessionId)}
         />
-        <OpenSessionAnnouncer key={sessionId} sessionId={sessionId} />
+        {/* Its own key: two siblings sharing one key make React keep stale copies of the Session view. */}
+        <OpenSessionAnnouncer key={`announce:${sessionId}`} sessionId={sessionId} />
       </>
     );
   }

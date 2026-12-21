@@ -56,6 +56,7 @@ import { useStored } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
+import { ActionCommands } from './action-commands';
 import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
@@ -596,6 +597,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // Only the last thing the operator asked can be edited and run again, or deleted.
   return (
     <BrowserLinksProvider value={hasBrowser ? openInBrowser : null}>
+      {hasBrowser && session.repo_id !== null && session.pr_number === null && (
+        <ActionCommands sessionId={session.id} onRan={() => setTerminalsOpen(true)} />
+      )}
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex items-center gap-2.5 border-b border-line px-6 py-2.5">
           <span className="flex-none text-sm text-neutral-700">{repo ? `${repo.name} /` : 'No Repo /'}</span>

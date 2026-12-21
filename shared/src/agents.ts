@@ -641,7 +641,10 @@ export const sessionSchema = z.object({
     compact: z.boolean().default(false),
   }),
   /** The goal the agent works toward across turns; null with none. */
-  goal: z.lazy(() => sessionGoalSchema).nullable().default(null),
+  goal: z
+    .lazy(() => sessionGoalSchema)
+    .nullable()
+    .default(null),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */

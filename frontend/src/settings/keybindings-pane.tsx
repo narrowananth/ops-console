@@ -3,9 +3,11 @@ import {
   KEYBINDING_COMMANDS,
   type KeybindingCommand,
   type KeybindingRule,
+  mergeActions,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   sameKeybindingRule,
+  scriptRunCommand,
   unknownWhenVariables,
 } from '@ops-console/shared';
 import { type KeyboardEvent, useState } from 'react';
@@ -13,7 +15,7 @@ import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { commandLabel, conflictLabels, formatShortcut, shortcutFromEvent } from '../keybindings/match';
-import { useKeybindings, useRemoveKeybinding, useSaveKeybinding } from '../lib/queries';
+import { useKeybindings, useRemoveKeybinding, useRepos, useSaveKeybinding } from '../lib/queries';
 import { ascending } from '../lib/sort';
 
 type Row = {
@@ -30,7 +32,11 @@ type Row = {
 const MAC = /mac|iphone|ipad/i.test(navigator.platform);
 
 /** One row per rule in force, then a row for each command with none, so search finds it and it can be given one. */
-export function keybindingRows(rules: readonly KeybindingRule[]): Row[] {
+export function keybindingRows(
+  rules: readonly KeybindingRule[],
+  /** `script.<id>.run` of every Repo's Actions, so each can be given a shortcut. */
+  actionCommands: readonly KeybindingCommand[] = [],
+): Row[] {
   const rows: Row[] = rules.map((rule, index) => {
     const defaults = DEFAULT_KEYBINDINGS.filter((one) => one.command === rule.command);
     const isDefault = defaults.some((one) => sameKeybindingRule(one, rule));
@@ -49,7 +55,7 @@ export function keybindingRows(rules: readonly KeybindingRule[]): Row[] {
     };
   });
   const bound = new Set(rules.map((rule) => rule.command));
-  for (const command of KEYBINDING_COMMANDS) {
+  for (const command of [...KEYBINDING_COMMANDS, ...new Set(actionCommands)]) {
     if (!bound.has(command))
       rows.push({ id: `none:${command}`, command, rule: null, source: 'Default', unassigned: true, fallback: null });
   }
@@ -80,11 +86,15 @@ export function matchesSearch(row: Row, query: string): boolean {
 /** Settings › Keybindings: every command, its shortcut and when it applies, saved to `keybindings.json`. */
 export function KeybindingsPane() {
   const keybindings = useKeybindings();
+  const repos = useRepos();
   const [query, setQuery] = useState('');
   if (keybindings.isPending) return <Empty>Reading the keybindings…</Empty>;
   if (keybindings.isError) return <Empty>Could not read the keybindings: {keybindings.error.message}</Empty>;
   const { rules, issues, path } = keybindings.data.data;
-  const rows = keybindingRows(rules).filter((row) => matchesSearch(row, query));
+  const actionCommands = (repos.data?.data ?? []).flatMap((repo) =>
+    mergeActions(repo.actions, repo.project_file.scripts).map((action) => scriptRunCommand(action.id)),
+  );
+  const rows = keybindingRows(rules, actionCommands).filter((row) => matchesSearch(row, query));
   return (
     <div>
       <Section

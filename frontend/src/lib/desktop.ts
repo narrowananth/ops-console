@@ -50,6 +50,8 @@ export type DesktopBridge = {
   setNotificationBadge?: (badge: { count: number; image: string | null }) => Promise<void>;
   /** Calls `listener` when the app cleared the badge; returns the way to stop. */
   onNotificationBadgeClear?: (listener: () => void) => () => void;
+  /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
+  systemLocales?: () => unknown;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

@@ -12,6 +12,7 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SYSTEM_LOCALES_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -97,6 +98,10 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
     const handler = () => listener();
     ipcRenderer.on(NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  /** The OS's interface languages, most preferred first, and its regional locale for dates and times. */
+  systemLocales(): unknown {
+    return ipcRenderer.sendSync(SYSTEM_LOCALES_CHANNEL);
   },
 });
 

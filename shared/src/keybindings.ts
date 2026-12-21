@@ -87,13 +87,28 @@ export const KEYBINDING_COMMANDS = [
   'pullRequest.copyNumber',
   'editor.openFavorite',
 ] as const;
-export type KeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
+export type FixedKeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
+
+/** Runs an Action of the Session's Repo by its id (docs/specs/repo-project-file.md), as t3code's `script.<id>.run`. */
+export type ScriptRunCommand = `script.${string}.run`;
+
+export type KeybindingCommand = FixedKeybindingCommand | ScriptRunCommand;
+
+/** An Action's id is at most 24 lowercase letters, digits and dashes, starting with a letter or digit. */
+export const SCRIPT_RUN_COMMAND = /^script\.([a-z0-9][a-z0-9-]{0,23})\.run$/;
+
+export const isScriptRunCommand = (command: string): command is ScriptRunCommand => SCRIPT_RUN_COMMAND.test(command);
+
+export const scriptRunCommand = (actionId: string): ScriptRunCommand => `script.${actionId}.run`;
+
+/** The Action id a `script.<id>.run` command names; null for any other command. */
+export const actionIdOfCommand = (command: string): string | null => SCRIPT_RUN_COMMAND.exec(command)?.[1] ?? null;
 
 const jumpLabels = <C extends string>(commands: readonly C[], what: string) =>
   Object.fromEntries(commands.map((command, index) => [command, `${what} ${index + 1}`])) as Record<C, string>;
 
 /** What each command does, as Settings › Keybindings names it. */
-export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
+export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> = {
   'workspace.focusNext': 'Focus next area',
   'workspace.focusPrevious': 'Focus previous area',
   'sidebar.toggle': 'Toggle sidebar',
@@ -154,6 +169,14 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'editor.openFavorite': 'Open the Session in your editor',
 };
 
+/** What a command does, as Settings › Keybindings names it; an Action's command names its id. */
+export function keybindingCommandLabel(command: KeybindingCommand): string {
+  const actionId = actionIdOfCommand(command);
+  return actionId === null
+    ? KEYBINDING_COMMAND_LABELS[command as FixedKeybindingCommand]
+    : `Run the ${actionId} Action`;
+}
+
 /** The conditions a `when` clause can name. Any other name is false. */
 export const KEYBINDING_WHEN_VARIABLES = [
   'terminalFocus',
@@ -184,7 +207,13 @@ export const KEYBINDINGS_FILE = 'keybindings.json';
 
 export const keybindingRuleSchema = z.object({
   key: z.string().trim().min(1).max(MAX_KEYBINDING_KEY_LENGTH),
-  command: z.enum(KEYBINDING_COMMANDS),
+  command: z.union([
+    z.enum(KEYBINDING_COMMANDS),
+    z.custom<ScriptRunCommand>(
+      (value) => typeof value === 'string' && isScriptRunCommand(value),
+      'a command the console has, or script.<action id>.run',
+    ),
+  ]),
   when: z.string().trim().min(1).max(MAX_KEYBINDING_WHEN_LENGTH).optional(),
 });
 export type KeybindingRule = z.infer<typeof keybindingRuleSchema>;

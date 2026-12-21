@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "言語と時刻",
+  "language": "言語",
+  "languageHint": "システムの既定はブラウザーまたは OS の言語に従います。",
+  "systemDefault": "システムの既定",
+  "resetLanguage": "言語を既定に戻す",
+  "timeFormat": "時刻の形式",
+  "timeFormatHint": "システムの既定はブラウザーまたは OS の時計の設定に従います。",
+  "twelveHour": "12 時間制",
+  "twentyFourHour": "24 時間制",
+  "resetTimeFormat": "時刻の形式を既定に戻す",
+  "reset": "リセット",
+  "preview": "現在: {time}",
+  "machineTranslated": "この言語は機械翻訳されており、レビュー待ちです。一部の表現が不自然な場合があります。"
+}

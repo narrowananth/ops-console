@@ -57,6 +57,10 @@ export enum ErrorCode {
   ModelExists = 'model_exists',
   /** A signal to the daemon itself, or to a process the daemon did not start. */
   NotConsoleProcess = 'not_console_process',
+  /** A Repo's `worktreeLayout` command waits for the operator to approve its exact text. */
+  LayoutApprovalRequired = 'layout_approval_required',
+  /** A Repo's `ops-console.json` cannot be read; the message names the first error. */
+  ProjectFileInvalid = 'project_file_invalid',
 }
 
 export const errorBodySchema = z.object({

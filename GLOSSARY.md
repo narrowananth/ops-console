@@ -684,6 +684,29 @@ A command the daemon runs for a Session as the operator, in the Session worktree
 database, a test watch, a shell. The operator starts it, or the agent does with `start_process`. It runs until stopped,
 the Session is deleted or the daemon exits, and shows in the Terminals dock.
 
+**Project file**:
+A Repo's checked-in `ops-console.json`, t3code's `t3.json` under the console's name: the Repo's Actions, how a Session
+worktree is checked out (sparse patterns, submodules, a Worktree layout), its icon, and repositories an import of its
+folder leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions never run it.
+_Avoid_: t3.json, project config
+
+**Action**:
+A named command of a Repo, from its Project file or kept for it in the console, that runs as a Session process in the
+Session's worktree: from the Session panel, the Terminals dock's script menu or its `script.<id>.run` keybinding.
+_Avoid_: project script, task
+
+**Setup script**:
+The first Action marked `runOnWorktreeCreate`: it starts when the console makes a Session worktree. With `async: false`
+the Session's first run waits for it.
+
+**Settle script**:
+The first Action marked `runOnSettle`: it runs in the worktree each time the Session settles, after the Actions marked
+`stopOnSettle` stop. One at a time across the console.
+
+**Worktree layout**:
+A Project file's own `create` and `remove` commands that make and take away a Session worktree in place of the console.
+Each runs only once the operator approved its exact text on this machine.
+
 **Terminals dock**:
 The panel under a Session's conversation and Browser panel for its Session processes, laid out as an editor's terminal
 panel. One bar of icons holds the selected process's name and state, New terminal (with a menu of scripts and folders), Split,
@@ -1164,3 +1187,20 @@ _Avoid_: Electron app, desktop client
 An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
 machine.
 _Avoid_: deep link, protocol link
+
+**Interface language**:
+The language the console's own text is in: English, or one of the ten others t3code ships (German, Spanish, French,
+Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish, Simplified Chinese). Each browser keeps its own choice
+in Settings › General › Language. System default follows the OS's languages in the Desktop app and the browser's
+elsewhere. What the agent writes, and names such as a Repo's or a Connection's, stay as they are.
+_Avoid_: locale (for the setting), translation
+
+**Message catalog**:
+The interface text for one language, kept by area: the English source in the code, and a file per area for each other
+language. A message missing from a catalog shows in English. Catalogs other than English are machine translated and
+flagged for review until a speaker checks them.
+_Avoid_: strings file, dictionary
+
+**Time format**:
+The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
+browser. Times use the host's regional settings even when the Interface language is another.
