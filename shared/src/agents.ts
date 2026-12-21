@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
-import { skillRefSchema } from './skills';
 import { SettledBy } from './session-lifecycle';
+import { skillRefSchema } from './skills';
 
 export enum SessionKind {
   Repo = 'repo',
@@ -515,7 +515,12 @@ export const sessionSchema = z.object({
    * What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), the warm start, plan mode, and how
    * a Steer reaches its running turn: `native` in the turn, `restart` by stopping the run and starting it with the message.
    */
-  supports: z.object({ edit: z.boolean(), warm: z.boolean(), steer: z.enum(['native', 'restart']), plan: z.boolean().default(false) }),
+  supports: z.object({
+    edit: z.boolean(),
+    warm: z.boolean(),
+    steer: z.enum(['native', 'restart']),
+    plan: z.boolean().default(false),
+  }),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -1134,7 +1139,12 @@ export const accountSettingsSchema = z.object({
 
 export type AccountSettings = z.infer<typeof accountSettingsSchema>;
 
-export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = { program: null, check_timeout_s: null, variables: [], models: [] };
+export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
+  program: null,
+  check_timeout_s: null,
+  variables: [],
+  models: [],
+};
 
 export const claudeAccountSchema = z.object({
   /** Program, Check timeout, Custom models and Environment. */
@@ -1188,13 +1198,7 @@ export const accountPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
     program: z.string().trim().min(1).max(1024).nullable().optional(),
-    check_timeout_s: z
-      .number()
-      .int()
-      .min(CHECK_TIMEOUT_MIN_S)
-      .max(CHECK_TIMEOUT_MAX_S)
-      .nullable()
-      .optional(),
+    check_timeout_s: z.number().int().min(CHECK_TIMEOUT_MIN_S).max(CHECK_TIMEOUT_MAX_S).nullable().optional(),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), 'nothing to change');
 

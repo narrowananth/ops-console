@@ -19,7 +19,7 @@ export function SlowBox({ detail, run }: { detail: RunDetail; run: AgentRun }) {
     ['Also', slow.also],
     ['Suggest', slow.suggestion],
   ];
-  const error = [stop, queue.queue, queue.sendNow].find((one) => one.isError)?.error;
+  const error = [stop, queue.steer].find((one) => one.isError)?.error;
   return (
     <section className="mb-5 rounded-xl border border-warn/35 bg-warn/[0.08] p-4">
       <Heading>
@@ -44,11 +44,11 @@ export function SlowBox({ detail, run }: { detail: RunDetail; run: AgentRun }) {
           Stop the run
         </Pill>
         <Pill
-          title="Stops the run, then sends the agent a message to skip the step"
-          disabled={queue.queue.isPending || queue.sendNow.isPending}
-          onClick={() => queue.queue.mutate(SKIP_TEXT, { onSuccess: () => queue.sendNow.mutate() })}
+          title="Steers a message into the running turn telling the agent to skip the step"
+          disabled={queue.steer.isPending}
+          onClick={() => queue.steer.mutate(SKIP_TEXT)}
         >
-          Stop and tell the agent to skip it
+          Tell the agent to skip it
         </Pill>
       </div>
       {error && (

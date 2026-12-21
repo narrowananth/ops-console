@@ -99,7 +99,16 @@ export class AccountsController {
     const added = custom.flatMap((one): AgentModel[] =>
       ids.has(one.id) || !one.accountIds.some((id) => signedInIds.has(id))
         ? []
-        : [{ id: one.id, agent: one.agent, name: one.name, efforts: one.efforts, custom: true, account_ids: one.accountIds }],
+        : [
+            {
+              id: one.id,
+              agent: one.agent,
+              name: one.name,
+              efforts: one.efforts,
+              custom: true,
+              account_ids: one.accountIds,
+            },
+          ],
     );
     const order = (agent: Agent) => AGENT_DRIVERS_SUPPORTED.indexOf(agent);
     return { data: [...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent)) };

@@ -48,6 +48,7 @@ import {
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
+  followUpSchema,
   foundDatabaseListSchema,
   HEALTH_CHECKS_DEFAULT,
   type HealthArea,
@@ -92,6 +93,7 @@ import {
   pushedSessionSchema,
   type QuestionAnswers,
   questionRequestSchema,
+  queuedMessageSchema,
   RemovedRepoSessions,
   type Repo,
   type ReposSetting,
@@ -1282,32 +1284,48 @@ export function useRetryRuns() {
 /** The message queued behind a Session's run: queue it, take it back, or send it now. */
 export function useRunQueue(sessionId: string) {
   const client = useQueryClient();
-  const settled = () => void client.invalidateQueries({ queryKey: queryKeys.sessions });
+  const settled = () => {
+    void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+  };
+  const followUp = z.object({ data: followUpSchema });
   return {
+    /** Queue: the message waits at the end of the Session's queue; with no run going the oldest starts. */
     queue: useMutation({
-      mutationFn: (text: string) =>
-        apiSend('PUT', `/sessions/${sessionId}/queue`, { text }, z.object({ data: z.object({ queued: z.boolean() }) })),
-      // The queued note shows at once; the read after the call confirms it.
-      onMutate: (text) => {
-        client.setQueryData<Session[]>(queryKeys.sessions, (list) =>
-          list?.map((session) => (session.id === sessionId ? { ...session, queued_message: text } : session)),
-        );
-      },
-      onSettled: () => {
-        settled();
-        void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
-      },
-    }),
-    takeBack: useMutation({
-      mutationFn: () => apiSend('DELETE', `/sessions/${sessionId}/queue`, undefined, z.undefined()),
+      mutationFn: (text: string) => apiSend('POST', `/sessions/${sessionId}/queue`, { text }, followUp),
       onSettled: settled,
     }),
+    /** Steer: into the running turn, or queued with the reason when the turn cannot take it. */
+    steer: useMutation({
+      mutationFn: (text: string) => apiSend('POST', `/sessions/${sessionId}/steer`, { text }, followUp),
+      onSettled: settled,
+    }),
+    /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
     sendNow: useMutation({
-      mutationFn: () => apiSend('POST', `/sessions/${sessionId}/queue/send`, undefined, z.undefined()),
-      onSettled: () => {
-        settled();
-        void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
-      },
+      mutationFn: (messageId: string) =>
+        apiSend('POST', `/sessions/${sessionId}/queue/${messageId}/send`, undefined, followUp),
+      onSettled: settled,
+    }),
+    /** Removes one Queued message. */
+    takeBack: useMutation({
+      mutationFn: (messageId: string) =>
+        apiSend('DELETE', `/sessions/${sessionId}/queue/${messageId}`, undefined, z.undefined()),
+      onSettled: settled,
+    }),
+    edit: useMutation({
+      mutationFn: ({ messageId, text }: { messageId: string; text: string }) =>
+        apiSend(
+          'PATCH',
+          `/sessions/${sessionId}/queue/${messageId}`,
+          { text },
+          z.object({ data: queuedMessageSchema }),
+        ),
+      onSettled: settled,
+    }),
+    /** Resume on a held queue: the oldest Queued message starts. */
+    resume: useMutation({
+      mutationFn: () => apiSend('POST', `/sessions/${sessionId}/queue/resume`, undefined, z.undefined()),
+      onSettled: settled,
     }),
   };
 }

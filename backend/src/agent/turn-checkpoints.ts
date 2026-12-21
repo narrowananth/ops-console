@@ -297,7 +297,8 @@ function toCheckpoint(row: CheckpointRow): SessionCheckpoint {
   };
 }
 
-const sum = (files: ChangedFile[], key: 'additions' | 'deletions') => files.reduce((total, file) => total + file[key], 0);
+const sum = (files: ChangedFile[], key: 'additions' | 'deletions') =>
+  files.reduce((total, file) => total + file[key], 0);
 
 /** The real path of a folder, or of its nearest existing parent with the rest appended: a folder may not exist yet. */
 async function resolved(folder: string): Promise<string> {

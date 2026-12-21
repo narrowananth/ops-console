@@ -46,7 +46,8 @@ async function fakeDaemon() {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(value === undefined ? undefined : JSON.stringify(value));
       };
-      if (request.headers.authorization !== 'Bearer t0ken') return send(401, { error: { code: 'unauthorized', message: 'no' } });
+      if (request.headers.authorization !== 'Bearer t0ken')
+        return send(401, { error: { code: 'unauthorized', message: 'no' } });
       const key = `${request.method} ${request.url}`;
       if (key === 'GET /api/health') return send(200, { data: { status: 'ok', version: '1.0.0', started_at: '' } });
       if (key === 'GET /api/remote-access') return send(200, { data: view() });
@@ -59,7 +60,8 @@ async function fakeDaemon() {
         return send(200, { data: view() });
       }
       if (key === 'POST /api/pairing-codes') {
-        if (mode === 'off') return send(409, { error: { code: 'remote_access_off', message: 'Turn on Remote access first' } });
+        if (mode === 'off')
+          return send(409, { error: { code: 'remote_access_off', message: 'Turn on Remote access first' } });
         const scopes = ['read', ...(body as { scopes: string[] }).scopes];
         return send(201, {
           data: {
@@ -127,7 +129,15 @@ describe('ops-console remote, pair and devices', () => {
     expect((await cli(daemon.dataDir, ['pair'])).stderr).toContain('Turn on Remote access first');
 
     await cli(daemon.dataDir, ['remote', 'lan']);
-    const result = await cli(daemon.dataDir, ['pair', '--scope', 'sessions', '--scope', 'terminal', '--name', 'Laptop']);
+    const result = await cli(daemon.dataDir, [
+      'pair',
+      '--scope',
+      'sessions',
+      '--scope',
+      'terminal',
+      '--name',
+      'Laptop',
+    ]);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('█');
     expect(result.stdout).toContain('code     K7QF-M2XP-9H');

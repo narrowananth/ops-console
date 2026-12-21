@@ -1,5 +1,12 @@
 import type { Repo } from '@ops-console/shared';
-import { type EditedMessage, type Message, type Session, SessionState, type SkillRef } from '@ops-console/shared';
+import {
+  type EditedMessage,
+  FollowUpBehavior,
+  type Message,
+  type Session,
+  SessionState,
+  type SkillRef,
+} from '@ops-console/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
@@ -29,7 +36,7 @@ const inField = (element: Element | null) =>
   element instanceof HTMLElement && (element.isContentEditable || element.matches('input, textarea, select'));
 
 /** What the last edit or delete did to the files, until the operator closes it or sends again. */
-export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'revert_error'>; deleted: boolean };
+export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'unrestored'>; deleted: boolean };
 
 /**
  * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
@@ -80,14 +87,15 @@ export function SessionComposer({
     session.state === SessionState.Working ||
     session.state === SessionState.WaitingApproval ||
     session.state === SessionState.WaitingInput;
-  const queued = session.queued_message;
+  const queued = session.queued_messages;
+  const [followUp] = useStored('ops-console:follow-up', z.enum(FollowUpBehavior), FollowUpBehavior.Steer);
   const message = outgoing(draft);
   const { empty, uploading } = message;
   const [question] = useQuestions(id).data ?? [];
   // The box empties at the click; a message the daemon refused comes back, in front of anything typed since.
   const putBack = (typed: string) => setText((now) => (now.trim() === '' ? typed : `${typed}\n\n${now}`));
-  const submit = () => {
-    if (empty || queued !== null || uploading) return;
+  const submit = (opposite = false) => {
+    if (empty || uploading) return;
     onSent();
     const typed = text;
     const sentPicks = elements.picks;
@@ -108,7 +116,9 @@ export function SessionComposer({
       setCarried(sentCarried);
     };
     if (running) {
-      queue.queue.mutateAsync(message.text).then(sent, refused);
+      // Enter does the browser's Follow-up behaviour, mod+Enter the other (t3code's composer).
+      const steer = (followUp === FollowUpBehavior.Steer) !== opposite;
+      (steer ? queue.steer : queue.queue).mutateAsync(message.text).then(sent, refused);
       return;
     }
     send.mutateAsync({ text: message.text, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
@@ -131,24 +141,26 @@ export function SessionComposer({
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
       {/* The queued message sits on the box's top edge; the box, drawn after it, covers its lower rim. */}
       <div className="flex flex-col">
-        {queued !== null && (
+        {queued.map((one) => (
           <QueuedNote
-            text={queued}
+            key={one.id}
+            text={one.text}
             held={!running}
             sending={queue.sendNow.isPending}
-            onSendNow={() => queue.sendNow.mutate()}
+            onSendNow={() => queue.sendNow.mutate(one.id)}
             sessionId={id}
+            messageId={one.id}
             onCancel={() => {
               // The message comes back as the operator wrote it: the files it listed are attached again, and the
               // elements it carried wait beside the box, instead of the list of paths showing in the text.
-              const back = unpackMessage(queued);
+              const back = unpackMessage(one.text);
               attachments.restore(listedAsSaved(back.files));
               setCarried((now) => [...now, ...back.picks]);
               setText((current) => (current.trim() === '' ? back.text : `${back.text}\n\n${current}`));
-              queue.takeBack.mutate();
+              queue.takeBack.mutate(one.id);
             }}
           />
-        )}
+        ))}
         <MessageBox
           session={session}
           repos={repos}
@@ -159,7 +171,7 @@ export function SessionComposer({
           takesPicks={takesPicks}
           placeholder={
             question
-              ? 'Answer the question above. A message typed here sends when the run ends.'
+              ? 'Answer the question above. A message typed here waits in the queue.'
               : running
                 ? 'The agent is working. Type the next message: it sends when the run ends.'
                 : 'Ask anything. @ files, $ skills, / commands, & repos'
@@ -182,16 +194,18 @@ export function SessionComposer({
               {(!running || !empty) && (
                 <button
                   type="button"
-                  aria-label={running ? 'Queue' : 'Send'}
+                  aria-label={running ? (followUp === FollowUpBehavior.Steer ? 'Steer' : 'Queue') : 'Send'}
                   title={
                     running
-                      ? 'The agent is working. The message waits and sends when the run ends.'
+                      ? followUp === FollowUpBehavior.Steer
+                        ? 'The agent is working. Enter steers this into the running turn; mod+Enter queues it.'
+                        : 'The agent is working. Enter queues this for when the turn ends; mod+Enter steers it in.'
                       : uploading
                         ? 'Waiting for the attached files to upload'
                         : 'Enter sends. Shift+Enter adds a new line.'
                   }
-                  disabled={empty || queued !== null || uploading || send.isPending || queue.queue.isPending}
-                  onClick={submit}
+                  disabled={empty || uploading || send.isPending || queue.queue.isPending || queue.steer.isPending}
+                  onClick={() => submit()}
                   className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
                 >
                   <svg
@@ -289,9 +303,11 @@ function QueuedNote({
   sending,
   onSendNow,
   sessionId,
+  messageId,
   onCancel,
 }: {
   text: string;
+  messageId: string;
   /** The operator stopped the run, so the message waits for Send now. */
   held: boolean;
   sending: boolean;
@@ -340,6 +356,7 @@ function QueuedNote({
           </button>
           <DeleteQueued
             sessionId={sessionId}
+            messageId={messageId}
             button={(open) => (
               <button
                 type="button"
@@ -380,19 +397,22 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
     <div
       role="status"
       className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
-        reverted ? 'border-line bg-card text-neutral-700' : 'border-accent-200 bg-accent-100 text-accent-900'
+        result.unrestored.length === 0
+          ? 'border-line bg-card text-neutral-700'
+          : 'border-accent-200 bg-accent-100 text-accent-900'
       }`}
     >
       <span className="min-w-0 flex-1">
         {reverted === null
           ? deleted
-            ? `Files not put back: ${result.revert_error}. The prompt is deleted; the files stay as they are.`
-            : `Files not put back: ${result.revert_error}. The edited message ran on the files as they are.`
+            ? 'Prompt deleted. The files stay as they are.'
+            : 'The edited message runs on the files as they are.'
           : reverted.files.length === 0
             ? deleted
               ? 'Prompt deleted. No files to put back.'
               : 'No files to put back. The edited message runs again.'
             : `Put back ${reverted.files.length} ${reverted.files.length === 1 ? 'file' : 'files'} (+${reverted.insertions} −${reverted.deletions}): ${reverted.files.join(', ')}`}
+        {result.unrestored.length > 0 && ` Not put back, no checkpoint holds them: ${result.unrestored.join(', ')}.`}
       </span>
       <button
         type="button"

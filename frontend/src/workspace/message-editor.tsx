@@ -43,7 +43,8 @@ type Props = {
   onPasteMessage?: (text: string) => boolean;
   /** The text of what was just copied or cut from the box. */
   onCopyText?: (text: string) => void;
-  onSubmit: () => void;
+  /** `opposite`: mod+Enter, which does the other of Steer and Queue while the agent works. */
+  onSubmit: (opposite?: boolean) => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
   /** The × on an attached file's chip: the file leaves the message. */
@@ -283,7 +284,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           event.preventDefault();
           if (event.shiftKey) document.execCommand('insertLineBreak');
-          else onSubmit();
+          else onSubmit(event.metaKey || event.ctrlKey);
         }}
         className="block max-h-[50vh] min-h-28 w-full overflow-y-auto px-4 pt-3.5 pb-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-text outline-none"
       />

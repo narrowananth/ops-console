@@ -293,10 +293,10 @@ test('a slow run opens to its stage, where the time went and why, and offers a w
   await expect(page.getByRole('heading', { name: /^Steps/ })).toBeVisible();
   await expect(page.getByText('pnpm test backend', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Stop and tell the agent to skip it' }).click();
+  await page.getByRole('button', { name: 'Tell the agent to skip it' }).click();
   await expect
-    .poll(() => calls.filter((call) => call.path.includes('/queue')).map((call) => `${call.method} ${call.path}`))
-    .toEqual(['PUT /api/sessions/slow/queue', 'POST /api/sessions/slow/queue/send']);
+    .poll(() => calls.filter((call) => call.path.includes('/steer')).map((call) => `${call.method} ${call.path}`))
+    .toEqual(['POST /api/sessions/slow/steer']);
 });
 
 test('a failed run says what happened, why and what to do, and Retry carries on', async ({ page }) => {

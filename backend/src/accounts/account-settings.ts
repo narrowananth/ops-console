@@ -3,13 +3,13 @@ import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  type AccountSettings,
   AGENT_MODELS,
   AGENT_NAME,
-  type AccountSettings,
   Agent,
   agentOf,
-  EMPTY_ACCOUNT_SETTINGS,
   Effort,
+  EMPTY_ACCOUNT_SETTINGS,
   ErrorCode,
   MODEL_PREFIX,
   modelIdSchema,
@@ -112,11 +112,7 @@ export class AccountSettingsStore {
       if (row.program === null && row.timeout === null) continue;
       Object.assign(of(row.id), { program: row.program, check_timeout_s: row.timeout });
     }
-    for (const row of this.store.db
-      .select()
-      .from(accountVariables)
-      .orderBy(asc(accountVariables.position))
-      .all()) {
+    for (const row of this.store.db.select().from(accountVariables).orderBy(asc(accountVariables.position)).all()) {
       of(row.accountId).variables.push({ name: row.name, secret: row.secret, value: row.secret ? null : row.value });
     }
     for (const row of this.store.db.select().from(accountModels).orderBy(asc(accountModels.position)).all()) {
@@ -207,10 +203,7 @@ export class AccountSettingsStore {
    * Replaces the account's Custom models. Each id is typed as the agent takes it; the console's prefix goes before it
    * where the agent has one. An id shaped like another agent's, or one the agent already offers, is refused.
    */
-  putModels(
-    account: AccountRow,
-    models: { id: string; name: string | null; efforts: Effort[] | null }[],
-  ): void {
+  putModels(account: AccountRow, models: { id: string; name: string | null; efforts: Effort[] | null }[]): void {
     const agent = account.agent;
     const offered = agentEfforts(agent);
     const rows = models.map((model, index) => {

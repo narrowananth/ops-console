@@ -52,7 +52,8 @@ export class CheckpointGit {
     const parents = head === null ? [] : ['-p', head];
     const message = ['-m', `ops-console checkpoint ${ref}`];
     // A folder that matches HEAD exactly reuses HEAD's tree: no file is staged.
-    const clean = head !== null && (await this.read(dir, ['status', '--porcelain', '--untracked-files=all'], NO_LOCKS)) === '';
+    const clean =
+      head !== null && (await this.read(dir, ['status', '--porcelain', '--untracked-files=all'], NO_LOCKS)) === '';
     const tree = clean ? `${head}^{tree}` : await this.snapshotTree(dir, head);
     const commit = (await this.read(dir, ['commit-tree', tree, ...parents, ...message], IDENTITY)).trim();
     await this.read(dir, ['update-ref', ref, commit]);
@@ -61,7 +62,8 @@ export class CheckpointGit {
 
   /** The tree of `dir` as it is now, tracked and untracked files but not ignored ones, written through a spare index. */
   async snapshotTree(dir: string, head?: string | null): Promise<string> {
-    const base = head === undefined ? (await this.try(dir, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']))?.trim() : head;
+    const base =
+      head === undefined ? (await this.try(dir, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']))?.trim() : head;
     const scratch = await mkdtemp(path.join(tmpdir(), 'ops-console-index-'));
     const env = { GIT_INDEX_FILE: path.join(scratch, 'index') };
     try {

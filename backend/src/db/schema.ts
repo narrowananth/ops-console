@@ -178,7 +178,10 @@ export const accountModels = sqliteTable(
     efforts: text(),
     position: integer().notNull(),
   },
-  (table) => [primaryKey({ columns: [table.accountId, table.model] }), index('account_models_model_idx').on(table.model)],
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.model] }),
+    index('account_models_model_idx').on(table.model),
+  ],
 );
 
 /**

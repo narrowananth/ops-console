@@ -9,9 +9,12 @@ import { useRunQueue } from '../lib/queries';
  */
 export function DeleteQueued({
   sessionId,
+  messageId,
   button,
 }: {
   sessionId: string;
+  /** The Queued message to delete. */
+  messageId: string;
   /** Draws the page's own button; `open` asks. */
   button: (open: () => void) => ReactNode;
 }) {
@@ -30,7 +33,7 @@ export function DeleteQueued({
           action="Delete"
           pending={queue.takeBack.isPending}
           error={queue.takeBack.error?.message ?? null}
-          onConfirm={() => queue.takeBack.mutate(undefined, { onSuccess: close })}
+          onConfirm={() => queue.takeBack.mutate(messageId, { onSuccess: close })}
           onCancel={close}
         >
           It will not be sent, and it does not come back into the box. What you have typed since stays.

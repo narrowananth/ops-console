@@ -90,7 +90,9 @@ export function claudeEnv(configDir: ConfigDir): NodeJS.ProcessEnv {
 /** `claudeEnv` with an account's own variables over the daemon's; the config dir stays the account's. */
 export function accountEnv(configDir: ConfigDir, own: Record<string, string>): NodeJS.ProcessEnv {
   const env = claudeEnv(configDir);
-  return Object.keys(own).length === 0 ? env : { ...env, ...own, ...(configDir === null ? {} : { CLAUDE_CONFIG_DIR: configDir }) };
+  return Object.keys(own).length === 0
+    ? env
+    : { ...env, ...own, ...(configDir === null ? {} : { CLAUDE_CONFIG_DIR: configDir }) };
 }
 
 /** `claude mcp get` joins args with spaces, so an arg holding a space comes back split. */
@@ -196,7 +198,11 @@ export class ClaudeCli {
   authLogin(
     configDir: ConfigDir,
     signal: AbortSignal,
-    { openBrowser, timeoutMs, env: own = {} }: { openBrowser: boolean; timeoutMs: number; env?: Record<string, string> },
+    {
+      openBrowser,
+      timeoutMs,
+      env: own = {},
+    }: { openBrowser: boolean; timeoutMs: number; env?: Record<string, string> },
   ): AuthLogin {
     // The CLI runs `$BROWSER <url>` in place of `open`; `true` does nothing.
     const base = accountEnv(configDir, own);

@@ -98,8 +98,7 @@ export function terminalQr(text: string): string {
   qr.make();
   const size = qr.getModuleCount();
   const quiet = 2;
-  const dark = (row: number, col: number) =>
-    row >= 0 && col >= 0 && row < size && col < size && qr.isDark(row, col);
+  const dark = (row: number, col: number) => row >= 0 && col >= 0 && row < size && col < size && qr.isDark(row, col);
   const lines: string[] = [];
   for (let row = -quiet; row < size + quiet; row += 2) {
     let line = '';

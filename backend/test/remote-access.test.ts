@@ -1,6 +1,6 @@
 import { createServer } from 'node:net';
 import { Body, Controller, Get, HttpCode, Module, Post } from '@nestjs/common';
-import { Scope, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import { PairedDeviceState, Scope, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -220,7 +220,10 @@ describe('remote access', () => {
 
     const secret = await request(remote).post('/api/scoped/secret').set(bearer(token)).send({ secret: 'hunter2' });
     expect(secret.status).toBe(403);
-    expect(secret.body.error).toMatchObject({ code: 'secret_needs_https', message: expect.stringContaining('127.0.0.1') });
+    expect(secret.body.error).toMatchObject({
+      code: 'secret_needs_https',
+      message: expect.stringContaining('127.0.0.1'),
+    });
 
     const plain = await request(remote).post('/api/scoped/secret').set(bearer(token)).send({ label: 'x' });
     expect(plain.status).toBe(200);
@@ -244,7 +247,7 @@ describe('remote access', () => {
     daemon.app.get(WsHub).publish({
       event: 'paired_device.changed',
       at: new Date().toISOString(),
-      data: { id: device.id, state: 'active', name: 'again s3cr3t-value-for-masking' },
+      data: { id: device.id, state: PairedDeviceState.Active, name: 'again s3cr3t-value-for-masking' },
     });
     await until(() => events.length > 0, 'the event');
     expect(JSON.stringify(events)).not.toContain('s3cr3t-value-for-masking');
@@ -334,7 +337,9 @@ describe('remote access', () => {
     const remote = await lan(daemon);
     const made = await request(daemon.url).post('/api/pairing-codes').set(local(daemon)).send({ scopes: [] });
     for (let i = 0; i < 10; i++) {
-      const wrong = await request(remote).post('/api/pairings').send({ code: `WRONG-${i}`, name: 'x' });
+      const wrong = await request(remote)
+        .post('/api/pairings')
+        .send({ code: `WRONG-${i}`, name: 'x' });
       expect(wrong.status).toBe(401);
     }
     const right = await request(remote).post('/api/pairings').send({ code: made.body.data.code, name: 'x' });
@@ -381,7 +386,10 @@ describe('remote access over tailscale', () => {
     const daemon = await start(tailscale);
     const port = await freePort();
 
-    const put = await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'tailscale', port });
+    const put = await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'tailscale', port });
     expect(put.status).toBe(200);
     expect(put.body.data).toMatchObject({ mode: 'tailscale', addresses: ['https://devbox.example-tailnet.ts.net'] });
     expect(tailscale.served).toBe(port);

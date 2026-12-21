@@ -1,12 +1,20 @@
-import { AgentRuntime } from '../src/agent/runtime';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Effort, InteractionMode, Model, type QuestionRequest, type WsEvent } from '@ops-console/shared';
+import {
+  AccessMode,
+  Agent,
+  Effort,
+  InteractionMode,
+  Model,
+  type QuestionRequest,
+  type WsEvent,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
+import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -283,7 +291,11 @@ describe('a Codex Session runs on the Codex app-server', () => {
     );
 
     const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'and the tests' });
-    expect(steer.body.data).toMatchObject({ steered: false, queued: true, note: expect.stringContaining('did not take it') });
+    expect(steer.body.data).toMatchObject({
+      steered: false,
+      queued: true,
+      note: expect.stringContaining('did not take it'),
+    });
     expect((await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages).toEqual([
       expect.objectContaining({ id: steer.body.data.id, text: 'and the tests' }),
     ]);
@@ -536,5 +548,4 @@ describe("Codex models come from the account's catalog", () => {
     );
     expect((await replies()).at(-1)?.result).toEqual({ answers: {} });
   });
-
 });

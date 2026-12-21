@@ -60,7 +60,6 @@ import { OutputFiles } from '../output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
-import { SteerInput } from './steer-input';
 import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
 import { claudeQuestion, QUESTION_DISMISSED } from '../questions';
 import { ReachableConnections } from '../reachable-connections';
@@ -87,6 +86,7 @@ import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agen
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
+import { SteerInput } from './steer-input';
 
 /**
  * Claude Code starts a run's MCP servers in the background and lets the model in before they connect; a server

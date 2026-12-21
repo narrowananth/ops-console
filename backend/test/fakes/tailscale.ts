@@ -1,4 +1,9 @@
-import { type ServeHolder, type Tailscale, TailscaleUnavailable, type TailscaleStatus } from '../../src/remote/tailscale';
+import {
+  type ServeHolder,
+  type Tailscale,
+  type TailscaleStatus,
+  TailscaleUnavailable,
+} from '../../src/remote/tailscale';
 
 /** Tests never run the real `tailscale` CLI: a tailnet that is up, with HTTPS and MagicDNS, and nothing served. */
 export class FakeTailscale implements Tailscale {

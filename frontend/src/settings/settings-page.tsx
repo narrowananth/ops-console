@@ -17,8 +17,8 @@ import { ListGroup, useFolded } from '../workspace/list-parts';
 import { ArchivePane } from './archive-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
-import { SessionsSettingsPane } from './sessions-settings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
+import { SessionsSettingsPane } from './sessions-settings-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
 

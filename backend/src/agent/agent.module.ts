@@ -1,6 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { AccountsController } from '../accounts/accounts.controller';
 import { AccountSettingsStore } from '../accounts/account-settings';
+import { AccountsController } from '../accounts/accounts.controller';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
@@ -45,14 +45,14 @@ import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
-import { TurnCheckpoints } from './turn-checkpoints';
 import { SessionKinds } from './session-kinds';
-import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
 import { SessionLifecycle } from './session-lifecycle';
+import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
 import { Transcripts } from './transcripts';
+import { TurnCheckpoints } from './turn-checkpoints';
 
 /**
  * The agent runtime, Sessions, Triggers and Skills, Claude accounts, the Action Log and Approvals. Kind specs register a working

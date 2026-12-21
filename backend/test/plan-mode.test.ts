@@ -138,4 +138,3 @@ describe('planFileName', () => {
     expect(planFileName(`# ${'a'.repeat(400)}`)).toBe(`${'a'.repeat(240)}.md`);
   });
 });
-

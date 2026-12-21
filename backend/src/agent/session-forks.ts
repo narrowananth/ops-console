@@ -42,7 +42,13 @@ export class SessionForks {
     }
     const configDir = this.relay.runDir(source.accountId);
     const label = (server: string) => this.reachable.label(server);
-    const forked = await this.transcripts.fork(source.sdkSessionId, kind.workingDir(source), configDir, messageId, label);
+    const forked = await this.transcripts.fork(
+      source.sdkSessionId,
+      kind.workingDir(source),
+      configDir,
+      messageId,
+      label,
+    );
     if (forked === null) throw new ApiError(404, ErrorCode.NotFound, 'no such response in this session');
     // The prompts the fork keeps: those before the end of the response it is forked from.
     const said = await this.transcripts.messages(
@@ -53,7 +59,10 @@ export class SessionForks {
       label,
     );
     const kept = said
-      .slice(0, said.findIndex((message) => message.id === messageId && message.role === 'agent'))
+      .slice(
+        0,
+        said.findIndex((message) => message.id === messageId && message.role === 'agent'),
+      )
       .filter((message) => message.role === 'user')
       .map((message) => message.id);
     const common = {

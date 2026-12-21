@@ -27,7 +27,13 @@ import { modelsOf } from '../agent/drivers/agent-driver';
 import { RunRegistry } from '../agent/runs';
 import { emitSessionUpdated, SessionsService } from '../agent/sessions.service';
 import { Transcripts } from '../agent/transcripts';
-import { type AccountRun, type AuthLogin, CLAUDE_CLI, type ClaudeCli, LOGIN_TIMEOUT_MS } from '../claude-cli/claude-cli';
+import {
+  type AccountRun,
+  type AuthLogin,
+  CLAUDE_CLI,
+  type ClaudeCli,
+  LOGIN_TIMEOUT_MS,
+} from '../claude-cli/claude-cli';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
@@ -519,11 +525,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     if (!this.signIns.handles(agent)) throw new Error('Claude Code signs in through its CLI');
     const home = account.configDir ?? undefined;
     const run = await this.cliRun(account);
-    const sign = await this.signIns.start(agent, account.id, via, { ...given, home, account: run }).catch(async (error: unknown) => {
-      // A sign-in that never started leaves no new account behind; a busy port keeps it for the link offered instead.
-      if (!(error instanceof ApiError && error.code === ErrorCode.PortBusy)) await this.discardIfNew(account.id);
-      throw error;
-    });
+    const sign = await this.signIns
+      .start(agent, account.id, via, { ...given, home, account: run })
+      .catch(async (error: unknown) => {
+        // A sign-in that never started leaves no new account behind; a busy port keeps it for the link offered instead.
+        if (!(error instanceof ApiError && error.code === ErrorCode.PortBusy)) await this.discardIfNew(account.id);
+        throw error;
+      });
     void sign.done
       .then(async (tokens) => {
         if (this.signIns.waiting(account.id) !== sign) return;

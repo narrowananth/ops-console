@@ -89,7 +89,9 @@ async function open(page: Page, fields: object = {}) {
   return sent;
 }
 
-test('a proposed plan shows as a card: Edit changes it, Save writes it, Approve sends it as edited', async ({ page }) => {
+test('a proposed plan shows as a card: Edit changes it, Save writes it, Approve sends it as edited', async ({
+  page,
+}) => {
   const sent = await open(page);
   const card = page.getByRole('region', { name: 'Proposed plan' });
   await expect(card.getByRole('heading', { name: 'Guard the empty cart' })).toBeVisible();

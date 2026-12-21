@@ -118,7 +118,7 @@ export function MessageBox({
   /** Elements picked in the Browser panel land in this box; one box of the Session takes them at a time. */
   takesPicks: boolean;
   onFirstKey?: () => void;
-  onSubmit: () => void;
+  onSubmit: (opposite?: boolean) => void;
   /** Beside Attach: what went wrong with the last send. */
   status?: ReactNode;
   /** The right of the toolbar: the page's buttons. */

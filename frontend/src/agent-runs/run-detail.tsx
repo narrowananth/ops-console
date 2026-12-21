@@ -31,30 +31,32 @@ import { Timeline } from './run-timeline';
 
 function QueueBox({ run }: { run: AgentRun }) {
   const queue = useRunQueue(run.session.id);
-  const text = run.session.queued_message;
-  if (text === null) return null;
+  const queued = run.session.queued_messages;
+  if (queued.length === 0) return null;
   return (
-    <section className="mb-4 flex items-center gap-2.5 rounded-xl border border-info/30 bg-info/[0.07] px-3 py-2 text-xs">
-      <span className="flex-none rounded-full bg-info/14 px-2 py-px font-mono text-[11px] text-info">
-        {run.running ? '1 queued' : 'on hold'}
-      </span>
-      <span className="min-w-0 flex-1 truncate" title={previewOf(text)}>
-        “{previewOf(text)}”
-      </span>
-      <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={() => queue.sendNow.mutate()}>
-        Send now
-      </Pill>
-      <Pill className="py-0.5" disabled={queue.takeBack.isPending} onClick={() => queue.takeBack.mutate()}>
-        Take back
-      </Pill>
-      <DeleteQueued
-        sessionId={run.session.id}
-        button={(open) => (
-          <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
-            Delete
+    <section className="mb-4 flex flex-col gap-1.5 rounded-xl border border-info/30 bg-info/[0.07] px-3 py-2 text-xs">
+      {queued.map((message, index) => (
+        <div key={message.id} className="flex items-center gap-2.5">
+          <span className="flex-none rounded-full bg-info/14 px-2 py-px font-mono text-[11px] text-info">
+            {run.running ? `${index + 1} of ${queued.length} queued` : 'on hold'}
+          </span>
+          <span className="min-w-0 flex-1 truncate" title={previewOf(message.text)}>
+            “{previewOf(message.text)}”
+          </span>
+          <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={() => queue.sendNow.mutate(message.id)}>
+            Send now
           </Pill>
-        )}
-      />
+          <DeleteQueued
+            sessionId={run.session.id}
+            messageId={message.id}
+            button={(open) => (
+              <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
+                Delete
+              </Pill>
+            )}
+          />
+        </div>
+      ))}
     </section>
   );
 }

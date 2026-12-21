@@ -1378,14 +1378,22 @@ describe('the Agent runs page', () => {
       const id = daemon.createSession();
       await runningWith(daemon, id, gate().promise);
       const command = await api(daemon).post(`/sessions/${id}/steer`, { text: '/compact' });
-      expect(command.body.data).toMatchObject({ steered: false, queued: true, note: expect.stringContaining('Commands') });
+      expect(command.body.data).toMatchObject({
+        steered: false,
+        queued: true,
+        note: expect.stringContaining('Commands'),
+      });
 
       const approving = daemon.createSession({ access_mode: AccessMode.Supervised });
       daemon.sdk.script({ tool: 'Bash', input: { command: 'rm -rf build' } });
       await api(daemon).post(`/sessions/${approving}/messages`, { text: 'clean' });
       await stateOf(daemon, approving, 'waiting_approval');
       const waiting = await api(daemon).post(`/sessions/${approving}/steer`, { text: 'go on' });
-      expect(waiting.body.data).toMatchObject({ steered: false, queued: true, note: expect.stringContaining('Approval') });
+      expect(waiting.body.data).toMatchObject({
+        steered: false,
+        queued: true,
+        note: expect.stringContaining('Approval'),
+      });
       expect(await queued(daemon, approving)).toEqual(['go on']);
       expect(daemon.sdk.steers).toEqual([]);
     });
