@@ -585,8 +585,9 @@ starts, with Resume now and Don't resume. It opens in place to its facts.
 _Avoid_: notification panel, running tasks
 
 **Settings**:
-The page pinned at the foot of the sidebar. Its list column, the same as on Sessions and Pull requests, holds its tabs in two groups: Claude accounts (Accounts, Usage,
-Privacy) and Agents (Runs, Insights, Failures). Its badge counts the agent runs waiting on the operator. In the collapsed
+The page pinned at the foot of the sidebar. Its list column, the same as on Sessions and Pull requests, holds its tabs in three groups: Agent accounts (Accounts, Usage,
+Privacy), Agents (Runs, Insights, Failures, Text generation) and Console (General, Sessions, Archive, Keybindings,
+Remote access, Diagnostics). Its badge counts the agent runs waiting on the operator. In the collapsed
 sidebar, hovering it opens a menu of every tab. The old Accounts & Privacy and Agent runs addresses open the matching tab.
 _Avoid_: preferences, admin
 
@@ -857,6 +858,26 @@ _Avoid_: saved state, preferences
 How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
 (100%). Set under Display on Accounts & Privacy, and kept by the browser.
 _Avoid_: zoom, font size
+
+**Diagnostics**:
+The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
+processes and OTLP export. Agent runs stay on Insights and Failures, which it links to.
+_Avoid_: maintenance, debug page
+
+**Trace span**:
+One timed piece of the daemon's work, an API request, an agent run or a Scan, with a name, a start, a duration and, when
+it failed, a cause. A request's name is its method and route pattern, never its address. The latest 5,000 stay in memory.
+_Avoid_: trace, request log
+
+**Child process**:
+A process the daemon started, directly or further down: an agent's CLI, an MCP server, a terminal or Session process,
+or another helper. Diagnostics lists them by name, never by command line, and can interrupt or stop one.
+_Avoid_: subprocess, task
+
+**OTLP export**:
+Sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
+environment or from Diagnostics; headers come only from the environment, so the settings hold no secret.
+_Avoid_: telemetry, OTel sink
 
 **Remote access**:
 The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the

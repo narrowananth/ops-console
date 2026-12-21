@@ -30,6 +30,7 @@ import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
 import { descendantsOf, familyOf, isAlive, processTable, signal } from './process-tree';
 import { readScripts } from './scripts';
+import { SessionProcessPids } from './session-process-pids';
 
 const REPLAY_CHARS = 256 * 1024;
 const STOP_GRACE_MS = 1500;
@@ -143,6 +144,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     @Inject(LOCAL_SERVER_SCANNER) private readonly scanner: LocalServerScanner,
     @Inject(LoginEnv) private readonly loginEnv: LoginEnv,
     @Inject(AgentRuntime) runtime: AgentRuntime,
+    @Inject(SessionProcessPids) private readonly pids: SessionProcessPids,
   ) {
     sessions.onRemoved((id) => this.release(id));
     runtime.setProcessTools(this);
@@ -549,11 +551,13 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       draining: undefined,
     };
     this.live.set(row.id, live);
+    this.pids.mark(pty.pid, row.name);
     pty.onData((data) => {
       live.pending += data;
       live.flushing ??= setTimeout(() => this.flush(row.id, live), FLUSH_MS);
     });
     pty.onExit(({ exitCode, signal: killedBy }) => {
+      this.pids.forget(pty.pid);
       this.flush(row.id, live, true);
       clearInterval(live.draining);
       live.state = live.stopRequested ? ProcessState.Stopped : ProcessState.Exited;

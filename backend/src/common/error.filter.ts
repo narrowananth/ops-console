@@ -11,7 +11,10 @@ export class ErrorFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const request = http.getRequest<Request>();
     const { status, body } = this.toEnvelope(exception, request);
-    http.getResponse<Response>().status(status).json(body);
+    const response = http.getResponse<Response>();
+    // The request's Trace span names a failure by its code.
+    response.locals.errorCode = body.error.code;
+    response.status(status).json(body);
   }
 
   private toEnvelope(exception: unknown, request: Request): { status: number; body: ErrorBody } {

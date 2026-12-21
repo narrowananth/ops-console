@@ -14,6 +14,7 @@ import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
 import { STORE, type Store } from './db/store';
+import { DiagnosticsModule, type DiagnosticsParts } from './diagnostics/diagnostics.module';
 import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
 import { KeychainModule } from './keychain/keychain.module';
@@ -36,6 +37,8 @@ export type AppParts = {
   keychainHandover: KeychainHandoverTracker;
   claudeBin: string;
   tailscale: Tailscale;
+  /** The daemon's kept log lines and Trace spans, and the OTLP variables it started with. */
+  diagnostics: DiagnosticsParts;
   /** Feature modules; each later spec adds its own. */
   modules: DynamicModule[];
 };
@@ -50,6 +53,7 @@ export class AppModule {
         RemoteModule.forRoot(parts.tailscale),
         AuthModule,
         SettingsModule,
+        DiagnosticsModule.forRoot(parts.diagnostics),
         SchedulerModule,
         KeychainModule.forRoot(parts.keychain, parts.keychainWait, parts.keychainHandover),
         ClaudeCliModule.forRoot(parts.claudeBin),

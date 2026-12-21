@@ -23,6 +23,10 @@ import { WsHub } from './common/ws-hub';
 import { applyMigrations } from './db/migrate';
 import { openSqlite } from './db/open';
 import { Store } from './db/store';
+import { DaemonLogs } from './diagnostics/daemon-logs';
+import { otlpEnvironment } from './diagnostics/otlp-config';
+import { requestSpans } from './diagnostics/span-sources';
+import { TraceSpans } from './diagnostics/trace-spans';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
@@ -54,6 +58,8 @@ export type DaemonOptions = {
   tailscale?: Tailscale;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
   startup?: StartupTiming;
+  /** The environment the OTLP export reads its variables from; the process's by default. */
+  otlpEnv?: NodeJS.ProcessEnv;
 };
 
 export type Daemon = {
@@ -65,7 +71,9 @@ export type Daemon = {
 };
 
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
-  const logger = new DaemonLogger(options.writeLog);
+  const logs = new DaemonLogs();
+  const spans = new TraceSpans();
+  const logger = new DaemonLogger(options.writeLog, (level, context, message) => logs.add(level, context, message));
   Logger.overrideLogger(logger);
   const log = new Logger('daemon');
   const cleanups: (() => Promise<void> | void)[] = [];
@@ -117,6 +125,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychainHandover,
         claudeBin: options.claudeBin ?? 'claude',
         tailscale: options.tailscale ?? loginPathTailscale(),
+        diagnostics: { logs, spans, otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env) },
         modules: options.modules ?? [],
       }),
       new ExpressAdapter(expressApp),
@@ -127,6 +136,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return app.close();
     });
     app.setGlobalPrefix(API_PREFIX);
+    app.use(requestSpans(spans));
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 
