@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { SETUP_INSTRUCTIONS } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
-import { launchFor, pingFor } from '../src/connections/launch';
+import { launchFor, pingFor, secretProblem } from '../src/connections/launch';
 import type { ServerInstaller } from '../src/connections/server-installer';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
@@ -40,6 +40,8 @@ const SAMPLES: Record<ConnectionType, Record<string, unknown>> = {
   redshift: { region: 'us-east-1', cluster: 'analytics', database: 'dev' },
   pglite: { host: 'localhost', port: 5432, database: 'postgres', user: 'postgres' },
   databend: { host: 'localhost', port: 8000, database: 'default', user: 'root' },
+  bigquery: { project_id: 'demo', location: 'EU' },
+  spanner: { project_id: 'demo', instance: 'main', database: 'orders' },
 };
 
 describe('the catalog', () => {
@@ -262,6 +264,77 @@ describe('SQL wire databases', () => {
     ['sqlite3://~/app.db', 'sqlite', { path: '~/app.db' }],
   ])('imports %s', (url, type, config, secret?: string) => {
     expect(importConnectionUrl(url)).toEqual({ type, config, ...(secret ? { secret } : {}) });
+  });
+});
+
+const KEY = JSON.stringify({ project_id: 'demo', client_email: 'reader@demo.iam.example.com', private_key: 'k' });
+const TOOLBOX = 'npx -y @toolbox-sdk/server@latest --stdio --disable-version-check';
+
+describe('Google Cloud databases on the MCP Toolbox', () => {
+  it('starts BigQuery with writes blocked and only the data tools below write, and everything at write', () => {
+    expect(launchAt('bigquery', AccessLevel.Read, null)).toEqual({
+      target: `${TOOLBOX} --prebuilt bigquery --allowlist-file {{files}}/allowlist.yaml`,
+      env: {
+        BIGQUERY_PROJECT: 'demo',
+        BIGQUERY_LOCATION: 'EU',
+        BIGQUERY_WRITE_MODE: 'blocked',
+        '@file:allowlist.yaml':
+          'tools:\n  - execute_sql\n  - list_dataset_ids\n  - list_table_ids\n  - get_dataset_info\n  - get_table_info\n  - search_catalog\n',
+      },
+    });
+    expect(launchAt('bigquery', AccessLevel.Write, null)).toEqual({
+      target: `${TOOLBOX} --prebuilt bigquery`,
+      env: { BIGQUERY_PROJECT: 'demo', BIGQUERY_LOCATION: 'EU', BIGQUERY_WRITE_MODE: 'allowed' },
+    });
+    expect(pingFor('bigquery')).toEqual({ tool: 'execute_sql', args: { sql: 'select 1' } });
+  });
+
+  it('starts Spanner on the read-only SQL tool and the listings below write, for either dialect', () => {
+    const read = launchAt('spanner', AccessLevel.Read, null);
+    expect(read?.target).toBe(`${TOOLBOX} --prebuilt spanner --allowlist-file {{files}}/allowlist.yaml`);
+    expect(read?.env).toEqual({
+      SPANNER_PROJECT: 'demo',
+      SPANNER_INSTANCE: 'main',
+      SPANNER_DATABASE: 'orders',
+      '@file:allowlist.yaml': 'tools:\n  - execute_sql_readonly\n  - list_tables\n  - list_graphs\n',
+    });
+    const postgres = launchFor({
+      type: 'spanner',
+      config: { ...SAMPLES.spanner, dialect: 'postgresql' },
+      secret: null,
+      access: AccessLevel.Read,
+      launchDir: LAUNCH_DIR,
+    });
+    expect(postgres?.target).toContain('--prebuilt spanner-postgres ');
+    expect(postgres?.env['@file:allowlist.yaml']).toBe('tools:\n  - execute_sql_readonly\n  - list_tables\n');
+    expect(launchAt('spanner', AccessLevel.Write, null)?.target).toBe(`${TOOLBOX} --prebuilt spanner`);
+    expect(pingFor('spanner')).toEqual({ tool: 'execute_sql_readonly', args: { sql: 'select 1' } });
+  });
+
+  it('writes a service-account key to a file the client libraries read, and refuses a secret that is not one', () => {
+    const launch = launchAt('bigquery', AccessLevel.Read, Buffer.from(KEY).toString('base64'));
+    expect(launch?.env).toMatchObject({
+      '@file:key.json': KEY,
+      GOOGLE_APPLICATION_CREDENTIALS: '{{files}}/key.json',
+    });
+    expect(secretProblem('spanner', SAMPLES.spanner, KEY)).toBeNull();
+    expect(secretProblem('bigquery', SAMPLES.bigquery, 'hunter2')).toMatch(/service-account key/);
+  });
+
+  it.each([
+    ['bigquery://demo-123/sales?location=EU', 'bigquery', { project_id: 'demo-123', location: 'EU' }],
+    [
+      'spanner+spanner:///projects/demo/instances/main/databases/orders',
+      'spanner',
+      { project_id: 'demo', instance: 'main', database: 'orders' },
+    ],
+    [
+      'spanner://projects/demo/instances/main/databases/orders',
+      'spanner',
+      { project_id: 'demo', instance: 'main', database: 'orders' },
+    ],
+  ])('imports %s', (url, type, config) => {
+    expect(importConnectionUrl(url)).toEqual({ type, config });
   });
 });
 

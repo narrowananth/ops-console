@@ -74,6 +74,31 @@ describe('npm package installs', () => {
     await expect(packages.ensure('../evil')).rejects.toThrow('not an npm package name');
   });
 
+  it('lets the native binding of a package that needs one run its install script, and no other package', async () => {
+    const base = await tempDir();
+    const fake = fakeNpm();
+    const seen: Record<string, unknown> = {};
+    const packages = new NpmPackages(base, {
+      npm: async (args) => {
+        const prefix = args[args.indexOf('--prefix') + 1] ?? '';
+        if (args[0] === 'install')
+          seen[args[args.indexOf('--prefix') + 2] ?? ''] = await readFile(path.join(prefix, 'package.json'), 'utf8')
+            .then((text) => JSON.parse(text) as unknown)
+            .catch(() => null);
+        return fake.npm(args);
+      },
+    });
+    await packages.ensure('@confluentinc/mcp-confluent');
+    await packages.ensure(PKG);
+    expect(seen).toEqual({
+      '@confluentinc/mcp-confluent@latest': {
+        private: true,
+        allowScripts: { '@confluentinc/kafka-javascript': true },
+      },
+      [`${PKG}@latest`]: null,
+    });
+  });
+
   it('installs once when many starts of one package begin together', async () => {
     const base = await tempDir();
     const fake = fakeNpm({ delayMs: 150 });
