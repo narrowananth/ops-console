@@ -662,6 +662,8 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     }
     const repo = candidate.repo;
     if (repo === null) throw new Error('Repo is unavailable');
+    const sessionId = candidate.session?.id ?? candidate.deleted?.sessionId ?? null;
+    if (sessionId !== null) await this.workspace.layoutRemove(repo.id, sessionId, candidate.dir, candidate.branch);
     await gitRead(repo.path, [
       'worktree',
       'remove',
