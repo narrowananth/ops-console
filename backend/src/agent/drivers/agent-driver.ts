@@ -4,6 +4,7 @@ import {
   Agent,
   type AgentModel,
   Effort,
+  type Harness,
   type Message,
   Model,
   type SkillCopy,
@@ -82,6 +83,16 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
   // ACP has no rewind: Cursor drops its session, and the next turn starts a new one with the kept turns (T3 Code's ACP).
   [Agent.Cursor]: { edit: true, warm: false, steer: 'restart', plan: false },
 };
+
+/**
+ * What a Session offers on `harness` with `agent`'s model: Codex and Cursor as on their own agent, Claude Code as for
+ * Claude, but the warm start and plan mode only with a Claude model (docs/specs/relay-shared-accounts.md).
+ */
+export function supportsOf(harness: Harness, agent: Agent): DriverSupport {
+  if (harness === Agent.Codex) return SUPPORTS[Agent.Codex];
+  if (harness === Agent.Cursor) return SUPPORTS[Agent.Cursor];
+  return agent === Agent.Claude ? SUPPORTS[Agent.Claude] : SUPPORTS[Agent.Gemini];
+}
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */
 export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = AGENT_ORDER;

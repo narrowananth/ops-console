@@ -624,6 +624,13 @@
       "when": 1797834511511,
       "tag": "0088_worktree_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1797834600000,
+      "tag": "0089_session_harness",
+      "breakpoints": true
     }
   ]
 }

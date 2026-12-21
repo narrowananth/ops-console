@@ -30,6 +30,7 @@ import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { handoffText } from '../handoff';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
 import { ReachableConnections } from '../reachable-connections';
@@ -149,6 +150,7 @@ export class CursorDriver implements AgentDriver {
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(LocalToolsNote) private readonly machineNote: LocalToolsNote,
   ) {}
@@ -373,7 +375,7 @@ export class CursorDriver implements AgentDriver {
    */
   private async opening(run: Run, session: SessionRow, setup: boolean, prompt: string): Promise<string> {
     const earlier = await this.messages(session);
-    const handoff = earlier.length === 0 ? null : handoffText(Agent.Cursor, Agent.Cursor, earlier);
+    const handoff = earlier.length === 0 ? null : handoffText(Agent.Cursor, Agent.Cursor, earlier, this.handoff.cap());
     return this.withInstructions(run, session, setup, handoff === null ? prompt : `${handoff}\n\n${prompt}`);
   }
 

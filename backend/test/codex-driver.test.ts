@@ -76,7 +76,7 @@ async function withoutClaude(daemon: AgentDaemon): Promise<void> {
 const USAGE_LIMIT = { fail: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } };
 
 describe('a Codex Session runs on the Codex app-server', () => {
-  it('streams its text, signs in with the account tokens, and resumes its thread on the next message', async () => {
+  it('streams its text, signs in through the Console relay, and resumes its thread on the next message', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello from Codex.' }], [{ text: 'Second answer.' }]]);
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
@@ -88,14 +88,11 @@ describe('a Codex Session runs on the Codex app-server', () => {
       event.event === 'session.output' && event.data.session_id === id ? [event.data.part] : [],
     );
     expect(streamed).toContainEqual({ kind: 'text', text: 'Hello from Codex.' });
-    const [login] = await codex.sent('account/login/start');
-    expect(login?.params).toMatchObject({
-      type: 'chatgptAuthTokens',
-      accessToken: 'at-codex',
-      chatgptAccountId: 'acct-1',
-    });
+    // The app-server gets no sign-in: its model requests go through the Console relay (relay-shared-accounts).
+    expect(await codex.sent('account/login/start')).toHaveLength(0);
     const [startLog] = (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []));
     expect(startLog?.args).toContain('cli_auth_credentials_store="ephemeral"');
+    expect(startLog?.args).toContain('model_provider="ops-console"');
     expect(session(daemon, id).codexThreadId).toBe('thread-1');
 
     await converse(daemon, id, 'again');
@@ -342,8 +339,8 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude, last_message_preview: 'Claude finished it.' });
     const prompt = daemon.sdk.calls[0]?.prompt ?? '';
     expect(prompt).toMatch(/^This Session moved from Codex to Claude Code/);
-    expect(prompt).toContain('Codex:\nCodex read the code.');
-    expect(prompt).toContain('Operator:\nnow fix it');
+    expect(prompt).toMatch(/Codex:\n\[[^\]]+\] Codex read the code\./);
+    expect(prompt).toMatch(/Operator:\n\[[^\]]+\] now fix it/);
     expect(prompt).toContain('The agent before you ran out of tokens');
     const streamed = socket.events.flatMap((event: WsEvent) =>
       event.event === 'session.output' && event.data.session_id === id ? [event.data.part] : [],
@@ -363,14 +360,15 @@ describe('a Codex Session runs on the Codex app-server', () => {
     ]);
   });
 
-  it('moves a Session that ran on Claude Code to Codex by its model, handing over the turns Codex has not seen', async () => {
+  it('moves a Session that ran on Claude Code to Codex by its model and Runs on, handing over the turns Codex has not seen', async () => {
     const { daemon, codex } = await start();
     daemon.sdk.script({ text: 'Claude wrote the plan.' });
     const id = daemon.createSession({ model: Model.Sonnet, access_mode: AccessMode.Full });
     await converse(daemon, id, 'plan it');
 
-    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.GptAstra });
-    expect(moved.body.data).toMatchObject({ agent: Agent.Codex, model: Model.GptAstra });
+    // Runs on Codex: Claude Code could carry the GPT model on and keep its transcript; the operator picks Codex itself.
+    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.GptAstra, harness: Agent.Codex });
+    expect(moved.body.data).toMatchObject({ agent: Agent.Codex, model: Model.GptAstra, harness: Agent.Codex });
     await codex.script([[{ text: 'Codex built it.' }]]);
     expect(await converse(daemon, id, 'build it')).toMatchObject({ state: 'idle', agent: Agent.Codex });
     const [turn] = await codex.sent('turn/start');
@@ -591,24 +589,8 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
   });
 
-  it('sends a run on a Custom endpoint through the Console relay, and not at all while the relay is off', async () => {
-    const off = await start();
-    await api(off.daemon).put(`/agent-accounts/${off.accountId}/endpoint`, {
-      base_url: 'https://llm.example.com/v1',
-      auth: 'bearer',
-      api_key: 'sk-endpoint',
-    });
-    await withoutClaude(off.daemon);
-    const offId = off.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
-    const refused = await converse(off.daemon, offId, 'hi');
-    expect(refused.state).toBe('failed');
-    const runs = await api(off.daemon).get('/agent-runs/failures');
-    expect(JSON.stringify(runs.body)).toContain('Console relay, which is not listening');
-    expect(await starts(off.codex)).toHaveLength(0);
-
-    const on = await start('plus', {
-      relay: { upstream: 'http://127.0.0.1:9', credentials: new FakeClaudeCredentials() },
-    });
+  it('sends a run on a Custom endpoint through the Console relay, which listens with or without Anthropic upstream', async () => {
+    const on = await start();
     await api(on.daemon).put(`/agent-accounts/${on.accountId}/endpoint`, {
       base_url: 'https://llm.example.com/v1',
       auth: 'bearer',
@@ -618,8 +600,8 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     await converse(on.daemon, on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
     const started = (await starts(on.codex)).at(-1);
     expect(started?.relayKey).toMatch(/^ocr-/);
-    expect(started?.args.join(' ')).toMatch(/model_provider="ops-console-relay"/);
-    expect(started?.args.join(' ')).toMatch(/127\.0\.0\.1:\d+\/openai\/v1/);
+    expect(started?.args.join(' ')).toMatch(/model_provider="ops-console"/);
+    expect(started?.args.join(' ')).toMatch(/127\.0\.0\.1:\d+\/v1"/);
     expect(started?.args.join(' ')).not.toContain('sk-endpoint');
     // No ChatGPT sign-in goes to an endpoint run.
     expect(await on.codex.sent('account/login/start')).toHaveLength(0);

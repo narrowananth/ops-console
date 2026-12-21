@@ -41,6 +41,8 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     interaction_mode: 'default',
     account_id: null,
     agent: 'claude',
+    harness: 'claude',
+    harnesses: ['claude', 'codex'],
     supports: { edit: true, warm: true, steer: 'native', plan: false },
     repo_id: 'r1',
     branch: 'main',

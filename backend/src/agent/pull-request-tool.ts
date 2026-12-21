@@ -6,6 +6,7 @@ import { type IntegrationRunner, integrationInputSchema } from './integration-cl
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
+import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SetupTools, setupSessionTools } from './setup-tools';
 
 export { CONSOLE_TOOLS_SERVER };
@@ -232,6 +233,8 @@ export function consoleToolsServer(
     processes?: ProcessTools | null;
     /** The Setup tools of the operator's chat. */
     setup?: SetupTools | null;
+    /** Who reads the Session's conversation for `read_session`. */
+    reader?: SessionReader | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -249,6 +252,7 @@ export function consoleToolsServer(
     browser = null,
     processes = null,
     setup = null,
+    reader = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -320,6 +324,7 @@ export function consoleToolsServer(
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
       ...sessionTools(browser, processes, sessionId, signal),
+      ...(reader ? [readSessionTool(reader, sessionId)] : []),
     ],
   });
 }

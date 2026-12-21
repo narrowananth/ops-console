@@ -5,6 +5,7 @@ import {
   type ActionKind,
   ActionOutcome,
   Agent,
+  type Harness,
   type AlertActor,
   type AlertEventKind,
   type AlertSource,
@@ -235,6 +236,15 @@ export const sessions = sqliteTable(
     cursorSessionId: text('cursor_session_id'),
     /** The agent the Session's last run went on, so the next one on another agent names the move. */
     lastRunAgent: text('last_run_agent').$type<Agent>(),
+    /**
+     * The agent program the Session's runs go through (Claude Code, Codex or Cursor): kept across moves the Console relay
+     * can carry; null before its first run (docs/specs/relay-shared-accounts.md).
+     */
+    harness: text().$type<Harness>(),
+    /** The program of the Session's last run, so a run on another program hands over what its store has not seen. */
+    lastRunHarness: text('last_run_harness').$type<Harness>(),
+    /** JSON: the tokens each program's store last held for this Session, as its last run reported them. */
+    contextTokens: text('context_tokens'),
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),
     branch: text(),

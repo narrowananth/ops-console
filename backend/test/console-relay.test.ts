@@ -906,7 +906,7 @@ describe('Custom endpoints through the Console relay', () => {
     expect(stub.seen[0]?.headers['x-api-key']).toBe('sk-gateway-secret');
     expect(stub.seen[0]?.headers.authorization).toBeUndefined();
     // A key bound to the endpoint account takes no Codex call.
-    expect((await ask(pinned, '/openai/v1/responses')).status).toBe(404);
+    expect((await ask(pinned, '/v1/responses')).status).toBe(404);
 
     // A run on the other accounts never lands on the endpoint account.
     await api(ctx.daemon).post(`/agent-accounts/${id}/activate`);
@@ -930,8 +930,8 @@ describe('Custom endpoints through the Console relay', () => {
       auth: 'bearer',
       api_key: 'sk-openai-secret',
     });
-    const relayed = await ctx.relay.openAiFor('session-codex', id);
-    expect(relayed?.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/openai\/v1$/);
+    const relayed = ctx.relay.codexProvider('session-codex', Agent.Codex, id);
+    expect(relayed?.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
     const answer = await fetch(`${relayed?.baseUrl}/responses`, {
       method: 'POST',
       headers: { authorization: `Bearer ${relayed?.key}`, 'content-type': 'application/json' },
@@ -942,7 +942,7 @@ describe('Custom endpoints through the Console relay', () => {
     expect(stub.seen[0]?.headers.authorization).toBe('Bearer sk-openai-secret');
     // Its key takes no Claude Code call.
     expect(
-      (await ask({ ANTHROPIC_BASE_URL: relayed?.baseUrl.replace('/openai/v1', '') ?? '' }, undefined, relayed?.key))
+      (await ask({ ANTHROPIC_BASE_URL: relayed?.baseUrl.replace(/\/v1$/, '') ?? '' }, undefined, relayed?.key))
         .status,
     ).toBe(404);
     ctx.relay.end('session-codex');

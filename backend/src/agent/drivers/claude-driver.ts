@@ -86,6 +86,7 @@ import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
+import { HandoffSettings } from '../handoff-settings';
 import { RunHost } from './run-host';
 import { SteerInput } from './steer-input';
 
@@ -179,6 +180,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   readonly agent = Agent.Claude;
   readonly supports = SUPPORTS[Agent.Claude];
   private readonly logger = new Logger('agent');
+  /** What each Session's transcript held at its run's last main-agent request, kept to the run's end. */
+  private readonly context = new Map<string, number>();
   private closing = false;
 
   constructor(
@@ -203,6 +206,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(RunHost) private readonly host: RunHost,
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -499,6 +503,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           failed = message.is_error;
           // Claude Code prices a harness agent's model as it guesses; the console counts its tokens only.
           if (harness === null) reportedCost += message.total_cost_usd ?? 0;
+          // Each model's window and what the transcript holds, for the room a later handoff has.
+          for (const [model, used] of Object.entries(message.modelUsage ?? {})) {
+            this.handoff.noteWindow(model, used.contextWindow);
+          }
+          const held = this.context.get(run.sessionId);
+          if (held !== undefined) this.sessions.noteContext(run.sessionId, Agent.Claude, held);
+          this.context.delete(run.sessionId);
           const used = message.usage;
           reportedTokens +=
             (used?.input_tokens ?? 0) +
@@ -764,6 +775,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     if (subagent && subagent.model === null) {
       subagent.model = String(model);
       this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
+    }
+    // What the conversation holds now: the main agent's last request, read in, cached and written to the cache.
+    if (agentId === null) {
+      this.context.set(
+        run.sessionId,
+        (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+      );
     }
     run.messageUsage.set(id, {
       agentId,

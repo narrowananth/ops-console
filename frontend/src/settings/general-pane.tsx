@@ -23,13 +23,14 @@ import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import { useFollowUpBehavior } from '../lib/follow-up';
-import { useStartAtLogin } from '../lib/queries';
+import { useAgentSettings, usePatchSettings, useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { MaintenanceSection } from './maintenance-section';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
 export const GENERAL_SECTIONS = [
   '#display',
+  '#handoff',
   '#chat',
   '#confirmations',
   '#notifications',
@@ -48,6 +49,7 @@ export function GeneralPane() {
   return (
     <div>
       <DisplaySection />
+      <HandoffSection />
       <ChatSection />
       <ConfirmationsSection />
       <NotificationsSection />
@@ -213,6 +215,71 @@ function ConfirmationsSection() {
         >
           <Segmented label="Quit shortcut" hideLabel value={mode} onChange={choose} options={QUIT_SHORTCUTS} />
         </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+const HANDOFF_MIN = 1_024;
+const HANDOFF_MAX = 64_000;
+const HANDOFF_DEFAULT = 16_000;
+const FIELD =
+  'w-24 rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
+
+/**
+ * Handoff size: how much of the earlier conversation a Session carries when it moves to another agent program
+ * (docs/specs/handoff-token-budget.md). The daemon keeps it.
+ */
+function HandoffSection() {
+  const settings = useAgentSettings();
+  const patch = usePatchSettings();
+  const saved = settings.data?.data.handoff_tokens ?? HANDOFF_DEFAULT;
+  const [typed, setTyped] = useState<string | null>(null);
+  const shown = typed ?? String(saved);
+  const parsed = Number(shown);
+  const valid = Number.isInteger(parsed) && parsed >= HANDOFF_MIN && parsed <= HANDOFF_MAX;
+  return (
+    <div id="handoff" className="mb-8 scroll-mt-6">
+      <Section title="Handoff" sub="What a Session carries when it moves to another agent program.">
+        <NotifyRow
+          title="Handoff size"
+          text="How much of the earlier conversation a Session carries when it moves to another agent. The agent can read the rest with read_session."
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              aria-label="Handoff size"
+              min={HANDOFF_MIN}
+              max={HANDOFF_MAX}
+              step={1_024}
+              disabled={settings.isLoading}
+              value={shown}
+              onChange={(event) => setTyped(event.target.value)}
+              onBlur={() => {
+                if (!valid) return;
+                if (parsed !== saved) patch.mutate({ handoff_tokens: parsed });
+                setTyped(null);
+              }}
+              className={FIELD}
+            />
+            <span className="text-xs text-neutral-700">tokens</span>
+          </div>
+        </NotifyRow>
+        {!valid && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Pick a whole number from {HANDOFF_MIN.toLocaleString()} to {HANDOFF_MAX.toLocaleString()}.
+          </p>
+        )}
+        {settings.isError && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Could not read the setting: {settings.error.message}
+          </p>
+        )}
+        {patch.error && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Not saved: {patch.error.message}
+          </p>
+        )}
       </Section>
     </div>
   );

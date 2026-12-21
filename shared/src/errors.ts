@@ -10,6 +10,8 @@ export enum ErrorCode {
   UpstreamFailed = 'upstream_failed',
   Internal = 'internal',
   SessionBusy = 'session_busy',
+  /** The message and its attachments alone pass what the Session's model can take. */
+  MessageTooLarge = 'message_too_large',
   ConnectorNotConnected = 'connector_not_connected',
   NotARepo = 'not_a_repo',
   RepoHasSessions = 'repo_has_sessions',

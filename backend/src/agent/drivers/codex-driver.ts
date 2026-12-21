@@ -4,6 +4,7 @@ import {
   AccessMode,
   ActionOutcome,
   Agent,
+  agentOf,
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
@@ -29,6 +30,7 @@ import { defaultLauncher, helperArgv } from '../../mcp/launcher';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
+import { HandoffSettings } from '../handoff-settings';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
@@ -122,7 +124,9 @@ const breakdownSchema = z.object({
   cacheWriteInputTokens: z.number().optional(),
   outputTokens: z.number(),
 });
-const tokenUsageSchema = z.object({ tokenUsage: z.object({ last: breakdownSchema }) });
+const tokenUsageSchema = z.object({
+  tokenUsage: z.object({ last: breakdownSchema, modelContextWindow: z.number().nullable().optional() }),
+});
 const errorNoteSchema = z.object({ error: turnErrorSchema, willRetry: z.boolean() });
 const commandApprovalSchema = z.object({
   itemId: z.string(),
@@ -173,6 +177,8 @@ type Attempt = {
   /** The last windows the app-server reported. */
   limits: { primary: Window; secondary: Window };
   usageCount: number;
+  /** What the thread held at its last request, for the room a later handoff has. */
+  context: number | null;
 };
 
 /** Seconds since the epoch, as Codex sends a reset, in ISO. */
@@ -195,8 +201,8 @@ function toml(value: unknown): string {
 /** The model provider a Codex run uses through CLIProxy, and the variable that carries CLIProxy's key. */
 const CLIPROXY_PROVIDER = 'cliproxy';
 const CLIPROXY_KEY_ENV = 'OPS_CONSOLE_CLIPROXY_KEY';
-/** The Console relay as Codex's model provider, for a run on an account with a Custom endpoint. */
-const RELAY_PROVIDER = 'ops-console-relay';
+/** The model provider a Codex run uses through the Console relay, and the variable that carries the run's relay key. */
+const RELAY_PROVIDER = 'ops-console';
 const RELAY_KEY_ENV = 'OPS_CONSOLE_RELAY_KEY';
 
 /**
@@ -230,6 +236,7 @@ export class CodexDriver implements AgentDriver {
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
   ) {}
 
   models(): AgentModel[] {
@@ -294,22 +301,30 @@ export class CodexDriver implements AgentDriver {
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     // A retry on another account starts clean: the error that ends the run is this attempt's.
     run.error = undefined;
-    // An account on a Custom endpoint sends through the Console relay to that endpoint, whatever the hub; with the
-    // relay down the run does not start, as nothing bypasses the relay (ADR 0005).
-    const relayed = account.endpointBaseUrl === null ? null : await this.relay.openAiFor(run.sessionId, account.id);
-    if (account.endpointBaseUrl !== null && relayed === null) {
+    // Through CLIProxy, which picks the account by the model: no sign-in of the console's is used. Otherwise every model
+    // request goes through the Console relay, which holds the account's sign-in or sends to its Custom endpoint
+    // (docs/specs/relay-shared-accounts.md). An account on a Custom endpoint goes through the relay whatever the hub.
+    const agent = session.agent ?? agentOf(session.model);
+    const onEndpoint = account.endpointBaseUrl !== null;
+    const proxy = onEndpoint ? null : await this.cliProxy.target();
+    if (proxy === null && agent === Agent.Codex && !onEndpoint) {
+      const tokens = await this.signIns.read(Agent.Codex, account.id);
+      if (tokens === null || tokens.account_id === null) {
+        run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
+        return 'unauthorized';
+      }
+    }
+    const relay = proxy === null ? this.relay.codexProvider(run.sessionId, agent, account.id) : null;
+    if (proxy === null && relay === null && onEndpoint) {
       run.error = {
         message: `${account.label} sends to a Custom endpoint through the Console relay, which is not listening`,
         code: 'authentication_failed',
       };
       return 'unauthorized';
     }
-    // Through CLIProxy, which picks the ChatGPT account: no sign-in of the console's is used.
-    const proxy = relayed === null ? await this.cliProxy.target() : null;
-    const tokens = proxy === null && relayed === null ? await this.signIns.fresh(Agent.Codex, account.id) : null;
-    if (proxy === null && relayed === null && (tokens === null || tokens.account_id === null)) {
-      run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
-      return 'unauthorized';
+    if (proxy === null && relay === null) {
+      run.failure = 'Codex runs go through the Console relay, which is not running';
+      return 'upstream_failed';
     }
     if (run.stopped) return 'stopped';
 
@@ -326,19 +341,16 @@ export class CodexDriver implements AgentDriver {
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
       ...mcp.config,
       ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
-      ...(relayed === null
-        ? []
-        : [
+      ...(proxy === null
+        ? [
             `model_provider=${toml(RELAY_PROVIDER)}`,
             `model_providers.${RELAY_PROVIDER}=${toml({
-              name: 'Console relay',
-              base_url: relayed.baseUrl,
+              name: 'Ops Console relay',
+              base_url: relay?.baseUrl ?? '',
               env_key: RELAY_KEY_ENV,
               wire_api: 'responses',
             })}`,
-          ]),
-      ...(proxy === null
-        ? []
+          ]
         : [
             `model_provider=${toml(CLIPROXY_PROVIDER)}`,
             `model_providers.${CLIPROXY_PROVIDER}=${toml({
@@ -354,7 +366,7 @@ export class CodexDriver implements AgentDriver {
       ...(await this.accounts.envFor(account)),
       ...mcp.env,
       ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),
-      ...(relayed === null ? {} : { [RELAY_KEY_ENV]: relayed.key }),
+      ...(relay === null ? {} : { [RELAY_KEY_ENV]: relay.key }),
       ...(bridge === null
         ? {}
         : {
@@ -371,6 +383,7 @@ export class CodexDriver implements AgentDriver {
       texts: new Map(),
       limits: { primary: null, secondary: null },
       usageCount: 0,
+      context: null,
     };
     // The account's own Program in place of the pinned Codex, and its Launch arguments after `app-server`.
     const launch = account.program === null ? this.catalog.launch() : { command: account.program, args: [] };
@@ -404,20 +417,17 @@ export class CodexDriver implements AgentDriver {
     run.lastMessageAt = Date.now();
     const unwatch = this.host.watchSilence(run);
     try {
-      await openSession(
-        server,
-        tokens === null || tokens.account_id === null
-          ? null
-          : { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan },
-      );
+      // No sign-in: the relay or CLIProxy holds it.
+      await openSession(server, null);
       if (folders.length > 0) {
         await server.request('skills/extraRoots/set', {
           extraRoots: folders.map((folder) => path.join(folder, 'skills')),
         });
       }
-      // CLIProxy and a Custom endpoint serve their own models; the app-server's catalog is the ChatGPT plan's.
+      // The app-server's catalog is the ChatGPT plan's: CLIProxy's, a Custom endpoint's and other agents' models go as
+      // the Session names them.
       const model =
-        proxy === null && relayed === null
+        proxy === null && agent === Agent.Codex && !onEndpoint
           ? await this.modelFor(run, server, session)
           : { id: session.model, name: session.model, efforts: [], isDefault: false };
       state.model = model.id;
@@ -465,8 +475,9 @@ export class CodexDriver implements AgentDriver {
       run.abort.signal.removeEventListener('abort', stop);
       server.close();
       await bridge?.close();
-      if (relayed !== null) this.relay.end(run.sessionId);
-      this.steps.addUsage(run, 0, this.takeUsage(run), 0, account.id, run.purpose);
+      if (state.context !== null) this.sessions.noteContext(run.sessionId, Agent.Codex, state.context);
+      // Counted once, for the account that served most of the run's requests through the relay.
+      this.steps.addUsage(run, 0, this.takeUsage(run), 0, this.relay.servedMost(run.sessionId) ?? account.id, run.purpose);
       for (const row of run.toolRows.values()) {
         this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
       }
@@ -697,8 +708,11 @@ export class CodexDriver implements AgentDriver {
         return;
       }
       case 'thread/tokenUsage/updated': {
-        const last = tokenUsageSchema.safeParse(params).data?.tokenUsage.last;
+        const usage = tokenUsageSchema.safeParse(params).data?.tokenUsage;
+        const last = usage?.last;
         if (!last) return;
+        if (usage?.modelContextWindow) this.handoff.noteWindow(state.model, usage.modelContextWindow);
+        state.context = last.inputTokens + (last.cacheWriteInputTokens ?? 0);
         run.messageUsage.set(`codex-${++state.usageCount}`, {
           agentId: null,
           model: state.model,
@@ -970,13 +984,6 @@ export class CodexDriver implements AgentDriver {
           text: `${asked.serverName} asked for input the console cannot show; declined`,
         });
         return { action: 'decline', content: null, _meta: null };
-      }
-      case 'account/chatgptAuthTokens/refresh': {
-        const tokens = await this.signIns.fresh(Agent.Codex, state.account.id, true);
-        if (tokens === null || tokens.account_id === null) {
-          throw new CodexRpcError(method, -32000, `${state.account.label} must sign in again`);
-        }
-        return { accessToken: tokens.access_token, chatgptAccountId: tokens.account_id, chatgptPlanType: tokens.plan };
       }
       default:
         throw new CodexRpcError(method, -32601, 'the console does not answer this request');

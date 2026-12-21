@@ -20,9 +20,10 @@ Session's agent has no account left.
 3. (P1) Thinking that a harness agent wrote carries no Anthropic signature: the harness relay opens each such block's
    signature with `ops-console-harness:`. The Console relay drops marked or unsigned thinking blocks from a request
    before it reaches Anthropic, so Claude Code takes over a transcript a harness agent wrote.
-4. (P1) Codex keeps its own thread. A move between Codex and any other agent opens the next run with a handoff: the
-   turns the new agent has not seen, as text, newest kept when they run past 60,000 characters, then the operator's
-   message (or the carry-on text).
+4. (P1) Codex keeps its own thread. A move keeps the Session's Harness when the Console relay can carry the new agent
+   there, and the next run resumes the same conversation (`relay-shared-accounts`). A move that changes the harness
+   opens the next run with a handoff: the turns the new program has not seen, picked to fit Handoff size
+   (`handoff-token-budget`), then the operator's message (or the carry-on text).
 5. (P1) A Session's messages are both stores' turns, in time order. A run that starts on a new agent shows a step
    naming the move: `Moved from Codex to Grok`.
 6. (P1) A run of any agent stopped by a usage limit carries on on the next account of its agent with room, as Claude

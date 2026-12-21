@@ -86,11 +86,11 @@ the switching rules stay as they are.
     if any, is read again.
 18. Every run on such an account goes through the Console relay (ADR 0005), whatever the hub. The run's relay key is
     bound to the account: a Claude run's requests go to the endpoint as Claude Code sent them, with the endpoint's key
-    in place of the run's key; a Codex run starts with the relay as its model provider (`/openai/v1`, Responses API),
+    in place of the run's key; a Codex run starts with the relay as its model provider (`/v1/responses`, the Responses door every Codex run uses),
     the key in an environment variable the relay checks; a DeepSeek run's route sends to the endpoint's address with
     its key, or with the account's DeepSeek key when the endpoint has none. Nothing moves to another account.
 19. Runs on other accounts never land on an endpoint account: the relay's rotation skips it. A key bound to an
-    endpoint account takes only its agent's calls (Claude Code's on the Messages path, Codex's on `/openai/v1`), and it
+    endpoint account takes only its agent's calls (Claude Code's on the Messages path, Codex's on `/v1/responses`), and it
     dies with its run.
 20. With the relay not listening, a run on an endpoint account does not start, and the run says "sends to a Custom
     endpoint through the Console relay, which is not listening". Nothing bypasses the relay.
@@ -178,8 +178,8 @@ The Agent account object's `settings`:
 - `DELETE /agent-accounts/:id/endpoint`: answers the account.
 - `PUT` / `DELETE /agent-accounts/:id/variables/:name`, `PUT /agent-accounts/:id/models`, and
   `GET /agent-accounts/models` with `custom` and `account_ids`, as before.
-- Console relay (loopback): `POST /openai/v1/responses` and `GET /openai/v1/models` for a Codex run's key on an
-  endpoint account.
+- Console relay (loopback): `POST /v1/responses` and `GET /v1/models` for a Codex run's key, sent on to the endpoint
+  for an endpoint account (`relay-shared-accounts`).
 
 ## UI
 

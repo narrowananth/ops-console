@@ -119,6 +119,26 @@ export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 
+/**
+ * A Session's harness: the agent program its runs go through. Claude Code and Codex reach every account but Cursor's
+ * through the Console relay; Cursor reaches only its own (docs/specs/relay-shared-accounts.md).
+ */
+export type Harness = Agent.Claude | Agent.Codex | Agent.Cursor;
+export const HARNESSES: readonly Harness[] = [Agent.Claude, Agent.Codex, Agent.Cursor];
+export const harnessSchema = z.enum([Agent.Claude, Agent.Codex, Agent.Cursor]);
+
+/** The program an agent runs on by itself: Codex and Cursor their own, every other agent Claude Code. */
+export const ownHarness = (agent: Agent): Harness =>
+  agent === Agent.Codex ? Agent.Codex : agent === Agent.Cursor ? Agent.Cursor : Agent.Claude;
+
+/** The programs that can carry `agent`: Cursor only itself, Claude Code and Codex every other agent. */
+export const harnessesFor = (agent: Agent): Harness[] =>
+  agent === Agent.Cursor ? [Agent.Cursor] : [Agent.Claude, Agent.Codex];
+
+/** The program a Session's next run goes through: the one it keeps while that can carry `agent`, else the agent's own. */
+export const harnessOf = (kept: Harness | null, agent: Agent): Harness =>
+  kept !== null && harnessesFor(agent).includes(kept) ? kept : ownHarness(agent);
+
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
   { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
@@ -371,7 +391,8 @@ export type Cell = z.infer<typeof cellSchema>;
 
 export const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string() }),
-  z.object({ kind: z.literal('step'), text: z.string() }),
+  /** `tip`: what the step's hover says, such as how much a handoff carried. */
+  z.object({ kind: z.literal('step'), text: z.string(), tip: z.string().optional() }),
   /** The operator's message steered into the turn while it ran. */
   z.object({ kind: z.literal('steer'), text: z.string() }),
   z.object({
@@ -516,6 +537,10 @@ export const sessionSchema = z.object({
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
+  /** The agent program its next run goes through: the one it keeps, else its agent's own. */
+  harness: harnessSchema.default(Agent.Claude),
+  /** The programs that can carry its agent through the Console relay, Claude Code first. */
+  harnesses: z.array(harnessSchema).default([Agent.Claude]),
   /**
    * What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), the warm start, plan mode, and how
    * a Steer reaches its running turn: `native` in the turn, `restart` by stopping the run and starting it with the message.
@@ -801,6 +826,8 @@ export const sessionPatchSchema = z
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
     interaction_mode: z.enum(InteractionMode).optional(),
+    /** The agent program the Session's next runs go through; one that cannot carry its agent is refused. */
+    harness: harnessSchema.optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
     extra_repo_ids: z.array(z.string().min(1)).max(50).optional(),
     /** False is Never: auto-settle leaves this Session alone. */

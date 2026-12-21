@@ -24,12 +24,28 @@ Approvals and usage, and says which of the console's features the agent supports
 The console offers a feature in a Session only where its agent's driver supports it.
 
 **Harness agent**:
-An agent with no CLI the console can drive, run on Claude Code instead: each run is Claude Code in the Claude Code home,
-and the Console relay sends its requests to the agent's provider on the agent's account, translated from Anthropic's
-API. Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration
-and the console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids
-carry `antigravity-` before Google's, so a model names its agent alone.
+An agent with no program of its own the console can drive, run on a Harness instead: Claude Code by default, or Codex.
+The Console relay sends its requests to the agent's provider on the agent's account, translated from the program's API.
+Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration and the
+console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids carry
+`antigravity-` before Google's, so a model names its agent alone.
 _Avoid_: proxied agent, translated agent
+
+**Harness**:
+The agent program a Session's runs go through: Claude Code, Codex or Cursor. A Session takes the one picked in Runs on,
+else its agent's own (Codex for Codex, Cursor for Cursor, Claude Code for the rest), and keeps it when it moves to an
+agent the Console relay can carry there, so its conversation stays in one store. Claude Code and Codex carry every agent
+but Cursor; Cursor carries only itself.
+_Avoid_: host, runner, program (in the UI it reads Runs on)
+
+**Handoff**:
+The earlier turns a run gets when its Session moved to a Harness whose store has not seen them: items (each message, text,
+question, step and changed file) picked by priority to fit Handoff size and the room the new model has, written in time
+order with their ids, with the ids of the items left out for the agent to read with `read_session`. It costs no model
+call.
+
+**Handoff size**:
+The most tokens a Handoff may take, 1,024 to 64,000, 16,000 by default, set in Settings › General.
 
 **Agent account**:
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
@@ -68,7 +84,8 @@ How long the console waits on one account's usage read, sign-in status check and
 
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
-in the Keychain; a Codex run hands them to the Codex app-server in memory.
+in the Keychain and the daemon; the Console relay sends a run's requests to ChatGPT's Codex backend with them, for a
+Codex run or a Claude Code run on a GPT model alike.
 
 **Codex home**:
 The one Codex folder every Codex run shares, holding the Codex threads. A ChatGPT account only lends its tokens to a
@@ -132,10 +149,13 @@ DeepSeek, which CLIProxy has no sign-in for, does not run.
 _Avoid_: proxy mode, account manager
 
 **Console relay**:
-The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
-sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
-moves a request a usage limit refused to the next account with room. A harness agent's run has a key bound to its agent:
-its requests go to that agent's provider on the agent's accounts, never to Anthropic. Every run then works in one Claude Code home, so an
+The daemon's loopback endpoint every Claude Code and Codex run reaches for its model, with a key of its own that dies
+with the run: Claude Code at its Messages door (Anthropic's API), Codex at its Responses door (OpenAI's Responses API).
+It holds every Agent account's sign-in, refreshes it, sends each request on the account the switching rules pick at
+that moment, and moves a request a usage limit refused to the next account with room, inside the turn. A run's key is
+bound to the Session's agent: its requests go to that agent's provider on the agent's accounts, translated between the
+program's API and the provider's, so any account serves either program. It listens from the daemon's start and again on
+the same port if its listener closes. Every Claude Code run then works in one Claude Code home, so an
 integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
 Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
 hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account

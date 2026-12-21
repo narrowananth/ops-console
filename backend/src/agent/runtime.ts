@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  AGENT_MODELS,
   AGENT_NAME,
   Agent,
   agentOf,
@@ -10,6 +11,9 @@ import {
   FailureClass,
   type FollowUp,
   HARNESS_AGENTS,
+  type Harness,
+  harnessesFor,
+  harnessOf,
   InteractionMode,
   type Message,
   type Part,
@@ -21,6 +25,7 @@ import {
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
+  ownHarness,
   runsOnClaudeCode,
   SessionKind,
   SessionState,
@@ -56,7 +61,21 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
-import { handoffText, inTimeOrder, unseenTurns, withoutHandoff } from './handoff';
+import {
+  buildHandoff,
+  handoffBudget,
+  inTimeOrder,
+  itemsOf,
+  messageTooLarge,
+  type ReadSessionAnswer,
+  type ReadSessionInput,
+  readItems,
+  type SessionItem,
+  unseenTurns,
+  withoutHandoff,
+} from './handoff';
+import { HandoffSettings } from './handoff-settings';
+import { maskSecrets } from '../secrets/secret-values';
 import { MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
 import { toMessages } from './parts';
@@ -196,6 +215,24 @@ const ROUND_REMINDERS = 2;
 const reminderText = (tool: string) =>
   `Nothing was posted: this Round ends only with a ${tool} call that passes the console's check. Call it now with your results. When a call was refused, fix what it said and call again.`;
 
+/** The texts the console sends in the operator's place: a handoff does not count them as the operator's instructions. */
+const CARRY_ONS = [
+  PLAY_TEXT,
+  RETRY_TEXT,
+  TRANSIENT_TEXT,
+  RESTART_TEXT,
+  JOINED_TEXT,
+  SWITCHED_TEXT,
+  MOVED_TEXT,
+  REFUSED_TEXT,
+  'These subagents are still unfinished:',
+  'Nothing was posted: this Round ends',
+];
+const isCarryOn = (text: string): boolean => CARRY_ONS.some((one) => text.startsWith(one));
+
+/** A model as the pickers name it, or its id. */
+const modelName = (model: string): string => AGENT_MODELS.find((one) => one.id === model)?.name ?? model;
+
 /** Automatic resumes after a limit or a failed sign-in, per Session: at most this many within the window. */
 const AUTO_RESUMES = 3;
 const AUTO_RESUME_WINDOW_MS = 5 * 60_000;
@@ -272,6 +309,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
@@ -281,6 +319,7 @@ export class AgentRuntime implements OnModuleDestroy {
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
     host.use({ output: (run, index) => this.output(run, index), watchSilence: (run) => this.watchSilence(run) });
+    this.tools.sessionReader = { read: (sessionId, input) => this.readSession(sessionId, input) };
     // A resume at reset is an automatic resume: it counts toward the cap, then carries on as Play does.
     resumes.use(async (sessionId) => {
       if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
@@ -382,9 +421,28 @@ export class AgentRuntime implements OnModuleDestroy {
     return session.agent ?? agentOf(session.model);
   }
 
-  /** The driver of the Session's agent. */
+  /**
+   * The program the Session's next run goes through: the one it keeps while the Console relay (or CLIProxy) can carry
+   * its agent there now, else the agent's own (docs/specs/relay-shared-accounts.md).
+   */
+  private harnessOfSession(session: SessionRow): Harness {
+    const agent = this.agentOfSession(session);
+    const kept = harnessOf(session.harness, agent);
+    return this.carries(kept, agent) ? kept : ownHarness(agent);
+  }
+
+  /** Whether `harness` can run `agent`'s models now: its own always; another through CLIProxy or the listening relay. */
+  private carries(harness: Harness, agent: Agent): boolean {
+    if (harness === ownHarness(agent)) return true;
+    if (!harnessesFor(agent).includes(harness)) return false;
+    if (this.cliProxy.enabled()) return agent !== Agent.DeepSeek;
+    if (!this.relay.listening()) return false;
+    return agent !== Agent.Claude || this.relay.available();
+  }
+
+  /** The driver of the Session's agent on its program. */
   private driverFor(session: SessionRow): AgentDriver {
-    return this.drivers.of(this.agentOfSession(session));
+    return this.drivers.for(this.harnessOfSession(session), this.agentOfSession(session));
   }
 
   /** The Session's driver, refused with `invalid_state` when its agent does not support `feature`. */
@@ -542,6 +600,14 @@ export class AgentRuntime implements OnModuleDestroy {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
     refuseArchived(session, 'messages');
+    // The operator's message is never shortened: one the model cannot take with room to work is refused up front.
+    if (messageTooLarge(text, this.handoff.windowOf(session.model))) {
+      throw new ApiError(
+        422,
+        ErrorCode.MessageTooLarge,
+        `This message is larger than ${modelName(session.model)} can take. Shorten it or pick a model with a larger window.`,
+      );
+    }
     if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
     // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
     const repoIds =
@@ -714,7 +780,7 @@ export class AgentRuntime implements OnModuleDestroy {
   /** The ids of the Session's prompts in its agent's conversation store, oldest first. */
   private async promptsOf(session: SessionRow): Promise<string[]> {
     const turns = await this.storeTurns(session, false);
-    return turns[storeOf(this.agentOfSession(session))]
+    return turns[storeOf(this.harnessOfSession(session))]
       .filter((message) => message.role === 'user')
       .map((message) => message.id);
   }
@@ -778,8 +844,15 @@ export class AgentRuntime implements OnModuleDestroy {
       session.codexThreadId === null &&
       session.cursorSessionId === null;
     const agent = this.agentOfSession(session);
-    if (session.lastRunAgent !== null && session.lastRunAgent !== agent) run.movedFrom = session.lastRunAgent;
+    const harness = this.harnessOfSession(session);
+    const lastHarness =
+      session.lastRunAgent === null ? null : (session.lastRunHarness ?? ownHarness(session.lastRunAgent));
+    if (session.lastRunAgent !== null && (session.lastRunAgent !== agent || lastHarness !== harness)) {
+      run.movedFrom = session.lastRunAgent;
+      run.fromHarness = lastHarness;
+    }
     run.movedTo = agent;
+    run.harness = harness;
     if (isFirst) {
       run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
       run.titling = this.titleFromGenerator(sessionId, text, run.autoTitle);
@@ -795,6 +868,7 @@ export class AgentRuntime implements OnModuleDestroy {
       runLimitSince: null,
       runLimitResetsAt: null,
       agent,
+      harness,
       // A new message reactivates a settled Session, wakes a snoozed one and brings it to the top of Active.
       settledAt: null,
       settledBy: null,
@@ -869,6 +943,9 @@ export class AgentRuntime implements OnModuleDestroy {
       carriesOn: (options.carry?.length ?? 0) > 0,
       movedFrom: null,
       movedTo: this.agentOfSession(session),
+      fromHarness: null,
+      handedOver: false,
+      harness: this.harnessOfSession(session),
       nudged: false,
       reminders: options.round ? ROUND_REMINDERS : 0,
       lastMessageAt: Date.now(),
@@ -1151,7 +1228,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = this.runs.get(sessionId);
     // A Session that moved between Codex and the other agents has turns in both stores, shown in time order.
     const turns = await this.storeTurns(session, run !== undefined);
-    const own = storeOf(this.agentOfSession(session));
+    const own = storeOf(this.harnessOfSession(session));
     let messages = this.withSkills(sessionId, inTimeOrder(turns[own], othersOf(turns, own)));
     const last = messages.at(-1);
     if (!run && session.state === SessionState.Failed && last?.role === 'agent') {
@@ -1178,8 +1255,8 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   private async storeTurns(session: SessionRow, running: boolean): Promise<Record<Conversation, Message[]>> {
     const kind = this.kinds.get(session.kind);
-    const onCodex = this.agentOfSession(session) === Agent.Codex;
-    const onClaudeCode = storeOf(this.agentOfSession(session)) === 'claude';
+    const onCodex = this.harnessOfSession(session) === Agent.Codex;
+    const onClaudeCode = this.harnessOfSession(session) === Agent.Claude;
     const cursorDriver = this.drivers.of(Agent.Cursor);
     // Cursor's turns are the console's own rows: a rewind drops the Cursor session but keeps the turns before it.
     const cursor = cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
@@ -1286,7 +1363,8 @@ export class AgentRuntime implements OnModuleDestroy {
       let account = this.accounts.get(run.accountId);
       // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
       const tried = new Set<string>();
-      let prompt = run.movedFrom === null ? text : await this.moveIn(run, run.movedFrom, text);
+      let prompt =
+        run.movedFrom === null ? text : await this.moveIn(run, run.movedFrom, run.fromHarness ?? run.harness, text);
       let relayFellBack = false;
       for (;;) {
         tried.add(account.id);
@@ -1294,8 +1372,9 @@ export class AgentRuntime implements OnModuleDestroy {
         try {
           // The agent the attempt goes on is the Session's last run's from here; a run that never reached it keeps the
           // move for the next run.
-          if (this.sessions.get(run.sessionId).lastRunAgent !== run.movedTo) {
-            this.sessions.write(run.sessionId, { lastRunAgent: run.movedTo });
+          const last = this.sessions.get(run.sessionId);
+          if (last.lastRunAgent !== run.movedTo || last.lastRunHarness !== run.harness) {
+            this.sessions.write(run.sessionId, { lastRunAgent: run.movedTo, lastRunHarness: run.harness });
           }
           result = RUN_RESULTS[await this.driverFor(this.sessions.get(run.sessionId)).attempt(run, prompt, account)];
         } catch (error) {
@@ -1404,16 +1483,14 @@ export class AgentRuntime implements OnModuleDestroy {
         if (next.agent === agent) {
           prompt = carryOnText(SWITCHED_TEXT, this.interruptSubagents(run), true);
         } else {
+          const fromHarness = run.harness;
           this.moveSession(run.sessionId, next);
           run.movedTo = next.agent;
-          // Another agent's store cannot resume this one's subagents by id.
+          run.harness = this.harnessOfSession(this.sessions.get(run.sessionId));
+          // Another program's store cannot resume this one's subagents by id.
           const cut = this.interruptSubagents(run);
-          const carry = carryOnText(
-            limited ? MOVED_TEXT : REFUSED_TEXT,
-            runsOnClaudeCode(agent) === runsOnClaudeCode(next.agent) ? cut : [],
-            true,
-          );
-          prompt = await this.moveIn(run, agent, carry);
+          const carry = carryOnText(limited ? MOVED_TEXT : REFUSED_TEXT, fromHarness === run.harness ? cut : [], true);
+          prompt = await this.moveIn(run, agent, fromHarness, carry);
         }
       }
     } catch (error) {
@@ -1527,7 +1604,11 @@ export class AgentRuntime implements OnModuleDestroy {
       : efforts.includes(Effort.High)
         ? Effort.High
         : (efforts.at(-1) ?? session.effort);
-    this.sessions.write(sessionId, { agent, model, effort });
+    // The Session keeps its program, and so its conversation, wherever the relay can carry the new agent there. One that
+    // has not run yet and was given none starts on the new agent's own.
+    const kept = session.harness === null ? null : this.harnessOfSession(session);
+    const harness = kept !== null && this.carries(kept, agent) ? kept : ownHarness(agent);
+    this.sessions.write(sessionId, { agent, model, effort, harness });
   }
 
   /**
@@ -1535,16 +1616,65 @@ export class AgentRuntime implements OnModuleDestroy {
    * the move crosses between stores (Claude Code's transcript, Codex's thread, Cursor's turns), the turns the new
    * agent's store has not seen before `prompt`.
    */
-  private async moveIn(run: Run, from: Agent, prompt: string): Promise<string> {
+  private async moveIn(run: Run, from: Agent, fromHarness: Harness, prompt: string): Promise<string> {
     const session = this.sessions.get(run.sessionId);
     const to = this.agentOfSession(session);
-    run.parts.push({ kind: 'step', text: `Moved from ${AGENT_NAME[from]} to ${AGENT_NAME[to]}` });
-    this.output(run, run.parts.length - 1);
-    const own = storeOf(to);
-    if (storeOf(from) === own) return prompt;
+    const harness = run.harness;
+    const on = harness === ownHarness(to) ? '' : ` (on ${AGENT_NAME[harness]})`;
+    const step: Part & { kind: 'step' } = {
+      kind: 'step',
+      text:
+        from === to
+          ? `Moved from ${AGENT_NAME[fromHarness]} to ${AGENT_NAME[harness]}`
+          : `Moved from ${AGENT_NAME[from]} to ${AGENT_NAME[to]}${on}`,
+    };
+    const index = run.parts.push(step) - 1;
+    // The same program keeps its conversation: nothing to hand over (docs/specs/relay-shared-accounts.md).
+    if (storeOf(fromHarness) === storeOf(harness)) {
+      this.output(run, index);
+      return prompt;
+    }
+    const own = storeOf(harness);
     const turns = await this.storeTurns(session, false);
-    const handoff = handoffText(from, to, unseenTurns(turns[own], othersOf(turns, own)));
-    return handoff === null ? prompt : `${handoff}\n\n${prompt}`;
+    const unseen = unseenTurns(turns[own], othersOf(turns, own));
+    const budget = handoffBudget({
+      cap: this.handoff.cap(),
+      window: this.handoff.windowOf(session.model),
+      used: this.sessions.contextOf(session, harness),
+      message: prompt,
+    });
+    const built = buildHandoff(
+      from === to ? fromHarness : from,
+      from === to ? harness : to,
+      this.itemsOf(turns, unseen),
+      budget,
+    );
+    if (built !== null) run.handedOver = true;
+    if (built !== null && built.left > 0) step.tip = `Handed over ${built.handed} items, left out ${built.left}`;
+    this.output(run, index);
+    return built === null ? prompt : `${built.text}\n\n${prompt}`;
+  }
+
+  /** `messages` as handoff and `read_session` items, each named by the program whose store holds it. */
+  private itemsOf(turns: Record<Conversation, Message[]>, messages: Message[]): SessionItem[] {
+    const writer = new Map<Message, string>();
+    for (const store of ['claude', 'codex', 'cursor'] as const) {
+      for (const message of turns[store]) writer.set(message, AGENT_NAME[store as Harness]);
+    }
+    return itemsOf(messages, (message) => writer.get(message) ?? 'Agent', isCarryOn);
+  }
+
+  /**
+   * The Session's conversation as `read_session` gives it: every store's turns in time order, as the Session page
+   * shows them, a page at a time; masked.
+   */
+  async readSession(sessionId: string, input: ReadSessionInput): Promise<ReadSessionAnswer> {
+    const session = this.sessions.get(sessionId);
+    const turns = await this.storeTurns(session, false);
+    const own = storeOf(this.harnessOfSession(session));
+    const messages = this.withSkills(sessionId, inTimeOrder(turns[own], othersOf(turns, own)));
+    const answer = readItems(this.itemsOf(turns, messages), input);
+    return { ...answer, items: answer.items.map((item) => ({ ...item, text: maskSecrets(item.text) })) };
   }
 
   private noteEarliestReset(run: Run): void {
@@ -1662,7 +1792,7 @@ export class AgentRuntime implements OnModuleDestroy {
     }
     if (session && run.autoTitle !== null) {
       const autoTitle = run.autoTitle;
-      const onClaude = runsOnClaudeCode(this.agentOfSession(session));
+      const onClaude = this.harnessOfSession(session) === Agent.Claude;
       // The text generator's title wins; Claude Code's name only when it gave none.
       void (run.titling ?? Promise.resolve(false))
         .then((named) => (named || !onClaude ? undefined : this.nameForTask(run.sessionId, autoTitle)))

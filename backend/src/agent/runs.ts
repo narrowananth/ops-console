@@ -3,6 +3,7 @@ import {
   type AccessMode,
   type Agent,
   type AgentRun,
+  type Harness,
   type InteractionMode,
   type Part,
   type PrAction,
@@ -127,6 +128,12 @@ export type Run = {
   movedFrom: Agent | null;
   /** The agent the run goes on; a move on a limit changes it. */
   movedTo: Agent;
+  /** The program of the Session's last run, when `movedFrom` is set; a handoff goes only where the program changes. */
+  fromHarness: Harness | null;
+  /** The program the run goes through; a move the relay cannot carry changes it. */
+  harness: Harness;
+  /** The run opened with a handoff: it may read what the handoff left out with `read_session`. */
+  handedOver: boolean;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
   /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */
