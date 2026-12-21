@@ -204,7 +204,7 @@ describe("every Session's chat gets the Setup tools", () => {
       expect.arrayContaining(['save_connection', 'update_connection', 'delete_connection', 'request_secret']),
     );
     expect(JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt)).toContain(
-      "on the console's Connections page or by asking you",
+      'The console has no Connections page: you save every Connection yourself.',
     );
   });
 
@@ -743,17 +743,19 @@ describe('the agent saves a database it is given or finds, without asking first'
     expect(prompt).toContain('Save a database as soon as you have it, without asking first');
     expect(prompt).toContain('a missing password goes through request_secret');
     expect(prompt).toContain('read where the type offers it, else none');
-    expect(prompt).not.toContain('Connections page');
+    expect(prompt).not.toContain("console's Connections page");
     expect(prompt).not.toContain('ask which to bring in, then save');
   });
 
   it('gives a Connection with no Access Level named the most restrictive one that still reads', async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
-    const redis = { name: 'cache', type: 'redis', config: { host: 'cache.example.com', port: 6379 } };
-    expect(json(await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'pw-123456' })).run())).toMatchObject(
-      { saved: true, check: { status: 'ok' }, connection: { name: 'pg-orders', access: 'read' } },
-    );
+    const redis = { name: 'cache', type: 'redis', config: { host: 'cache.example.com', port: 6379, db_index: 0 } };
+    expect(json(await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'pw-123456' })).run())).toMatchObject({
+      saved: true,
+      check: { status: 'ok' },
+      connection: { name: 'pg-orders', access: 'read' },
+    });
     // Redis has no read-only server, so the least it offers is none.
     expect(json(await (await ctx.call(id, 'save_connection', redis)).run())).toMatchObject({
       saved: true,
