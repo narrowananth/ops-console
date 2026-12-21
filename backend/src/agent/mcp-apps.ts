@@ -18,7 +18,6 @@ import {
   type Message,
   mcpAppNote,
   mcpAppToolCallableByApp,
-  mcpAppToolResourceUri,
   mcpCallToolResultSchema,
   type Part,
   readMcpAppCsp,
@@ -243,6 +242,7 @@ export class McpApps implements OnModuleDestroy {
         toolResult: result.length > MAX_KEPT_RESULT_CHARS ? null : result,
       };
       this.store.db.insert(mcpApps).values(row).onConflictDoUpdate({ target: mcpApps.callId, set: row }).run();
+      this.store.emit('agent_page.published', { session_id: sessionId, call_id: call.callId, kind: 'mcp_app' });
       return { kind: 'mcp_app', call_id: call.callId, server: call.server, tool: call.tool };
     } catch (error) {
       // The call shows as a plain step, as t3code shows a capture that failed.

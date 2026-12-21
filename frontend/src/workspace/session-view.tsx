@@ -884,6 +884,10 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                             sessionId={id}
                             files={outputs}
                             readOnly={!scopes.holds(Scope.Sessions)}
+                            awaitingUser={
+                              session.state === SessionState.WaitingInput ||
+                              session.state === SessionState.WaitingApproval
+                            }
                             editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
                             onEdit={startEdit}
                             onDelete={deleteFrom}

@@ -92,6 +92,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       branch: z.string().nullable(),
     }),
   ),
+  /**
+   * A page the agent published with `html_render`, or an MCP App captured under a tool call, is ready to draw: a
+   * Session page that shows the call reads it again.
+   */
+  event(
+    'agent_page.published',
+    z.object({ session_id: z.string(), call_id: z.string(), kind: z.enum(['html_render', 'mcp_app']) }),
+  ),
   /** A Session group was made, edited, moved or removed; its Sessions send `session.updated` for their own changes. */
   event('session_group.changed', z.object({ group_id: z.string() })),
   event(
