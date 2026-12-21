@@ -3,6 +3,7 @@ import path from 'node:path';
 import { type SessionProcess, WS_PROTOCOL } from '@ops-console/shared';
 import WebSocket from 'ws';
 import { ProcessesModule } from '../src/processes/processes.module';
+import type { FolderOpener } from '../src/workspace/folder-opener';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir } from './helpers';
 
@@ -34,17 +35,26 @@ setInterval(() => {}, 1000);
 /** Three lines, the first in green, as a build tool prints them. */
 const COLOURS = `process.stdout.write('\\u001b[32mline-one\\u001b[0m\\nline-two\\nline-three\\n');`;
 
-export type Fixtures = { server: string; stubborn: string; colours: string };
+/** Asks its terminal where the cursor is, as a full-screen program does on start, and prints the answer it gets. */
+const ASKS = `
+process.stdin.setRawMode(true);
+process.stdout.write('asked \\u001b[6n');
+process.stdin.on('data', (data) => console.log('answer:' + JSON.stringify(String(data))));
+`;
+
+export type Fixtures = { server: string; stubborn: string; colours: string; asks: string };
 
 export async function writeFixtures(): Promise<Fixtures> {
   const dir = await tempDir('ops-console-proc-');
   const server = path.join(dir, 'server.js');
   const stubborn = path.join(dir, 'stubborn.js');
   const colours = path.join(dir, 'colours.js');
+  const asks = path.join(dir, 'asks.js');
   await writeFile(server, SERVER);
   await writeFile(stubborn, STUBBORN);
   await writeFile(colours, COLOURS);
-  return { server, stubborn, colours };
+  await writeFile(asks, ASKS);
+  return { server, stubborn, colours, asks };
 }
 
 /**
@@ -54,8 +64,12 @@ export async function writeFixtures(): Promise<Fixtures> {
 export const node = (file: string, ...args: string[]) =>
   `${process.platform === 'win32' ? '& ' : ''}${[process.execPath, file, ...args].map((a) => `'${a}'`).join(' ')}`;
 
-export const startProcessDaemon = (dataDir?: string): Promise<AgentDaemon> =>
-  startAgentDaemon({ modules: [ProcessesModule.forRoot()], ...(dataDir ? { dataDir } : {}) });
+/** A daemon with Session processes; `opener` stands in for the editor a terminal's file link opens. */
+export const startProcessDaemon = (dataDir?: string, opener?: FolderOpener): Promise<AgentDaemon> =>
+  startAgentDaemon({
+    modules: [ProcessesModule.forRoot(opener ? { opener } : {})],
+    ...(dataDir ? { dataDir } : {}),
+  });
 
 export async function startProcess(
   daemon: AgentDaemon,
@@ -80,9 +94,10 @@ export const reach = (daemon: AgentDaemon, sessionId: string, id: string, state:
 
 export type Watch = { socket: WebSocket; messages: Message[]; output(): string; wait(text: string): Promise<string> };
 
-/** A client of `/processes/:id`, as the dock holds one. */
-export async function watch(daemon: AgentDaemon, id: string, token = daemon.token): Promise<Watch> {
-  const socket = new WebSocket(`${daemon.url.replace('http', 'ws')}/processes/${id}`, [WS_PROTOCOL, token]);
+/** A client of `/processes/:id`, as the dock holds one; with `observe`, one that only watches. */
+export async function watch(daemon: AgentDaemon, id: string, token = daemon.token, observe = false): Promise<Watch> {
+  const url = `${daemon.url.replace('http', 'ws')}/processes/${id}${observe ? '?observe' : ''}`;
+  const socket = new WebSocket(url, [WS_PROTOCOL, token]);
   daemon.sockets.add(socket);
   const messages: Message[] = [];
   socket.on('message', (raw) => messages.push(JSON.parse(String(raw))));

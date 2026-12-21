@@ -86,7 +86,7 @@ export interface BrowserTools {
 export interface ProcessTools {
   offers(sessionId: string): boolean;
   startForAgent(sessionId: string, input: StartProcessInput): Promise<{ name: string; state: string }>;
-  outputOf(sessionId: string, name: string, lines: number): string;
+  outputOf(sessionId: string, name: string, lines: number): Promise<string>;
   stopByName(sessionId: string, name: string): Promise<{ name: string; state: string }>;
 }
 
@@ -271,7 +271,11 @@ export function sessionTools(
             "Returns the last lines of a Session process's output, such as the address a dev server listens on.",
             processOutputInputSchema.shape,
             (args, extra) =>
-              guard(async () => text(processes.outputOf(sessionId, args.name, args.lines)), 'No such process.', extra),
+              guard(
+                async () => text(await processes.outputOf(sessionId, args.name, args.lines)),
+                'No such process.',
+                extra,
+              ),
           ),
           tool(
             'stop_process',

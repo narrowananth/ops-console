@@ -2,6 +2,8 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Query } f
 import {
   createProcessBodySchema,
   type LocalServer,
+  openTerminalFileBodySchema,
+  openTerminalUrlBodySchema,
   type ProjectAction,
   Scope,
   type Scripts,
@@ -61,6 +63,22 @@ export class ProcessesController {
   @HttpCode(200)
   async restart(@Param() params: unknown): Promise<{ data: SessionProcess }> {
     return { data: await this.processes.restart(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** A file a terminal printed, opened in the operator's editor at its line: the terminal's Cmd-click on a path. */
+  @Post('processes/:id/open-file')
+  @HttpCode(204)
+  async openFile(@Param() params: unknown, @Body() body: unknown): Promise<void> {
+    const { id } = parseInput(idParams, params, 'params');
+    await this.processes.openFile(id, parseInput(openTerminalFileBodySchema, body, 'body').candidates);
+  }
+
+  /** An address a program in the terminal opened through `$BROWSER`, for the Session's Browser panel. */
+  @Post('processes/:id/open-url')
+  @HttpCode(204)
+  openUrl(@Param() params: unknown, @Body() body: unknown): void {
+    const { id } = parseInput(idParams, params, 'params');
+    this.processes.openUrl(id, parseInput(openTerminalUrlBodySchema, body, 'body').url);
   }
 
   @Delete('processes/:id')

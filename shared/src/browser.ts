@@ -104,6 +104,11 @@ export const sessionProcessSchema = z.object({
   /** Its Action's `previewUrl`, which the Browser panel opens. */
   preview_url: z.string().nullable().default(null),
   stop_on_settle: z.boolean().default(false),
+  /**
+   * The program a terminal's shell is running in front, as `vim` or `pnpm`, while it runs one; null while the shell waits
+   * at its prompt, and for a process that is not running.
+   */
+  busy_with: z.string().nullable().default(null),
 });
 export type SessionProcess = z.infer<typeof sessionProcessSchema>;
 
@@ -152,6 +157,27 @@ export const createProcessBodySchema = z
   })
   .refine((body) => !(body.command && body.script), { message: 'Give a command or a script, not both' });
 export type CreateProcessBody = z.infer<typeof createProcessBodySchema>;
+
+/**
+ * `POST /processes/:id/open-file`: a file a terminal printed, in the order to try. A relative path is read from the
+ * shell's current folder; the first that is a file opens in the editor at its line and column.
+ */
+export const openTerminalFileBodySchema = z.object({
+  candidates: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(4096),
+        line: z.number().int().min(1).optional(),
+        column: z.number().int().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(8),
+});
+export type OpenTerminalFileBody = z.infer<typeof openTerminalFileBodySchema>;
+
+/** `POST /processes/:id/open-url`: what a terminal's `$BROWSER` opens in the Session's Browser panel. */
+export const openTerminalUrlBodySchema = z.object({ url: z.string().min(1).max(2048) });
 
 const modifiers = z.number().int().min(0).max(15);
 
@@ -296,7 +322,10 @@ export function readFrameHeader(
   };
 }
 
-/** Process stream, over `/processes/:id`. */
+/**
+ * Process stream, over `/processes/:id`. A socket opened with `?observe` watches only: the daemon drops its input and
+ * resizes.
+ */
 export const processClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('input'), data: z.string().max(100_000) }),
   z.object({
@@ -304,10 +333,15 @@ export const processClientMessageSchema = z.discriminatedUnion('type', [
     cols: z.number().int().min(2).max(500),
     rows: z.number().int().min(2).max(300),
   }),
+  /** Clear: the daemon forgets the output it kept and tells every viewer to clear its screen. */
+  z.object({ type: z.literal('clear') }),
 ]);
+export type ProcessClientMessage = z.infer<typeof processClientMessageSchema>;
 
 const processServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('output'), data: z.string() }),
   z.object({ type: z.literal('exit'), code: z.number().int().nullable() }),
+  /** Someone cleared the terminal: the viewer clears its screen and scrollback. */
+  z.object({ type: z.literal('clear') }),
 ]);
 export type ProcessServerMessage = z.infer<typeof processServerMessageSchema>;

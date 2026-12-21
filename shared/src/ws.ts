@@ -35,6 +35,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('browser.servers_changed', z.object({ session_id: z.string() })),
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
+  /** A program in a terminal opened an address through `$BROWSER`: a page showing the Session opens it in its Browser panel. */
+  event('process.url_opened', z.object({ session_id: z.string(), process_id: z.string(), url: z.string() })),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
   /** `keybindings.json` changed, by a save on Settings › Keybindings or by hand; read `GET /keybindings` again. */
   event('keybindings.changed', z.object({})),
