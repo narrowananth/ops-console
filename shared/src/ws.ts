@@ -41,6 +41,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   /** A resource level, the Keep awake hold or a reclaim changed. */
   event('maintenance.changed', maintenanceSchema),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
+  /** An agent CLI's version, latest version or Update moved. */
+  event('agent_clis.changed', z.object({})),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),
   event('secret.settled', z.object({ session_id: z.string(), request_id: z.string() })),

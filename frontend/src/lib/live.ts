@@ -107,6 +107,7 @@ export function useLiveEvents(): void {
         refetch(queryKeys.questions(event.data.session_id));
       }
       if (event.event === 'update.changed' || event.event === 'settings.updated') refetch(queryKeys.updates);
+      if (event.event === 'agent_clis.changed' || event.event === 'settings.updated') refetch(queryKeys.agentClis);
       if (
         event.event === 'account.updated' ||
         event.event === 'account.switched' ||

@@ -47,6 +47,8 @@ export type UpdatePolicy = {
   mode: UpdateMode;
   feedUrl: string | null;
   allowNightly: boolean;
+  /** Who manages this machine; null when unmanaged or the policy cannot be read. */
+  organization: string | null;
   /** Why updates are restricted, shown in place of update actions; null when unmanaged. */
   message: string | null;
 };
@@ -55,6 +57,7 @@ export const UNMANAGED_UPDATE_POLICY: UpdatePolicy = {
   mode: UpdateMode.Auto,
   feedUrl: null,
   allowNightly: true,
+  organization: null,
   message: null,
 };
 
@@ -85,6 +88,7 @@ export function updatePolicyFrom(text: string | null, path: string): UpdatePolic
     mode: updates.mode,
     feedUrl: updates.feedUrl ?? null,
     allowNightly: updates.allowNightly ?? true,
+    organization: parsed.organization,
     message: managedUpdatesMessage(parsed.organization),
   };
 }
@@ -95,6 +99,7 @@ export function unusablePolicy(path: string, reason: string): UpdatePolicy {
     mode: UpdateMode.Off,
     feedUrl: null,
     allowNightly: false,
+    organization: null,
     message: `Updates are off because Ops Console cannot use the managed policy at ${path} (${reason}). Contact your administrator.`,
   };
 }

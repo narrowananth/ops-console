@@ -204,6 +204,7 @@ export const queryKeys = {
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
   updates: ['updates'] as const,
+  agentClis: ['updates', 'agent-clis'] as const,
   remoteAccess: ['remote-access'] as const,
   maintenance: ['maintenance'] as const,
   pairedDevices: ['paired-devices'] as const,

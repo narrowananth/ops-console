@@ -85,13 +85,15 @@ export async function startTestDaemon(
     tailscale?: Tailscale;
     /** The OTLP variables the daemon reads; none by default, whatever the test runner's environment holds. */
     otlpEnv?: NodeJS.ProcessEnv;
+    /** The version the daemon reports; `1.2.3-test` by default. */
+    version?: string;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
   const daemon = await startDaemon({
     dataDir: options.dataDir ?? (await tempDir()),
     port: options.port ?? 0,
-    version: '1.2.3-test',
+    version: options.version ?? '1.2.3-test',
     uiDir: options.uiDir ?? null,
     migrationsDir: options.migrationsDir ?? MIGRATIONS_DIR,
     writeLog: (line) => log.push(line),

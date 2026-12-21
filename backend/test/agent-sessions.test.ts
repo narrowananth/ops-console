@@ -1058,7 +1058,7 @@ describe('the Running tray', () => {
       (runs) => runs[0]?.subagents.length === 1,
       'the subagent',
     );
-    await switchingOff(first);
+    await api(first).patch('/settings', { continue_after_restart: false });
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
