@@ -22,6 +22,13 @@ const IDENTITY = {
 /** A status that refreshes the index would take the lock a git command of the operator's needs. */
 const NO_LOCKS = { GIT_OPTIONAL_LOCKS: '0' };
 
+/**
+ * A HEAD reflog entry that moved HEAD to a commit made elsewhere, not one this repository made (T3 Code's
+ * `REF_MOVE_REFLOG_SUBJECT`).
+ */
+const REF_MOVE =
+  /^(?:$|(?:checkout|reset|branch|clone|fetch)\b|[^:]*\((?:start|finish|abort|reset)\): |(?:merge|pull|rebase|cherry-pick)\b[^()]*: fast-forward$)/i;
+
 /** A turn's patch is cut here; the diff panel reads files one at a time past it. */
 export const PATCH_BYTES = 1024 * 1024;
 
@@ -93,9 +100,77 @@ export class CheckpointGit {
       });
   }
 
-  /** The patch from `from` to `to`, cut at `PATCH_BYTES`. */
-  async patch(dir: string, from: string, to: string): Promise<{ patch: string; truncated: boolean }> {
-    const out = await this.read(dir, ['diff', '--no-color', '--no-ext-diff', '--no-renames', from, to]);
+  /**
+   * The paths the turn from checkpoint `from` to checkpoint `to` wrote itself, or null when HEAD did not move in the
+   * turn and every changed path counts (T3 Code's `listAuthoredPaths`). When HEAD moved, a pull, merge or rebase can
+   * bring in thousands of files the turn never touched: the turn's own paths are those uncommitted at its start or end,
+   * those of commits HEAD left behind, and those of commits made in the turn that no fetch brought in. A commit counts
+   * as fetched when an `origin` branch holds it and HEAD's reflog since `since` (seconds) shows no local creation of it.
+   */
+  async authoredPaths(dir: string, from: string, to: string, since: number): Promise<Set<string> | null> {
+    const [startHead, endHead] = await Promise.all([this.commitOf(dir, `${from}^1`), this.commitOf(dir, `${to}^1`)]);
+    if (startHead === null || endHead === null || startHead === endHead) return null;
+    const names = async (args: string[], stdin?: string) =>
+      (await this.read(dir, [...args, '--name-only', '-z', '--no-renames', '--no-ext-diff'], {}, stdin)).split('\0');
+    const commitPaths = (args: string[], stdin?: string) =>
+      names(['-c', 'log.showSignature=false', 'log', ...args, '--format=', '--diff-merges=remerge'], stdin);
+    const [recent, ...lists] = await Promise.all([
+      this.read(dir, ['rev-list', `--max-age=${since}`, `${startHead}..${endHead}`]).then((out) =>
+        out.split('\n').filter(Boolean),
+      ),
+      names(['diff', startHead, from]),
+      names(['diff', endHead, to]),
+      commitPaths([`${endHead}..${startHead}`]),
+    ]);
+    const created = new Set(
+      (await this.read(dir, ['log', '--walk-reflogs', 'HEAD', `--since=@${since}`, '--format=%H %gs']).catch(() => ''))
+        .split('\n')
+        .filter(Boolean)
+        .flatMap((line) => {
+          const [commit = '', ...subject] = line.split(' ');
+          return REF_MOVE.test(subject.join(' ')) ? [] : [commit];
+        }),
+    );
+    const unproven = recent.filter((commit) => !created.has(commit));
+    const fetched = new Set<string>();
+    for (const commit of unproven) {
+      const holders = await this.read(dir, [
+        'for-each-ref',
+        '--format=%(refname)',
+        '--contains',
+        commit,
+        'refs/remotes',
+      ]).catch(() => '');
+      if (holders.trim() !== '') fetched.add(commit);
+    }
+    const own = recent.filter((commit) => !fetched.has(commit));
+    const ownPaths = own.length === 0 ? [] : await commitPaths(['--no-walk=unsorted', '--stdin'], `${own.join('\n')}\n`);
+    return new Set([...lists.flat(), ...ownPaths].filter((one) => one.length > 0));
+  }
+
+  /** The time a checkpoint was taken, in seconds: its commit's committer time. */
+  async takenAt(dir: string, commit: string): Promise<number | null> {
+    const out = await this.try(dir, ['log', '-1', '--no-show-signature', '--format=%ct', commit]);
+    const seconds = Number(out?.trim());
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  }
+
+  /** The patch from `from` to `to`, cut at `PATCH_BYTES`; with `ignoreWhitespace`, whitespace-only edits left out. */
+  async patch(
+    dir: string,
+    from: string,
+    to: string,
+    ignoreWhitespace = false,
+  ): Promise<{ patch: string; truncated: boolean }> {
+    const out = await this.read(dir, [
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-renames',
+      ...(ignoreWhitespace ? ['-w'] : []),
+      from,
+      to,
+    ]);
     if (Buffer.byteLength(out) <= PATCH_BYTES) return { patch: out, truncated: false };
     return { patch: Buffer.from(out).subarray(0, PATCH_BYTES).toString('utf8'), truncated: true };
   }
@@ -132,15 +207,17 @@ export class CheckpointGit {
   }
 
   /** Output of a command that must work. Throws with git's first line. */
-  private async read(dir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+  private async read(dir: string, args: string[], env: Record<string, string> = {}, stdin?: string): Promise<string> {
     try {
-      const { stdout } = await gitPool.run(() =>
-        exec(this.bin, [...NO_PROGRAMS, '-C', dir, ...args], {
+      const { stdout } = await gitPool.run(() => {
+        const running = exec(this.bin, [...NO_PROGRAMS, '-C', dir, ...args], {
           encoding: 'utf8',
           maxBuffer: 64 * 1024 * 1024,
           env: { ...process.env, ...env },
-        }),
-      );
+        });
+        running.child.stdin?.end(stdin ?? '');
+        return running;
+      });
       return stdout;
     } catch (error) {
       const { stderr } = error as { stderr?: unknown };

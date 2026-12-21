@@ -102,6 +102,23 @@ export class TurnCheckpoints {
     return { ordinal, ...(await this.git.patch(dir, from.commitSha, to.commitSha)) };
   }
 
+  /**
+   * One turn's changes for the Diff panel's Turn changes: the files its checkpoint row lists (the turn's own, without
+   * what a pull brought in), with their lines from checkpoint `ordinal - 1` to `ordinal`.
+   */
+  async turnDiff(sessionId: string, ordinal: number, ignoreWhitespace: boolean): Promise<SessionDiff> {
+    const session = this.sessions.get(sessionId);
+    const rows = this.rows(sessionId);
+    const to = rows.find((row) => row.ordinal === ordinal);
+    const from = rows.find((row) => row.ordinal === ordinal - 1);
+    if (!to?.commitSha || !from?.commitSha) throw new ApiError(404, ErrorCode.NotFound, 'no such checkpoint');
+    const dir = this.folderOf(session);
+    const listed = new Set((JSON.parse(to.files) as ChangedFile[]).map((file) => file.path));
+    const { patch, truncated } = await this.git.patch(dir, from.commitSha, to.commitSha, ignoreWhitespace);
+    const files = parseDiff(patch).filter((file) => listed.has(file.name));
+    return diffOf(files, { branch: null, base: null, source: DiffSource.Turn, turn: ordinal, truncated });
+  }
+
   /** The checkpoint the files go back to for a rewind to just before `messageId`: the one before its turn's. */
   before(sessionId: string, messageId: string): CheckpointRow | null {
     const rows = this.rows(sessionId);
@@ -256,7 +273,7 @@ export class TurnCheckpoints {
     if (await this.git.isRoot(dir)) {
       commit = await this.git.capture(dir, checkpointRef(sessionId, ordinal)).catch(() => null);
       const previous = this.rows(sessionId).find((row) => row.ordinal === ordinal - 1)?.commitSha;
-      if (commit !== null && previous) files = await this.git.changes(dir, previous, commit).catch(() => []);
+      if (commit !== null && previous) files = await this.turnFiles(dir, previous, commit).catch(() => []);
     }
     const values = {
       messageId,
@@ -274,6 +291,17 @@ export class TurnCheckpoints {
         .onConflictDoUpdate({ target: [sessionCheckpoints.sessionId, sessionCheckpoints.ordinal], set: values })
         .run(),
     );
+  }
+
+  /**
+   * What the turn from checkpoint `from` to `to` changed, without the files a pull, merge or rebase in it brought in
+   * (T3 Code's `isGitImport`). When git cannot tell which paths the turn wrote, every changed file counts.
+   */
+  private async turnFiles(dir: string, from: string, to: string): Promise<ChangedFile[]> {
+    const changed = await this.git.changes(dir, from, to);
+    const since = await this.git.takenAt(dir, from);
+    const authored = since === null ? null : await this.git.authoredPaths(dir, from, to, since).catch(() => null);
+    return authored === null ? changed : changed.filter((file) => authored.has(file.path));
   }
 
   /** The deleted Session's refs go with it; its rows went with its own row. */
