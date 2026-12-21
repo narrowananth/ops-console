@@ -131,9 +131,9 @@ describe('runs', () => {
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     daemon.sdk.script(
       { text: 'Checking the handler.\n```ts\nconst total = order.total;\n```\nThat is the bug.' },
-      { tool: 'Read', input: { file_path: 'src/webhook.ts' } },
+      { tool: 'Read', input: { file_path: 'src/webhook.ts' }, output: '     1→const total = 0;' },
       { tool: 'Edit', input: { file_path: 'src/webhook.ts', old_string: 'a\nb', new_string: 'c' } },
-      { tool: 'Bash', input: { command: 'pnpm test' } },
+      { tool: 'Bash', input: { command: 'pnpm test' }, fails: 'Exit code 1\n1 failed' },
     );
     await converse(daemon, id, 'Fix the webhook');
 
@@ -153,11 +153,24 @@ describe('runs', () => {
         role: 'agent',
         status: 'done',
         created_at: expect.any(String),
+        ended_at: expect.any(String),
         parts: [
           { kind: 'text', text: 'Checking the handler.' },
           { kind: 'code', lang: 'ts', text: 'const total = order.total;' },
           { kind: 'text', text: 'That is the bug.' },
-          { kind: 'step', text: 'Read src/webhook.ts' },
+          {
+            kind: 'step',
+            text: 'Read src/webhook.ts',
+            tool: {
+              id: expect.any(String),
+              name: 'Read',
+              kind: 'read',
+              path: 'src/webhook.ts',
+              start_line: null,
+              status: 'completed',
+              output: '     1→const total = 0;',
+            },
+          },
           {
             kind: 'diff',
             file: 'src/webhook.ts',
@@ -167,10 +180,44 @@ describe('runs', () => {
               { sign: '+', text: 'c' },
             ],
           },
-          { kind: 'step', text: '$ pnpm test' },
+          {
+            kind: 'step',
+            text: '$ pnpm test',
+            tool: {
+              id: expect.any(String),
+              name: 'Bash',
+              kind: 'command',
+              command: 'pnpm test',
+              status: 'failed',
+              output: '1 failed',
+              exit_code: 1,
+            },
+          },
         ],
       },
     ]);
+  });
+
+  it('streams a tool result onto its step while the run goes', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const hold = gate();
+    daemon.sdk.script({ tool: 'Bash', input: { command: 'ls' }, output: 'a.ts\nb.ts' }, { wait: hold.promise });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'List' });
+    const tool = await until(
+      () =>
+        events.flatMap((event) =>
+          event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+            ? [event.data.part.tool]
+            : [],
+        ).at(-1),
+      (found) => found?.status === 'completed',
+    );
+    expect(tool).toMatchObject({ kind: 'command', command: 'ls', output: 'a.ts\nb.ts', exit_code: 0 });
+    hold.open();
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    close();
   });
 
   it('streams parts, resending a growing part whole, and serves the in-flight message after a reload', async () => {

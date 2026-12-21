@@ -13,7 +13,9 @@ export type Inline =
   | { t: 'image'; alt: string; src: string }
   | { t: 'html'; html: string }
   | { t: 'commit'; sha: string; href: string }
-  | { t: 'person'; name: string };
+  | { t: 'person'; name: string }
+  /** TeX, read only where math is on; `display` for `$$…$$` and `\[…\]`. */
+  | { t: 'math'; tex: string; display: boolean };
 
 /**
  * What a pull request's text links and marks, the way its Git host draws it: commit hashes and `#123` link to the host,
@@ -37,7 +39,8 @@ export type Block =
   | { t: 'quote'; children: Block[] }
   | { t: 'code'; lang: string; text: string }
   | { t: 'rule' }
-  | { t: 'html'; html: string };
+  | { t: 'html'; html: string }
+  | { t: 'math'; tex: string };
 
 /** Quotes and lists inside each other read this deep; deeper lines stay text, so a hostile file cannot exhaust the stack. */
 const MAX_NESTING = 8;
@@ -110,6 +113,8 @@ type Scan = {
   refs: HostRefs | null;
   /** How many raw `<a>`, `<code>` and like tags are open: text inside them links nothing. */
   rawOpen: number;
+  /** `$…$`, `$$…$$`, `\(…\)` and `\[…\]` read as math. */
+  math: boolean;
 };
 
 /** The span that opens at `at`, searched to its closer once per kind until a search finds none. */
@@ -219,10 +224,61 @@ function refAt(text: string, at: number, scan: Scan, refs: HostRefs): [Inline[],
   return null;
 }
 
+/** Whether the text being parsed reads math: set by `parseMarkdown` for the length of one parse. */
+let readingMath = false;
+
+const ALNUM = /[A-Za-z0-9]/;
+const SPACE = /\s/;
+
+/**
+ * Inline math at `at`, by t3code's rules: `$…$`, `$$…$$`, `\(…\)` and `\[…\]`. A dollar opens only when a non-space
+ * follows it and no letter, digit or `$` comes before it; it closes at the next `$` with a non-space before it and no
+ * letter or digit after it. Another `$` or a backtick before the close means none, so "$5 and $10", `$HOME,$PATH` and
+ * a `$` in code stay text. A formula keeps to one paragraph.
+ */
+function mathAt(text: string, at: number): { node: Inline; length: number } | null {
+  if (text[at] === '\\') {
+    const open = text[at + 1];
+    if (open !== '(' && open !== '[') return null;
+    const close = open === '(' ? '\\)' : '\\]';
+    const end = text.indexOf(close, at + 2);
+    if (end === -1 || text.slice(at + 2, end).trim() === '' || text.slice(at + 2, end).includes('\n\n')) return null;
+    return { node: { t: 'math', tex: text.slice(at + 2, end).trim(), display: open === '[' }, length: end + 2 - at };
+  }
+  if (text[at] !== '$') return null;
+  const before = text[at - 1];
+  if (before !== undefined && (ALNUM.test(before) || before === '$')) return null;
+  const display = text[at + 1] === '$';
+  const from = at + (display ? 2 : 1);
+  if (from >= text.length || SPACE.test(text[from] ?? '')) return null;
+  if (display) {
+    const end = text.indexOf('$$', from);
+    if (end === -1 || text.slice(from, end).includes('\n\n') || text.slice(from, end).trim() === '') return null;
+    return { node: { t: 'math', tex: text.slice(from, end).trim(), display: true }, length: end + 2 - at };
+  }
+  for (let index = from; index < text.length; index++) {
+    const char = text[index];
+    if (char === '`' || (char === '\n' && text[index + 1] === '\n')) return null;
+    if (char === '\\') {
+      index++;
+      continue;
+    }
+    if (char !== '$') continue;
+    const after = text[index + 1];
+    if (SPACE.test(text[index - 1] ?? '') || (after !== undefined && (ALNUM.test(after) || after === '$'))) return null;
+    return { node: { t: 'math', tex: text.slice(from, index), display: false }, length: index + 1 - at };
+  }
+  return null;
+}
+
 /** One inline element read at `at`: the node and the length it took, or null when none starts there. */
 function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | null {
   const char = text[at];
   if (char === '`') return codeAt(text, at, scan);
+  if (scan.math && (char === '$' || char === '\\')) {
+    const math = mathAt(text, at);
+    if (math) return [[math.node], math.length];
+  }
   if (char === '<') return htmlAt(text, at, scan);
   if (char === '!') {
     const image = linkAt(IMAGE, text, at, scan);
@@ -232,7 +288,7 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
     const link = linkAt(LINK, text, at, scan);
     if (!link) return null;
     const href = safeHref(link[2] ?? '');
-    const children = parseInline(link[1] ?? '', null);
+    const children = parseInline(link[1] ?? '', null, scan.math);
     return [href ? [{ t: 'link', href, children }] : children, link[0].length];
   }
   if ((char === '*' || char === '_') && text[at + 1] === char && solid(text[at + 2])) {
@@ -270,7 +326,7 @@ const spanRefs = (scan: Scan) => (scan.rawOpen > 0 ? null : scan.refs);
  * Text with `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, links, images, bare addresses and inline HTML read out
  * of it.
  */
-function parseInline(text: string, refs: HostRefs | null): Inline[] {
+function parseInline(text: string, refs: HostRefs | null, math = readingMath): Inline[] {
   const out: Inline[] = [];
   const scan: Scan = {
     failed: new Map(),
@@ -280,6 +336,7 @@ function parseInline(text: string, refs: HostRefs | null): Inline[] {
     commentEnd: null,
     refs,
     rawOpen: 0,
+    math,
   };
   const push = (node: Inline) => {
     const last = out.at(-1);
@@ -289,7 +346,14 @@ function parseInline(text: string, refs: HostRefs | null): Inline[] {
   let at = 0;
   while (at < text.length) {
     const char = text[at] ?? '';
-    if (char === '\\' && /[\\`*_~[\]()!#<>|-]/.test(text[at + 1] ?? '')) {
+    // `\(` and `\[` open math before they escape a bracket.
+    const tex = math && char === '\\' ? mathAt(text, at) : null;
+    if (tex) {
+      push(tex.node);
+      at += tex.length;
+      continue;
+    }
+    if (char === '\\' && /[\\`*_~[\]()!#<>|$-]/.test(text[at + 1] ?? '')) {
       push({ t: 'text', text: text[at + 1] ?? '' });
       at += 2;
       continue;
@@ -448,8 +512,17 @@ function parseLines(lines: string[], refs: HostRefs | null, depth = 0): Block[] 
       at++;
       while (at < lines.length && !new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*$`).test(lines[at] ?? ''))
         text.push(lines[at++] ?? '');
+      const closed = at < lines.length;
       at++;
-      out.push({ t: 'code', lang: fence[2] ?? '', text: text.join('\n') });
+      // A closed `math` fence is a formula; an unclosed one stays code.
+      if (readingMath && closed && fence[2] === 'math') out.push({ t: 'math', tex: text.join('\n') });
+      else out.push({ t: 'code', lang: fence[2] ?? '', text: text.join('\n') });
+      continue;
+    }
+    const formula = readingMath ? displayMath(lines, at) : null;
+    if (formula) {
+      out.push({ t: 'math', tex: formula.tex });
+      at = formula.next;
       continue;
     }
     const html = line.trimStart().startsWith('<') ? htmlBlock(line) : null;
@@ -505,13 +578,52 @@ function parseLines(lines: string[], refs: HostRefs | null, depth = 0): Block[] 
 }
 
 /**
- * Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code, rules and HTML. With
- * `refs`, commit hashes, `#123` and mentions in its text read as the Git host draws them.
+ * A display formula that starts at `lines[from]`: a line opening with `$$` or `\[`, to the line that closes it, blank
+ * lines inside included. Null when nothing closes it: an unclosed `$$` stays text.
  */
-export function parseMarkdown(source: string, refs: HostRefs | null = null): Block[] {
+function displayMath(lines: string[], from: number): { tex: string; next: number } | null {
+  const first = (lines[from] ?? '').trim();
+  const open = first.startsWith('$$') ? '$$' : first.startsWith('\\[') ? '\\[' : null;
+  if (open === null) return null;
+  const close = open === '$$' ? '$$' : '\\]';
+  const rest = first.slice(2);
+  // `$$x$$` on one line, with nothing after it.
+  if (rest.trimEnd().endsWith(close) && rest.trimEnd().length > close.length - 1) {
+    const tex = rest.trimEnd().slice(0, -close.length).trim();
+    return tex === '' ? null : { tex, next: from + 1 };
+  }
+  // A close with words after it on the opening line is inline math in a paragraph.
+  if (rest.includes(close)) return null;
+  const body = [rest];
+  for (let at = from + 1; at < lines.length; at++) {
+    const line = lines[at] ?? '';
+    const end = line.indexOf(close);
+    if (end === -1) {
+      body.push(line);
+      continue;
+    }
+    if (line.slice(end + close.length).trim() !== '') return null;
+    body.push(line.slice(0, end));
+    const tex = body.join('\n').trim();
+    return tex === '' ? null : { tex, next: at + 1 };
+  }
+  return null;
+}
+
+/**
+ * Markdown text as blocks: headings, paragraphs, lists with tasks, tables, quotes, fenced code, rules and HTML. With
+ * `refs`, commit hashes, `#123` and mentions in its text read as the Git host draws them. With `math`, `$…$`, `$$…$$`,
+ * `\(…\)`, `\[…\]` and closed `math` fences read as formulas outside code.
+ */
+export function parseMarkdown(source: string, refs: HostRefs | null = null, math = false): Block[] {
   // Longest name first, so `@Ananth Samuel` is not read as `@Ananth`.
   const people = refs
     ? [...new Set(refs.people)].filter((name) => name !== '').sort((a, b) => b.length - a.length)
     : [];
-  return parseLines(source.replace(/\r\n?/g, '\n').split('\n'), refs && { ...refs, people });
+  readingMath = math;
+  try {
+    return parseLines(source.replace(/\r\n?/g, '\n').split('\n'), refs && { ...refs, people });
+  } finally {
+    readingMath = false;
+  }
 }

@@ -1,6 +1,6 @@
-import type { Message, Part } from '@ops-console/shared';
+import { type Message, type Part, type ToolCall, ToolCallKind, ToolCallStatus } from '@ops-console/shared';
 import { z } from 'zod';
-import { blockParts, type ServerLabel, stepText } from '../parts';
+import { blockParts, keptOutput, type ServerLabel, stepText } from '../parts';
 
 /**
  * The Codex app-server's thread items the console shows, as `@openai/codex` 0.178.0 sends them (`ThreadItem` in its
@@ -95,17 +95,49 @@ function reasoningTitle(summary: string[]): string | null {
   return first === undefined ? null : first.replace(/\*\*/g, '').trim();
 }
 
+const toolStatus = (status: string, ok: boolean) =>
+  status === 'inProgress' ? ToolCallStatus.Running : ok ? ToolCallStatus.Completed : ToolCallStatus.Failed;
+
+/** The call behind a command or MCP tool item, as its step's work log row draws it; null for any other item. */
+export function itemTool(item: CodexItem): ToolCall | null {
+  if (item.type === 'commandExecution') {
+    const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
+    return {
+      id: item.id,
+      name: 'Bash',
+      kind: ToolCallKind.Command,
+      command: commandText(item.command).slice(2),
+      path: item.cwd,
+      status: toolStatus(item.status, ok),
+      ...(item.aggregatedOutput === null ? {} : keptOutput(ToolCallKind.Command, item.aggregatedOutput)),
+      exit_code: item.exitCode,
+    };
+  }
+  if (item.type === 'mcpToolCall') {
+    return {
+      id: item.id,
+      name: mcpToolName(item.server, item.tool),
+      kind: ToolCallKind.Mcp,
+      status: toolStatus(item.status, item.status === 'completed'),
+      ...(item.error ? { output: item.error.message } : {}),
+    };
+  }
+  return null;
+}
+
 /** The parts an item shows once it is whole: text, a step per command and tool call, a diff per changed file. */
 export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
   switch (item.type) {
     case 'agentMessage':
       return blockParts({ type: 'text', text: item.text });
     case 'commandExecution':
-      return [{ kind: 'step', text: commandText(item.command) }];
+      return [{ kind: 'step', text: commandText(item.command), tool: itemTool(item) ?? undefined }];
     case 'fileChange':
       return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
     case 'mcpToolCall':
-      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label) }];
+      return [
+        { kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label), tool: itemTool(item) ?? undefined },
+      ];
     case 'reasoning': {
       const title = reasoningTitle(item.summary);
       return title === null ? [] : [{ kind: 'step', text: title }];
@@ -122,6 +154,7 @@ const turnSchema = z.object({
   items: z.array(z.unknown()),
   status: z.string(),
   startedAt: z.number().nullable(),
+  completedAt: z.number().nullable().optional(),
 });
 
 /** `thread/read`'s answer, with the thread's turns. */
@@ -169,6 +202,8 @@ export function threadMessages(
       status: turn.status === 'failed' ? 'failed' : 'done',
       parts,
       created_at: at,
+      ended_at: turn.completedAt ? new Date(turn.completedAt * 1000).toISOString() : null,
+      ...(turn.status === 'interrupted' ? { stopped: true } : {}),
     };
     return parts.length > 0 ? [...prompts, reply] : prompts;
   });
