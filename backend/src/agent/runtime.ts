@@ -16,6 +16,7 @@ import {
   type QueuedMessage,
   type QuestionAnswers,
   type QuestionRequest,
+  type RewoundMessage,
   RunOutcome,
   RunPurpose,
   runsOnClaudeCode,
@@ -84,6 +85,7 @@ import type { SetupTools } from './setup-tools';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
 import { Transcripts } from './transcripts';
+import { SHARED_FOLDER_MESSAGE, TurnCheckpoints } from './turn-checkpoints';
 
 /** When to look for Claude Code's name for a new Session after its first run ends. */
 const TITLE_WAITS_MS = [0, 2000, 5000];
@@ -268,6 +270,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
+    @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
@@ -294,6 +297,8 @@ export class AgentRuntime implements OnModuleDestroy {
   private readonly slots: RunSlots;
   /** Every run's `execute`, until it ends, so a shutdown can wait for them. */
   private readonly executing = new Set<Promise<void>>();
+  /** Runs whose turn began, each one Turn checkpoint once it ends; a run stopped while it waited for a place has none. */
+  private readonly turns = new WeakSet<Run>();
   /** When each Session's run last resumed on its own after a limit or a failed sign-in (epoch ms), for the cap. */
   private readonly autoResumes = new Map<string, number[]>();
   private closing = false;
@@ -550,75 +555,83 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
-   * Edits the Session's last message and runs it again (Behavior 8a): the files the agent changed with its edit tools
-   * since that message go back as they were, and the conversation goes on from just before it. Only the last
-   * message can be edited, and only while no run is going. A skill picked in the edit box runs as a sent one does;
-   * with none, a leading `/name` names it again (Behavior 21).
+   * Edits the Session's last prompt and runs it again (Behavior 8a): the conversation rewinds to just before it, the
+   * files go back from the Turn checkpoint before it unless `restoreFiles` is false, and the new text runs. Only the
+   * last prompt, and only while no run is going. A skill picked in the edit box runs as a sent one does; with none, a
+   * leading `/name` names it again (Behavior 21).
    */
-  async edit(sessionId: string, messageId: string, text: string, picked?: SkillRef): Promise<EditedMessage> {
+  async edit(
+    sessionId: string,
+    messageId: string,
+    text: string,
+    picked?: SkillRef,
+    restoreFiles = true,
+  ): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
-    const driver = this.driverWith(session, 'edit', 'editing a sent message');
-    // A picked skill that is gone, or a `/ship` with no console skill to take it, is refused before any file goes back.
+    // A picked skill that is gone, or a `/ship` with no console skill to take it, is refused before anything rewinds.
     this.skillMenu.resolve(session, text, picked);
-    const { before, reverted, revert_error } = await this.rewindToPrompt(driver, session, messageId, 'edited');
-    // The first message has nothing before it: the conversation starts over.
-    const run = this.beginMessage(
-      session,
-      text,
-      picked,
-      typeof before === 'string' ? { resumeAt: before } : { fresh: true },
-    );
-    return { message_id: run.messageId, reverted, revert_error };
+    const rewound = await this.rewindTo(session, messageId, restoreFiles, 'edited');
+    const run = this.beginMessage(this.sessions.get(sessionId), text, picked);
+    return { message_id: run.messageId, ...rewound };
   }
 
   /**
-   * Deletes the Session's last prompt and the agent's reply after it, while no run is going: the files the agent
-   * changed since go back as an edit puts them, and the Session goes on from a copy of its transcript cut just before
-   * the prompt. No run starts.
+   * Deletes the Session's last prompt and the agent's reply after it, while no run is going: the conversation rewinds
+   * to just before it and the files go back as an edit puts them. No run starts.
    */
-  async deletePrompt(sessionId: string, messageId: string): Promise<DeletedPrompt> {
+  async deletePrompt(sessionId: string, messageId: string, restoreFiles = true): Promise<DeletedPrompt> {
     const session = this.sessions.get(sessionId);
-    const driver = this.driverWith(session, 'edit', 'deleting a sent message');
-    const { sdkSessionId, workingDir, configDir, reverted, revert_error } = await this.rewindToPrompt(
-      driver,
-      session,
-      messageId,
-      'deleted',
-    );
-    const cut = await this.transcripts.cutBefore(sdkSessionId, workingDir, configDir, messageId);
-    // The run of the deleted prompt goes with it: its failure, its place in the tray and its Play, a resume at the
-    // reset, the subagents it cut and the message held for it. Its history rows stay.
-    this.sessions.setFailure(sessionId, null);
-    this.resumes.cancel(sessionId);
-    this.sessions.clearQueue(sessionId);
-    this.sessions.write(sessionId, {
-      sdkSessionId: cut,
+    const rewound = await this.rewindTo(session, messageId, restoreFiles, 'deleted');
+    this.dropLastRun(session);
+    return rewound;
+  }
+
+  /**
+   * Edit from here: rewinds the Session's conversation to just before any of its prompts, with the files too when
+   * `restoreFiles`. No run starts; the operator gets the prompt back in the composer.
+   */
+  async rewind(sessionId: string, messageId: string, restoreFiles: boolean): Promise<RewoundMessage> {
+    const session = this.sessions.get(sessionId);
+    const rewound = await this.rewindTo(session, messageId, restoreFiles, 'rewound');
+    this.dropLastRun(session);
+    return rewound;
+  }
+
+  /**
+   * The run of a prompt rewound away goes with it: its failure, its place in the tray and its Play, a resume at the
+   * reset, the subagents it cut and the messages held for it. Its history rows stay.
+   */
+  private dropLastRun(session: SessionRow): void {
+    this.sessions.setFailure(session.id, null);
+    this.resumes.cancel(session.id);
+    this.sessions.clearQueue(session.id);
+    this.sessions.write(session.id, {
       runOutcome: null,
       runSubagents: null,
       runLimitSince: null,
       runLimitResetsAt: null,
       ...(session.state === SessionState.Failed ? { state: SessionState.Idle } : {}),
     });
-    return { reverted, revert_error };
   }
 
   /**
-   * Puts back the files the agent changed with its edit tools since the Session's last prompt, once it is sure
-   * `messageId` is that prompt and no run is going.
+   * Rewinds the Session to just before the prompt `messageId` (T3 Code's `thread.checkpoint.revert`): refusals first,
+   * in the spec's order, then the agent's conversation, then the files from the Turn checkpoint before the prompt.
+   * Edit and delete take only the last prompt; Edit from here any of them.
    */
-  private async rewindToPrompt(
-    driver: AgentDriver,
+  private async rewindTo(
     session: SessionRow,
     messageId: string,
-    verb: 'edited' | 'deleted',
-  ) {
+    restoreFiles: boolean,
+    verb: 'edited' | 'deleted' | 'rewound',
+  ): Promise<RewoundMessage> {
     const kind = this.kinds.get(session.kind);
     if (!kind?.acceptsMessages) {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session takes no messages`);
     }
     if (this.runs.get(session.id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
-    const notLast = new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
-    // Codex's thread and the Claude Code transcript cannot go back together (docs/specs/cross-agent-sessions.md).
+    const driver = this.driverWith(session, 'edit', 'rewinding its conversation');
+    // Codex's thread and the Claude Code transcript cannot go back together (ADR 0014).
     const stores = [session.sdkSessionId, session.codexThreadId, session.cursorSessionId].filter((id) => id !== null);
     if (stores.length > 1) {
       throw new ApiError(
@@ -627,22 +640,43 @@ export class AgentRuntime implements OnModuleDestroy {
         `a message of a Session that moved to or from Codex or Cursor cannot be ${verb}`,
       );
     }
-    const { sdkSessionId, accountId } = session;
-    if (sdkSessionId === null || accountId === null) throw notLast;
-    const configDir = this.relay.runDir(accountId);
-    const workingDir = kind.workingDir(session);
-    const entries = await this.transcripts.read(sdkSessionId, workingDir, configDir);
-    const prompts = toMessages(entries, undefined, this.serverLabel).filter((message) => message.role === 'user');
-    if (!prompts.some((message) => message.id === messageId)) {
-      throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
+    // The last turn's checkpoint is saved before anything reads or rewinds the checkpoints.
+    await this.checkpoints.settled(session.id);
+    const prompts = await this.promptsOf(session);
+    const at = prompts.indexOf(messageId);
+    if (at < 0) throw new ApiError(404, ErrorCode.NotFound, 'no such message in this session');
+    if (verb !== 'rewound' && at !== prompts.length - 1) {
+      throw new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
     }
-    if (prompts.at(-1)?.id !== messageId) throw notLast;
-    const at = entries.findIndex((entry) => asRecord(entry).uuid === messageId);
-    const before = at > 0 ? asRecord(entries[at - 1]).uuid : undefined;
-    const rewound = driver.rewind
-      ? await driver.rewind({ messageId, sdkSessionId, workingDir, configDir })
-      : { reverted: null, revert_error: "this Session's agent cannot put the files back" };
-    return { sdkSessionId, workingDir, configDir, before, ...rewound };
+    const target = restoreFiles ? this.checkpoints.before(session.id, messageId) : null;
+    if (restoreFiles && target === null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        'no Turn checkpoint before that message holds the files: rewind without restoring them',
+      );
+    }
+    if (restoreFiles && !(await this.checkpoints.isolated(session))) {
+      throw new ApiError(409, ErrorCode.InvalidState, SHARED_FOLDER_MESSAGE);
+    }
+    try {
+      await driver.rewind?.(session, messageId);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      const why = error instanceof Error && error.message ? error.message : 'the agent refused';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `the conversation did not rewind: ${why}`);
+    }
+    const reverted = target === null ? null : await this.checkpoints.restore(session, target);
+    await this.checkpoints.discard(session, prompts.slice(at));
+    return { reverted, unrestored: target === null ? [] : this.checkpoints.unrestored(session) };
+  }
+
+  /** The ids of the Session's prompts in its agent's conversation store, oldest first. */
+  private async promptsOf(session: SessionRow): Promise<string[]> {
+    const turns = await this.storeTurns(session, false);
+    return turns[storeOf(this.agentOfSession(session))]
+      .filter((message) => message.role === 'user')
+      .map((message) => message.id);
   }
 
   /**
@@ -1174,6 +1208,12 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   private async executeNow(run: Run, text: string): Promise<void> {
+    // The turn before has its checkpoint saved, and a first turn the folder before it, before this turn changes a file.
+    await this.checkpoints.settled(run.sessionId);
+    await this.checkpoints
+      .beforeTurn(this.sessions.get(run.sessionId), run.workingDir)
+      .then(() => this.turns.add(run))
+      .catch(() => undefined);
     let result: RunResult;
     // Every account was used up: the run resumes on its own at the first reset (Resume at reset).
     let allUsedUp = false;
@@ -1553,6 +1593,10 @@ export class AgentRuntime implements OnModuleDestroy {
         return null;
       }
     })();
+    // The turn's checkpoint, saved before the Session's next turn starts.
+    if (session && this.turns.delete(run)) {
+      this.checkpoints.afterTurn(session, run.workingDir, () => this.promptsOf(session));
+    }
     if (session && run.autoTitle !== null) {
       const autoTitle = run.autoTitle;
       const onClaude = runsOnClaudeCode(this.agentOfSession(session));

@@ -3,7 +3,6 @@ import {
   AGENT_ORDER,
   Agent,
   type AgentModel,
-  type EditedMessage,
   Effort,
   type Message,
   Model,
@@ -24,7 +23,7 @@ export type AttemptResult =
 
 /** The console features an agent may lack; the console offers each only where the Session's driver supports it. */
 export type DriverSupport = {
-  /** Edit and delete of a sent message, with the agent's file changes since put back. */
+  /** Rewinding its conversation to just before a sent prompt: edit, delete and Edit from here. */
   edit: boolean;
   /** A spare agent process started ahead of the next message. */
   warm: boolean;
@@ -57,8 +56,11 @@ export interface AgentDriver {
   takeWarm?(sessionId: string): Run | null;
   /** `supports.warm`: closes the Session's spare process, if it has one. */
   dropWarm?(sessionId: string): void;
-  /** `supports.edit`: puts back the files the agent changed since `at.messageId`, the Session's last prompt. */
-  rewind?(at: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>>;
+  /**
+   * `supports.edit`: rewinds the Session's conversation to just before `messageId`, one of its prompts; that prompt and
+   * everything after it go. Throws when the agent refuses; the files are the runtime's (Turn checkpoints).
+   */
+  rewind?(session: SessionRow, messageId: string): Promise<void>;
   /**
    * The Session's conversation as the agent keeps it, oldest first, for an agent whose transcript is not Claude Code's.
    * While a run streams, the turn it is on shows only its prompt: the runtime adds the streaming reply.
@@ -66,15 +68,13 @@ export interface AgentDriver {
   messages?(session: SessionRow, running: boolean): Promise<Message[]>;
 }
 
-/** Where a rewind goes back to: a prompt in the agent's conversation, run in `workingDir` from `configDir`. */
-export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: string; configDir: string };
-
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Claude]: { edit: true, warm: true, steer: 'native', plan: true },
-  [Agent.Codex]: { edit: false, warm: false, steer: 'native', plan: true },
-  // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
-  // Claude accounts only.
+  // Codex rewinds its thread with the app-server's `thread/revert` (ADR 0011).
+  [Agent.Codex]: { edit: true, warm: false, steer: 'native', plan: true },
+  // A harness agent's run is Claude Code, so its transcript rewinds as Claude's; the spare process is started for Claude
+  // accounts only.
   [Agent.Gemini]: { edit: true, warm: false, steer: 'native', plan: false },
   [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false },
   [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false },

@@ -45,6 +45,7 @@ import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
+import { TurnCheckpoints } from './turn-checkpoints';
 import { SessionKinds } from './session-kinds';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
 import { SessionLifecycle } from './session-lifecycle';
@@ -93,6 +94,7 @@ export class AgentModule {
         ReachableConnections,
         LocalToolsNote,
         Transcripts,
+        TurnCheckpoints,
         SessionForks,
         Attachments,
         OutputFiles,

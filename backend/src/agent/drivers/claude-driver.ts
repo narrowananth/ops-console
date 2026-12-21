@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   CanUseTool,
@@ -27,7 +26,6 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
-  type EditedMessage,
   Effort,
   HealthStatus,
   InteractionMode,
@@ -85,7 +83,7 @@ import {
 import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
 import { Transcripts } from '../transcripts';
-import { type AgentDriver, type AttemptResult, modelsOf, type RewindAt, SUPPORTS } from './agent-driver';
+import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -301,37 +299,22 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     return warmed.run;
   }
 
-  /** Puts back the files the agent changed with its edit tools since `at.messageId`. */
-  async rewind({
-    messageId,
-    sdkSessionId,
-    workingDir,
-    configDir,
-  }: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>> {
-    const rewind = await this.config.sdk
-      .rewindFiles(messageId, {
-        cwd: workingDir,
-        resume: sdkSessionId,
-        env: claudeEnv(configDir),
-        enableFileCheckpointing: true,
-      })
-      .catch((error: unknown) => ({ canRewind: false, error: error instanceof Error ? error.message : String(error) }));
-    // Claude Code names files by their real path; the operator reads them from the working directory, with `/` as git
-    // and the rest of the console name a Repo's files on every OS.
-    const real = await realpath(workingDir).catch(() => workingDir);
-    const shown = (file: string) => {
-      const relative = path.relative(real, file);
-      return relative.startsWith('..') || path.isAbsolute(relative) ? file : relative.split(path.sep).join('/');
-    };
-    const reverted =
-      rewind.canRewind && 'filesChanged' in rewind
-        ? {
-            files: (rewind.filesChanged ?? []).map(shown),
-            insertions: rewind.insertions ?? 0,
-            deletions: rewind.deletions ?? 0,
-          }
-        : null;
-    return { reverted, revert_error: reverted ? null : (rewind.error ?? 'Claude Code could not put the files back') };
+  /**
+   * Rewinds the Session's transcript to just before the prompt `messageId`: the Session goes on from a copy cut there,
+   * or anew when nothing comes before it.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const kind = this.kinds.get(session.kind);
+    if (session.sdkSessionId === null || session.accountId === null || !kind) {
+      throw new Error('the Session has no Claude Code conversation to rewind');
+    }
+    const cut = await this.transcripts.cutBefore(
+      session.sdkSessionId,
+      kind.workingDir(session),
+      this.relay.runDir(session.accountId),
+      messageId,
+    );
+    this.sessions.write(session.id, { sdkSessionId: cut });
   }
 
   /**
@@ -669,8 +652,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
             allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
           }),
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
-      // Each message gets a file checkpoint, so editing it can put the agent's file edits back (Behavior 8a).
-      enableFileCheckpointing: true,
       env: {
         ...claudeEnv(configDir),
         // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
