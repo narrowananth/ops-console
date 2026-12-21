@@ -36,6 +36,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
+  /** A Repo override was set or reset; read `GET /settings/repo-overrides` again. */
+  event('repo_settings.updated', z.object({ repo_ids: z.array(z.string()), setting_ids: z.array(z.string()) })),
   /** `keybindings.json` changed, by a save on Settings › Keybindings or by hand; read `GET /keybindings` again. */
   event('keybindings.changed', z.object({})),
   /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */

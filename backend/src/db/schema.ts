@@ -47,8 +47,6 @@ import {
   type Severity,
   type SubagentStatus,
   type TextGeneratorKind,
-  type WorktreeSubmodules,
-  type WritingStyle,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -692,14 +690,10 @@ export const repos = sqliteTable('repos', {
   createdAt: text('created_at').notNull().default(nowIso),
   /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
   removedAt: text('removed_at'),
-  /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
-  worktreeCleanup: text('worktree_cleanup'),
   /** The operator's Issue tracker address for the Repo; null works it out from the folder's `origin` remote. */
   issueTrackerUrl: text('issue_tracker_url'),
   /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
   actions: text(),
-  /** The Repo's own Submodules choice for new worktrees; null inherits this machine's, then the Project file's. */
-  worktreeSubmodules: text('worktree_submodules').$type<WorktreeSubmodules>(),
 });
 
 /**
@@ -1254,29 +1248,23 @@ export const textGenerators = sqliteTable(
   (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
 );
 
-/** A Repo's own text generation settings; a null column inherits the console's `text_generation` setting. */
-export const repoTextGeneration = sqliteTable(
-  'repo_text_generation',
+/**
+ * A Repo's override of one daemon setting, or of one field of it (docs/specs/settings-scopes.md). No row: the Repo
+ * inherits the daemon's value.
+ */
+export const repoSettingOverrides = sqliteTable(
+  'repo_setting_overrides',
   {
     repoId: text('repo_id')
-      .primaryKey()
       .notNull()
       .references(() => repos.id, { onDelete: 'cascade' }),
-    /** A text generator's id, or `default`; writes Session titles, and the rest unless the next column says otherwise. */
-    generatorId: text('generator_id'),
-    /** A text generator's id, or `default`; writes commit messages, branch names and pull request text. */
-    sourceControlGeneratorId: text('source_control_generator_id'),
-    style: text().$type<WritingStyle>(),
-    customInstructions: text('custom_instructions'),
-    titleInstructions: text('title_instructions'),
+    /** A `RepoSettingId`, such as `text_generation.style` or `worktree_cleanup`. */
+    settingId: text('setting_id').notNull(),
+    /** JSON, checked against the setting's schema when written. */
+    value: text().notNull(),
     updatedAt: text('updated_at').notNull().default(nowIso),
   },
-  (table) => [
-    check(
-      'repo_text_generation_style',
-      sql`${table.style} IS NULL OR ${table.style} IN ('repo_conventions', 'conventional_commits', 'custom')`,
-    ),
-  ],
+  (table) => [primaryKey({ columns: [table.repoId, table.settingId] })],
 );
 
 /** A page the agent published with `html_render`; its HTML is a file in the data folder's `html-renders/<session>/`. */

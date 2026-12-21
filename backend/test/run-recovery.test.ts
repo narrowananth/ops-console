@@ -257,6 +257,20 @@ describe('carrying on after a console restart', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(third.sdk.calls).toHaveLength(0);
     expect((await api(third).get(`/sessions/${working}`)).body.data.state).toBe('failed');
+
+    // On for the console, off for the Session's Repo: the Repo's own choice wins.
+    const inRepo = third.createSession();
+    const repoId = (await api(third).get(`/sessions/${inRepo}`)).body.data.repo_id as string;
+    await api(third).patch('/settings', { continue_after_restart: true });
+    await api(third).put(`/repos/${repoId}/settings/continue_after_restart`, { value: false });
+    third.sdk.script({ wait: gate().promise });
+    await api(third).post(`/sessions/${inRepo}/messages`, { text: 'work' });
+    await stateOf(third, inRepo, 'working');
+    await running.pop()?.stop();
+    const fourth = await start({ dataDir: first.dataDir });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(fourth.sdk.calls).toHaveLength(0);
+    expect((await api(fourth).get(`/sessions/${inRepo}`)).body.data.state).toBe('failed');
   });
 });
 

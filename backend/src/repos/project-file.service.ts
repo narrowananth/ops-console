@@ -37,6 +37,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { defaultShell } from '../common/platform';
 import { layoutCommandApprovals, repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed } from './git';
@@ -108,6 +109,7 @@ export class ProjectFileService {
     @Inject(GIT) private readonly git: Git,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
     @Optional() @Inject(ActionLogService) private readonly actionLog?: ActionLogService,
   ) {
     registry.register({ key: WORKTREE_SUBMODULES_SETTING, schema: worktreeSubmodulesSettingSchema, default: null });
@@ -190,7 +192,7 @@ export class ProjectFileService {
     const file = read.status === 'parsed' && read.ok ? read.file : null;
     const invalid = read.status === 'parsed' && !read.ok ? read.error : null;
     const submodules = resolveWorktreeSubmodules(
-      row.worktreeSubmodules ?? null,
+      this.repoSettings.override<WorktreeSubmodules>(row.id, 'worktree_submodules') ?? null,
       this.machineSubmodules(),
       file?.worktreeSubmodules ?? null,
     );

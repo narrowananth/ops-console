@@ -33,7 +33,7 @@ import { deletedSessionWorktrees, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
-import { cleanupOf, ReposService } from '../repos/repos.service';
+import { ReposService } from '../repos/repos.service';
 import { TextGenerationService } from '../text-generation/text-generation.service';
 import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
 
@@ -459,7 +459,10 @@ export class WorkspaceSessionsService {
         ? undefined
         : this.store.db.select().from(repos).where(eq(repos.id, session.repoId)).get();
     const rules = this.reposService
-      ? resolveWorktreeCleanup(this.reposService.worktreeCleanupRules(), repo ? cleanupOf(repo) : null)
+      ? resolveWorktreeCleanup(
+          this.reposService.worktreeCleanupRules(),
+          repo ? this.reposService.cleanupOf(repo.id) : null,
+        )
       : null;
     // A caller that names the choice gets it; with none, the rule hands the worktree to the sweep.
     if (rules?.on_delete && repo && choice === undefined) {

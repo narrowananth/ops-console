@@ -43,7 +43,7 @@ import {
 import { STORE, type Store } from '../db/store';
 import { ProcessesService } from '../processes/processes.service';
 import { GIT, Git } from '../repos/git';
-import { cleanupOf, ReposService } from '../repos/repos.service';
+import { ReposService } from '../repos/repos.service';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
 import { maskSecrets } from '../secrets/secret-values';
 import { SettingsRegistry } from '../settings/settings.registry';
@@ -206,7 +206,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
       .select()
       .from(repos)
       .all()
-      .some((row) => cleanupOn(resolveWorktreeCleanup(global, cleanupOf(row))));
+      .some((row) => cleanupOn(resolveWorktreeCleanup(global, this.repos.cleanupOf(row.id))));
   }
 
   private async sweep(trigger: CleanupTrigger): Promise<CleanupReport | null> {
@@ -254,7 +254,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
       const dir = this.workspace.worktreeDir(row.id);
       if (!(await isWorktreeFolder(dir))) continue;
       const repo = repoRows.get(row.repoId) ?? null;
-      const rules = resolveWorktreeCleanup(global, repo ? cleanupOf(repo) : null);
+      const rules = resolveWorktreeCleanup(global, repo ? this.repos.cleanupOf(repo.id) : null);
       const base = {
         kind: CleanupEntryKind.Worktree,
         dir,
@@ -279,7 +279,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
         continue;
       }
       const repo = repoRows.get(deleted.repoId) ?? null;
-      const rules = resolveWorktreeCleanup(global, repo ? cleanupOf(repo) : null);
+      const rules = resolveWorktreeCleanup(global, repo ? this.repos.cleanupOf(repo.id) : null);
       const base = {
         kind: CleanupEntryKind.Worktree,
         dir: deleted.path,
@@ -629,13 +629,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     }
     const rules = resolveWorktreeCleanup(
       this.globalRules(),
-      candidate.repo
-        ? cleanupOf(
-            this.store.db.select().from(repos).where(eq(repos.id, candidate.repo.id)).get() ?? {
-              worktreeCleanup: null,
-            },
-          )
-        : null,
+      candidate.repo ? this.repos.cleanupOf(candidate.repo.id) : null,
     );
     if (candidate.kind === CleanupEntryKind.Folder) {
       const global = this.globalRules();

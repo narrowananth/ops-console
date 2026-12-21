@@ -3,6 +3,7 @@ import {
   type AccessMode,
   AGENT_NAME,
   agentOf,
+  applyRepoOverrides,
   type Effort,
   ErrorCode,
   type Harness,
@@ -15,6 +16,7 @@ import {
   RunOutcome,
   SESSION_DEFAULTS,
   type Session,
+  type SessionDefaults,
   SessionKind,
   type SessionPatch,
   SessionState,
@@ -29,6 +31,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
 import { clearedConversations, queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { supportsOf } from './drivers/agent-driver';
@@ -213,6 +216,7 @@ export class SessionsService {
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
     kinds.useOwners((id) => this.store.db.select().from(sessions).where(eq(sessions.id, id)).get() ?? null);
@@ -221,6 +225,12 @@ export class SessionsService {
   /** The model the Session defaults name. */
   defaultsModel(): ModelId {
     return this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema).model;
+  }
+
+  /** The Session defaults with a Repo's own model, effort and access mode over them. */
+  defaultsFor(repoId: string | null): SessionDefaults {
+    const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
+    return applyRepoOverrides(SESSION_DEFAULTS_KEY, defaults, this.repoSettings.overrides(repoId));
   }
 
   /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
@@ -234,7 +244,8 @@ export class SessionsService {
    */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
-    const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
+    const repoId = input.repoId ?? null;
+    const defaults = this.defaultsFor(repoId);
     return this.store.write((tx) =>
       tx
         .insert(sessions)
