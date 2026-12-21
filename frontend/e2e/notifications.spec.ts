@@ -74,6 +74,9 @@ async function agents(page: Page) {
 }
 
 const stored = (page: Page, key: string) => page.evaluate((one) => localStorage.getItem(one), key);
+/** The Notifications section; the tab around it is a region of the same name. */
+const notificationsSection = (page: Page) =>
+  page.locator('#notifications').getByRole('region', { name: 'Notifications' });
 
 test('Session notifications are one mode in Settings › General, and choosing notifications asks the browser', async ({
   page,
@@ -82,7 +85,7 @@ test('Session notifications are one mode in Settings › General, and choosing n
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
 
-  const section = page.getByRole('region', { name: 'Notifications' });
+  const section = notificationsSection(page);
   const mode = section.getByLabel('Session notifications');
   await expect(mode).toHaveValue('off');
   await expect(mode.locator('option')).toHaveText([
@@ -123,7 +126,7 @@ test('a refused browser says why, offers Sound only, and leaves the mode as it w
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const mode = page.getByLabel('Session notifications');
   await mode.selectOption('notifications');
-  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+  await expect(notificationsSection(page)).toContainText(
     'Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.',
   );
   await expect(mode).toHaveValue('off');
@@ -151,7 +154,7 @@ test('the Agent runs page has no Alerts card, and its pill reads the status and 
 
   await page.getByRole('link', { name: 'Alerts on' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=notifications$/);
-  await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
+  await expect(notificationsSection(page)).toBeInViewport();
 });
 
 test('the pill says blocked when the browser refused alerts', async ({ page }) => {
@@ -183,7 +186,7 @@ test('the tabs move with the arrow keys, and an old link to #notifications opens
   const notifications = tab('Notifications');
   await expect(notifications).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=notifications#notifications$/);
-  await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
+  await expect(notificationsSection(page)).toBeInViewport();
   await notifications.focus();
   await notifications.press('ArrowUp');
   await expect(tab('Keybindings')).toHaveAttribute('aria-current', 'page');
