@@ -127,9 +127,13 @@ const turnSchema = z.object({
 /** `thread/read`'s answer, with the thread's turns. */
 export const threadReadSchema = z.object({ thread: z.object({ id: z.string(), turns: z.array(turnSchema) }) });
 
+const userText = (item: Extract<CodexItem, { type: 'userMessage' }>) =>
+  item.content.flatMap((one) => one.text ?? []).join('\n');
+
 /**
- * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn. With
- * `running`, the turn still going shows only its prompt; the run serves its reply.
+ * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn, with each
+ * Steer (a later user message in the turn, from `turn/steer`) where Codex took it. With `running`, the turn still going
+ * shows only its prompt; the run serves its reply.
  */
 export function threadMessages(
   turns: z.infer<typeof turnSchema>[],
@@ -139,21 +143,26 @@ export function threadMessages(
   return turns.flatMap((turn) => {
     const at = new Date((turn.startedAt ?? 0) * 1000).toISOString();
     const items = turn.items.flatMap((value) => itemOf(value) ?? []);
-    const prompts: Message[] = items.flatMap((item) =>
-      item.type === 'userMessage'
-        ? [
-            {
-              id: item.id,
-              role: 'user' as const,
-              status: 'done' as const,
-              parts: [{ kind: 'text' as const, text: item.content.flatMap((one) => one.text ?? []).join('\n') }],
-              created_at: at,
-            },
-          ]
-        : [],
-    );
+    const first = items.find((item) => item.type === 'userMessage');
+    const prompts: Message[] = first
+      ? [
+          {
+            id: first.id,
+            role: 'user' as const,
+            status: 'done' as const,
+            parts: [{ kind: 'text' as const, text: userText(first) }],
+            created_at: at,
+          },
+        ]
+      : [];
     if (running && turn.status === 'inProgress') return prompts;
-    const parts = items.flatMap((item) => itemParts(item, label));
+    const parts = items.flatMap((item): Part[] =>
+      item.type === 'userMessage'
+        ? item === first
+          ? []
+          : [{ kind: 'steer', text: userText(item) }]
+        : itemParts(item, label),
+    );
     const reply: Message = {
       id: turn.id,
       role: 'agent',

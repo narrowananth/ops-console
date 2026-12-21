@@ -223,6 +223,72 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(session(daemon, id).runOutcome).toBe('stopped');
   });
 
+  it('steers a message into the running turn with turn/steer, and shows it in the turn after a reload', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Looking.' }, { waitSteer: true }, { text: 'Skipped the migration.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'fix the bug' });
+    const [turn] = await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn to start',
+    );
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}/messages`)).body.data.at(-1)?.parts.length ?? 0,
+      (count) => count > 0,
+      'the turn to stream',
+    );
+
+    const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'skip the migration' });
+    expect(steer.body.data).toEqual({ steered: true, queued: false, id: null, note: null });
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+      id: string;
+      role: string;
+      parts: object[];
+    }[];
+    // The agent message of a Codex turn carries the turn's id.
+    const [sent] = await codex.sent('turn/steer');
+    expect(sent?.params).toEqual({
+      threadId: turn?.params?.threadId,
+      expectedTurnId: messages[1]?.id,
+      input: [{ type: 'text', text: 'skip the migration', text_elements: [] }],
+    });
+    expect(messages.map((one) => [one.role, one.parts])).toEqual([
+      ['user', [{ kind: 'text', text: 'fix the bug' }]],
+      [
+        'agent',
+        [
+          { kind: 'text', text: 'Looking.' },
+          { kind: 'steer', text: 'skip the migration' },
+          { kind: 'text', text: 'Skipped the migration.' },
+        ],
+      ],
+    ]);
+  });
+
+  it('queues a steer the turn refuses, and says why', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ unsteerable: true }, { text: 'Reviewing.' }, { hang: true }], [{ text: 'Next.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'review it' });
+    await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn to start',
+    );
+
+    const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'and the tests' });
+    expect(steer.body.data).toMatchObject({ steered: false, queued: true, note: expect.stringContaining('did not take it') });
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages).toEqual([
+      expect.objectContaining({ id: steer.body.data.id, text: 'and the tests' }),
+    ]);
+  });
+
   it('ends a turn over the usage limit rate limited when no other agent has room, keeping the windows and the reset', async () => {
     const { daemon, codex, accountId } = await start();
     await withoutClaude(daemon);
