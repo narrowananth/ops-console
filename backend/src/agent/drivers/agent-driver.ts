@@ -10,7 +10,7 @@ import {
   type SkillCopy,
 } from '@ops-console/shared';
 import type { AccountRow } from '../../accounts/accounts.service';
-import type { Run } from '../runs';
+import type { GoalControl, Run } from '../runs';
 import type { SessionRow } from '../sessions.service';
 
 /** How one attempt of a run ended, as the runtime reads it for its retries, account moves and Run outcome. */
@@ -35,6 +35,13 @@ export type DriverSupport = {
   steer: 'native' | 'restart';
   /** Plan mode: the agent reads and proposes a plan, changes nothing, and the plan reaches the operator as a card. */
   plan: boolean;
+  /**
+   * `/goal`: `native` when the agent keeps goals itself and takes the command as a prompt (Claude Code), `controls` when
+   * the console sets, shows, clears, pauses and resumes it through the agent's API (Codex), `none` without goals.
+   */
+  goals: 'none' | 'native' | 'controls';
+  /** `/compact`: as a prompt (Claude Code) or through the agent's API (Codex). */
+  compact: boolean;
 };
 
 /**
@@ -67,21 +74,23 @@ export interface AgentDriver {
    * While a run streams, the turn it is on shows only its prompt: the runtime adds the streaming reply.
    */
   messages?(session: SessionRow, running: boolean): Promise<Message[]>;
+  /** `supports.goals` `controls`: pauses, clears or reads the Session's goal with no run going. */
+  goal?(session: SessionRow, op: GoalControl): Promise<void>;
 }
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
-  [Agent.Claude]: { edit: true, warm: true, steer: 'native', plan: true },
+  [Agent.Claude]: { edit: true, warm: true, steer: 'native', plan: true, goals: 'native', compact: true },
   // Codex rewinds its thread with the app-server's `thread/revert` (ADR 0011).
-  [Agent.Codex]: { edit: true, warm: false, steer: 'native', plan: true },
+  [Agent.Codex]: { edit: true, warm: false, steer: 'native', plan: true, goals: 'controls', compact: true },
   // A harness agent's run is Claude Code, so its transcript rewinds as Claude's; the spare process is started for Claude
   // accounts only.
-  [Agent.Gemini]: { edit: true, warm: false, steer: 'native', plan: false },
-  [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false },
-  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false },
-  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native', plan: false },
+  [Agent.Gemini]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
   // ACP has no rewind: Cursor drops its session, and the next turn starts a new one with the kept turns (T3 Code's ACP).
-  [Agent.Cursor]: { edit: true, warm: false, steer: 'restart', plan: false },
+  [Agent.Cursor]: { edit: true, warm: false, steer: 'restart', plan: false, goals: 'none', compact: false },
 };
 
 /**

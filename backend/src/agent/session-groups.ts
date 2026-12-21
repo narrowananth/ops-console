@@ -44,6 +44,10 @@ export class SessionGroups {
       schema: sessionGroupsSettingSchema,
       default: SESSION_GROUPS_DEFAULTS,
     });
+    // A group whose last Session was deleted goes with it.
+    sessions.onRemoved((_id, row) => {
+      if (row.groupId !== null) this.dropIfEmpty(row.groupId);
+    });
   }
 
   setting(): SessionGroupsSetting {

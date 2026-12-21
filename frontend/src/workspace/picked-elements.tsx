@@ -1,5 +1,6 @@
 import { type ElementCapture, elementCaptureSchema, type PickedElement } from '@ops-console/shared';
 import { z } from 'zod';
+import { randomId } from '../lib/random-id';
 import { useStored } from '../lib/remember';
 import type { useAttachments } from './attachments';
 
@@ -50,7 +51,7 @@ export function useElementPicks(list: string, attachments: ReturnType<typeof use
         let label = base;
         for (let n = 2; taken.has(label); n++) label = `${base} (${n})`;
         taken.add(label);
-        return { id: crypto.randomUUID(), label, crop, capture };
+        return { id: randomId(), label, crop, capture };
       });
       // Files go under the names the attachments settle on, which can differ from the label.
       const names = attachments.add(fresh.flatMap((pick) => (pick.crop ? [cropFile(pick.crop, pick.label)] : [])));

@@ -11,6 +11,7 @@ import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { useCleanupSettings, usePatchCleanupSettings, usePatchRepoCleanup } from '../lib/storage-cleanup-queries';
 import { CleanupRules, RuleRow } from './cleanup-rules';
+import { WorktreeOptions } from './worktree-options';
 
 type RepoMode = 'inherit' | 'off' | 'custom';
 
@@ -84,6 +85,7 @@ export function WorktreesPane() {
           </ul>
         )}
       </Section>
+      <WorktreeOptions />
     </div>
   );
 }

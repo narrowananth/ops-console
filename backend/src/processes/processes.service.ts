@@ -2,6 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
+  ActionRole,
   type CreateProcessBody,
   ErrorCode,
   type LocalServer,
@@ -15,6 +16,7 @@ import {
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { IPty } from 'node-pty';
 import type { WebSocket } from 'ws';
+import { z } from 'zod';
 import { OutputFiles } from '../agent/output-files';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
@@ -77,9 +79,40 @@ type Live = {
   draining: NodeJS.Timeout | undefined;
 };
 
-export type StartInput = Pick<CreateProcessBody, 'name' | 'folder'> & { command?: string; script?: string };
+export type StartInput = Pick<CreateProcessBody, 'name' | 'folder'> & {
+  command?: string;
+  script?: string;
+  /** Variables beside the login environment, for an Action. */
+  env?: Record<string, string>;
+  actionId?: string;
+  role?: ActionRole;
+  stopOnSettle?: boolean;
+  previewUrl?: string | null;
+};
+
+/** A script id that names an Action of the Session's Repo: `action:<id>`. */
+export const ACTION_SCRIPT_PREFIX = 'action:';
 
 const SUPPORTED_KINDS: string[] = [SessionKind.Repo, SessionKind.Anonymous];
+
+/** Runs a Session Repo's Actions; `ProjectScriptsService` is the one. */
+export interface ActionRunner {
+  run(sessionId: string, actionId: string, startedBy: TabOpener, folder?: string): Promise<SessionProcess>;
+  scriptsFor(session: SessionRow, folder: string): Promise<{ scripts: Scripts['scripts']; error: string | null }>;
+}
+
+const envSchema = z.record(z.string(), z.string());
+
+/** A process row's own variables; a value that no longer parses adds none. */
+function actionEnv(stored: string | null): Record<string, string> {
+  if (stored === null) return {};
+  try {
+    const parsed = envSchema.safeParse(JSON.parse(stored));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+}
 
 /**
  * A command runs as `-c` with the login environment read earlier, or as `-ilc` (a login shell that reads the operator's
@@ -199,6 +232,10 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       ))
     )
       throw invalid('That folder does not exist');
+    if (input.script?.startsWith(ACTION_SCRIPT_PREFIX)) {
+      if (!this.actions) throw invalid(`The folder has no script ${input.script}`);
+      return this.actions.run(sessionId, input.script.slice(ACTION_SCRIPT_PREFIX.length), startedBy, input.folder);
+    }
     const command = input.script === undefined ? (input.command ?? '') : await this.scriptCommand(folder, input.script);
     const row = this.store.write((tx) =>
       tx
@@ -210,6 +247,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
           command,
           folder,
           startedBy,
+          env: input.env ? JSON.stringify(input.env) : null,
+          actionId: input.actionId ?? null,
+          role: input.role ?? null,
+          stopOnSettle: input.stopOnSettle ?? false,
+          previewUrl: input.previewUrl ?? null,
         })
         .returning()
         .get(),
@@ -287,13 +329,64 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     if (live?.state === ProcessState.Running) live.pty.resize(cols, rows);
   }
 
-  /** What the folder can run: the Session's working folder, or an Opened Repo's. */
+  /**
+   * What the folder can run: the Session's working folder, or an Opened Repo's. The Session Repo's Actions come first,
+   * read from the worktree's `ops-console.json` each time the menu opens.
+   */
   async scripts(sessionId: string, folder?: string): Promise<Scripts> {
     const session = this.supported(sessionId);
-    const dir = this.folderFor(session, await this.workingDir(session), folder);
+    const workingDir = await this.workingDir(session);
+    const dir = this.folderFor(session, workingDir, folder);
     // The Run menu opens before a command starts: read the login environment now so the command skips the shell's start-up.
     this.loginEnv.warm(this.shell(), dir);
-    return readScripts(dir);
+    const [found, actions] = await Promise.all([
+      readScripts(dir),
+      this.actions?.scriptsFor(session, dir) ?? Promise.resolve({ scripts: [], error: null }),
+    ]);
+    return {
+      scripts: [...actions.scripts, ...found.scripts],
+      ...(actions.error ? { action_error: actions.error } : {}),
+    };
+  }
+
+  /** Stops every process of the Session whose Action stops on settle. */
+  async stopOnSettle(sessionId: string): Promise<void> {
+    const rows = this.store.db
+      .select()
+      .from(sessionProcesses)
+      .where(and(eq(sessionProcesses.sessionId, sessionId), eq(sessionProcesses.stopOnSettle, true)))
+      .all();
+    await Promise.all(
+      rows.map(async (row) => {
+        const live = this.live.get(row.id);
+        if (live?.state === ProcessState.Running) await this.terminate(live);
+      }),
+    );
+  }
+
+  /** The exit code once the process ends; null when it was stopped or is gone. */
+  async exited(id: string): Promise<number | null> {
+    const live = this.live.get(id);
+    if (!live) return null;
+    await live.exited;
+    return live.exitCode;
+  }
+
+  /** The Session's processes the console started for the worktree, with their state, for the agent's note. */
+  setupStates(sessionId: string): SessionProcess[] {
+    return this.store.db
+      .select()
+      .from(sessionProcesses)
+      .where(and(eq(sessionProcesses.sessionId, sessionId), eq(sessionProcesses.role, ActionRole.Setup)))
+      .all()
+      .map((row) => this.view(row));
+  }
+
+  private actions: ActionRunner | null = null;
+
+  /** The Project file's Actions, which `ProjectScriptsService` runs; absent where it is not started. */
+  setActionRunner(runner: ActionRunner): void {
+    this.actions = runner;
   }
 
   /**
@@ -414,6 +507,10 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       exit_code: live?.exitCode ?? null,
       started_at: live?.startedAt ?? row.createdAt,
       started_by: row.startedBy === TabOpener.Agent ? TabOpener.Agent : TabOpener.Operator,
+      action_id: row.actionId,
+      role: row.role,
+      preview_url: row.previewUrl,
+      stop_on_settle: row.stopOnSettle,
     };
   }
 
@@ -521,6 +618,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       login && bin !== null
         ? { ...login, PATH: withAdminPath(login.PATH ?? ''), SUDO_ASKPASS: path.join(bin, 'askpass') }
         : login;
+    const extra = actionEnv(row.env);
     const pty = nodePty.spawn(
       shell,
       shellArgs(row.command, ready, process.platform, bin === null ? null : { bin, shell }),
@@ -529,7 +627,9 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
         cols: 120,
         rows: 30,
         cwd: row.folder,
-        env: ready ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell),
+        env: ready
+          ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra }
+          : { ...baseEnv(shell), ...extra },
       },
     );
     let finished: () => void = () => {};

@@ -2,10 +2,10 @@ import {
   compileKeybindingRule,
   encodeShortcut,
   evaluateWhen,
-  KEYBINDING_COMMAND_LABELS,
   type KeybindingCommand,
   type KeybindingRule,
   type KeybindingShortcut,
+  keybindingCommandLabel,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
   type ResolvedKeybindingRule,
@@ -146,7 +146,7 @@ function overlaps(left: string, right: string): boolean {
   return always(left) || always(right) || left === right;
 }
 
-export const commandLabel = (command: KeybindingCommand) => KEYBINDING_COMMAND_LABELS[command];
+export const commandLabel = (command: KeybindingCommand) => keybindingCommandLabel(command);
 
 /** The other commands on the same chord where both can apply, A→Z by label. */
 export function conflictLabels(

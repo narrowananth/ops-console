@@ -43,6 +43,15 @@ export type DesktopBridge = {
   revealWindow?: (name: string) => void;
   /** Stops and starts the daemon through the installed command, as Restart the Daemon in the app's menu. */
   restartDaemon?: () => Promise<void>;
+  /**
+   * The count of Sessions with an unread notification: the dock badge on macOS and Linux, the taskbar overlay (`image`, a
+   * PNG data URL) on Windows. The app clears it when one of its windows takes focus.
+   */
+  setNotificationBadge?: (badge: { count: number; image: string | null }) => Promise<void>;
+  /** Calls `listener` when the app cleared the badge; returns the way to stop. */
+  onNotificationBadgeClear?: (listener: () => void) => () => void;
+  /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
+  systemLocales?: () => unknown;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

@@ -1029,6 +1029,7 @@ describe('a run rejected for its limit', () => {
     expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
       status: 'failed',
       error_code: 'rate_limited',
+      outcome: 'rate_limited',
     });
     expect(daemon.sdk.calls).toHaveLength(1);
     close();
@@ -1068,6 +1069,7 @@ describe('a run whose account cannot sign in', () => {
     expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
       status: 'failed',
       error_code: 'unauthorized',
+      outcome: 'signed_out',
     });
     expect(daemon.sdk.calls).toHaveLength(1);
     close();
@@ -1082,6 +1084,12 @@ describe('removing an account', () => {
     await api(daemon).post(`/agent-accounts/${personal.id}/activate`);
     const id = daemon.createSession();
     await converse(daemon, id, 'Remember the number 7');
+    // The turn's checkpoint lands after the run ends and sends its own session.updated, with the old account.
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}/checkpoints`)).body.data ?? [],
+      (checkpoints: { ordinal: number }[]) => checkpoints.some((checkpoint) => checkpoint.ordinal === 1),
+      'the turn checkpoint',
+    );
     await api(daemon).post(`/agent-accounts/${primary?.id}/activate`);
     const { events, close } = await listen(daemon);
 

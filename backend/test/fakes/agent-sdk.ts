@@ -90,6 +90,12 @@ export type Step =
   | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped'; summary?: string } }
   /** The live background tasks after a change, as `background_tasks_changed` says: a shell is `local_bash`. */
   | { background: { id: string; type?: string; ambient?: boolean }[] }
+  /** A reply of Claude Code's own, not the model's (`<synthetic>`), as it answers `/goal`. */
+  | { synthetic: string }
+  /** A blocking Stop hook continues the turn with its feedback, as the `/goal` check does. */
+  | { stopHook: string }
+  /** Claude Code compacts the conversation, as `/compact` does. */
+  | { compactBoundary: true }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
   | { aiTitle: string }
   /** A request failed and Claude Code sends it again after a wait, as its `api_retry` message says. */
@@ -192,9 +198,10 @@ export class FakeAgentSdk implements AgentSdk {
     const existing = options.resume ? (await readFile(file, 'utf8')).trim().split('\n') : [];
     let parent: string | null =
       options.resumeSessionAt ?? (existing.length ? JSON.parse(existing.at(-1) ?? '{}').uuid : null);
-    const write = async (type: 'user' | 'assistant', content: unknown): Promise<string> => {
+    const write = async (type: 'user' | 'assistant', content: unknown, model?: string): Promise<string> => {
       const uuid = crypto.randomUUID();
-      const message = type === 'user' ? { role: 'user', content } : { role: 'assistant', type: 'message', content };
+      const message =
+        type === 'user' ? { role: 'user', content } : { role: 'assistant', type: 'message', content, model };
       const entry = {
         parentUuid: parent,
         isSidechain: false,
@@ -356,6 +363,45 @@ export class FakeAgentSdk implements AgentSdk {
         await appendFile(file, `${JSON.stringify({ type: 'ai-title', aiTitle: step.aiTitle, sessionId })}\n`);
       } else if ('crash' in step) {
         throw new Error(step.crash);
+      } else if ('synthetic' in step) {
+        const content = [{ type: 'text', text: step.synthetic }];
+        yield sdk({
+          type: 'assistant',
+          message: { role: 'assistant', model: '<synthetic>', content },
+          parent_tool_use_id: null,
+          uuid: await write('assistant', content, '<synthetic>'),
+          session_id: sessionId,
+        });
+      } else if ('stopHook' in step) {
+        yield sdk({
+          type: 'user',
+          isSynthetic: true,
+          message: { role: 'user', content: `Stop hook feedback:\n${step.stopHook}` },
+          parent_tool_use_id: null,
+          uuid: crypto.randomUUID(),
+          session_id: sessionId,
+        });
+      } else if ('compactBoundary' in step) {
+        const uuid = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({ type: 'system', subtype: 'compact_boundary', parentUuid: parent, uuid, sessionId, timestamp: new Date().toISOString() })}\n`,
+        );
+        parent = uuid;
+        // Claude Code goes on from its summary of what came before.
+        const summary = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({ parentUuid: parent, isSidechain: false, type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued from a previous conversation.' }, uuid: summary, timestamp: new Date().toISOString(), userType: 'external', cwd: options.cwd, sessionId })}\n`,
+        );
+        parent = summary;
+        yield sdk({
+          type: 'system',
+          subtype: 'compact_boundary',
+          compact_metadata: { trigger: 'manual', pre_tokens: 1000 },
+          uuid,
+          session_id: sessionId,
+        });
       } else if ('text' in step) {
         const half = Math.ceil(step.text.length / 2);
         const event = (value: object) =>

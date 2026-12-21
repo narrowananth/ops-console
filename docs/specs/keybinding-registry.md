@@ -64,7 +64,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    | `session.jump.1` to `.9` | `mod+1` to `mod+9` | `!modelPickerOpen && isDesktop` |
    | `modelPicker.jump.1` to `.9` | `mod+1` to `mod+9` | `modelPickerOpen && isDesktop` |
 
-   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn` and `session.popOut`
+   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn`, `session.popOut` and `session.regenerateTitle`
    have no default, as in t3code; the operator assigns them.
 3. **`when` clauses** use `!`, `&&`, `||` and parentheses over `terminalFocus`, `terminalOpen`, `previewFocus`,
    `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `turnRunning`,
@@ -91,6 +91,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    - `session.stop` (Escape) stops the run unless a dialog, menu or picker is open to take the key.
    - `sidebar.toggle` leaves Ctrl+B to a focused terminal, so tmux keeps its prefix; Cmd+B still works on macOS.
    - `session.undo` undoes the lifecycle action whose toast shows (unpin, settle, snooze, archive) within its 5 seconds.
+   - `session.restartAgent`, unbound by default, is Restart agent session; see `goals-and-compact`.
    - `composer.stash` always claims `mod+s`, so the browser's Save never opens; see `prompt-stash-and-recall`.
    - `composer.sendAlternate`, `session.steerQueuedMessage` and `session.editQueuedMessage`: see `steer-follow-ups`.
    - `composer.sendAndNextSession` sends and moves to the next Session in the inbox; `composer.sendAndNewSession`
@@ -105,7 +106,8 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    - `session.previousTurn` and `.nextTurn` scroll to the previous or next prompt, as the conversation map does.
    - `session.copyReference` copies the open pull request's address, else the Session's link;
      `pullRequest.copyNumber` copies `#n`. The Session header's Copy menu also has Copy link and Copy ID.
-   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own.
+   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own;
+     `session.regenerateTitle` writes the open Session's title again (`text-generation-model`).
    - `view.reopenClosed` reopens the last closed right-panel surface or browser tab, newest first, up to 20.
    - `rightPanel.close` closes the active browser tab, else the right panel. A browser keeps `mod+w` and
      `mod+Shift+t` for its own tabs; the desktop app hands them to the page.
@@ -143,7 +145,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
   `composer.dictation` (`voice-input-and-read-aloud`), `usage.cost`, `.tokens`, `.limits` and `usage.period.*`
   (`usage-page-v2`), `composer.host` and `composer.cycleHost` (`linked-machines`, `ssh-remote-hosts`),
   `terminal.splitVertical` (`terminal-splits-and-scrollback`), `browser.zoomIn`, `.zoomOut`, `.resetZoom`
-  (`browser-profiles-and-picker`), `session.regenerateTitle` (session lifecycle), `chat.citeSelection`
+  (`browser-profiles-and-picker`), `chat.citeSelection`
   (`context-chips`). Each adds its command and rule to the registry with its feature.
 - **`composer.workspace`, `composer.previousWorktree` and `chat.newLocal`**: every Repo Session works in its own
   worktree; there is no local-or-worktree choice to pick.

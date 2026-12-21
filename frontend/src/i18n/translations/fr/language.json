@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "Langue et heure",
+  "language": "Langue",
+  "languageHint": "Valeur système suit la langue de votre navigateur ou de votre système.",
+  "systemDefault": "Valeur système",
+  "resetLanguage": "Rétablir la langue par défaut",
+  "timeFormat": "Format de l'heure",
+  "timeFormatHint": "Valeur système suit le réglage d'horloge de votre navigateur ou de votre système.",
+  "twelveHour": "12 heures",
+  "twentyFourHour": "24 heures",
+  "resetTimeFormat": "Rétablir le format de l'heure par défaut",
+  "reset": "Rétablir",
+  "preview": "Maintenant : {time}",
+  "machineTranslated": "Cette langue a été traduite automatiquement et attend une relecture. Certains textes peuvent sembler étranges."
+}

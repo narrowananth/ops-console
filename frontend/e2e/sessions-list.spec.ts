@@ -128,7 +128,7 @@ test('a Session with unsent text shows Draft while another is open, until the te
 
   // Open Session: no badge on its own row. Leaving it puts the badge there.
   await expect(row(page, 'Session s1').getByText('Draft')).toHaveCount(0);
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   await expect(page).toHaveURL(/session=s2/);
   await expect(row(page, 'Session s1').getByText('Draft')).toBeVisible();
   await expect(row(page, 'Session s2').getByText('Draft')).toHaveCount(0);
@@ -137,17 +137,17 @@ test('a Session with unsent text shows Draft while another is open, until the te
   await expect(row(page, 'Session s1').getByText('Draft')).toBeVisible();
 
   // Back in s1 the badge goes, and clearing the text leaves none behind.
-  await row(page, 'Session s1').getByRole('button').click();
+  await row(page, 'Session s1').locator('[data-session-row]').click();
   await expect(row(page, 'Session s1').getByText('Draft')).toHaveCount(0);
   await expect(message).toHaveText('half-written thought');
   await message.fill('');
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   await expect(row(page, 'Session s1').getByText('Draft')).toHaveCount(0);
 
   // Spaces alone are no draft.
-  await row(page, 'Session s1').getByRole('button').click();
+  await row(page, 'Session s1').locator('[data-session-row]').click();
   await message.fill('   ');
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   await expect(row(page, 'Session s1').getByText('Draft')).toHaveCount(0);
 });
 
@@ -160,14 +160,14 @@ test('a Session that is sent from loses its Draft badge', async ({ page }) => {
   );
   await open(page, '/sessions?session=s1');
   await page.getByRole('textbox', { name: 'Message' }).fill('go');
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   await expect(row(page, 'Session s1').getByText('Draft')).toBeVisible();
-  await row(page, 'Session s1').getByRole('button').click();
+  await row(page, 'Session s1').locator('[data-session-row]').click();
   // Leave only once the send has been answered, so the Session is left after a finished send on a fast or a slow runner.
   const answered = page.waitForResponse((response) => response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Send' }).click();
   await answered;
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   await expect(row(page, 'Session s1').getByText('Draft')).toHaveCount(0);
 });
 
@@ -180,14 +180,14 @@ test('opening a Session puts the caret at the end of its draft, and typing lands
     localStorage.setItem('ops-console:workspace.draft.session.s2', JSON.stringify('draft so far')),
   );
 
-  await row(page, 'Session s2').getByRole('button').click();
+  await row(page, 'Session s2').locator('[data-session-row]').click();
   const message = page.getByRole('textbox', { name: 'Message' });
   await expect(message).toBeFocused();
   await page.keyboard.type(' and more');
   await expect(message).toHaveText('draft so far and more');
 
   // An empty box gets the caret too.
-  await row(page, 'Session s1').getByRole('button').click();
+  await row(page, 'Session s1').locator('[data-session-row]').click();
   await expect(message).toBeFocused();
   await page.keyboard.type('fresh');
   await expect(message).toHaveText('fresh');
@@ -214,7 +214,7 @@ test('a draft that ends in a file chip keeps a line for the caret, and the caret
   await page.evaluate(() =>
     localStorage.setItem('ops-console:workspace.draft.session.s1', JSON.stringify('look at @src/app.ts')),
   );
-  await row(page, 'Session s1').getByRole('button').click();
+  await row(page, 'Session s1').locator('[data-session-row]').click();
   const message = page.getByRole('textbox', { name: 'Message' });
   await expect(message).toBeFocused();
   // The cursor is in the box, after the chip, and the text the agent reads has no stray line break.
@@ -298,7 +298,7 @@ test("the row card names the Repo's folder and warns when the Repo is checked ou
   await routeList(page, [session('s1', { branch: 'fix/cart' }), session('s2', { branch: 'main' })]);
   await open(page, '/sessions');
 
-  await row(page, 'Session s1').getByRole('button').hover();
+  await row(page, 'Session s1').locator('[data-session-row]').hover();
   const tip = page.getByRole('tooltip');
   await expect(tip).toContainText('/work/checkout-api');
   await expect(tip).toContainText('fix/cart');
@@ -306,7 +306,7 @@ test("the row card names the Repo's folder and warns when the Repo is checked ou
 
   await page.mouse.move(0, 0);
   await expect(tip).toHaveCount(0);
-  await row(page, 'Session s2').getByRole('button').hover();
+  await row(page, 'Session s2').locator('[data-session-row]').hover();
   await expect(tip).toContainText('/work/checkout-api');
   await expect(tip).not.toContainText('another branch');
 });

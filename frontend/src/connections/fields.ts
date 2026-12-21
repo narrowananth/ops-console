@@ -40,9 +40,14 @@ export function addressOf(config: Record<string, unknown>): string {
   const host =
     config.host ??
     config.path ??
+    config.url ??
+    config.endpoint ??
     config.cluster ??
+    config.account ??
+    config.account_id ??
     config.project_id ??
     config.bootstrap_servers ??
+    config.region ??
     config.database ??
     '';
   const port = config.port ?? config.http_port;

@@ -375,14 +375,19 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Display, Notifications, On this machine and Maintenance', async ({ page }) => {
+test('General holds Display, Handoff, Chat, Notifications, Screen reader, On this machine and Maintenance', async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
   await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
     'Display',
+    'Handoff',
+    'Chat',
     'Notifications',
+    'Screen reader',
     'On this machine',
     'Maintenance',
   ]);
