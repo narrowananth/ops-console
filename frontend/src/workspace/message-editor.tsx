@@ -1,6 +1,7 @@
-import { fileToken, PASTE_AS_FILE_LIMIT } from '@ops-console/shared';
+import { fileToken } from '@ops-console/shared';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { consolePx } from '../app/ui-store';
+import { isMacPlatform } from '../keybindings/match';
 import { filesIn } from './attachments';
 import {
   attachedName,
@@ -12,6 +13,7 @@ import {
   mentionIcon,
   type Token,
 } from './mentions';
+import { isPasteAsText, pastesAsFile } from './message-length';
 
 export type MessageEditorHandle = {
   /** Focuses the message with the cursor after its last character. */
@@ -57,6 +59,8 @@ type Props = {
   known?: KnownNames;
   /** Sees each key first; true means it was handled (the menus' arrows and Enter) and the editor leaves it. */
   onKey?: (event: KeyboardEvent) => boolean;
+  /** The characters the message sends now, the page's additions included: a paste that would pass the cap is a file. */
+  messageLength?: number;
 };
 
 const MENTION_ATTR = 'data-mention';
@@ -86,10 +90,13 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     onRemoveFile,
     onKey,
     known,
+    messageLength,
   },
   handle,
 ) {
   const root = useRef<HTMLDivElement>(null);
+  // Until when a paste goes in as text whatever its size: mod+Shift+V arms it for a second (t3code).
+  const inlineUntil = useRef(0);
   const emitted = useRef<string | null>(null);
   const reported = useRef<string | null>(null);
   const tokenRef = useRef(onToken);
@@ -276,8 +283,11 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             emit();
             return;
           }
-          // Text too long to draw in the box attaches as a file the operator can still open and read.
-          if (text.length > PASTE_AS_FILE_LIMIT) {
+          // Text too long to draw in the box, or past the cap, attaches as a file the operator can still open and read.
+          const inline = Date.now() <= inlineUntil.current;
+          inlineUntil.current = 0;
+          const replaced = document.getSelection()?.toString().length ?? 0;
+          if (pastesAsFile(text, messageLength ?? value.length, replaced, inline)) {
             onPasteFiles([new File([text], 'pasted-text.txt', { type: 'text/plain' })]);
             return;
           }
@@ -285,6 +295,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           revealCaret(event.currentTarget);
         }}
         onKeyDown={(event) => {
+          if (isPasteAsText(event.nativeEvent, isMacPlatform())) inlineUntil.current = Date.now() + 1000;
           if (onKey?.(event.nativeEvent)) {
             event.preventDefault();
             return;

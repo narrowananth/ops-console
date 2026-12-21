@@ -32,6 +32,7 @@ import {
   taggable,
 } from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
+import { lengthCount, tooLongNote } from './message-length';
 import { type PastedText, PastedTextEditor } from './pasted-text-editor';
 import { PickedChips, type useElementPicks } from './picked-elements';
 import { bytesOf, type UnpackedMessage } from './queued-message';
@@ -117,6 +118,7 @@ export function MessageBox({
   status,
   toolbar,
   above,
+  length,
 }: {
   session: Session;
   repos: Repo[];
@@ -140,9 +142,17 @@ export function MessageBox({
   status?: ReactNode;
   /** The right of the toolbar: the page's buttons. */
   toolbar: ReactNode;
+  /**
+   * The characters the page sends, its own additions (Cites, review comments) included; the draft's own when left out.
+   * Near the cap the box counts them, and past it says by how much.
+   */
+  length?: number;
 }) {
   const id = session.id;
   const { text, setText, attachments, elements } = draft;
+  const sending = length ?? outgoing(draft).text.length;
+  const tooLong = tooLongNote(sending);
+  const count = lengthCount(sending);
   const sessions = useRepoSessions();
   const own = useRef<MessageEditorHandle>(null);
   // The box the menus open against.
@@ -435,10 +445,25 @@ export function MessageBox({
           onCopyText={copiedText}
           onSubmit={onSubmit}
           onKey={(event) => composerMenus.onKey(event) || (onKey?.(event) ?? false)}
+          messageLength={sending}
         />
+        {tooLong && (
+          <p role="alert" data-composer-validation="prompt-length" className="m-0 px-4 pb-1 text-xs text-accent-700">
+            {tooLong}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-3">
           <AttachButton onFiles={addFiles} />
           {status}
+          {count && (
+            <span
+              data-composer-count
+              title="Characters in the message, of the 120,000 it may hold"
+              className={`text-xs tabular-nums ${tooLong ? 'text-accent-700' : 'text-neutral-700'}`}
+            >
+              {count}
+            </span>
+          )}
           <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">{toolbar}</span>
         </div>
       </div>

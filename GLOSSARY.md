@@ -252,6 +252,10 @@ A passage the operator selected in an agent reply and set in the composer with C
 optional comment. It goes with the next message, before the operator's words, as `> ` lines with the comment under
 them. The chip goes back to the reply; the stash keeps it with the draft.
 
+**Multiple-model send**:
+A new Repo Session's first message sent to several models picked with Shift in the model picker. The Session runs the
+first; each other model gets a Session and worktree of its own on the same branch.
+
 **Approval**:
 The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full, or in
 any Access mode while the Interaction mode is plan. The console raises none of its own. An Agent question, a Masked
