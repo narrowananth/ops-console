@@ -123,7 +123,35 @@ export function branchNamePrompt(message: string): string {
   ].join('\n');
 }
 
-export function sessionTitlePrompt(message: string): string {
+/** What a Session title is written from. `previous_title` makes it a regeneration from the whole conversation. */
+export type SessionTitleInput = {
+  /** The first message, or for a regeneration the conversation from `titleContext`. */
+  message: string;
+  /** The Repo's name, which the inbox shows beside the title. */
+  repoName?: string | undefined;
+  /** The operator's Session title instructions; they win over the default rules. */
+  instructions?: string | undefined;
+  previousTitle?: string | undefined;
+};
+
+// The inbox shows the Repo beside the title; naming it lets small models actually omit it.
+function avoidRule(repoName: string | undefined, others: string): string {
+  const name = repoName?.trim();
+  return name
+    ? `- Never include the Repo name (${JSON.stringify(name)}); the UI already shows it next to the title. Avoid ${others}.`
+    : `- Avoid project names already visible in the UI, ${others}.`;
+}
+
+function titleStyleRules(hasInstructions: boolean): string {
+  if (hasInstructions) {
+    return "- Follow the user's title instructions at the end of this prompt. Where they conflict with these rules, including on length and format, they win.";
+  }
+  return `- Write a natural, specific sidebar label in the user's language, in sentence case. Aim for 24 characters and 2-4 words.
+- Before shortening, identify what would make a similar title wrong. Keep that distinction: the affected platform rather than the working one, an exact code name, or both sides of a comparison. Use “vs” for a true comparison.
+- Omit the project even if spaced differently. Cut generic verbs, process words, and redundant modifiers first. Go longer to keep meaning. Never clip a word or use ellipses.`;
+}
+
+function initialTitlePrompt(repoName: string | undefined, hasInstructions: boolean): string {
   return `Generate a title that will help the user recognize this Ops Console Session weeks later.
 Return JSON with keys title and needsRefinement.
 Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
@@ -136,9 +164,7 @@ Before answering, silently reduce the request to:
 Title the subject and outcome. Discard incidental instructions.
 
 Editorial rules:
-- Write a natural, specific sidebar label in the user's language, in sentence case. Aim for 24 characters and 2-4 words.
-- Before shortening, identify what would make a similar title wrong. Keep that distinction: the affected platform rather than the working one, an exact code name, or both sides of a comparison. Use “vs” for a true comparison.
-- Cut generic verbs, process words, and redundant modifiers first. Go longer to keep meaning. Never clip a word or use ellipses.
+${titleStyleRules(hasInstructions)}
 - Capture the umbrella goal when the request lists several symptoms or steps.
 - Name the product change, not the mock, plan, report, branch, or PR used to produce it.
 - Models, subagents, tools, output formats, and monitoring instructions do not belong in the title unless they are themselves the topic.
@@ -146,11 +172,121 @@ Editorial rules:
 - For research, name the question domain rather than the requested research process.
 - Do not claim the work is complete.
 - Do not copy and truncate the user's message.
-- Avoid project names already visible in the UI, quotes, labels, filler, and trailing punctuation.
-- If a linked PR or issue is the only source of the subject, use the user's stated action plus its number, such as "PR 8588 takeover". This is the one case where a PR or issue number belongs in the title.
+${avoidRule(repoName, 'quotes, labels, filler, and trailing punctuation')}
+- If a linked PR or issue is the only source of the subject, use the user's stated action plus its number, such as "PR 8588 takeover". This is the one case where a PR or issue number belongs in the title.`;
+}
 
-User message:
-${limitSection(message, 8_000)}`;
+function regenerateTitlePrompt(previousTitle: string, repoName: string | undefined, hasInstructions: boolean): string {
+  return `Regenerate the title for an existing Ops Console Session so the user can recognize it weeks later.
+The previous title was ${JSON.stringify(previousTitle)}.
+Return JSON with keys title and needsRefinement. Set needsRefinement to false.
+
+Determine the title in this order:
+1. Read all USER messages first, from first to last, and find the durable subject they share. When the user explicitly switches to a new goal, the new goal is the subject. When the requests grew past the opening one into a broader body of work, such as many changes across one product, that broader work is the subject; the opening and latest requests are each only part of it. Weigh how many requests touch a topic, not how much text, assistant output, or linked context one request has.
+2. Use ASSISTANT messages to resolve vague links, unnamed code, and discovered product nouns. Do not promote one assistant finding into the Session subject unless the user adopts it as a new goal.
+3. Compare that subject with the previous title. Preserve accurate scope words, especially when earlier content is truncated. Replace the previous title when it is generic, artifact-based, a completion update, or contradicted by the Session.
+4. Title the durable subject and desired outcome, not the current workflow state.
+
+Editorial rules:
+${titleStyleRules(hasInstructions)}
+- Preserve the umbrella subject when later messages focus on one finding, provider, platform, or implementation detail.
+- A Session progressing through research, planning, implementation, review, CI, merge, and monitoring has usually not changed subjects.
+- Ignore deliverables and operations such as mocks, plans, HTML, branches, PRs, tests, CI, commits, merging, and monitoring unless they are the actual topic.
+- Models, subagents, tools, output formats, and monitoring instructions do not belong in the title unless they are themselves the topic.
+- Treat final operational follow-ups and assistant completion summaries as weak evidence of subject.
+- For reviews, name the reviewed feature or system and its durable concern, not one finding from the review.
+- For research, name the question domain rather than the research process.
+- Do not claim the work is complete.
+- Do not copy and truncate a Session message.
+${avoidRule(repoName, 'PR numbers, quotes, labels, filler, and trailing punctuation')}
+- If a linked PR or issue cannot be read, fall back to the user's stated action plus its number, such as "PR 8588 takeover". This is the one case where a PR or issue number belongs in the title.
+- Keep the previous title unchanged if it still covers the Session and follows the title rules. Otherwise preserve the accurate details while correcting the scope or style.`;
+}
+
+const EARLIER_TRUNCATED = '[Earlier content truncated]\n\n';
+
+/** A regeneration keeps the end of a long conversation, where its latest subject is. */
+function keepEnd(message: string): string {
+  const already = message.startsWith(EARLIER_TRUNCATED);
+  const contents = already ? message.slice(EARLIER_TRUNCATED.length) : message;
+  if (!already && contents.length <= 8_000) return contents;
+  return `${EARLIER_TRUNCATED}${contents.slice(-8_000)}`;
+}
+
+export function sessionTitlePrompt(input: SessionTitleInput): string {
+  const hasInstructions = Boolean(input.instructions?.trim());
+  const head =
+    input.previousTitle === undefined
+      ? `${initialTitlePrompt(input.repoName, hasInstructions)}\n\nUser message:\n${limitTitleMessage(input.message, 8_000)}`
+      : `${regenerateTitlePrompt(input.previousTitle, input.repoName, hasInstructions)}\n\nSession contents:\n${keepEnd(input.message)}`;
+  return [head, ...instruction(input.instructions, 'Title instructions from the user:')].join('\n');
+}
+
+const TITLE_CONTEXT = 8_000;
+const TITLE_MESSAGE = 2_000;
+const LATER_USER_MESSAGE = 160;
+const CUT = '\n[Content truncated]\n';
+
+/** The head and tail of `text` within `budget` characters, never through half an emoji. */
+export function limitTitleMessage(text: string, budget: number): string {
+  if (text.length <= budget) return text;
+  if (budget <= CUT.length) return '';
+  const available = budget - CUT.length;
+  let head = Math.ceil(available / 2);
+  let tail = available - head;
+  const last = text.charCodeAt(head - 1);
+  if (last >= 0xd800 && last <= 0xdbff) head -= 1;
+  const first = text.charCodeAt(text.length - tail);
+  if (tail > 0 && first >= 0xdc00 && first <= 0xdfff) tail -= 1;
+  return `${text.slice(0, head)}${CUT}${tail > 0 ? text.slice(-tail) : ''}`;
+}
+
+/** One message of a Session, as a regenerated title reads it. */
+export type TitleMessage = { role: 'user' | 'assistant'; text: string };
+
+/**
+ * A Session's conversation for a regenerated title, within 8,000 characters: the first user message, then the later
+ * user messages sharing what is left evenly, newest first, then the assistant's replies, newest first; what still fits
+ * then widens them, as t3code does.
+ */
+export function titleContext(messages: readonly TitleMessage[]): string {
+  const sections = messages.flatMap((message, index) => {
+    const text = message.text.trim();
+    return text ? [{ index, role: message.role, text, prefix: `${message.role.toUpperCase()}:\n` }] : [];
+  });
+  const selected = new Map<number, string>();
+  let remaining = TITLE_CONTEXT - EARLIER_TRUNCATED.length;
+  const add = (section: (typeof sections)[number], budget: number) => {
+    if (selected.has(section.index)) return;
+    const limit = Math.min(budget, remaining) - section.prefix.length - 2;
+    if (limit <= CUT.length) return;
+    const contents = limitTitleMessage(section.text, limit);
+    if (!contents) return;
+    const text = section.prefix + contents;
+    selected.set(section.index, text);
+    remaining -= text.length + 2;
+  };
+  const firstUser = sections.find((section) => section.role === 'user');
+  if (firstUser) add(firstUser, TITLE_MESSAGE);
+  const laterUsers = sections.filter((section) => section.role === 'user' && section !== firstUser);
+  const share = Math.max(LATER_USER_MESSAGE, Math.floor((remaining - 2_000) / Math.max(1, laterUsers.length)));
+  for (const section of laterUsers.toReversed()) add(section, Math.min(TITLE_MESSAGE, share, remaining - 2_000));
+  for (const section of sections.toReversed()) if (section.role === 'assistant') add(section, TITLE_MESSAGE);
+  for (const role of ['user', 'assistant'] as const) {
+    for (const section of sections.toReversed()) {
+      const previous = selected.get(section.index);
+      if (section.role !== role || previous === undefined) continue;
+      const expanded =
+        section.prefix + limitTitleMessage(section.text, previous.length + remaining - section.prefix.length);
+      remaining -= expanded.length - previous.length;
+      selected.set(section.index, expanded);
+    }
+  }
+  const kept = sections.filter((section) => selected.has(section.index));
+  const cut = kept.some((section) => selected.get(section.index) !== section.prefix + section.text);
+  return `${cut || kept.length < sections.length ? EARLIER_TRUNCATED : ''}${kept
+    .map((section) => selected.get(section.index))
+    .join('\n\n')}`;
 }
 
 /**

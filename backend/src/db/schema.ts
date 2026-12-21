@@ -43,6 +43,7 @@ import {
   type Severity,
   type SubagentStatus,
   type TextGeneratorKind,
+  type WritingStyle,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -1113,4 +1114,29 @@ export const textGenerators = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
+);
+
+/** A Repo's own text generation settings; a null column inherits the console's `text_generation` setting. */
+export const repoTextGeneration = sqliteTable(
+  'repo_text_generation',
+  {
+    repoId: text('repo_id')
+      .primaryKey()
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    /** A text generator's id, or `default`; writes Session titles, and the rest unless the next column says otherwise. */
+    generatorId: text('generator_id'),
+    /** A text generator's id, or `default`; writes commit messages, branch names and pull request text. */
+    sourceControlGeneratorId: text('source_control_generator_id'),
+    style: text().$type<WritingStyle>(),
+    customInstructions: text('custom_instructions'),
+    titleInstructions: text('title_instructions'),
+    updatedAt: text('updated_at').notNull().default(nowIso),
+  },
+  (table) => [
+    check(
+      'repo_text_generation_style',
+      sql`${table.style} IS NULL OR ${table.style} IN ('repo_conventions', 'conventional_commits', 'custom')`,
+    ),
+  ],
 );

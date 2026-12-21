@@ -4,8 +4,11 @@ import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type CreateTextGenerator,
+  DEFAULT_GENERATOR,
   ErrorCode,
   type ListTextGeneratorModels,
+  type PutRepoTextGeneration,
+  type RepoTextGeneration,
   type TextGeneration,
   type TextGenerationSetting,
   type TextGenerator,
@@ -17,10 +20,10 @@ import {
   type UpdateTextGenerator,
   WritingStyle,
 } from '@ops-console/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { textGenerators } from '../db/schema';
+import { repos, repoTextGeneration, textGenerators } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { maskSecrets } from '../secrets/secret-values';
@@ -38,6 +41,8 @@ import {
   REPO_CONVENTIONS,
   sessionTitlePrompt,
   sessionTitleText,
+  type TitleMessage,
+  titleContext,
   type WritingPolicy,
 } from './prompts';
 import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorFailed } from './text-generator-drivers';
@@ -45,15 +50,30 @@ import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorFail
 const SETTING = 'text_generation';
 const DEFAULT_SETTING: TextGenerationSetting = {
   generator_id: null,
+  source_control_generator_id: null,
   style: WritingStyle.RepoConventions,
   custom_instructions: '',
+  title_instructions: '',
 };
 const AGENTS_FILE_LIMIT = 20_000;
+/** A new Session's title is tried three times, 2 s then 4 s apart, all within 45 s (t3code's limits). */
+const TITLE_RETRY_WAITS_MS = [2_000, 4_000];
+const INITIAL_TITLE_TIMEOUT_MS = 45_000;
+/** A refused key or a spent quota fails the same way on every try. */
+const REFUSAL = /rejected the API key|forbidden|unauthori[sz]ed|quota|usage limit/i;
+const FAILURE_MESSAGE_LIMIT = 300;
 
 /** The Keychain item holding a text generator's API key (ADR 0004). */
 export const textGeneratorKey = (id: string) => `text-generator:${id}`;
 
 type Row = typeof textGenerators.$inferSelect;
+type RepoRow = typeof repoTextGeneration.$inferSelect;
+
+/** What writes for a task: Session titles, or commit messages, branch names and pull request text. */
+type Task = 'title' | 'source_control';
+
+/** The Repo a Session title is written for; the inbox shows its name beside the title. */
+export type TitleRepo = { repoId: string | null; repoName?: string | undefined };
 
 /** What the Workspace reads for Repository conventions: the git log and the Git host's pull request list. */
 export interface RepoReader {
@@ -97,13 +117,58 @@ export class TextGenerationService {
     this.repoReader = reader;
   }
 
-  /** Whether a generator that is on is chosen, so a caller gathers what it needs only then. */
-  active(): boolean {
-    return this.chosen() !== null;
+  /** Whether a generator that is on writes `task` for the Repo, so a caller gathers what it needs only then. */
+  active(repoId: string | null = null, task: Task = 'source_control'): boolean {
+    return this.chosen(repoId, task) !== null;
   }
 
   view(): TextGeneration {
-    return { ...this.setting(), generators: this.rows().map((row) => this.toView(row)) };
+    return {
+      ...this.setting(),
+      generators: this.rows().map((row) => this.toView(row)),
+      repos: this.store.db
+        .select()
+        .from(repoTextGeneration)
+        .all()
+        .map((row) => repoView(row)),
+    };
+  }
+
+  /** Replaces a Repo's own settings; with every field inheriting, the Repo has none left. */
+  putRepo(repoId: string, input: PutRepoTextGeneration): RepoTextGeneration {
+    const repo = this.store.db.select({ id: repos.id }).from(repos).where(eq(repos.id, repoId)).get();
+    if (!repo) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
+    for (const id of [input.generator_id, input.source_control_generator_id]) {
+      if (id == null || id === DEFAULT_GENERATOR) continue;
+      if (!this.store.db.select({ id: textGenerators.id }).from(textGenerators).where(eq(textGenerators.id, id)).get())
+        throw new ApiError(400, ErrorCode.ValidationFailed, `no text generator ${id}`);
+    }
+    const values = {
+      generatorId: input.generator_id ?? null,
+      sourceControlGeneratorId: input.source_control_generator_id ?? null,
+      style: input.style ?? null,
+      customInstructions: input.custom_instructions ?? null,
+      titleInstructions: input.title_instructions ?? null,
+    };
+    const inherits = Object.values(values).every((value) => value === null);
+    this.store.write((tx) => {
+      if (inherits) {
+        tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
+        return;
+      }
+      tx.insert(repoTextGeneration)
+        .values({ repoId, ...values })
+        .onConflictDoUpdate({ target: repoTextGeneration.repoId, set: { ...values, updatedAt: new Date().toISOString() } })
+        .run();
+    });
+    return repoView({ repoId, ...values, updatedAt: '' });
+  }
+
+  /** Reset all: the Repo inherits every setting again. */
+  resetRepo(repoId: string): void {
+    this.store.write((tx) => {
+      tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
+    });
   }
 
   async create(input: CreateTextGenerator): Promise<TextGenerator> {
@@ -162,8 +227,38 @@ export class TextGenerationService {
     });
     this.failures.delete(id);
     this.models.delete(id);
-    if (this.setting().generator_id === id)
-      this.settings.update({ [SETTING]: { ...this.setting(), generator_id: null } });
+    // A choice that named it inherits again: a Repo's the console's, the console's Default or the same as titles.
+    const setting = this.setting();
+    if (setting.generator_id === id || setting.source_control_generator_id === id)
+      this.settings.update({
+        [SETTING]: {
+          ...setting,
+          generator_id: setting.generator_id === id ? null : setting.generator_id,
+          source_control_generator_id:
+            setting.source_control_generator_id === id ? null : setting.source_control_generator_id,
+        },
+      });
+    this.store.write((tx) => {
+      tx.update(repoTextGeneration)
+        .set({ generatorId: null })
+        .where(eq(repoTextGeneration.generatorId, id))
+        .run();
+      tx.update(repoTextGeneration)
+        .set({ sourceControlGeneratorId: null })
+        .where(eq(repoTextGeneration.sourceControlGeneratorId, id))
+        .run();
+      tx.delete(repoTextGeneration)
+        .where(
+          and(
+            isNull(repoTextGeneration.generatorId),
+            isNull(repoTextGeneration.sourceControlGeneratorId),
+            isNull(repoTextGeneration.style),
+            isNull(repoTextGeneration.customInstructions),
+            isNull(repoTextGeneration.titleInstructions),
+          ),
+        )
+        .run();
+    });
   }
 
   /** The models a generator's API serves; with `test`, one tiny request too. Failures are `upstream_failed`. */

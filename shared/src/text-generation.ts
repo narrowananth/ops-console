@@ -61,14 +61,59 @@ export const textGeneratorBaseUrlSchema = z
     }
   }, 'an http or https URL with no user name, password, query or fragment');
 
-/** The `text_generation` setting: the chosen generator (null for Default) and the writing style. */
+/** A generator choice that names Default: the console's own text, with no model call. */
+export const DEFAULT_GENERATOR = 'default';
+
+const instructionsSchema = z.string().max(20_000);
+
+/**
+ * The `text_generation` setting: the generator for Session titles and every other task (null for Default), the one for
+ * commits, branches and pull requests (null for the same, `default` for Default), the writing style, and the Session
+ * title instructions.
+ */
 export const textGenerationSettingSchema = z.object({
   generator_id: z.string().min(1).nullable(),
+  source_control_generator_id: z.string().min(1).nullable().default(null),
   style: z.enum(WritingStyle),
-  custom_instructions: z.string().max(20_000),
+  custom_instructions: instructionsSchema,
+  title_instructions: instructionsSchema.default(''),
 });
 
 export type TextGenerationSetting = z.infer<typeof textGenerationSettingSchema>;
+
+/**
+ * A Repo's own text generation settings. A null field inherits the console's; a generator field holds a generator id
+ * or `default`.
+ */
+export const repoTextGenerationSchema = z.object({
+  repo_id: z.string(),
+  generator_id: z.string().min(1).nullable(),
+  source_control_generator_id: z.string().min(1).nullable(),
+  style: z.enum(WritingStyle).nullable(),
+  custom_instructions: instructionsSchema.nullable(),
+  title_instructions: instructionsSchema.nullable(),
+});
+
+export type RepoTextGeneration = z.infer<typeof repoTextGenerationSchema>;
+
+/** `PUT /text-generation/repos/:repo_id`: the Repo's whole override; a field left out or null inherits. */
+export const putRepoTextGenerationSchema = z.strictObject({
+  generator_id: z.string().trim().min(1).nullable().optional(),
+  source_control_generator_id: z.string().trim().min(1).nullable().optional(),
+  style: z.enum(WritingStyle).nullable().optional(),
+  custom_instructions: instructionsSchema.nullable().optional(),
+  title_instructions: instructionsSchema.nullable().optional(),
+});
+
+export type PutRepoTextGeneration = z.infer<typeof putRepoTextGenerationSchema>;
+
+/** `POST /sessions/:id/title/regenerate`: whether the title changed, and the title the Session has now. */
+export const regeneratedTitleSchema = z.object({
+  outcome: z.enum(['renamed', 'unchanged']),
+  title: z.string(),
+});
+
+export type RegeneratedTitle = z.infer<typeof regeneratedTitleSchema>;
 
 export const textGeneratorSchema = z.object({
   id: z.string(),
@@ -89,6 +134,8 @@ export type TextGenerator = z.infer<typeof textGeneratorSchema>;
 
 export const textGenerationSchema = textGenerationSettingSchema.extend({
   generators: z.array(textGeneratorSchema),
+  /** The Repos with settings of their own. */
+  repos: z.array(repoTextGenerationSchema),
 });
 
 export type TextGeneration = z.infer<typeof textGenerationSchema>;
