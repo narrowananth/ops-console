@@ -600,8 +600,36 @@
     {
       "idx": 85,
       "version": "6",
-      "when": 1797798900000,
-      "tag": "0085_session_harness",
+      "when": 1797831187624,
+      "tag": "0085_paired_device_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1797831187700,
+      "tag": "0086_repo_text_generation",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1797831187800,
+      "tag": "0087_account_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1797834511511,
+      "tag": "0088_worktree_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1797834600000,
+      "tag": "0089_session_harness",
       "breakpoints": true
     }
   ]

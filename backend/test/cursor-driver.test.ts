@@ -143,6 +143,37 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     expect(prompts.at(-1)).toMatch(/Cursor:\n\[[^\]]+\] First answer\./);
   });
 
+  it('Edit from here drops the turns from the prompt on and the Cursor session; the next turn starts anew with the rest', async () => {
+    const daemon = await start();
+    const id = await signIn(daemon);
+    await script(daemon, id, {
+      turns: [[{ text: 'First answer.' }], [{ text: 'Second answer.' }], [{ text: 'Fresh answer.' }]],
+    });
+    const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Full });
+    await converse(daemon, session, 'first');
+    await converse(daemon, session, 'second');
+    const listed = (await api(daemon).get(`/sessions/${session}/messages`)).body.data as { id: string; role: string }[];
+    const second = listed.filter((one) => one.role === 'user')[1];
+
+    const rewound = await api(daemon).post(`/sessions/${session}/messages/${second?.id}/rewind`, {
+      restore_files: false,
+    });
+    expect(rewound.status).toBe(200);
+    expect(daemon.app.get(SessionsService).get(session).cursorSessionId).toBeNull();
+    const kept = (await api(daemon).get(`/sessions/${session}/messages`)).body.data as { role: string }[];
+    expect(kept.map((one) => one.role)).toEqual(['user', 'agent']);
+
+    await converse(daemon, session, 'third');
+    const sent = (await logOf(daemon, id)).flatMap((one) => {
+      const received = one.received as { method?: string; params?: { prompt?: { text: string }[] } } | undefined;
+      return received?.method ? [received] : [];
+    });
+    const prompts = sent.filter((one) => one.method === 'session/prompt');
+    expect(prompts.at(-1)?.params?.prompt?.[0]?.text).toMatch(/Cursor:\n\[[^\]]+\] First answer\./);
+    expect(prompts.at(-1)?.params?.prompt?.[0]?.text).not.toContain('Second answer.');
+    expect(sent.filter((one) => one.method === 'session/new')).toHaveLength(2);
+  });
+
   it("asks before a command in Supervised, and Cursor gets the operator's answer", async () => {
     const daemon = await start();
     const id = await signIn(daemon);

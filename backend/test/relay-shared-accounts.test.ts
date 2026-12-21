@@ -337,7 +337,11 @@ describe('the relay reconnects', () => {
       });
     server = await listenOn(0);
     const port = (server.address() as AddressInfo).port;
-    running.push({ stop: async () => server?.close() });
+    running.push({
+      stop: async () => {
+        server?.close();
+      },
+    });
     const { daemon } = await start({ retryDelaysMs: [300] });
     await daemon.app.get<Keychain>(KEYCHAIN).set(CLIPROXY_KEY, 'sk-cliproxy');
     await api(daemon).patch('/settings', { cliproxy: { enabled: true, address: `http://127.0.0.1:${port}` } });

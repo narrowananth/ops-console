@@ -151,6 +151,7 @@ export class AgentModule {
         TriggersService,
         SkillsService,
         TextGenerationService,
+        TurnCheckpoints,
       ],
     };
   }

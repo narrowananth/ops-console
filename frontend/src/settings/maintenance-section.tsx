@@ -4,6 +4,9 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
+import { useContinueAfterRestart, useUpdates } from '../lib/queries';
+import { BackgroundActivityRows } from './background-activity';
+import { StorageCleanupRows } from './storage-cleanup';
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (
@@ -33,32 +36,49 @@ function lastReclaim(last: Maintenance['database']['last']): string | null {
 }
 
 /**
- * Settings › General › Maintenance: Keep awake while agents work, and Reclaim database space once 1 GiB is free inside
- * the file. Reclaim pauses the runs going and plays them again after.
+ * Settings › General › Maintenance: Background activity, Keep awake while agents work, Reclaim database space once 1 GiB
+ * is free inside the file (it pauses the runs going and plays them again after), log retention and Delete now.
  */
 export function MaintenanceSection() {
   const maintenance = useMaintenance();
   const setKeepAwake = useSetKeepAwake();
   const reclaim = useReclaim();
+  const updates = useUpdates().data?.data;
+  const continueAfterRestart = useContinueAfterRestart();
   const data = maintenance.data;
   const database = data?.database;
   const reclaiming = database?.reclaiming === true || reclaim.isPending;
   const last = database ? lastReclaim(database.last) : null;
   return (
     <div id="maintenance" className="mb-8 scroll-mt-6">
-      <Section title="Maintenance" sub="Keeping the machine awake, and the console's database file.">
+      <Section
+        title="Maintenance"
+        sub="Background activity, keeping the machine awake, the console's database file, and cleaning up worktrees and logs."
+      >
         {maintenance.isError && (
           <p role="alert" className="m-0 px-5 py-2 text-xs text-warn">
             Could not read maintenance: {maintenance.error.message}
           </p>
         )}
         <div className="divide-y divide-line">
+          <BackgroundActivityRows />
           <Row title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
             <Toggle
               label="Keep awake while agents work"
               checked={data?.keep_awake.on ?? true}
               disabled={!data}
               onChange={(on) => setKeepAwake.mutate(on)}
+            />
+          </Row>
+          <Row
+            title="Carry on runs after a restart"
+            text="After an update, a crash or a reboot, runs the restart cut off carry on by themselves once the console is up. Runs waiting on you do not; after three crashes in a row a run waits for your next message."
+          >
+            <Toggle
+              label="Carry on runs after a restart"
+              checked={updates?.continue_after_restart ?? true}
+              disabled={!updates}
+              onChange={(on) => continueAfterRestart.mutate(on)}
             />
           </Row>
           <Row
@@ -93,6 +113,7 @@ export function MaintenanceSection() {
               </Button>
             )}
           </Row>
+          <StorageCleanupRows />
         </div>
       </Section>
     </div>

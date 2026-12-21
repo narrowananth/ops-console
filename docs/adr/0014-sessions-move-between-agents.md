@@ -24,8 +24,9 @@ small-context model is not filled by it. The first request survives a long Sessi
 the newest request and the newest reply.
 
 A handoff is still lossy: thinking and tool output stay behind, and what does not fit is named by id, for the agent to
-read with `read_session` only when the request needs it. Two stores cannot rewind together, so edit and delete are
-refused once a Session has run in two, and fork once it has run on Codex or Cursor. Thinking a harness agent wrote
+read with `read_session` only when the request needs it. Two stores cannot rewind together, so edit, delete
+and Edit from here are refused once a Session has run in two, and fork once it has run on Codex or Cursor. Files are
+not the stores' business: they go back from the console's Turn checkpoints (ADR 0017) whichever agent ran the turn. Thinking a harness agent wrote
 carries no Anthropic signature, so the Console relay drops it before a request reaches Anthropic.
 
 ## Considered Options

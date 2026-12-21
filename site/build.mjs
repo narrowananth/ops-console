@@ -102,6 +102,12 @@ export const DOCS = [
     blurb: 'What differs on macOS, Linux and Windows: start at login, secrets and tool installs.',
   },
   {
+    slug: 'desktop',
+    title: 'Desktop app',
+    group: 'Your machine',
+    blurb: 'The console in a window of its own: updates, the ops-console command, Custom frontends and links.',
+  },
+  {
     slug: 'administrator-access',
     title: 'Administrator access',
     group: 'Your machine',

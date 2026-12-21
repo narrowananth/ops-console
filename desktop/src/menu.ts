@@ -10,18 +10,36 @@ export type MenuActions = {
   checkForUpdates: () => void;
   openExternal: (url: string) => void;
   showDaemonLog: () => void;
+  /** Stops and starts the daemon through the installed command. */
+  restartDaemon: () => void;
   /** Opens a console another machine paired this app with. */
   openPairedConsole: (origin: string) => void;
+  useCustomFrontend: () => void;
+  restoreBundledFrontend: () => void;
+  /** Paste as Text: the clipboard's plain text, as t3code's. */
+  pasteAsText: () => void;
 };
 
+export type MenuState = {
+  pairedConsoles: readonly string[];
+  /** The Custom frontend saved on this device, as the View menu shows it; null when none is. */
+  savedFrontend: string | null;
+  /** False while the saved frontend is missing and the bundled UI shows. */
+  savedFrontendAvailable: boolean;
+};
+
+/** A menu label shows `&` as a mnemonic marker; a path or URL keeps its own. */
+const literal = (text: string) => text.replaceAll('&', '&&');
+
 /**
- * The app's menus: App (named File on Windows and Linux), Edit, View, Window and Help. Settings opens the console's
- * Settings page; Window lists the consoles on other machines this app paired with.
+ * The app's menus, as t3code's: App (macOS), File, Edit, View, Window and Help. Settings… opens the console's Settings
+ * page; View holds the Custom frontend items, which work even when the custom page is blank; Window lists the consoles
+ * on other machines this app paired with; Help restarts the daemon and shows its log.
  */
 export function menuTemplate(
   platform: NodeJS.Platform,
   actions: MenuActions,
-  pairedConsoles: readonly string[],
+  state: MenuState,
 ): MenuItemConstructorOptions[] {
   const mac = platform === 'darwin';
   const settings: MenuItemConstructorOptions = {
@@ -33,31 +51,55 @@ export function menuTemplate(
     label: 'Check for Updates…',
     click: () => actions.checkForUpdates(),
   };
-  const app: MenuItemConstructorOptions = mac
-    ? {
-        label: 'Ops Console',
-        submenu: [
-          { role: 'about' },
-          checkForUpdates,
-          { type: 'separator' },
-          settings,
-          { type: 'separator' },
-          { role: 'services' },
-          { type: 'separator' },
-          { role: 'hide' },
-          { role: 'hideOthers' },
-          { role: 'unhide' },
-          { type: 'separator' },
-          { role: 'quit' },
-        ],
-      }
-    : { label: 'File', submenu: [settings, { type: 'separator' }, { role: 'quit' }] };
-  const consoles: MenuItemConstructorOptions[] = pairedConsoles.map((origin) => ({
-    label: `Open ${origin}`,
+  const app: MenuItemConstructorOptions[] = mac
+    ? [
+        {
+          label: 'Ops Console',
+          submenu: [
+            { role: 'about' },
+            checkForUpdates,
+            { type: 'separator' },
+            settings,
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' },
+          ],
+        },
+      ]
+    : [];
+  const file: MenuItemConstructorOptions = {
+    label: 'File',
+    submenu: mac
+      ? [{ role: 'close', label: 'Close Window', accelerator: '' }]
+      : [settings, { type: 'separator' }, { role: 'quit', label: platform === 'win32' ? 'Exit' : 'Quit' }],
+  };
+  const frontendItems: MenuItemConstructorOptions[] = [
+    { label: 'Use Custom Frontend…', click: () => actions.useCustomFrontend() },
+    ...(state.savedFrontend === null
+      ? []
+      : [
+          { label: literal(state.savedFrontend), enabled: false },
+          ...(state.savedFrontendAvailable ? [] : [{ label: 'Saved frontend unavailable', enabled: false }]),
+          { label: 'Restore Bundled Frontend', click: () => actions.restoreBundledFrontend() },
+        ]),
+  ];
+  const speech: MenuItemConstructorOptions[] = mac
+    ? [{ type: 'separator' }, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }]
+    : [];
+  const windowItems: MenuItemConstructorOptions[] = [{ role: 'minimize' }];
+  if (mac) windowItems.push({ role: 'zoom' });
+  const consoles: MenuItemConstructorOptions[] = state.pairedConsoles.map((origin) => ({
+    label: `Open ${literal(origin)}`,
     click: () => actions.openPairedConsole(origin),
   }));
   return [
-    app,
+    ...app,
+    file,
     {
       label: 'Edit',
       submenu: [
@@ -67,21 +109,29 @@ export function menuTemplate(
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
+        { label: 'Paste as Text', accelerator: 'CmdOrCtrl+Shift+V', click: () => actions.pasteAsText() },
         { role: 'delete' },
         { role: 'selectAll' },
+        ...speech,
       ],
     },
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
+        { role: 'reload', accelerator: 'CmdOrCtrl+R' },
+        { role: 'forceReload', accelerator: 'Shift+CmdOrCtrl+R' },
+        { role: 'toggleDevTools', accelerator: mac ? 'Alt+Command+I' : 'Ctrl+Shift+I' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        ...frontendItems,
+        { type: 'separator' },
+        { role: 'resetZoom', accelerator: 'CmdOrCtrl+0' },
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+=' },
+        { role: 'zoomOut', accelerator: 'CmdOrCtrl+-' },
+        // Hidden aliases for the zoom keys on other layouts and the keypad.
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+Plus', visible: false, acceleratorWorksWhenHidden: true },
+        { role: 'resetZoom', accelerator: 'CmdOrCtrl+num0', visible: false, acceleratorWorksWhenHidden: true },
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+numadd', visible: false, acceleratorWorksWhenHidden: true },
+        { role: 'zoomOut', accelerator: 'CmdOrCtrl+numsub', visible: false, acceleratorWorksWhenHidden: true },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -89,12 +139,9 @@ export function menuTemplate(
     {
       label: 'Window',
       submenu: [
-        { role: 'minimize' },
-        ...(mac ? [{ role: 'zoom' } as const] : []),
-        ...(consoles.length > 0 ? [{ type: 'separator' } as const, ...consoles] : []),
-        { type: 'separator' },
-        ...(mac ? [{ role: 'front' } as const] : []),
-        { role: 'close' },
+        ...windowItems,
+        ...(consoles.length > 0 ? [{ type: 'separator' as const }, ...consoles] : []),
+        ...(mac ? [{ type: 'separator' as const }, { role: 'front' as const }] : []),
       ],
     },
     {
@@ -102,6 +149,7 @@ export function menuTemplate(
       submenu: [
         { label: 'Ops Console Docs', click: () => actions.openExternal(DOCS_URL) },
         { label: 'Show the Daemon Log', click: () => actions.showDaemonLog() },
+        { label: 'Restart the Daemon', click: () => actions.restartDaemon() },
         { label: 'Report an Issue', click: () => actions.openExternal(ISSUES_URL) },
         ...(mac ? [] : [{ type: 'separator' } as const, checkForUpdates, { role: 'about' } as const]),
       ],

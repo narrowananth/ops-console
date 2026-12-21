@@ -1,3 +1,5 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { type ChildProcesses, ErrorCode, ProcessKind, ProcessSignal, type ResourceHistory } from '@ops-console/shared';
 import { ApiError, validationFailed } from '../common/errors';
 import { commandLines } from '../processes/process-tree';
@@ -21,6 +23,26 @@ const AGENT_NAMES = /^(claude|codex|cursor-agent|gemini|grok|qwen|opencode|deeps
 /** An agent's CLI run as a script (`node …/claude-code/cli.js`). */
 const AGENT_SCRIPTS = /claude-agent-sdk|@anthropic-ai[\\/]claude-code|@openai[\\/]codex|cursor-agent|gemini-cli/i;
 const MCP_COMMAND = /mcp|modelcontextprotocol/i;
+
+/** What agents and every other process under the daemon get, so the OOM killer takes them before the daemon. */
+export const AGENT_OOM_SCORE_ADJ = 300;
+
+/** Raises one process's OOM score; errors (a process gone, a score it cannot lower back) are ignored. */
+export type OomRaise = (pid: number) => Promise<void>;
+
+/** Linux: writes `oom_score_adj` under `procRoot` when the process's own is lower. Raising needs no privilege. */
+export function procOomRaise(procRoot = '/proc'): OomRaise {
+  return async (pid) => {
+    const file = path.join(procRoot, String(pid), 'oom_score_adj');
+    try {
+      const current = Number.parseInt((await readFile(file, 'utf8')).trim(), 10);
+      if (Number.isInteger(current) && current >= AGENT_OOM_SCORE_ADJ) return;
+      await writeFile(file, String(AGENT_OOM_SCORE_ADJ));
+    } catch {
+      // The process ended, or this kernel has no such file.
+    }
+  };
+}
 
 /** One process under the daemon in one reading. */
 export type SampledProcess = {
@@ -98,6 +120,7 @@ export class ResourceMonitor {
     private readonly sources: ResourceSources = DEFAULT_SOURCES,
     readonly daemonPid: number = process.pid,
     readonly intervalMs: number = SAMPLE_INTERVAL_MS,
+    private readonly raiseOom: OomRaise | null = process.platform === 'linux' ? procOomRaise() : null,
   ) {}
 
   /** The first reading comes one interval after the start, so a short-lived daemon reads nothing. */
@@ -194,6 +217,7 @@ export class ResourceMonitor {
       const identity = key(reading.pid, startTimeMs);
       const parentKind = parent === null ? null : (kindByPid.get(parent) ?? ProcessKind.Other);
       const label = this.sessionProcesses.label(reading.pid) ?? null;
+      if (!this.kinds.has(identity) && reading.pid !== this.daemonPid) void this.raiseOom?.(reading.pid);
       const kind =
         this.kinds.get(identity) ??
         kindOf(

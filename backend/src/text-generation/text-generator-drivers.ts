@@ -14,7 +14,8 @@ export type TextGeneratorConnection = {
 export class TextGeneratorFailed extends Error {}
 
 export interface TextGeneratorDriver {
-  generate(connection: TextGeneratorConnection, model: string, prompt: string): Promise<string>;
+  /** `timeoutMs` shortens the 2-minute limit, for a caller with less time left. */
+  generate(connection: TextGeneratorConnection, model: string, prompt: string, timeoutMs?: number): Promise<string>;
   listModels(connection: TextGeneratorConnection): Promise<TextGeneratorModel[]>;
 }
 
@@ -114,7 +115,7 @@ const openAiModelListSchema = z.object({
 });
 
 const openAiCompatible: TextGeneratorDriver = {
-  async generate(connection, model, prompt) {
+  async generate(connection, model, prompt, timeoutMs = GENERATE_TIMEOUT_MS) {
     const { label } = connection;
     const completion = await sendJson(
       label,
@@ -124,7 +125,7 @@ const openAiCompatible: TextGeneratorDriver = {
         headers: { 'content-type': 'application/json', ...bearer(connection) },
         body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
       },
-      GENERATE_TIMEOUT_MS,
+      timeoutMs,
       chatCompletionSchema,
     );
     const choice = completion.choices[0];
@@ -166,7 +167,7 @@ const anthropicHeaders = (connection: TextGeneratorConnection) => ({
 });
 
 const anthropic: TextGeneratorDriver = {
-  async generate(connection, model, prompt) {
+  async generate(connection, model, prompt, timeoutMs = GENERATE_TIMEOUT_MS) {
     const { label } = connection;
     const message = await sendJson(
       label,
@@ -176,7 +177,7 @@ const anthropic: TextGeneratorDriver = {
         headers: { 'content-type': 'application/json', ...anthropicHeaders(connection) },
         body: JSON.stringify({ model, max_tokens: 8192, messages: [{ role: 'user', content: prompt }] }),
       },
-      GENERATE_TIMEOUT_MS,
+      timeoutMs,
       anthropicMessageSchema,
     );
     if (message.stop_reason === 'max_tokens') throw new TextGeneratorFailed(`${label} reached its output limit.`);

@@ -43,6 +43,8 @@ export enum ErrorCode {
   /** A Paired device called a route only a Loopback client may call. */
   LoopbackOnly = 'loopback_only',
   RemoteAccessOff = 'remote_access_off',
+  /** A Paired device waits for approval on the console's machine and may do nothing else yet. */
+  ApprovalPending = 'approval_pending',
   PortInUse = 'port_in_use',
   TailscaleUnavailable = 'tailscale_unavailable',
   /** A Masked field sent from a Paired device over plain HTTP. */

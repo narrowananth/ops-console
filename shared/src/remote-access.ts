@@ -17,6 +17,8 @@ export enum Scope {
 }
 
 export enum PairedDeviceState {
+  /** Paired while approval is required, and not yet approved on the console's machine. */
+  Pending = 'pending',
   Active = 'active',
   Expired = 'expired',
   Revoked = 'revoked',
@@ -32,6 +34,8 @@ export enum PairedDeviceRoute {
 export const PAIRING_CODE_TTL_MS = 10 * 60_000;
 /** A Device token unused this long expires. */
 export const DEVICE_IDLE_EXPIRY_MS = 30 * 24 * 60 * 60_000;
+/** A device waiting for approval waits this long, then its pairing is void. */
+export const APPROVAL_WAIT_MS = 10 * 60_000;
 /** A Socket ticket lives this long. */
 export const SOCKET_TICKET_TTL_MS = 30_000;
 
@@ -44,6 +48,12 @@ export const pairedDeviceSchema = z.object({
   created_at: z.string(),
   last_seen_at: z.string(),
   last_address: z.string().nullable(),
+  /** Shown on the device and on the console's machine; the operator approves only when both show it. */
+  verification_code: z.string(),
+  /** When a pending device's wait ends; null once approved. */
+  approval_expires_at: z.string().nullable(),
+  /** When it was let in: on pairing, or on approval when the console requires it. Null while it waits. */
+  approved_at: z.string().nullable(),
   /** True for the device asking. */
   current: z.boolean(),
 });
@@ -57,6 +67,10 @@ export const remoteAccessSchema = z.object({
   error: z.string().nullable(),
   /** Null for a Paired device. */
   active_devices: z.number().int().nullable(),
+  /** Devices waiting for approval; null for a Paired device. */
+  pending_devices: z.number().int().nullable(),
+  /** A device that pairs waits until it is approved on the console's machine. */
+  require_approval: z.boolean(),
   /** The console's machine, as other devices name it. */
   machine: z.string(),
   /** The Paired device asking; null for a Loopback client. */
@@ -69,6 +83,9 @@ export const putRemoteAccessSchema = z.object({
   port: z.number().int().min(1).max(65535).optional(),
 });
 export type PutRemoteAccess = z.infer<typeof putRemoteAccessSchema>;
+
+export const patchRemoteAccessSchema = z.object({ require_approval: z.boolean() });
+export type PatchRemoteAccess = z.infer<typeof patchRemoteAccessSchema>;
 
 export const createPairingCodeSchema = z.object({
   scopes: z.array(z.enum(Scope)),
@@ -98,6 +115,31 @@ export type SocketTicket = z.infer<typeof socketTicketSchema>;
 
 export const renamePairedDeviceSchema = z.object({ name: z.string().trim().min(1).max(100) });
 export type RenamePairedDevice = z.infer<typeof renamePairedDeviceSchema>;
+
+/** What happened to a Paired device, for `paired_device.changed`. */
+export enum PairedDeviceChange {
+  Paired = 'paired',
+  Requested = 'requested',
+  Approved = 'approved',
+  Denied = 'denied',
+  Renamed = 'renamed',
+  Revoked = 'revoked',
+  Removed = 'removed',
+}
+
+/** A verification code as the operator may type it: any case, with or without the dash. */
+export function normalizeVerificationCode(code: string): string {
+  return code.toUpperCase().replace(/[^0-9A-Z]/g, '');
+}
+
+/** The devices an id or a verification code names. Two devices can show one code; a caller acts only on one match. */
+export function devicesNamed(devices: readonly PairedDevice[], codeOrId: string): PairedDevice[] {
+  const wanted = normalizeVerificationCode(codeOrId);
+  return devices.filter(
+    (device) =>
+      device.id === codeOrId || (wanted !== '' && normalizeVerificationCode(device.verification_code) === wanted),
+  );
+}
 
 /** Whether a browser's hostname names the machine it runs on. */
 export function isLoopbackHost(hostname: string): boolean {

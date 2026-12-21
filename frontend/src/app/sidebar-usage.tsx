@@ -12,6 +12,7 @@ import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
 import { AGENTS, NO_WINDOWS } from '../agents/options';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
@@ -109,7 +110,8 @@ function AccountItem({
         <div
           className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 ${account.enabled ? '' : 'opacity-55'}`}
         >
-          <strong className="truncate font-mono text-[13px]">{account.label}</strong>
+          <AccountBadge account={account} />
+          <strong className="truncate font-mono text-[13px]">{accountName(account)}</strong>
           <AgentBadge agent={account.agent} />
           {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
         </div>

@@ -4,8 +4,11 @@ import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type CreateTextGenerator,
+  DEFAULT_GENERATOR,
   ErrorCode,
   type ListTextGeneratorModels,
+  type PutRepoTextGeneration,
+  type RepoTextGeneration,
   type TextGeneration,
   type TextGenerationSetting,
   type TextGenerator,
@@ -17,10 +20,10 @@ import {
   type UpdateTextGenerator,
   WritingStyle,
 } from '@ops-console/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { textGenerators } from '../db/schema';
+import { repos, repoTextGeneration, textGenerators } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { maskSecrets } from '../secrets/secret-values';
@@ -38,6 +41,8 @@ import {
   REPO_CONVENTIONS,
   sessionTitlePrompt,
   sessionTitleText,
+  type TitleMessage,
+  titleContext,
   type WritingPolicy,
 } from './prompts';
 import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorFailed } from './text-generator-drivers';
@@ -45,15 +50,30 @@ import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorFail
 const SETTING = 'text_generation';
 const DEFAULT_SETTING: TextGenerationSetting = {
   generator_id: null,
+  source_control_generator_id: null,
   style: WritingStyle.RepoConventions,
   custom_instructions: '',
+  title_instructions: '',
 };
 const AGENTS_FILE_LIMIT = 20_000;
+/** A new Session's title is tried three times, 2 s then 4 s apart, all within 45 s (t3code's limits). */
+const TITLE_RETRY_WAITS_MS = [2_000, 4_000];
+const INITIAL_TITLE_TIMEOUT_MS = 45_000;
+/** A refused key or a spent quota fails the same way on every try. */
+const REFUSAL = /rejected the API key|forbidden|unauthori[sz]ed|quota|usage limit/i;
+const FAILURE_MESSAGE_LIMIT = 300;
 
 /** The Keychain item holding a text generator's API key (ADR 0004). */
 export const textGeneratorKey = (id: string) => `text-generator:${id}`;
 
 type Row = typeof textGenerators.$inferSelect;
+type RepoRow = typeof repoTextGeneration.$inferSelect;
+
+/** What writes for a task: Session titles, or commit messages, branch names and pull request text. */
+type Task = 'title' | 'source_control';
+
+/** The Repo a Session title is written for; the inbox shows its name beside the title. */
+export type TitleRepo = { repoId: string | null; repoName?: string | undefined };
 
 /** What the Workspace reads for Repository conventions: the git log and the Git host's pull request list. */
 export interface RepoReader {
@@ -83,6 +103,8 @@ export class TextGenerationService {
   /** Model lists by generator, with the config they were read with. */
   private readonly models = new Map<string, { config: string; models: TextGeneratorModel[] }>();
   private repoReader: RepoReader | null = null;
+  /** The waits between a new Session title's tries; a test shortens them. */
+  titleRetryWaitsMs: readonly number[] = TITLE_RETRY_WAITS_MS;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -97,13 +119,82 @@ export class TextGenerationService {
     this.repoReader = reader;
   }
 
-  /** Whether a generator that is on is chosen, so a caller gathers what it needs only then. */
-  active(): boolean {
-    return this.chosen() !== null;
+  /** Whether a generator that is on writes `task` for the Repo, so a caller gathers what it needs only then. */
+  active(repoId: string | null = null, task: Task = 'source_control'): boolean {
+    return this.chosen(repoId, task) !== null;
   }
 
   view(): TextGeneration {
-    return { ...this.setting(), generators: this.rows().map((row) => this.toView(row)) };
+    return {
+      ...this.setting(),
+      generators: this.rows().map((row) => this.toView(row)),
+      repos: this.store.db
+        .select()
+        .from(repoTextGeneration)
+        .all()
+        .map((row) => repoView(row)),
+    };
+  }
+
+  /** A Repo's own settings; every field null while it inherits them all. */
+  repo(repoId: string): RepoTextGeneration {
+    this.repoOrThrow(repoId);
+    const row = this.store.db.select().from(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).get();
+    return row
+      ? repoView(row)
+      : {
+          repo_id: repoId,
+          generator_id: null,
+          source_control_generator_id: null,
+          style: null,
+          custom_instructions: null,
+          title_instructions: null,
+        };
+  }
+
+  /** Replaces a Repo's own settings; with every field inheriting, the Repo has none left. */
+  putRepo(repoId: string, input: PutRepoTextGeneration): RepoTextGeneration {
+    this.repoOrThrow(repoId);
+    for (const id of [input.generator_id, input.source_control_generator_id]) {
+      if (id == null || id === DEFAULT_GENERATOR) continue;
+      if (!this.store.db.select({ id: textGenerators.id }).from(textGenerators).where(eq(textGenerators.id, id)).get())
+        throw new ApiError(400, ErrorCode.ValidationFailed, `no text generator ${id}`);
+    }
+    const values = {
+      generatorId: input.generator_id ?? null,
+      sourceControlGeneratorId: input.source_control_generator_id ?? null,
+      style: input.style ?? null,
+      customInstructions: input.custom_instructions ?? null,
+      titleInstructions: input.title_instructions ?? null,
+    };
+    const inherits = Object.values(values).every((value) => value === null);
+    this.store.write((tx) => {
+      if (inherits) {
+        tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
+        return;
+      }
+      tx.insert(repoTextGeneration)
+        .values({ repoId, ...values })
+        .onConflictDoUpdate({
+          target: repoTextGeneration.repoId,
+          set: { ...values, updatedAt: new Date().toISOString() },
+        })
+        .run();
+    });
+    return repoView({ repoId, ...values, updatedAt: '' });
+  }
+
+  /** Reset all: the Repo inherits every setting again. */
+  resetRepo(repoId: string): void {
+    this.repoOrThrow(repoId);
+    this.store.write((tx) => {
+      tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
+    });
+  }
+
+  private repoOrThrow(repoId: string): void {
+    const repo = this.store.db.select({ id: repos.id }).from(repos).where(eq(repos.id, repoId)).get();
+    if (!repo) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
   }
 
   async create(input: CreateTextGenerator): Promise<TextGenerator> {
@@ -162,8 +253,35 @@ export class TextGenerationService {
     });
     this.failures.delete(id);
     this.models.delete(id);
-    if (this.setting().generator_id === id)
-      this.settings.update({ [SETTING]: { ...this.setting(), generator_id: null } });
+    // A choice that named it inherits again: a Repo's the console's, the console's Default or the same as titles.
+    const setting = this.setting();
+    if (setting.generator_id === id || setting.source_control_generator_id === id)
+      this.settings.update({
+        [SETTING]: {
+          ...setting,
+          generator_id: setting.generator_id === id ? null : setting.generator_id,
+          source_control_generator_id:
+            setting.source_control_generator_id === id ? null : setting.source_control_generator_id,
+        },
+      });
+    this.store.write((tx) => {
+      tx.update(repoTextGeneration).set({ generatorId: null }).where(eq(repoTextGeneration.generatorId, id)).run();
+      tx.update(repoTextGeneration)
+        .set({ sourceControlGeneratorId: null })
+        .where(eq(repoTextGeneration.sourceControlGeneratorId, id))
+        .run();
+      tx.delete(repoTextGeneration)
+        .where(
+          and(
+            isNull(repoTextGeneration.generatorId),
+            isNull(repoTextGeneration.sourceControlGeneratorId),
+            isNull(repoTextGeneration.style),
+            isNull(repoTextGeneration.customInstructions),
+            isNull(repoTextGeneration.titleInstructions),
+          ),
+        )
+        .run();
+    });
   }
 
   /** The models a generator's API serves; with `test`, one tiny request too. Failures are `upstream_failed`. */
@@ -212,10 +330,59 @@ export class TextGenerationService {
     }
   }
 
-  /** A new Session's title from its first message. */
-  async sessionTitle(message: string): Promise<string | null> {
-    const reply = await this.generate('Session title', sessionTitlePrompt(message), titleReply);
-    return reply === null ? null : sessionTitleText(maskSecrets(reply.title));
+  /**
+   * A new Session's title from its first message, with the Session title instructions that apply to its Repo. Tried up
+   * to three times, 2 s then 4 s apart, all within 45 s; a refused key or a spent quota is not tried again.
+   */
+  async sessionTitle(message: string, repo: TitleRepo = { repoId: null }): Promise<string | null> {
+    const chosen = this.chosen(repo.repoId, 'title');
+    if (chosen === null) return null;
+    const instructions = this.effective(repo.repoId).title_instructions;
+    const prompt = sessionTitlePrompt({ message, repoName: repo.repoName, instructions });
+    const deadline = Date.now() + INITIAL_TITLE_TIMEOUT_MS;
+    for (let tried = 0; ; tried++) {
+      const outcome = await this.attempt(chosen, prompt, titleReply, deadline - Date.now());
+      if (outcome.ok) return sessionTitleText(maskSecrets(outcome.value.title));
+      const wait = this.titleRetryWaitsMs[tried];
+      if (wait === undefined || REFUSAL.test(outcome.why) || Date.now() + wait >= deadline) {
+        this.failed(chosen, 'Session title', outcome.why);
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait).unref());
+    }
+  }
+
+  /**
+   * A Session's title written again from its whole conversation, as t3code's Regenerate title: one try. Refused with
+   * Default chosen, which writes no title from a conversation, and with no message to read.
+   */
+  async regenerateTitle(input: {
+    messages: readonly TitleMessage[];
+    previousTitle: string;
+    repo: TitleRepo;
+  }): Promise<string | null> {
+    const chosen = this.chosen(input.repo.repoId, 'title');
+    if (chosen === null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        'Regenerate title needs a text generator. Choose one in Settings › Text generation.',
+      );
+    }
+    const context = titleContext(input.messages);
+    if (context === '') throw new ApiError(409, ErrorCode.InvalidState, 'This Session has no messages to title yet.');
+    const prompt = sessionTitlePrompt({
+      message: context,
+      repoName: input.repo.repoName,
+      instructions: this.effective(input.repo.repoId).title_instructions,
+      previousTitle: input.previousTitle,
+    });
+    const outcome = await this.attempt(chosen, prompt, titleReply);
+    if (!outcome.ok) {
+      this.failed(chosen, 'Session title', outcome.why);
+      throw new ApiError(502, ErrorCode.UpstreamFailed, cutFailure(outcome.why));
+    }
+    return sessionTitleText(maskSecrets(outcome.value.title));
   }
 
   /** A commit message for the staged changes, and with `includeBranch` a branch fragment for them. */
@@ -226,8 +393,8 @@ export class TextGenerationService {
     const policy = await this.policy(repo);
     const prompt = commitMessagePrompt({ ...input, policy });
     const reply: { subject: string; body: string; branch?: string } | null = input.includeBranch
-      ? await this.generate('commit message', prompt, commitWithBranchReply)
-      : await this.generate('commit message', prompt, commitReply);
+      ? await this.generate('commit message', prompt, commitWithBranchReply, repo.repoId)
+      : await this.generate('commit message', prompt, commitReply, repo.repoId);
     if (reply === null) return null;
     const subject = commitSubject(maskSecrets(reply.subject), policy.style === WritingStyle.ConventionalCommits);
     const body = maskSecrets(reply.body).trim();
@@ -238,8 +405,8 @@ export class TextGenerationService {
   }
 
   /** A branch fragment for the work `message` describes. */
-  async branchName(message: string): Promise<string | null> {
-    const reply = await this.generate('branch name', branchNamePrompt(message), branchReply);
+  async branchName(message: string, repoId: string | null = null): Promise<string | null> {
+    const reply = await this.generate('branch name', branchNamePrompt(message), branchReply, repoId);
     return reply === null ? null : branchFragment(maskSecrets(reply.branch));
   }
 
@@ -249,20 +416,46 @@ export class TextGenerationService {
     input: { baseBranch: string; headBranch: string; commitSummary: string; diffSummary: string; diffPatch: string },
   ): Promise<{ title: string; description: string } | null> {
     const policy = await this.policy(repo);
-    const reply = await this.generate('pull request text', pullRequestPrompt({ ...input, policy }), pullRequestReply);
+    const reply = await this.generate(
+      'pull request text',
+      pullRequestPrompt({ ...input, policy }),
+      pullRequestReply,
+      repo.repoId,
+    );
     if (reply === null) return null;
     return { title: pullRequestTitle(maskSecrets(reply.title)), description: maskSecrets(reply.body).trim() };
   }
 
-  /** Runs the chosen generator; null for Default, or when the chosen one is off, has no model or fails. */
-  private async generate<T>(task: string, prompt: string, reply: z.ZodType<T>): Promise<T | null> {
-    const chosen = this.chosen();
+  /** Runs the generator that writes `kind` for the Repo; null for Default, or when it is off, has no model or fails. */
+  private async generate<T>(
+    task: string,
+    prompt: string,
+    reply: z.ZodType<T>,
+    repoId: string | null = null,
+    kind: Task = 'source_control',
+  ): Promise<T | null> {
+    const chosen = this.chosen(repoId, kind);
     if (chosen === null) return null;
+    const outcome = await this.attempt(chosen, prompt, reply);
+    if (outcome.ok) return outcome.value;
+    this.failed(chosen, task, outcome.why);
+    return null;
+  }
+
+  /** One call to `chosen`, its reply read as `reply`; a failure comes back worded for the operator. */
+  private async attempt<T>(
+    chosen: Row,
+    prompt: string,
+    reply: z.ZodType<T>,
+    timeoutMs?: number,
+  ): Promise<{ ok: true; value: T } | { ok: false; why: string }> {
     const label = textGeneratorName(this.toView(chosen));
     try {
       if (chosen.model === null) throw new TextGeneratorFailed(`${label} has no model chosen.`);
+      if (timeoutMs !== undefined && timeoutMs <= 0)
+        throw new TextGeneratorFailed(`${label} took too long to respond.`);
       const connection = { baseUrl: chosen.baseUrl, apiKey: await this.savedKey(chosen), label };
-      const text = await TEXT_GENERATOR_DRIVERS[chosen.kind].generate(connection, chosen.model, prompt);
+      const text = await TEXT_GENERATOR_DRIVERS[chosen.kind].generate(connection, chosen.model, prompt, timeoutMs);
       let value: unknown;
       try {
         value = JSON.parse(extractJsonObject(text));
@@ -272,22 +465,26 @@ export class TextGenerationService {
       const parsed = reply.safeParse(value);
       if (!parsed.success) throw new TextGeneratorFailed(`${label} returned invalid structured output.`);
       this.failures.delete(chosen.id);
-      return parsed.data;
+      return { ok: true, value: parsed.data };
     } catch (error) {
       const why = maskSecrets(
         error instanceof TextGeneratorFailed || error instanceof ApiError
           ? error.message
           : `${label} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
-      this.failures.set(chosen.id, why);
-      this.logger.warn(`${task} fell back to the default: ${why}`);
-      return null;
+      return { ok: false, why };
     }
   }
 
-  /** What the writing style adds to commit and pull request prompts. */
+  /** Keeps why the generator failed for its row in Settings, and logs it. */
+  private failed(chosen: Row, task: string, why: string): void {
+    this.failures.set(chosen.id, why);
+    this.logger.warn(`${task} fell back to the default: ${why}`);
+  }
+
+  /** What the writing style adds to commit and pull request prompts, with the Repo's own style over the console's. */
   private async policy(repo: RepoContext): Promise<WritingPolicy> {
-    const { style, custom_instructions } = this.setting();
+    const { style, custom_instructions } = this.effective(repo.repoId);
     if (style === WritingStyle.ConventionalCommits) return CONVENTIONAL_COMMITS;
     if (style === WritingStyle.Custom) {
       const own = custom_instructions.trim() || undefined;
@@ -312,12 +509,38 @@ export class TextGenerationService {
     };
   }
 
-  /** The chosen generator while it exists and is on; null for Default. */
-  private chosen(): Row | null {
-    const id = this.setting().generator_id;
-    if (id === null) return null;
-    const row = this.store.db.select().from(textGenerators).where(eq(textGenerators.id, id)).get();
-    return row?.enabled ? row : null;
+  /** The console's setting with the Repo's own fields over it: a Repo field that is null inherits. */
+  private effective(repoId: string | null): TextGenerationSetting {
+    const base = this.setting();
+    const own =
+      repoId === null
+        ? undefined
+        : this.store.db.select().from(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).get();
+    if (!own) return base;
+    return {
+      generator_id: own.generatorId ?? base.generator_id,
+      source_control_generator_id: own.sourceControlGeneratorId ?? base.source_control_generator_id,
+      style: own.style ?? base.style,
+      custom_instructions: own.customInstructions ?? base.custom_instructions,
+      title_instructions: own.titleInstructions ?? base.title_instructions,
+    };
+  }
+
+  /**
+   * The generator that writes `task` for the Repo while it exists and is on; null for Default. Commits, branches and
+   * pull requests use their own choice when one is set, else the one titles use.
+   */
+  private chosen(repoId: string | null = null, task: Task = 'source_control'): Row | null {
+    const pick = (setting: TextGenerationSetting) =>
+      task === 'source_control' ? (setting.source_control_generator_id ?? setting.generator_id) : setting.generator_id;
+    // A Repo's pick that is off falls back to the console's, as a project override's does in t3code.
+    const picks = repoId === null ? [pick(this.setting())] : [pick(this.effective(repoId)), pick(this.setting())];
+    for (const picked of picks) {
+      if (picked === null || picked === DEFAULT_GENERATOR) return null;
+      const row = this.store.db.select().from(textGenerators).where(eq(textGenerators.id, picked)).get();
+      if (row?.enabled) return row;
+    }
+    return null;
   }
 
   private async savedKey(row: Row): Promise<string> {
@@ -350,6 +573,29 @@ export class TextGenerationService {
       last_error: this.failures.get(row.id) ?? null,
     };
   }
+}
+
+/** A failure's last line, at most 300 characters, never through half an emoji (t3code's rule). */
+function cutFailure(why: string): string {
+  const detail = why
+    .trimEnd()
+    .slice(why.trimEnd().lastIndexOf('\n') + 1)
+    .trimStart();
+  if (detail.length <= FAILURE_MESSAGE_LIMIT) return detail || 'Title generation failed.';
+  const keep = FAILURE_MESSAGE_LIMIT - 1;
+  const last = detail.charCodeAt(keep - 1);
+  return `${detail.slice(0, keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0))}…`;
+}
+
+function repoView(row: RepoRow): RepoTextGeneration {
+  return {
+    repo_id: row.repoId,
+    generator_id: row.generatorId,
+    source_control_generator_id: row.sourceControlGeneratorId,
+    style: row.style,
+    custom_instructions: row.customInstructions,
+    title_instructions: row.titleInstructions,
+  };
 }
 
 /** The Repo's `AGENTS.md` at its top, up to 20,000 bytes; empty when missing, too large or outside the folder. */

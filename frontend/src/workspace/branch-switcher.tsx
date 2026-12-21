@@ -1,7 +1,8 @@
 import { type Repo, type Session, SessionState } from '@ops-console/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { item, menu } from '../components/ui/item';
+import { useShortcutLabel } from '../keybindings/commands';
 import { useBranches, useCheckout } from '../lib/queries';
 import { ascending } from '../lib/sort';
 
@@ -20,12 +21,18 @@ export function BranchSwitcher({
   all,
   repo,
   opens = 'up',
+  openRequest = null,
+  onOpened,
 }: {
   session: Session;
   all: Session[];
   repo?: Repo;
   /** Which way the list opens from the chip. */
   opens?: 'up' | 'down';
+  /** New for every ask to open the list, as `composer.branch` makes. */
+  openRequest?: number | null;
+  /** The list opened for `openRequest`; the view drops it, so the panel opening again does not reopen the list. */
+  onOpened?: () => void;
 }) {
   const repoId = session.repo_id as string;
   const branches = useBranches(repoId);
@@ -34,6 +41,12 @@ export function BranchSwitcher({
   const [name, setName] = useState('');
   const block = checkoutBlock(session, all);
   const dirty = repo?.branch === session.branch && repo.dirty;
+  const shortcut = useShortcutLabel('composer.branch');
+  useEffect(() => {
+    if (openRequest === null) return;
+    setOpen(true);
+    onOpened?.();
+  }, [openRequest, onOpened]);
   const go = (branch: string, create: boolean) =>
     checkout.mutate({ branch, create }, { onSuccess: () => setOpen(false) });
 
@@ -56,7 +69,7 @@ export function BranchSwitcher({
         disabled={block !== null}
         title={
           block ??
-          `Switch branch. ${dirty ? 'Changed: uncommitted edits are stashed before switching.' : 'Clean: no uncommitted edits.'}`
+          `Switch branch${shortcut ? ` (${shortcut})` : ''}. ${dirty ? 'Changed: uncommitted edits are stashed before switching.' : 'Clean: no uncommitted edits.'}`
         }
         onClick={() => setOpen(!open)}
         className={`flex min-w-0 max-w-70 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-text transition-colors enabled:cursor-pointer enabled:hover:bg-neutral-200 ${

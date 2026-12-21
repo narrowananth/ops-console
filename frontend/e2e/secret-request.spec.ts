@@ -1,38 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-03T09:00:00.000Z';
 
-const SESSION = {
-  id: 's1',
+const SESSION = fakeSession({
   kind: 'anonymous',
   title: 'Set up the orders database',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
   access_mode: 'supervised',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
   repo_id: null,
   branch: null,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
   state: 'working',
-  last_message_preview: null,
-  last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-};
+});
 
 test('the agent asks for a secret in a masked field that sends the value once and never shows it again', async ({
   page,

@@ -59,6 +59,15 @@ folder lacks at start, when CLIProxy turns on or off and on Connect or Reconnect
 where runs now work.
 Only the sign-ins Claude Code makes stay in the folder they were made in.
 
+An Agent account may name a Custom endpoint: an API of the operator's that stands in for the agent's own service (an
+Anthropic Messages API for Claude Code, an OpenAI Responses API for Codex, an OpenAI-compatible chat completions API for
+DeepSeek). Its runs go through the Console relay all the same. The run gets a relay key bound to that account; the relay
+sends each of its requests to the endpoint with the key from the Keychain (`account-endpoint:<id>`) and moves none of
+them to another account, and runs on other accounts never land on it. Codex reaches the relay at its Responses door
+(`/v1/responses`), the one path every Codex run takes, and the endpoint is that account's destination there
+([ADR 0011](0011-codex-through-its-app-server.md)). With the relay not listening, such a run does not start: nothing
+goes around the relay.
+
 ## Consequences
 
 The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this machine and
@@ -159,6 +168,9 @@ console shows.
 - **MCP servers and CLIs only, with no direct API client**: kept every integration behind Claude Code, and left New Relic
   unreachable for an organization whose administrator turned off its MCP server. The key route is the one exception because
   New Relic's own API is the only way in there.
+- **A Custom endpoint that bypasses the relay**, as t3code sets `ANTHROPIC_BASE_URL` in an instance's environment:
+  the run would reach the endpoint with its key in its own environment. It lost because the operator wants every run
+  through the relay, the one place that adds keys, counts what each account served and refuses an ended run's key.
 - **Each account's own folder as a choice beside the relay and CLIProxy**: the Accounts page once offered Console relay,
   CLIProxy and Per-account folders. It lost because folders undo what the relay is for: an integration signed in once
   had to be signed in again in every account, and the choice was one more thing to explain for a mode no one needs once

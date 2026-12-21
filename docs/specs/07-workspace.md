@@ -204,7 +204,7 @@ Answers the bytes of a file saved for the Session's messages, `:file` being the 
 
 ### `GET /sessions/:id/diff`
 
-Answers `{ "data": SessionDiff }` (Behavior 31): `branch` (the branch checked out in the worktree, the Session's own on a detached HEAD), `base` such as `origin/main` (null when the Repo has no commit), `additions`, `deletions`, and `files`, A→Z. Each file has `name`, `old_name` (renames only), `status` (`added`, `modified`, `deleted`, `renamed`), `additions`, `deletions`, `binary`, `lines` (`sign` and `text`, hunk headers kept) and `truncated`. Errors: `invalid_state` for a Session that is not `repo`, `not_found`.
+Answers `{ "data": SessionDiff }` (Behavior 31): `branch` (the branch checked out in the worktree, the Session's own on a detached HEAD), `base` such as `origin/main` (null when the Repo has no commit), `additions`, `deletions`, and `files`, A→Z. Each file has `name`, `old_name` (renames only), `status` (`added`, `modified`, `deleted`, `renamed`), `additions`, `deletions`, `binary`, `lines` (`sign` and `text`, hunk headers kept) and `truncated`. With no query it is Changes; the query picks another Diff source, an Opened Repo, a base and hide whitespace, and the answer adds `source`, `commit`, `turn` and `truncated` (`diff-panel-sources`). Errors: `invalid_state` for a Session with no folder, `not_found`.
 
 ### `POST /sessions/:id/commit`, `POST /sessions/:id/push`, `POST /sessions/:id/open-folder`
 
@@ -324,18 +324,9 @@ Adds `branch: string | null`.
   Each message the operator sent shows Copy on hover. The last one also shows Edit while no run goes: it opens the
   text in place with Cancel and Revert and rerun (`02-settings-agents` Behavior 8a). A note above the composer then
   names the files put back with their line counts, or says why none were, until closed or the next Send.
-  Enter sends and Shift+Enter adds a line. While the agent works the box stays open and Send reads Queue: the
-  message waits in a card on the composer's top edge, the box's width, tinted, with a clock and "Queued" and the hint
-  "Sends when the run ends", and sends when the run ends. The card shows the message in two lines with a chip where
-  each file sat, a row with the skill it opens with, the files it did not place and its elements, and More, which opens
-  the whole message in place. Send now (paper plane), Take back (arrow back, "Take back to edit") and Delete (trash)
-  are icon buttons named for screen readers, with the action in the tip, the size of a sent message's buttons. The
-  daemon keeps the queued message, so the Agent runs page shows it too (`agent-runs-page` Behavior 13). Send now stops
-  the run and sends it at once. When the operator stops the run, the card reads "On hold" with a pause icon, turns
-  grey, and the message does not send until Send now.
-  Take back puts it in the box. Delete asks first, then drops it: it is not sent, nothing comes back into the box and
-  what was typed since stays; it works on a Queued and an On hold message, and a refusal shows in the question with the
-  message kept. Its draft is kept per Session.
+  Enter sends and Shift+Enter adds a line. While the agent works the box stays open: Enter steers or queues as the
+  Follow-up behaviour says, and the queue sits in a card on the composer's top edge with Send now, Edit and Remove on
+  each message (`steer-follow-ups`). Its draft is kept per Session.
   Files attach to the next message three ways: the paperclip, dropping them on the box, or pasting them (a
   screenshot, a file copied in Finder). Each uploads at once to `POST /api/sessions/:id/attachments?name=` and is
   saved under a new name in `attachments/<session id>/` in the data folder. Each file is a chip in the text where
@@ -361,7 +352,7 @@ Adds `branch: string | null`.
   with its title, "PR #N →" into the Pull requests page, "#N on host ↗", its state and its checks mark
   (`session-pull-requests`); Commit, push & PR, a split button whose row does the next step (Commit while files are
   uncommitted, then Create PR when the branch can open one, else Push) and whose menu lists all three (Behavior 34); a
-  Changes row with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; Repos,
+  Diff row among the surfaces, with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; Repos,
   the other Repos opened to the Session; Output files (`ui-fixes-output-and-pr-files`); "Alert →", which opens the Monitor
   Alert whose Verification or Fix runs in the Session, and "Followed <name>", the Trigger skill its last job followed;
   Lineage, with the
@@ -373,14 +364,14 @@ Adds `branch: string | null`.
 - Browser panel and Terminals dock: a Session that works in a folder, `repo` or anonymous, has them (`session-browser`).
   The panel shows the Session's Chrome tabs beside the conversation. The dock sits under it with its bar of icons, Split,
   Maximize and a process list.
-- Diff: on a `repo` Session whose worktree changes something, the Session panel's Changes row opens a panel right of
-  the conversation (Behavior 31). It names the branch and what it is compared with, then lists each file with its status
-  letter, path and counts. Files open on their lines while there are 8 or fewer, else folded; each folds on its own,
-  and Expand all or Collapse all does every file. Split shows the old and new side by side (Unified goes back), and Refresh
-  reads again. The diff is read again as the agent works, at most every 4 seconds, and when a run ends. Dragging the bar
+- Diff: on a Session with a folder, `repo` or anonymous, the Session panel's Diff row opens the Diff panel right of the
+  conversation, whatever its folder changes. Its sources and controls are in `diff-panel-sources`: Changes, Uncommitted,
+  each turn and each commit; the Repo and base compared with; Unified or Split, Wrap, hide whitespace, hide test files,
+  the file tree, Find, and comments on picked lines. Files start as Settings › Diffs says. The diff is read again as the
+  agent works, at most every 4 seconds, and when a run ends. Dragging the bar
   between the conversation and the panel, or the arrow keys on it, resizes the panel; a double click resets it. The
   conversation keeps at least 360 px beside the Diff or the Browser panel and 480 px beside the Session panel. Open or
-  closed, the width and Split are kept.
+  closed, the width and the layout are kept.
 - Branch switcher: the Session panel's branch chip shows the branch and "changed" or "clean" from the Repo's own folder
   while it is on that branch. Its menu, "Branches in <Repo>", lists branches A→Z with an "open PR" mark and a tick on the
   current one, and a field "New branch from current" with Create. The chip is disabled with the reason ("This Session is

@@ -10,6 +10,7 @@ export function ConfirmDialog({
   children,
   action,
   dismiss = 'Cancel',
+  alternative,
   pending = false,
   disabled = false,
   error,
@@ -23,6 +24,8 @@ export function ConfirmDialog({
   action: string;
   /** The close button's text, for an action whose own name is Cancel. */
   dismiss?: string;
+  /** A second way through, beside the action, such as Keep worktree beside Delete worktree. */
+  alternative?: { action: string; onConfirm: () => void };
   pending?: boolean;
   /** The action cannot run yet, such as with nothing picked. */
   disabled?: boolean;
@@ -75,6 +78,11 @@ export function ConfirmDialog({
         <Button ref={cancel} className="px-3 py-1.5 text-xs" disabled={pending} onClick={onCancel}>
           {dismiss}
         </Button>
+        {alternative && (
+          <Button className="px-3 py-1.5 text-xs" disabled={pending || disabled} onClick={alternative.onConfirm}>
+            {alternative.action}
+          </Button>
+        )}
         <Button variant="primary" className="px-3 py-1.5 text-xs" disabled={pending || disabled} onClick={onConfirm}>
           {pending && <Spinner />}
           {action}

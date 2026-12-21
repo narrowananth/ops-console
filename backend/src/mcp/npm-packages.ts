@@ -35,6 +35,14 @@ const realNpm: NpmRunner = async (args) =>
     })
   ).stdout;
 
+/**
+ * Dependencies whose install script builds or fetches a native binding the server cannot start without. npm 11 runs a
+ * dependency's install script only when the project's `allowScripts` names it, so the install writes one that does.
+ */
+const INSTALL_SCRIPTS: Record<string, string[]> = {
+  '@confluentinc/mcp-confluent': ['@confluentinc/kafka-javascript'],
+};
+
 const PACKAGE_NAME = /^(@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/;
 const VERSION = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+-]*$/);
 const pointerSchema = z.object({ version: VERSION, checkedAt: z.number() });
@@ -176,6 +184,12 @@ export class NpmPackages {
   private async install(name: string, root: string, version: string) {
     const tmp = await mkdtemp(path.join(root, '.tmp-'));
     try {
+      const scripts = INSTALL_SCRIPTS[name];
+      if (scripts)
+        await writeFile(
+          path.join(tmp, 'package.json'),
+          JSON.stringify({ private: true, allowScripts: Object.fromEntries(scripts.map((one) => [one, true])) }),
+        );
       const args = [
         'install',
         '--prefix',

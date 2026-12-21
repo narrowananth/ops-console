@@ -6,8 +6,11 @@ export const INSTALLER = Symbol('INSTALLER');
 
 /** Installs a release over the running console and starts it again on the new version. */
 export interface Installer {
-  /** Puts `version` in place; the running daemon keeps going on the old one until `restart`. */
-  install(version: string): Promise<void>;
+  /**
+   * Puts `version` in place, from `releaseUrl` (a Managed policy's mirror) or GitHub; the running daemon keeps going on
+   * the old one until `restart`.
+   */
+  install(version: string, releaseUrl?: string | null): Promise<void>;
   /** Stops this daemon; its service manager starts it again from `current`, now the new version. */
   restart(): void;
 }
@@ -16,8 +19,11 @@ export interface Installer {
  * The installer's environment: the version asked for, and no PSModulePath. Windows PowerShell 5.1 started by a daemon
  * that pwsh launched would inherit pwsh's module path and load none of its own modules; sh ignores it.
  */
-function installerEnv(base: NodeJS.ProcessEnv, version: string): NodeJS.ProcessEnv {
+function installerEnv(base: NodeJS.ProcessEnv, version: string, releaseUrl: string | null): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, OPS_CONSOLE_VERSION: version };
+  delete env.OPS_CONSOLE_RELEASE_URL;
+  delete env.OPS_CONSOLE_CHANNEL;
+  if (releaseUrl) env.OPS_CONSOLE_RELEASE_URL = releaseUrl;
   for (const name of Object.keys(env)) if (name.toLowerCase() === 'psmodulepath') delete env[name];
   return env;
 }
@@ -55,7 +61,7 @@ export class ScriptInstaller implements Installer {
       (() => (this.platform === 'win32' ? process.emit('SIGTERM', 'SIGTERM') : process.kill(this.pid, 'SIGTERM')));
   }
 
-  install(version: string): Promise<void> {
+  install(version: string, releaseUrl: string | null = null): Promise<void> {
     const [command, ...args] =
       this.platform === 'win32'
         ? [
@@ -69,7 +75,7 @@ export class ScriptInstaller implements Installer {
         : ['sh', path.join(this.versionRoot, 'install.sh')];
     return new Promise((resolve, reject) => {
       const child = spawn(command ?? '', args, {
-        env: installerEnv(this.env, version),
+        env: { ...installerEnv(this.env, version, releaseUrl), OPS_CONSOLE_NO_OPEN: '1', OPS_CONSOLE_NO_DESKTOP: '1' },
         stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
       });

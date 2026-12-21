@@ -11,6 +11,7 @@ import { API_PREFIX, WS_PATH } from '@ops-console/shared';
 import type Database from 'better-sqlite3';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AppModule } from './app.module';
+import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
 import { DaemonLogger, type WriteLog } from './common/logger';
@@ -26,6 +27,7 @@ import { Store } from './db/store';
 import { DaemonLogs } from './diagnostics/daemon-logs';
 import { otlpEnvironment } from './diagnostics/otlp-config';
 import { requestSpans } from './diagnostics/span-sources';
+import { TraceFile, traceFileConfig } from './diagnostics/trace-file';
 import { TraceSpans } from './diagnostics/trace-spans';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
@@ -60,6 +62,12 @@ export type DaemonOptions = {
   startup?: StartupTiming;
   /** The environment the OTLP export reads its variables from; the process's by default. */
   otlpEnv?: NodeJS.ProcessEnv;
+  /** The environment the trace file's place and limits come from; the process's by default. */
+  traceEnv?: NodeJS.ProcessEnv;
+  /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
+  lan?: boolean | null;
+  /** Names `service.env` set that it may not, logged once the logger runs. */
+  ignoredServiceEnv?: string[];
 };
 
 export type Daemon = {
@@ -76,6 +84,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const logger = new DaemonLogger(options.writeLog, (level, context, message) => logs.add(level, context, message));
   Logger.overrideLogger(logger);
   const log = new Logger('daemon');
+  if (options.ignoredServiceEnv?.length) {
+    log.warn(`service.env may not set ${options.ignoredServiceEnv.join(', ')}; those lines are ignored`);
+  }
   const cleanups: (() => Promise<void> | void)[] = [];
   /** Runs the cleanups newest first, logging each one that takes a noticeable time. */
   const undo = async () => {
@@ -123,9 +134,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
-        claudeBin: options.claudeBin ?? 'claude',
+        // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
+        claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
         tailscale: options.tailscale ?? loginPathTailscale(),
-        diagnostics: { logs, spans, otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env) },
+        lan: options.lan ?? null,
+        diagnostics: {
+          logs,
+          spans,
+          otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env),
+          traceFile: new TraceFile(traceFileConfig(options.dataDir, options.traceEnv ?? process.env), (message) =>
+            log.warn(message),
+          ),
+        },
         modules: options.modules ?? [],
       }),
       new ExpressAdapter(expressApp),
@@ -184,8 +204,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
     };
   } catch (error) {
-    log.error(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    // After the cleanups, so the cause is the last line `ops-console start` prints from the log.
     await undo();
+    log.error(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
   }
 }

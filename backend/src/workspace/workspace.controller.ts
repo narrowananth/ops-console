@@ -3,6 +3,8 @@ import {
   type CommittedSession,
   checkoutSchema,
   commitSessionSchema,
+  type DiffCommits,
+  type DiffRefs,
   openFolderSchema,
   openPullRequestSchema,
   type PrAgentReview,
@@ -22,6 +24,7 @@ import {
   type Session,
   type SessionDiff,
   type SessionPullRequest,
+  sessionDiffQuerySchema,
   startPrActionSchema,
 } from '@ops-console/shared';
 import type { Response } from 'express';
@@ -32,9 +35,14 @@ import { AgentReviewsService } from './agent-reviews.service';
 import { PrActionsService } from './pr-actions.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
+import { SessionDiffs } from './session-diffs.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
+const diffTargetQuery = z.object({
+  repo_id: z.string().optional(),
+  base: z.string().trim().min(1).max(255).optional(),
+});
 const pullParams = z.object({ repo: z.string().min(1), number: z.coerce.number().int().min(1) });
 const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
 
@@ -45,6 +53,7 @@ export class WorkspaceSessionsController {
   constructor(
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
     @Inject(PullRequestOpeningService) private readonly opening: PullRequestOpeningService,
+    @Inject(SessionDiffs) private readonly diffs: SessionDiffs,
   ) {}
 
   @Post(':id/checkout')
@@ -74,19 +83,40 @@ export class WorkspaceSessionsController {
     return { data: await this.opening.pushBranch(id) };
   }
 
-  /** Opens the Session's worktree in the editor or the file manager of the machine the daemon runs on. */
+  /**
+   * Opens the Session's worktree in the editor or the file manager of the machine the daemon runs on; with `path`, a
+   * file in it (the Diff panel's file links), and with `repo_id`, an Opened Repo's folder instead.
+   */
   @Post(':id/open-folder')
   @HttpCode(204)
   async openFolder(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     const { id } = parseInput(sessionParams, params, 'params');
     const input = parseInput(openFolderSchema, body, 'body');
-    await this.workspace.openFolder(id, input.target);
+    if (input.path === undefined && input.repo_id === undefined) await this.workspace.openFolder(id, input.target);
+    else await this.diffs.open(id, input.target, input.path, input.repo_id);
   }
 
+  /** The Diff panel's changes: Changes (the default), Uncommitted, one commit, or one turn. */
   @Get(':id/diff')
-  async diff(@Param() params: unknown): Promise<{ data: SessionDiff }> {
+  async diff(@Param() params: unknown, @Query() query: unknown): Promise<{ data: SessionDiff }> {
     const { id } = parseInput(sessionParams, params, 'params');
-    return { data: await this.workspace.diff(id) };
+    return { data: await this.diffs.diff(id, parseInput(sessionDiffQuerySchema, query ?? {}, 'query')) };
+  }
+
+  /** The branch's own commits since it forked from its base, newest first, at most 100. */
+  @Get(':id/diff/commits')
+  async diffCommits(@Param() params: unknown, @Query() query: unknown): Promise<{ data: DiffCommits }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    const { repo_id, base } = parseInput(diffTargetQuery, query ?? {}, 'query');
+    return { data: await this.diffs.commits(id, repo_id, base) };
+  }
+
+  /** The refs Changes can compare with. */
+  @Get(':id/diff/refs')
+  async diffRefs(@Param() params: unknown, @Query() query: unknown): Promise<{ data: DiffRefs }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    const { repo_id } = parseInput(diffTargetQuery, query ?? {}, 'query');
+    return { data: await this.diffs.refs(id, repo_id) };
   }
 
   /** The open pull request of the Session's branch, or whether one can be opened. */

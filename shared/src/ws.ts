@@ -9,6 +9,7 @@ import {
   SessionState,
   SwitchReason,
 } from './agents';
+import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
@@ -16,7 +17,7 @@ import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
@@ -40,7 +41,21 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('local_tool.changed', z.object({ tool: localToolSchema })),
   /** A resource level, the Keep awake hold or a reclaim changed. */
   event('maintenance.changed', maintenanceSchema),
+  /** The Background activity setting, the machine's lock or power state, or the Repos fetched changed. */
+  event('background_activity.changed', backgroundActivitySchema),
+  /** A Storage cleanup sweep ended; read `GET /storage-cleanup` for its report. */
+  event(
+    'storage_cleanup.finished',
+    z.object({
+      trigger: z.enum(['automatic', 'manual']),
+      removed: z.number().int(),
+      failed: z.number().int(),
+      freed_bytes: z.number().int(),
+    }),
+  ),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
+  /** An agent CLI's version, latest version or Update moved. */
+  event('agent_clis.changed', z.object({})),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),
   event('secret.settled', z.object({ session_id: z.string(), request_id: z.string() })),
@@ -110,7 +125,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       usage_seen_at: z.string().nullable(),
     }),
   ),
-  event('account.removed', z.object({ account_id: z.string() })),
+  event(
+    'account.removed',
+    z.object({
+      account_id: z.string(),
+      /** Why a new account's sign-in failed, when that removed it: what the operator sees in its sign-in dialog. */
+      reason: z.string().nullable().optional(),
+    }),
+  ),
   event(
     'health.changed',
     z.object({
@@ -233,7 +255,12 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   /** To Loopback clients only. */
   event(
     'paired_device.changed',
-    z.object({ id: z.string(), state: z.union([z.enum(PairedDeviceState), z.literal('removed')]), name: z.string() }),
+    z.object({
+      id: z.string(),
+      state: z.union([z.enum(PairedDeviceState), z.literal('removed')]),
+      change: z.enum(PairedDeviceChange),
+      name: z.string(),
+    }),
   ),
 ]);
 

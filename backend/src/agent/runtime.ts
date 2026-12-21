@@ -17,9 +17,11 @@ import {
   InteractionMode,
   type Message,
   type Part,
+  PlannedRestartReason,
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
+  type RegeneratedTitle,
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
@@ -31,6 +33,7 @@ import {
   type SkillRef,
   type Subagent,
   SubagentStatus,
+  splitAttachments,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { type AccountRow, AccountsService } from '../accounts/accounts.service';
@@ -40,10 +43,12 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { messageSkills, nowIso, sessions } from '../db/schema';
+import { cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
-import { TextGenerationService } from '../text-generation/text-generation.service';
+import { RestartContinuation } from '../settings/restart-continuation';
+import type { TitleMessage } from '../text-generation/prompts';
+import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
@@ -310,6 +315,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
+    @Inject(RestartContinuation) private readonly continuation: RestartContinuation,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
     host.use({ output: (run, index) => this.output(run, index), watchSilence: (run) => this.watchSilence(run) });
@@ -350,6 +356,17 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   async onModuleDestroy(): Promise<void> {
     this.closing = true;
+    // A stop on purpose: the runs it cuts carry on at the next start without counting as a crash (an Update has
+    // already recorded itself).
+    if (this.runs.all().length > 0) {
+      try {
+        this.continuation.markPlanned(PlannedRestartReason.Stop);
+      } catch (error) {
+        this.logger.warn(
+          `could not record the planned stop: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     for (const run of this.runs.all()) {
       run.abort.abort();
     }
@@ -462,6 +479,16 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** A run does not survive a restart: its Session fails and its Approvals expire (Behavior 18). */
   private recover(): void {
+    const planned = this.continuation.takePlanned();
+    // What each cut run was doing: one waiting on the operator does not carry on without them, as t3code's.
+    const waited = new Set(
+      this.store.db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(inArray(sessions.state, [SessionState.WaitingInput, SessionState.WaitingApproval]))
+        .all()
+        .map((row) => row.id),
+    );
     const interrupted = this.store.write((tx, emit) => {
       const rows = tx
         .update(sessions)
@@ -504,8 +531,12 @@ export class AgentRuntime implements OnModuleDestroy {
     this.steps.closeAllOpen(RESTARTED);
     this.approvals.expirePending();
     // Once the daemon is up, each run the restart cut off carries on by itself.
-    const cut = interrupted.map((row) => ({ id: row.id, runStartedAt: row.runStartedAt }));
-    if (cut.length > 0) this.startup.add('carry on runs the restart cut off', () => this.carryOnAfterRestart(cut));
+    const cut = interrupted
+      .filter((row) => !waited.has(row.id))
+      .map((row) => ({ id: row.id, runStartedAt: row.runStartedAt }));
+    if (cut.length > 0) {
+      this.startup.add('carry on runs the restart cut off', () => this.carryOnAfterRestart(cut, planned !== null));
+    }
   }
 
   /**
@@ -513,8 +544,11 @@ export class AgentRuntime implements OnModuleDestroy {
    * Smart usage is on. A Session the operator moved on (a new message, a dismiss), one whose kind takes no messages,
    * and one past `AUTO_RESUMES` restarts within the window stay as they are.
    */
-  private async carryOnAfterRestart(cut: { id: string; runStartedAt: string | null }[]): Promise<void> {
-    if (!this.accounts.switching()) return;
+  private async carryOnAfterRestart(
+    cut: { id: string; runStartedAt: string | null }[],
+    planned: boolean,
+  ): Promise<void> {
+    if (!this.continuation.enabled()) return;
     for (const { id, runStartedAt } of cut) {
       const session = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
       if (
@@ -523,7 +557,8 @@ export class AgentRuntime implements OnModuleDestroy {
         session.runStartedAt !== runStartedAt ||
         this.runs.get(id) ||
         !this.kinds.get(session.kind)?.acceptsMessages ||
-        !this.resumes.mayContinue(id)
+        // A planned stop (an Update, `ops-console stop`) never counts toward the crash cap.
+        (!planned && !this.resumes.mayContinue(id))
       )
         continue;
       const carry = subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
@@ -798,8 +833,11 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = spare ? Object.assign(spare, made, { warm: spare.warm }) : made;
     this.runs.add(run);
     this.sessions.setFailure(sessionId, null);
-    if (options.fresh)
+    if (options.fresh) {
       this.sessions.write(sessionId, { sdkSessionId: null, codexThreadId: null, cursorSessionId: null });
+      // Cursor's turns are the console's own rows, read whatever its session: a new conversation drops them too.
+      this.store.write((tx) => tx.delete(cursorTurns).where(eq(cursorTurns.sessionId, sessionId)).run());
+    }
     const isFirst =
       session.title === NEW_SESSION_TITLE &&
       session.sdkSessionId === null &&
@@ -1011,6 +1049,12 @@ export class AgentRuntime implements OnModuleDestroy {
     return this.sessions.editQueued(sessionId, messageId, text);
   }
 
+  /** Moves a Queued message before another, or to the end. */
+  moveQueued(sessionId: string, messageId: string, beforeId: string | null): void {
+    this.sessions.get(sessionId);
+    this.sessions.moveQueued(sessionId, messageId, beforeId);
+  }
+
   /** Remove: the message leaves the queue and is not sent. One already gone is no error. */
   removeQueued(sessionId: string, messageId: string): void {
     this.sessions.get(sessionId);
@@ -1214,8 +1258,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const onCodex = this.harnessOfSession(session) === Agent.Codex;
     const onClaudeCode = this.harnessOfSession(session) === Agent.Claude;
     const cursorDriver = this.drivers.of(Agent.Cursor);
-    const cursor =
-      session.cursorSessionId !== null && cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
+    // Cursor's turns are the console's own rows: a rewind drops the Cursor session but keeps the turns before it.
+    const cursor = cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
     const codexDriver = this.drivers.of(Agent.Codex);
     const codex =
       session.codexThreadId !== null && codexDriver.messages
@@ -1779,11 +1823,56 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
+   * Regenerate title: the text generator reads the Session's whole conversation and its title, and keeps or replaces
+   * it. A rename by the operator while it wrote wins; so does a title the generator gave back unchanged.
+   */
+  async regenerateTitle(sessionId: string): Promise<RegeneratedTitle> {
+    const session = this.sessions.get(sessionId);
+    if (session.archivedAt !== null) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'This Session is archived. Unarchive it first.');
+    }
+    const messages = (await this.messages(sessionId)).flatMap((message): TitleMessage[] => {
+      if (message.status === 'streaming') return [];
+      const text = message.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n');
+      if (message.role !== 'user') return [{ role: 'assistant', text }];
+      const { text: typed, attachments } = splitAttachments(text);
+      const names = attachments.map((file) => file.name).join(', ');
+      return [{ role: 'user', text: [typed, ...(names ? [`[Attachments: ${names}]`] : [])].join('\n') }];
+    });
+    const written = await this.textGeneration.regenerateTitle({
+      messages,
+      previousTitle: session.title,
+      repo: this.titleRepo(session.repoId),
+    });
+    const now = this.sessions.get(sessionId);
+    const title = written === null ? null : shortTitle(written);
+    if (
+      title === null ||
+      title === NEW_SESSION_TITLE ||
+      title === session.title.trim() ||
+      now.title !== session.title
+    ) {
+      return { outcome: 'unchanged', title: now.title };
+    }
+    this.sessions.write(sessionId, { title });
+    return { outcome: 'renamed', title };
+  }
+
+  /** The Repo a Session's title is written for: its own text generation settings, and its name to leave out. */
+  private titleRepo(repoId: string | null): TitleRepo {
+    if (repoId === null) return { repoId: null };
+    const repo = this.store.db.select({ name: repos.name }).from(repos).where(eq(repos.id, repoId)).get();
+    return { repoId, repoName: repo?.name };
+  }
+
+  /**
    * A new Session's title from the chosen text generator, written unless the operator renamed the Session meanwhile.
    * True once it named the Session; false with Default chosen or when the generator failed.
    */
   private async titleFromGenerator(sessionId: string, text: string, autoTitle: string): Promise<boolean> {
-    const title = await this.textGeneration.sessionTitle(text).catch(() => null);
+    const title = await this.textGeneration
+      .sessionTitle(splitAttachments(text).text, this.titleRepo(this.sessions.get(sessionId).repoId))
+      .catch(() => null);
     if (title === null) return false;
     const session = (() => {
       try {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { useStored } from '../lib/remember';
 import type { useAttachments } from './attachments';
 
-const pickedSchema = z.object({
+export const pickedSchema = z.object({
   id: z.string(),
   label: z.string(),
   /** The name of the crop among the message's attached files; null when the pick has no image. */
@@ -70,6 +70,9 @@ export function useElementPicks(list: string, attachments: ReturnType<typeof use
       if (pick?.crop) attachments.remove([pick.crop]);
       setPicks((now) => now.filter((candidate) => candidate.id !== id));
     },
+    /** Puts picks back whose crops the attachments already hold, as a restored stash had them. */
+    restore: (back: Picked[]) =>
+      setPicks((now) => [...now, ...back.filter((pick) => !now.some((one) => one.id === pick.id))]),
     /** Takes the sent picks out; one picked while the message was going stays. */
     drop: (ids: string[]) => setPicks((now) => now.filter((pick) => !ids.includes(pick.id))),
   };

@@ -1,6 +1,6 @@
 // Builds the release artifact for the machine it runs on:
 //   node scripts/package.mjs [version]
-// out/ops-console-darwin-<arch>.tar.gz, out/ops-console-linux-<arch>.tar.gz or out/ops-console-win32-x64.zip. It holds
+// out/ops-console-darwin-<arch>.tar.gz, out/ops-console-linux-<arch>.tar.gz or out/ops-console-win32-<arch>.zip. It holds
 // this Node's own build from nodejs.org, the daemon, the UI, the CLI and the native modules npm builds on this OS for
 // that Node, so the version running here must be the version shipped.
 import { execFileSync } from 'node:child_process';
@@ -12,9 +12,9 @@ import { buildAppBundle } from './app-bundle.mjs';
 const repo = path.resolve(import.meta.dirname, '..');
 const version = process.argv[2] ?? JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8')).version;
 const { platform, arch } = process;
-const supported = { darwin: ['arm64', 'x64'], linux: ['arm64', 'x64'], win32: ['x64'] };
+const supported = { darwin: ['arm64', 'x64'], linux: ['arm64', 'x64'], win32: ['arm64', 'x64'] };
 if (!supported[platform]?.includes(arch)) {
-  throw new Error(`package on macOS or Linux arm64 or x64, or Windows x64, not ${platform} ${arch}`);
+  throw new Error(`package on macOS, Linux or Windows, arm64 or x64, not ${platform} ${arch}`);
 }
 const windows = platform === 'win32';
 const name = `ops-console-${platform}-${arch}`;

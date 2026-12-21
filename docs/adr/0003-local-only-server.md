@@ -13,6 +13,13 @@ token is limited to the Scopes picked, expires after 30 days unused, and Revoke 
 30-second one-use Socket tickets, so the Device token never rides in a handshake. Only a Loopback client changes Remote
 access, makes codes and revokes other devices. A client never falls back to loopback.
 
+With Require approval for new devices on (off by default, as in t3code), a code alone is not enough. The device that
+pairs is a Pending device: it shows a Verification code made from its token, and may only read whether it got in or
+cancel. Every other route answers 403 `approval_pending`, and it gets no Socket ticket. Someone at the console's machine
+approves it on the Remote access tab, from the card any local page shows, or with `ops-console devices approve <code>`,
+after checking both screens show the same code. A wait not approved in 10 minutes ends, and the device must pair again.
+Only a Loopback client approves or denies.
+
 Sharing the console with a team still means a separate deployment with real sign-in. Remote access serves one operator's
 own devices.
 
@@ -59,3 +66,5 @@ run.
   without one.
 - **Self-signed HTTPS on the LAN**: every browser warns until a certificate authority is installed.
 - **Pairing from any device with a management Scope**, as t3code allows: only someone at the machine hands out access.
+- **Approving a Pending device from another paired device**, as t3code allows: the same reason. Approval is one more
+  check by the person at the machine, and a paired device that could approve could let in anyone who saw a code.

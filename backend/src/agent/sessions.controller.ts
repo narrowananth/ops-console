@@ -20,6 +20,7 @@ import {
   answerQuestionsSchema,
   type CheckpointDiff,
   type DeletedPrompt,
+  deleteSessionQuerySchema,
   type EditedMessage,
   editMessageSchema,
   type FollowUp,
@@ -34,6 +35,8 @@ import {
   planBodySchema,
   type QuestionRequest,
   type QueuedMessage,
+  queueMoveBodySchema,
+  type RegeneratedTitle,
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
@@ -43,7 +46,7 @@ import {
   runInsightsQuerySchema,
   Scope,
   type Session,
-  type SessionCheckpoint,
+  type SessionCheckpoints,
   SessionKind,
   sendMessageSchema,
   sessionListQuerySchema,
@@ -211,9 +214,9 @@ export class SessionsController {
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param() params: unknown): Promise<void> {
+  async remove(@Param() params: unknown, @Query() query: unknown): Promise<void> {
     const { id } = parseInput(idParams, params, 'params');
-    this.sessions.remove(id);
+    this.sessions.remove(id, parseInput(deleteSessionQuerySchema, query, 'query'));
     await this.outputs.remove(id);
     await this.attachments.remove(id);
   }
@@ -258,10 +261,10 @@ export class SessionsController {
     return { data: await this.runtime.rewind(id, message_id, restore_files) };
   }
 
-  /** The Session's Turn checkpoints, oldest first. */
+  /** The Session's Turn checkpoints, oldest first, and why Revert files too is refused in it, if it is. */
   @Get(':id/checkpoints')
-  checkpointsOf(@Param() params: unknown): { data: SessionCheckpoint[] } {
-    return { data: this.checkpoints.list(parseInput(idParams, params, 'params').id) };
+  async checkpointsOf(@Param() params: unknown): Promise<SessionCheckpoints> {
+    return this.checkpoints.list(parseInput(idParams, params, 'params').id);
   }
 
   /** One turn's patch, from the checkpoint before it; 404 when either is missing. */
@@ -340,6 +343,15 @@ export class SessionsController {
   removeQueued(@Param() params: unknown): void {
     const { id, message_id } = parseInput(editParams, params, 'params');
     this.runtime.removeQueued(id, message_id);
+  }
+
+  /** Moves a Queued message before another, or to the end; 404 once either has left the queue. */
+  @Post(':id/queue/:message_id/move')
+  @HttpCode(204)
+  moveQueued(@Param() params: unknown, @Body() body: unknown): void {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { before_id } = parseInput(queueMoveBodySchema, body, 'body');
+    this.runtime.moveQueued(id, message_id, before_id);
   }
 
   /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
@@ -496,6 +508,13 @@ export class SessionsController {
   @HttpCode(200)
   unarchive(@Param() params: unknown): { data: Session } {
     return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Regenerate title: the text generator writes the title again from the whole conversation. */
+  @Post(':id/title/regenerate')
+  @HttpCode(200)
+  async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
+    return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
   }
 
   private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {

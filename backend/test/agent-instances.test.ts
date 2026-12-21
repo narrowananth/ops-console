@@ -103,7 +103,11 @@ describe('Account settings over HTTP', () => {
     running.push(daemon);
     const id = await claudeId(daemon);
     expect((await accountOf(daemon, id))?.settings).toEqual({
+      display_name: null,
+      accent_color: null,
       program: null,
+      launch_args: null,
+      endpoint: null,
       check_timeout_s: null,
       variables: [],
       models: [],
@@ -117,11 +121,11 @@ describe('Account settings over HTTP', () => {
     expect(cleared.body.data.settings.check_timeout_s).toBeNull();
   });
 
-  it('takes a Program only for Cursor, and only an absolute path to a file that runs', async () => {
+  it('takes a Program for any agent, and only an absolute path to a file that runs', async () => {
     const daemon = await startCursor();
     const claude = await claudeId(daemon);
-    const refused = await api(daemon).patch(`/agent-accounts/${claude}`, { program: '/bin/sh' });
-    expect([refused.status, refused.body.error.code]).toEqual([422, 'invalid_program']);
+    const own = await api(daemon).patch(`/agent-accounts/${claude}`, { program: '/bin/sh' });
+    expect(own.body.data.settings.program).toBe('/bin/sh');
 
     const cursor: string = (await api(daemon).post('/agent-accounts', { agent: Agent.Cursor })).body.data.account.id;
     for (const program of ['cursor-agent', '/nonexistent/cursor-agent', '/tmp']) {
@@ -195,6 +199,52 @@ describe('Account settings over HTTP', () => {
 
     expect((await api(daemon).delete(`/agent-accounts/${id}`)).status).toBe(204);
     expect(keychain.values.has(`account-variable:${id}:COMPANY_TOKEN`)).toBe(false);
+  });
+});
+
+describe('a Display name, an Accent colour and Launch arguments', () => {
+  it('saves and clears them, refusing a colour that is not #RRGGBB and a flag the console sets', async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    const id = await claudeId(daemon);
+    const set = await api(daemon).patch(`/agent-accounts/${id}`, {
+      display_name: 'Work Claude',
+      accent_color: '#30A46C',
+      launch_args: '--chrome --max-turns 30',
+    });
+    expect(set.body.data.settings).toMatchObject({
+      display_name: 'Work Claude',
+      accent_color: '#30a46c',
+      launch_args: '--chrome --max-turns 30',
+    });
+    const colour = await api(daemon).patch(`/agent-accounts/${id}`, { accent_color: 'green' });
+    expect([colour.status, colour.body.error.code]).toEqual([400, 'validation_failed']);
+    const flag = await api(daemon).patch(`/agent-accounts/${id}`, { launch_args: '--permission-mode=plan' });
+    expect([flag.status, flag.body.error.message]).toEqual([
+      422,
+      expect.stringContaining('--permission-mode is set by the console'),
+    ]);
+    const cleared = await api(daemon).patch(`/agent-accounts/${id}`, { display_name: null, launch_args: null });
+    expect(cleared.body.data.settings).toMatchObject({
+      display_name: null,
+      accent_color: '#30a46c',
+      launch_args: null,
+    });
+  });
+
+  it("starts a Claude run on the account's Program with its Launch arguments as flags", async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    const id = await claudeId(daemon);
+    await api(daemon).patch(`/agent-accounts/${id}`, {
+      program: '/bin/sh',
+      launch_args: "--chrome --max-turns 30 --name 'two words'",
+    });
+    daemon.sdk.script({ text: 'Done.' });
+    await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    expect(options?.pathToClaudeCodeExecutable).toBe('/bin/sh');
+    expect(options?.extraArgs).toEqual({ chrome: null, 'max-turns': '30', name: 'two words' });
   });
 });
 

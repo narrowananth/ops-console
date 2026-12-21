@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { ACCENT_COLOR } from './account-identity';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
 import { SettledBy } from './session-lifecycle';
 import { skillRefSchema } from './skills';
+import { textGeneratorBaseUrlSchema } from './text-generation';
 
 export enum SessionKind {
   Repo = 'repo',
@@ -501,6 +503,9 @@ export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 
 /** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
 export const followUpBodySchema = z.object({ text: z.string().trim().min(1) });
+
+/** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
+export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
 
 /** What became of a follow-up: steered into the running turn, or queued, with why a steer fell back. */
 export const followUpSchema = z.object({
@@ -1075,6 +1080,16 @@ export const sessionCheckpointSchema = z.object({
 });
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
 
+/**
+ * `GET /sessions/:id/checkpoints`: the checkpoints oldest first, and why Revert files too is refused in this Session
+ * whatever the checkpoint (another Session works in its folder), null when it is not.
+ */
+export const sessionCheckpointsSchema = z.object({
+  data: z.array(sessionCheckpointSchema),
+  meta: z.object({ files_restore_refused: z.string().nullable() }),
+});
+export type SessionCheckpoints = z.infer<typeof sessionCheckpointsSchema>;
+
 /** One turn's patch, from checkpoint `ordinal - 1` to `ordinal`, cut at 1 MB. */
 export const checkpointDiffSchema = z.object({ ordinal: z.number().int(), patch: z.string(), truncated: z.boolean() });
 export type CheckpointDiff = z.infer<typeof checkpointDiffSchema>;
@@ -1143,8 +1158,49 @@ export const CHECK_TIMEOUT_MAX_S = 300;
 export const ACCOUNT_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const ACCOUNT_VARIABLE_NAME_MAX = 128;
 
-/** The agents whose CLI the console runs from the login PATH, so an account may name its own Program. */
-export const PROGRAM_AGENTS: readonly Agent[] = [Agent.Cursor];
+/**
+ * The agents whose accounts may name their own Program: every agent. A run of Claude Code or a harness agent starts that
+ * Claude Code in place of the one the Claude Agent SDK ships, a Codex run that `codex` in place of the pinned one, a
+ * Cursor run that `cursor-agent` in place of the one on the login PATH.
+ */
+export const PROGRAM_AGENTS: readonly Agent[] = Object.values(Agent);
+
+/**
+ * The agents an account may send to a Custom endpoint of its own, through the Console relay: Claude Code to an
+ * Anthropic Messages API, Codex to an OpenAI Responses API, DeepSeek to an OpenAI-compatible chat completions API.
+ */
+export const ENDPOINT_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
+
+/** How a Custom endpoint takes its key: Anthropic's `x-api-key` header, or `Authorization: Bearer`. */
+export enum EndpointAuth {
+  ApiKey = 'x-api-key',
+  Bearer = 'bearer',
+}
+
+/** The longest Launch arguments an account takes. */
+export const LAUNCH_ARGS_MAX = 4000;
+
+/** An account's Custom endpoint as the pages read it; the key itself stays in the Keychain. */
+export const accountEndpointSchema = z.object({
+  /** The API's base, before `/v1/messages`, `/v1/responses` or `/chat/completions`. */
+  base_url: z.string(),
+  auth: z.enum(EndpointAuth),
+  has_key: z.boolean(),
+});
+
+export type AccountEndpoint = z.infer<typeof accountEndpointSchema>;
+
+/** An http or https address with no user name, password, query or fragment: a key goes only to such a base. */
+export const endpointBaseUrlSchema = textGeneratorBaseUrlSchema;
+
+/** `PUT /agent-accounts/:id/endpoint`. With no `api_key`, a key already saved for the same base stays. */
+export const accountEndpointPutSchema = z.object({
+  base_url: endpointBaseUrlSchema,
+  auth: z.enum(EndpointAuth).default(EndpointAuth.ApiKey),
+  api_key: z.string().trim().min(1).max(4096).optional(),
+});
+
+export type AccountEndpointPut = z.infer<typeof accountEndpointPutSchema>;
 
 /**
  * The prefix the console puts before an agent's model ids, which the agent itself does not take. A Custom model is
@@ -1157,8 +1213,16 @@ export const MODEL_PREFIX: Partial<Record<Agent, string>> = {
 
 /** What one Agent account runs with beyond its sign-in. Empty, the agent's defaults (docs/specs/agent-instances.md). */
 export const accountSettingsSchema = z.object({
-  /** An absolute path to the agent's CLI; null runs the one on the login PATH. */
+  /** The name the account shows by everywhere; null keeps its sign-in's email. */
+  display_name: z.string().nullable().default(null),
+  /** `#RRGGBB`, for the account's badge and its colour on Usage; null keeps the colour Usage gives it. */
+  accent_color: z.string().nullable().default(null),
+  /** An absolute path to the agent's CLI; null runs the one the console ships or the one on the login PATH. */
   program: z.string().nullable(),
+  /** Arguments added to the agent's CLI at every run, split as a shell splits them; null adds none. */
+  launch_args: z.string().nullable().default(null),
+  /** The API the account's runs go to through the Console relay; null for the agent's own service. */
+  endpoint: accountEndpointSchema.nullable().default(null),
   /** Seconds; null keeps each check's own wait. */
   check_timeout_s: z.number().int().nullable(),
   /** `value` is null for a secret: it stays in the Keychain. */
@@ -1170,7 +1234,11 @@ export const accountSettingsSchema = z.object({
 export type AccountSettings = z.infer<typeof accountSettingsSchema>;
 
 export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
+  display_name: null,
+  accent_color: null,
   program: null,
+  launch_args: null,
+  endpoint: null,
   check_timeout_s: null,
   variables: [],
   models: [],
@@ -1227,6 +1295,9 @@ export const startLoginSchema = z.object({
 export const accountPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    display_name: z.string().trim().min(1).max(60).nullable().optional(),
+    accent_color: z.string().regex(ACCENT_COLOR, 'a colour as #RRGGBB').nullable().optional(),
+    launch_args: z.string().trim().min(1).max(LAUNCH_ARGS_MAX).nullable().optional(),
     program: z.string().trim().min(1).max(1024).nullable().optional(),
     check_timeout_s: z.number().int().min(CHECK_TIMEOUT_MIN_S).max(CHECK_TIMEOUT_MAX_S).nullable().optional(),
   })

@@ -31,6 +31,7 @@ import {
   InteractionMode,
   type LogSource,
   type Part,
+  parseCliArgs,
   RunPurpose,
   type SkillCopy,
   type Subagent,
@@ -646,8 +647,21 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       unsigned.length === 0
         ? ''
         : `These MCP servers need a sign-in for this Claude account: ${unsigned.map((server) => server.label).join(', ')}. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.`;
+    // An account on a Custom endpoint reaches it through the Console relay, whatever the hub; with the relay down the
+    // run does not start, as nothing bypasses the relay (ADR 0005).
+    const endpointEnv =
+      harness === null && account.endpointBaseUrl !== null
+        ? await this.relay.envFor(session.id, { agent: Agent.Claude, accountId: account.id })
+        : null;
+    if (endpointEnv !== null && Object.keys(endpointEnv).length === 0) {
+      throw new Error(`${account.label} sends to a Custom endpoint through the Console relay, which is not listening`);
+    }
+    // The account's Launch arguments as Claude Code flags; a bare word has no flag to go with and is left out.
+    const launchFlags = parseCliArgs(account.launchArgs ?? '').flags;
     const options: Options = {
       cwd: run.workingDir,
+      ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
+      ...(Object.keys(launchFlags).length === 0 ? {} : { extraArgs: launchFlags }),
       // A folder that holds pull request code never adds its own settings, hooks, servers or memory to the run.
       ...(run.projectSettings ? {} : { settingSources: ['user' as const] }),
       ...(scope.none ? { strictMcpConfig: true } : {}),
@@ -675,18 +689,20 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ...claudeEnv(configDir),
         // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
         ...(await this.accounts.envFor(account)),
-        ...(harness === null
-          ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
-          : this.cliProxy.enabled()
-            ? // Through CLIProxy, which picks the agent's account and answers in Claude's format.
-              {
-                ...(await this.cliProxy.env()),
-                ...harnessModels(viaCliProxy(session.model), viaCliProxy(harness.smallModel)),
-              }
-            : {
-                ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
-                ...harnessModels(session.model, harness.smallModel),
-              }),
+        ...(endpointEnv !== null
+          ? endpointEnv
+          : harness === null
+            ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
+            : this.cliProxy.enabled()
+              ? // Through CLIProxy, which picks the agent's account and answers in Claude's format.
+                {
+                  ...(await this.cliProxy.env()),
+                  ...harnessModels(viaCliProxy(session.model), viaCliProxy(harness.smallModel)),
+                }
+              : {
+                  ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
+                  ...harnessModels(session.model, harness.smallModel),
+                }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),

@@ -13,8 +13,9 @@ import {
   type Part,
   partSchema,
   RunPurpose,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte } from 'drizzle-orm';
 import { z } from 'zod';
 import { runnable } from '../../accounts/account-settings';
 import { type AccountRow, AccountsService } from '../../accounts/accounts.service';
@@ -174,6 +175,26 @@ export class CursorDriver implements AgentDriver {
       });
   }
 
+  /**
+   * ACP has no rewind (T3 Code's ACP checkpoints): the recorded turns from the prompt on go, and the Cursor session is
+   * dropped, so the next turn starts a new one with the kept turns handed over.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const prompt = this.store.db
+      .select({ createdAt: cursorTurns.createdAt })
+      .from(cursorTurns)
+      .where(and(eq(cursorTurns.sessionId, session.id), eq(cursorTurns.id, messageId), eq(cursorTurns.role, 'user')))
+      .get();
+    if (!prompt) throw new Error('no such prompt in the Cursor conversation');
+    this.store.write((tx) =>
+      tx
+        .delete(cursorTurns)
+        .where(and(eq(cursorTurns.sessionId, session.id), gte(cursorTurns.createdAt, prompt.createdAt)))
+        .run(),
+    );
+    this.sessions.write(session.id, { cursorSessionId: null });
+  }
+
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
     // ACP has no plan mode: the run works as usual (`PLAN_MODE_UNAVAILABLE`).
     run.interactionMode = InteractionMode.Default;
@@ -212,7 +233,7 @@ export class CursorDriver implements AgentDriver {
     const servers = await this.mcpServers(run, bridge?.key ?? null, logSource);
     const server = StdioRpc.spawn(
       cli.command,
-      [...cli.args, 'acp'],
+      [...cli.args, ...tokenizeCliArgs(account.launchArgs), 'acp'],
       cursorEnv(account.configDir, await this.accounts.envFor(account)),
       "Cursor's ACP server",
       true,

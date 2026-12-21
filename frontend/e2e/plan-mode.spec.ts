@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -20,41 +21,21 @@ const REPO = {
   session_count: 1,
 };
 
-const session = (fields: object) => ({
-  id: 's1',
-  kind: 'repo',
-  title: 'Fix the checkout 500s',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'full',
-  interaction_mode: 'plan',
-  agent: 'claude',
-  supports: { edit: true, warm: true, plan: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'main',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...fields,
-});
+const session = (fields: SessionChange) =>
+  fakeSession({
+    title: 'Fix the checkout 500s',
+    access_mode: 'full',
+    interaction_mode: 'plan',
+    supports: { edit: true, warm: true, steer: 'native', plan: true },
+    created_at: NOW,
+    last_active_at: NOW,
+    ...fields,
+  });
 
 const PLAN = '# Guard the empty cart\n\n1. Read the handler.\n2. Return 400 on an empty cart.';
 
 /** The Session page with `fields` over the plan-mode Session, its plan in the transcript; returns the bodies sent. */
-async function open(page: Page, fields: object = {}) {
+async function open(page: Page, fields: SessionChange = {}) {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const keep = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
     sent.push({ url: route.request().url(), method: route.request().method(), body: route.request().postDataJSON() });
@@ -133,7 +114,7 @@ test('the Plan switch is off, with the reason, on an agent with no plan mode', a
     model: 'cursor-auto',
     agent: 'cursor',
     interaction_mode: 'default',
-    supports: { edit: false, warm: false, plan: false },
+    supports: { edit: false, warm: false, steer: 'restart', plan: false },
   });
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
   const plan = page.getByRole('switch', { name: /Plan/ });

@@ -1,6 +1,6 @@
 # Steer follow-ups
 
-**Status:** ready
+**Status:** shipped
 **Design:** Sessions page, the composer and the Queued card on its top edge
 
 ## Problem
@@ -18,7 +18,7 @@ any number of messages, and each one can be sent now, edited or removed. It also
 ## Behavior
 
 1. Settings › General › Chat has **Follow-up behaviour**: Steer or Queue. The default is Steer, and the browser keeps
-   the choice.
+   the choice (t3code keeps it per client).
 2. With a run going, Enter in the composer does the follow-up behaviour. `mod+Enter` (Cmd on macOS, Ctrl elsewhere)
    does the other one. The send button is labelled with the action Enter takes (Steer or Queue), and its tip names the
    other.
@@ -39,24 +39,36 @@ any number of messages, and each one can be sent now, edited or removed. It also
    survives a reload, and every view shows the same queue.
 6. When a run ends done, the oldest queued message starts the next run. The rest wait behind it, in order.
 7. When the operator stops or pauses the run, or the run fails, the whole queue is **held**, in order. A held queue
-   shows "On hold" and a **Resume** button. Resume, or sending a new message, releases it:
-   - Resume starts the oldest queued message;
+   shows "On hold" and a **Resume** button, and the send button of an empty box reads Resume. Resume, Enter in the
+   empty box, or sending a new message releases it:
+   - Resume (and Enter in the empty box) starts the oldest queued message;
    - a new message joins the end of the queue and the oldest starts.
 8. A daemon restart keeps the queue. A run the restart cut off carries on by itself (Restart carry-on), and the queue
    goes on when that run ends done. A Session that does not carry on keeps its queue held until Resume.
-9. Each queued message has three actions:
+9. Each queued message has these actions:
+   - **Move up** and **Move down** (with more than one message), as t3code's queue: the message goes before the one
+     above, or after the one below. Moving the last row of a folded queue opens the fold.
    - **Send now**: with a run going, steers that message into the turn (Behavior 3). If the steer falls back (Behavior
      4), it stays where it is and the note says why. With no run going, it starts that message, and the rest follow.
-   - **Edit**: opens the message in place, in a message box with its files, its picked elements and its own draft. The
-     composer's draft stays as it was. Save keeps the message in its place in the queue, and Cancel closes the edit. If
-     the message left the queue during the edit (it was sent), Save puts the edited text into the composer and says
-     so. The edit is kept through a reload.
-   - **Remove**: takes the message out of the queue. It is not sent. Nothing comes back into the box.
+   - **Edit**: opens the message in the composer, with its files, its picked elements and its own draft, as t3code
+     does. The Session's draft is set aside and comes back as it was. The row reads "Editing in the composer" with
+     Cancel. Enter saves the message in its place in the queue; with a run going, the opposite-action shortcut saves
+     and then sends it now. If the message left the queue during the edit, a changed edit goes into the Session's draft
+     when that draft is empty and is dropped otherwise, and a note says which. The edit is kept through a reload. Edit
+     is off, with the reason, while an Agent question waits. `mod+s` during an edit moves the message to the prompt
+     stash and out of the queue.
+   - **Remove**: takes the message out of the queue at once, without asking. It is not sent. Nothing comes back into
+     the box.
+   Send now's tip says what it does: "Start a turn with this message" with no run going, "Move this command to the
+   front of the queue" for a command, else "Send into the current turn". The first row's tip names the
+   `session.steerQueuedMessage` shortcut and the newest row's Edit tip names `session.editQueuedMessage`.
 10. Shortcuts:
     - `Ctrl+Enter` sends the oldest queued message now (Send now). On macOS it works while typing in the composer. On
       Windows and Linux, where `Ctrl+Enter` is the opposite action, it does this only when the composer is empty.
       `mod+Shift+Enter` sends it now from anywhere outside the terminal, including while typing.
     - `Alt+Up` (Option+Up on macOS) with the caret at the start of the composer edits the latest queued message.
+    - All of these are keybinding commands (`keybinding-registry`): `composer.sendAlternate`,
+      `session.steerQueuedMessage` and `session.editQueuedMessage`, remappable in Settings › Keybindings.
 11. A steer that Claude Code had not read when the turn ended or was stopped goes back to the front of the queue, in
     order. It is not lost, and it is not sent twice.
 12. The Running tray, the Agent runs page and its detail show how many messages are queued, and each one has Send
@@ -82,8 +94,6 @@ any number of messages, and each one can be sent now, edited or removed. It also
 
 ## Not required
 
-- **Moving queued messages up and down**: t3code can reorder the queue. Here the order is the order they were queued
-  in.
 - **Steer with attachments on Codex**: the files a message lists go as the text list the console already writes.
 - **Exact place of a steered message after reload**: the conversation shows it where the agent's transcript put it.
 - **A steer after the input closed but before the run ends**: it goes to the queue with the note (Behavior 4).
@@ -161,6 +171,11 @@ the message has left the queue.
 
 Removes it. 204. A message no longer queued is not an error.
 
+### `POST /sessions/:id/queue/:messageId/move`
+
+Body `{ "before_id": string | null }`. Moves the message before `before_id`, or to the end with null; the queue is
+numbered again in its new order. 204. 404 once either message has left the queue.
+
 ### `POST /sessions/:id/queue/:messageId/send`
 
 Send now (Behavior 9). Answers `{ data: FollowUp }`. 404 once the message has left the queue.
@@ -177,11 +192,13 @@ Fires on every change to the queue, as for any change to the Session row. The cl
 
 ## UI
 
-- **Composer**: the send button reads Steer or Queue while a run goes. The placeholder names what Enter does. A
-  fallback note shows under the box until the next send.
-- **Queued card** on the composer's top edge: a header with Queued and the count, or On hold with Resume. The first
-  three messages show, and the rest sit under "Show all N queued". Each row has the message in two lines with its
-  chips (as today), and Send now, Edit and Remove as icons. An Edit row turns into a message box with Cancel and Save.
+- **Composer**: the send button reads Steer or Queue while a run goes, Resume on a held queue with an empty box, and
+  Update while a queued message is edited (with Cancel beside it). The placeholder names what Enter does. A fallback
+  note shows under the box until the next send.
+- **Queued card** on the composer's top edge: a header with Queued or On hold and "N queued", and Resume when held.
+  Up to three messages show; a longer queue shows the first two and "Show all N queued" (t3code `QUEUE_VISIBLE_ROWS`).
+  Each row has the message in two lines with its chips, and Send now, Edit and Remove as icons; the row being edited
+  reads "Editing in the composer" with Cancel.
 - **Settings › General › Chat**: Follow-up behaviour, a Steer and Queue switch, with one line on each.
 - **Running tray, Agent runs page and detail**: "N queued", with each message listed with Send now and Remove.
 - **Transcript**: a steer part is the operator's words in a small box inside the agent's turn, marked Steered.
@@ -213,14 +230,13 @@ None. Steer is a per-driver capability under ADR 0005's driver model, and the qu
 
 ## Seams
 
-- **Backend + SQLite (`agent-sessions.test.ts`, daemon with the fake SDK)**: 5, 6, 7, 8, 9 (Send now, Remove, edit
-  through the API), 11, 13; Claude steer through streaming input (3, 4 command and Approval cases).
+- **Backend + SQLite (`agent-sessions.test.ts`, daemon with the fake SDK)**: 5, 6, 7, 8, 9 (Send now, Remove, edit and
+  move through the API), 11, 13; Claude steer through streaming input (3, 4 command and Approval cases).
 - **Codex driver test (fake app-server)**: 3 Codex `turn/steer`, 4 refused steer.
 - **Cursor driver test**: 3 restart.
 - **Transcript unit (`parts`)**: `queued_command` attachment reads as an operator message.
-- **Frontend (Playwright `workspace.spec.ts`)**: 1, 2, 9 (Edit, Remove), 10, 12.
+- **Frontend (Playwright `composer-keys.spec.ts`)**: 1, 2, 4 (note), 7 (Resume), 9 (Edit, Remove, Move, fold), 10.
 
 ## Out of scope
 
-- Reordering the queue (t3code drag and `queuedRunMoves`). A later change.
-- The keybinding registry (`keybinding-registry`, B1) makes these shortcuts remappable. They are fixed here.
+- None.

@@ -1,38 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-02T09:00:00.000Z';
 
-const session = {
-  id: 's1',
+const session = fakeSession({
   kind: 'anonymous',
   title: 'Table row',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
   access_mode: 'full',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
   repo_id: null,
   branch: null,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-};
+});
 
 test('a table row with no rule under it draws as text, so a table still streaming in does not hang the page', async ({
   page,

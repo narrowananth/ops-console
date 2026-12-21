@@ -1,6 +1,15 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import path from 'node:path';
 import { Body, Controller, Get, HttpCode, Module, Post } from '@nestjs/common';
-import { PairedDeviceState, Scope, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import {
+  type PairedDevice,
+  PairedDeviceChange,
+  PairedDeviceState,
+  Scope,
+  WS_PROTOCOL,
+  type WsEvent,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,7 +91,7 @@ async function pair(daemon: TestDaemon, remote: string, scopes: Scope[] = [], na
   expect(made.status).toBe(201);
   const paired = await request(remote).post('/api/pairings').send({ code: made.body.data.code, name });
   expect(paired.status).toBe(201);
-  return paired.body.data as { token: string; device: { id: string; scopes: string[] } };
+  return paired.body.data as { token: string; device: PairedDevice };
 }
 
 function open(url: string, credential: string): Promise<{ socket: WebSocket; events: WsEvent[] }> {
@@ -247,7 +256,12 @@ describe('remote access', () => {
     daemon.app.get(WsHub).publish({
       event: 'paired_device.changed',
       at: new Date().toISOString(),
-      data: { id: device.id, state: PairedDeviceState.Active, name: 'again s3cr3t-value-for-masking' },
+      data: {
+        id: device.id,
+        state: PairedDeviceState.Active,
+        change: PairedDeviceChange.Renamed,
+        name: 'again s3cr3t-value-for-masking',
+      },
     });
     await until(() => events.length > 0, 'the event');
     expect(JSON.stringify(events)).not.toContain('s3cr3t-value-for-masking');
@@ -377,6 +391,186 @@ describe('remote access', () => {
 
     await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'lan', port });
     expect((await request(remote).get('/api/health').set(bearer(token))).status).toBe(200);
+  });
+});
+
+describe('require approval for new devices', () => {
+  async function requireApproval(daemon: TestDaemon, on = true) {
+    const set = await request(daemon.url).patch('/api/remote-access').set(local(daemon)).send({ require_approval: on });
+    expect(set.status).toBe(200);
+    expect(set.body.data.require_approval).toBe(on);
+  }
+
+  it('is off by default: a code alone lets the device in', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(view.body.data).toMatchObject({ require_approval: false, pending_devices: 0 });
+    const { token, device } = await pair(daemon, remote);
+    expect(device).toMatchObject({ approval_expires_at: null, state: 'active' });
+    expect((await request(remote).get('/api/scoped').set(bearer(token))).status).toBe(200);
+  });
+
+  it('holds a new device to waiting until approved here, then lets it in', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    await requireApproval(daemon);
+    const watcher = await open(wsUrl(daemon.url), daemon.token);
+
+    const { token, device } = await pair(daemon, remote, [Scope.Sessions]);
+    expect(device.state).toBe('pending');
+    expect(device.verification_code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(Date.parse(device.approval_expires_at ?? '') - Date.now()).toBeGreaterThan(9 * 60_000);
+    await until(
+      () =>
+        watcher.events.some(
+          (e) => e.event === 'paired_device.changed' && e.data.change === 'requested' && e.data.state === 'pending',
+        ),
+      'the request event',
+    );
+
+    // While it waits it may learn whether it got in, and nothing else: no route, no socket.
+    const own = await request(remote).get('/api/remote-access').set(bearer(token));
+    expect(own.body.data.device).toMatchObject({ state: 'pending', verification_code: device.verification_code });
+    expect((await request(remote).get('/api/health').set(bearer(token))).status).toBe(200);
+    const blocked = await request(remote).get('/api/scoped').set(bearer(token));
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error.code).toBe('approval_pending');
+    expect((await request(remote).post('/api/socket-tickets').set(bearer(token))).body.error.code).toBe(
+      'approval_pending',
+    );
+
+    // The console's machine lists it with the same code, and counts it apart from active devices.
+    const local1 = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(local1.body.data).toMatchObject({ active_devices: 0, pending_devices: 1 });
+    const list = await request(daemon.url).get('/api/paired-devices').set(local(daemon));
+    expect(list.body.data[0]).toMatchObject({ state: 'pending', verification_code: device.verification_code });
+
+    const approved = await request(daemon.url).post(`/api/paired-devices/${device.id}/approve`).set(local(daemon));
+    expect(approved.status).toBe(200);
+    expect(approved.body.data).toMatchObject({ state: 'active', approval_expires_at: null });
+    expect((await request(remote).post('/api/scoped/sessions').set(bearer(token))).status).toBe(200);
+    await until(
+      () => watcher.events.some((e) => e.event === 'paired_device.changed' && e.data.change === 'approved'),
+      'the approval event',
+    );
+
+    const again = await request(daemon.url).post(`/api/paired-devices/${device.id}/approve`).set(local(daemon));
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('invalid_state');
+  });
+
+  it('only the console’s machine approves or changes the rule', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    const trusted = await pair(daemon, remote, [Scope.Settings]);
+    await requireApproval(daemon);
+    const waiting = await pair(daemon, remote);
+
+    const approve = await request(remote)
+      .post(`/api/paired-devices/${waiting.device.id}/approve`)
+      .set(bearer(trusted.token));
+    expect(approve.body.error.code).toBe('loopback_only');
+    const rule = await request(remote)
+      .patch('/api/remote-access')
+      .set(bearer(trusted.token))
+      .send({ require_approval: false });
+    expect(rule.body.error.code).toBe('loopback_only');
+    const deny = await request(remote).delete(`/api/paired-devices/${waiting.device.id}`).set(bearer(trusted.token));
+    expect(deny.status).toBe(403);
+  });
+
+  it('Deny voids the pairing; a waiting device may cancel itself', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    await requireApproval(daemon);
+    const watcher = await open(wsUrl(daemon.url), daemon.token);
+    const denied = await pair(daemon, remote);
+    const cancelled = await pair(daemon, remote);
+
+    expect(
+      (await request(daemon.url).delete(`/api/paired-devices/${denied.device.id}`).set(local(daemon))).status,
+    ).toBe(204);
+    expect((await request(remote).get('/api/remote-access').set(bearer(denied.token))).status).toBe(401);
+    await until(
+      () => watcher.events.some((e) => e.event === 'paired_device.changed' && e.data.change === 'denied'),
+      'the denial event',
+    );
+
+    const own = await request(remote).delete(`/api/paired-devices/${cancelled.device.id}`).set(bearer(cancelled.token));
+    expect(own.status).toBe(204);
+    expect((await request(daemon.url).get('/api/paired-devices').set(local(daemon))).body.data).toEqual([]);
+  });
+
+  it('ends a wait after 10 minutes: the token is refused and approving finds nothing', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    await requireApproval(daemon);
+    const { token, device } = await pair(daemon, remote);
+    const store = daemon.app.get<Store>(STORE);
+    const past = new Date(Date.now() - 11 * 60_000).toISOString();
+    store.write((tx) => tx.update(pairedDevices).set({ createdAt: past }).where(eq(pairedDevices.id, device.id)).run());
+
+    expect((await request(remote).get('/api/remote-access').set(bearer(token))).status).toBe(401);
+    expect((await request(daemon.url).get('/api/paired-devices').set(local(daemon))).body.data).toEqual([]);
+    const late = await request(daemon.url).post(`/api/paired-devices/${device.id}/approve`).set(local(daemon));
+    expect(late.status).toBe(404);
+  });
+
+  it('keeps devices already in when turned on, and devices waiting when turned off', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    const before = await pair(daemon, remote);
+    await requireApproval(daemon);
+    expect((await request(remote).get('/api/scoped').set(bearer(before.token))).status).toBe(200);
+
+    const waiting = await pair(daemon, remote);
+    await requireApproval(daemon, false);
+    const still = await request(remote).get('/api/scoped').set(bearer(waiting.token));
+    expect(still.body.error.code).toBe('approval_pending');
+    // The mode change keeps the rule.
+    const port = Number(new URL(remote).port);
+    await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'off' });
+    await requireApproval(daemon);
+    const back = await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'lan', port });
+    expect(back.body.data.require_approval).toBe(true);
+  });
+});
+
+describe('OPS_CONSOLE_LAN in service.env', () => {
+  it('opens lan at start when true, closes it when false, and follows a change made in the console', async () => {
+    const dataDir = await tempDir();
+    const port = await freePort();
+    const first = await startTestDaemon({ dataDir, lan: true });
+    running.push(first);
+    const opened = await request(first.url).get('/api/remote-access').set(local(first));
+    expect(opened.body.data.mode).toBe('lan');
+    await request(first.url).put('/api/remote-access').set(local(first)).send({ mode: 'lan', port });
+    await first.stop();
+    running.splice(running.indexOf(first), 1);
+
+    const second = await startTestDaemon({ dataDir, lan: false });
+    running.push(second);
+    const closed = await request(second.url).get('/api/remote-access').set(local(second));
+    expect(closed.body.data).toMatchObject({ mode: 'off', port });
+
+    const file = path.join(dataDir, 'service.env');
+    await writeFile(file, '# mine\nOPS_CONSOLE_PORT=4545\nOPS_CONSOLE_LAN=false\n');
+    await request(second.url).put('/api/remote-access').set(local(second)).send({ mode: 'lan', port });
+    expect(await readFile(file, 'utf8')).toBe('# mine\nOPS_CONSOLE_PORT=4545\nOPS_CONSOLE_LAN=true\n');
+  });
+
+  it('leaves a service.env without the line alone', async () => {
+    const dataDir = await tempDir();
+    const file = path.join(dataDir, 'service.env');
+    await writeFile(file, 'OPS_CONSOLE_PORT=4545\n');
+    const daemon = await startTestDaemon({ dataDir, lan: false });
+    running.push(daemon);
+    await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'lan', port: await freePort() });
+    expect(await readFile(file, 'utf8')).toBe('OPS_CONSOLE_PORT=4545\n');
   });
 });
 

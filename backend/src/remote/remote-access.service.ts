@@ -1,21 +1,29 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
+import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ActionActor,
   ActionKind,
   ActionOutcome,
   ErrorCode,
+  LAN_ENV,
   machineFromHost,
   type PairedDevice,
+  PairedDeviceState,
+  parseServiceEnv,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
+  SERVICE_ENV_FILE,
+  upsertServiceEnv,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { ActionLogService } from '../action-log/action-log.service';
 import { DAEMON_ADDRESS, type DaemonAddress } from '../common/daemon-address';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { WsHub } from '../common/ws-hub';
 import { nowIso, settings } from '../db/schema';
@@ -31,7 +39,15 @@ import { TAILSCALE, type Tailscale, TailscaleUnavailable } from './tailscale';
  */
 const SETTING_KEY = 'remote_access';
 
-const storedSchema = z.object({ mode: z.enum(RemoteAccessMode), port: z.number().int().min(1).max(65535).nullable() });
+/** `OPS_CONSOLE_LAN` from `service.env` as the daemon started: true listens on the network, false keeps `lan` off. */
+export const REMOTE_LAN = Symbol('REMOTE_LAN');
+
+const storedSchema = z.object({
+  mode: z.enum(RemoteAccessMode),
+  port: z.number().int().min(1).max(65535).nullable(),
+  // Off by default, as t3code: a Pairing code alone lets a device in.
+  require_approval: z.boolean().default(false),
+});
 type Stored = z.infer<typeof storedSchema>;
 
 const HTTPS_OFF =
@@ -46,7 +62,7 @@ export class RemoteAccess {
   private readonly log = new Logger('remote-access');
   private handler: RequestListener | null = null;
   private server: Server | null = null;
-  private stored: Stored = { mode: RemoteAccessMode.Off, port: null };
+  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
   /** Changes run one at a time: each opens and closes listeners and may run `tailscale serve`. */
@@ -60,6 +76,8 @@ export class RemoteAccess {
     @Inject(ActionLogService) private readonly actions: ActionLogService,
     @Inject(TAILSCALE) private readonly tailscale: Tailscale,
     @Inject(SocketTickets) tickets: SocketTickets,
+    @Inject(DATA_DIR) private readonly dataDir: string,
+    @Inject(REMOTE_LAN) private readonly lan: boolean | null,
   ) {
     devices.onEnd((id) => hub.closeRemote(id));
     hub.useTickets((ticket) => {
@@ -86,6 +104,12 @@ export class RemoteAccess {
     this.handler = handler;
     const row = this.store.db.select().from(settings).where(eq(settings.key, SETTING_KEY)).get();
     if (row) this.stored = storedSchema.parse(JSON.parse(row.value));
+    // `service.env` decides between this machine only and the network at each start; Tailscale is neither.
+    if (this.lan === true && this.stored.mode !== RemoteAccessMode.Lan) {
+      this.save({ ...this.stored, mode: RemoteAccessMode.Lan });
+    } else if (this.lan === false && this.stored.mode === RemoteAccessMode.Lan) {
+      this.save({ ...this.stored, mode: RemoteAccessMode.Off });
+    }
     if (this.stored.mode === RemoteAccessMode.Off) return;
     try {
       await this.open(this.stored.mode, this.port());
@@ -107,7 +131,9 @@ export class RemoteAccess {
       port: this.port(),
       addresses: this.addresses(),
       error: this.error,
-      active_devices: device === null ? this.devices.countActive() : null,
+      active_devices: device === null ? this.devices.count(PairedDeviceState.Active) : null,
+      pending_devices: device === null ? this.devices.count(PairedDeviceState.Pending) : null,
+      require_approval: this.stored.require_approval,
       machine: device === null || host === null ? this.machine() : machineFromHost(host),
       device,
     };
@@ -126,9 +152,41 @@ export class RemoteAccess {
     return run;
   }
 
+  /** Whether a device that pairs waits for approval here. Devices already in stay in; devices waiting keep waiting. */
+  requiresApproval(): boolean {
+    return this.stored.require_approval;
+  }
+
+  setRequireApproval(required: boolean): RemoteAccessView {
+    if (required !== this.stored.require_approval) {
+      this.save({ ...this.stored, require_approval: required });
+      const id = this.actions.start({
+        sessionId: null,
+        kind: ActionKind.Access,
+        target: 'remote access',
+        command: `require approval for new devices ${required ? 'on' : 'off'}`,
+        actor: ActionActor.Operator,
+      });
+      this.actions.finish(id, ActionOutcome.Ok);
+      this.announce();
+    }
+    return this.view(null);
+  }
+
+  private save(next: Stored): void {
+    this.stored = next;
+    this.store.write((tx) =>
+      tx
+        .insert(settings)
+        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
+        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
+        .run(),
+    );
+  }
+
   private async apply(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
     const before = { mode: this.stored.mode, port: this.port() };
-    const next: Stored = { mode, port: port ?? this.stored.port };
+    const next: Stored = { ...this.stored, mode, port: port ?? this.stored.port };
     const nextPort = next.port ?? this.address.port + 1;
     if (nextPort === this.address.port) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'The Remote port must differ from the daemon’s own port.');
@@ -150,15 +208,9 @@ export class RemoteAccess {
     }
     if (mode !== RemoteAccessMode.Tailscale) this.tailscaleAddress = null;
 
-    this.stored = next;
+    this.save(next);
     this.error = null;
-    this.store.write((tx) =>
-      tx
-        .insert(settings)
-        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
-        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
-        .run(),
-    );
+    await this.followInServiceEnv(mode);
     const id = this.actions.start({
       sessionId: null,
       kind: ActionKind.Access,
@@ -169,6 +221,20 @@ export class RemoteAccess {
     this.actions.finish(id, ActionOutcome.Ok);
     this.announce();
     return this.view(null);
+  }
+
+  /**
+   * A `service.env` that sets `OPS_CONSOLE_LAN` is changed to match, so the next start keeps the mode just set. A file
+   * without the line is left alone.
+   */
+  private async followInServiceEnv(mode: RemoteAccessMode): Promise<void> {
+    const file = path.join(this.dataDir, SERVICE_ENV_FILE);
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null || parseServiceEnv(text).values[LAN_ENV] === undefined) return;
+    const value = mode === RemoteAccessMode.Lan ? 'true' : 'false';
+    await writeFile(file, upsertServiceEnv(text, LAN_ENV, value)).catch((error: unknown) => {
+      this.log.warn(`could not update ${SERVICE_ENV_FILE}: ${error instanceof Error ? error.message : error}`);
+    });
   }
 
   /** Fails at once, before anything changes, when Tailscale cannot serve. */
@@ -279,6 +345,9 @@ export class RemoteAccess {
     const { device: _device, ...local } = this.view(null);
     const at = new Date().toISOString();
     this.hub.publish({ event: 'remote_access.changed', at, data: local }, 'loopback');
-    this.hub.publish({ event: 'remote_access.changed', at, data: { ...local, active_devices: null } }, 'remote');
+    this.hub.publish(
+      { event: 'remote_access.changed', at, data: { ...local, active_devices: null, pending_devices: null } },
+      'remote',
+    );
   }
 }

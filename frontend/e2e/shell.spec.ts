@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -610,34 +611,11 @@ test('the Sessions page has no page bar: the Session header is the top bar and t
       },
     }),
   );
-  const session = {
-    id: 's1',
-    kind: 'repo',
+  const session = fakeSession({
     title: 'fresh start',
-    model: 'claude-opus-5-5',
-    effort: 'medium',
-    access_mode: 'auto',
-    agent: 'claude',
-    supports: { edit: true, warm: true },
-    account_id: null,
-    repo_id: 'r1',
-    branch: 'main',
-    pr_number: null,
-    pr_action: null,
-    extra_repo_ids: [],
-    pull_request: null,
-    pull_requests: [],
-    alert_id: null,
-    state: 'idle',
-    last_message_preview: null,
-    last_error: null,
     created_at: now,
     last_active_at: now,
-    queued_message: null,
-    spawned_by: null,
-    spawned: [],
-    subagents: [],
-  };
+  });
   await page.route(/\/api\/sessions\?kind=repo/, (route) => route.fulfill({ json: { data: [session] } }));
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

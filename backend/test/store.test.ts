@@ -274,7 +274,7 @@ describe('migration that moves the opened pull request into a list', () => {
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
-    expect(db.prepare('SELECT * FROM session_pull_requests').all()).toEqual([
+    expect(db.prepare('SELECT session_id, number, url, branch, created_at FROM session_pull_requests').all()).toEqual([
       {
         session_id: 'remembered',
         number: 41,
@@ -309,7 +309,9 @@ describe('migration that moves the opened pull request into a list', () => {
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // The list goes with its Session.
     db.prepare("DELETE FROM sessions WHERE id = 'remembered'").run();
-    expect(db.prepare('SELECT * FROM session_pull_requests').all()).toEqual([]);
+    expect(db.prepare('SELECT session_id, number, url, branch, created_at FROM session_pull_requests').all()).toEqual(
+      [],
+    );
     db.close();
   });
 });

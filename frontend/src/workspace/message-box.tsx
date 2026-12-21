@@ -103,8 +103,10 @@ export function MessageBox({
   takesPicks,
   onFirstKey,
   onSubmit,
+  onKey,
   status,
   toolbar,
+  above,
 }: {
   session: Session;
   repos: Repo[];
@@ -118,7 +120,12 @@ export function MessageBox({
   /** Elements picked in the Browser panel land in this box; one box of the Session takes them at a time. */
   takesPicks: boolean;
   onFirstKey?: () => void;
-  onSubmit: (opposite?: boolean) => void;
+  /** Enter. */
+  onSubmit: () => void;
+  /** Sees each key the open menu leaves; true means it was handled (prompt recall) and the editor leaves it. */
+  onKey?: (event: KeyboardEvent) => boolean;
+  /** Inside the box's frame, above the text: the stash menu. */
+  above?: ReactNode;
   /** Beside Attach: what went wrong with the last send. */
   status?: ReactNode;
   /** The right of the toolbar: the page's buttons. */
@@ -284,6 +291,7 @@ export function MessageBox({
         className={`relative rounded-3xl border bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-accent-400 focus-within:shadow-[0_0_0_3px_var(--color-accent-100)] ${dropping ? 'border-dashed border-accent-400 bg-accent-100' : 'border-divider'}`}
       >
         {composerMenus.menu && <MenuLayer anchor={frame}>{composerMenus.menu}</MenuLayer>}
+        {above}
         <PickedChips
           picks={elements.picks}
           thumb={(name) => attachments.find(name)?.preview ?? null}
@@ -353,7 +361,7 @@ export function MessageBox({
           onPasteMessage={pasteMessage}
           onCopyText={copiedText}
           onSubmit={onSubmit}
-          onKey={composerMenus.onKey}
+          onKey={(event) => composerMenus.onKey(event) || (onKey?.(event) ?? false)}
         />
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-3">
           <AttachButton onFiles={addFiles} />

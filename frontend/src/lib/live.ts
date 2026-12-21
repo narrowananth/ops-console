@@ -93,6 +93,10 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
+      if (event.event === 'background_activity.changed') {
+        client.setQueryData(queryKeys.backgroundActivity, event.data);
+      }
+      if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
       if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
       if (event.event === 'paired_device.changed') {
         refetch(queryKeys.remoteAccess);
@@ -107,6 +111,10 @@ export function useLiveEvents(): void {
         refetch(queryKeys.questions(event.data.session_id));
       }
       if (event.event === 'update.changed' || event.event === 'settings.updated') refetch(queryKeys.updates);
+      if (event.event === 'agent_clis.changed' || event.event === 'settings.updated') refetch(queryKeys.agentClis);
+      if (event.event === 'account.removed' && event.data.reason) {
+        client.setQueryData(queryKeys.signInFailure(event.data.account_id), event.data.reason);
+      }
       if (
         event.event === 'account.updated' ||
         event.event === 'account.switched' ||

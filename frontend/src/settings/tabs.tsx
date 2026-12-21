@@ -10,10 +10,13 @@ export type SettingsTab =
   | 'text'
   | 'general'
   | 'sessions'
+  | 'diffs'
   | 'archive'
+  | 'worktrees'
   | 'keybindings'
   | 'remote'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'about';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -116,6 +119,19 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
     ),
   },
   {
+    id: 'diffs',
+    group: 'Console',
+    label: 'Diffs',
+    sub: 'layout, whitespace, file state, colors',
+    icon: icon(
+      <>
+        <path d="M6 3v12M3 6h6" />
+        <path d="M15 18h6" />
+        <rect x="13" y="3" width="8" height="8" rx="1" />
+      </>,
+    ),
+  },
+  {
     id: 'archive',
     group: 'Console',
     label: 'Archive',
@@ -124,6 +140,20 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="5" rx="1" />
         <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+      </>,
+    ),
+  },
+  {
+    id: 'worktrees',
+    group: 'Console',
+    label: 'Worktrees',
+    sub: 'cleanup of Session worktrees',
+    icon: icon(
+      <>
+        <circle cx="6" cy="5" r="2" />
+        <circle cx="6" cy="19" r="2" />
+        <circle cx="18" cy="9" r="2" />
+        <path d="M6 7v10M18 11c0 4-6 3-12 6" />
       </>,
     ),
   },
@@ -161,6 +191,18 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="M7 12h2l2-4 2 8 2-4h2" />
+      </>,
+    ),
+  },
+  {
+    id: 'about',
+    group: 'Console',
+    label: 'About',
+    sub: 'version, Update track, Update everything',
+    icon: icon(
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5M12 8h.01" />
       </>,
     ),
   },

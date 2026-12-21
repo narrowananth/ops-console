@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { lanFromEnv, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -35,9 +36,11 @@ import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
+import { RestartContinuation } from './settings/restart-continuation';
 import { SetupToolsModule } from './setup-tools/setup-tools.module';
 import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
+import { FileUpdateSafety } from './updates/update-safety';
 import { UpdatesModule } from './updates/updates.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 
@@ -48,6 +51,26 @@ process.env.UV_THREADPOOL_SIZE ??= '16';
 // Tools the console installs into the user's bin folder run by name in every process the daemon starts.
 const toolPath = pathWithUsualFolders(process.platform, process.env);
 if (toolPath !== undefined) process.env.PATH = toolPath;
+
+// The data folder comes from the inherited environment, since `service.env` cannot move it.
+const dataDir = path.resolve(machinePaths().data);
+
+/**
+ * `service.env` in the data folder: its values override what the service manager passed, at each start. Names it may
+ * not set are dropped and named in the log once the logger runs.
+ */
+function loadServiceEnv(): string[] {
+  let text: string;
+  try {
+    text = readFileSync(path.join(dataDir, SERVICE_ENV_FILE), 'utf8');
+  } catch {
+    return [];
+  }
+  const { values, ignored } = parseServiceEnv(text);
+  Object.assign(process.env, values);
+  return ignored;
+}
+const ignoredServiceEnv = loadServiceEnv();
 
 const env = z
   .object({
@@ -64,8 +87,6 @@ const versionFile = path.join(appDir, '..', 'VERSION');
 const uiDir = path.join(appDir, 'public');
 const googleClient = readGoogleClient(env, path.join(appDir, 'google-client.json'));
 const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : 'dev';
-const dataDir = path.resolve(machinePaths().data);
-
 /**
  * An installed daemon with no list of its keys yet asks its own app for them, once, in the background: later handovers
  * then read those keys directly instead of scanning the login keychain. Nothing waits for it.
@@ -161,6 +182,8 @@ const daemon = await startDaemon({
   // The page's first requests come before the probes, polls and catch-up scans of a start.
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
+  lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
+  ignoredServiceEnv,
   modules: [
     AgentModule.forRoot({
       sdk: new ClaudeAgentSdk(),
@@ -179,7 +202,11 @@ const daemon = await startDaemon({
     ProcessesModule.forRoot(),
     ConnectionsModule.forRoot({ tester: new McpConnectionTester(version), launchDir: path.join(appDir, 'launch') }),
     ConnectorsModule.forRoot({ tools: new CliConnectorTools(), google: new LoopbackGoogleAuth(googleClient) }),
-    UpdatesModule.forRoot({ releases: new GithubReleases(), installer: new ScriptInstaller(path.join(appDir, '..')) }),
+    UpdatesModule.forRoot({
+      releases: new GithubReleases(),
+      installer: new ScriptInstaller(path.join(appDir, '..')),
+      safety: new FileUpdateSafety(dataDir, path.join(appDir, '..')),
+    }),
     HealthWatchModule.forRoot(),
     MaintenanceModule.forRoot(),
     McpServersModule.forRoot({
@@ -196,9 +223,14 @@ const STOP_DEADLINE_MS = 20_000;
 
 let stopping = false;
 /** The graceful stop: a signal or `POST /api/daemon/stop`, which Windows' `ops-console stop` sends. */
-function shutdown(): void {
+function shutdown(reason: PlannedRestartReason = PlannedRestartReason.Stop): void {
   if (stopping) return;
   stopping = true;
+  try {
+    daemon.app.get(RestartContinuation).markPlanned(reason);
+  } catch {
+    // The stop goes on; the next start treats the cut runs as after a crash.
+  }
   setTimeout(() => process.exit(1), STOP_DEADLINE_MS).unref();
   daemon.stop().then(
     () => process.exit(0),
@@ -206,5 +238,5 @@ function shutdown(): void {
   );
 }
 
-for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, shutdown);
-daemon.app.get(DaemonStop).onStop(shutdown);
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => shutdown(PlannedRestartReason.Signal));
+daemon.app.get(DaemonStop).onStop(() => shutdown(PlannedRestartReason.Stop));

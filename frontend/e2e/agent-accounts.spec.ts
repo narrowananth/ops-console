@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -230,35 +231,14 @@ async function openMenu(page: Page, card: Locator) {
 
 const TWO = [account('a1', 'ops@example.com', { is_active: true }), account('a2', 'sam@example.com')];
 
-const session = (change: Record<string, unknown> = {}) => ({
-  id: 's1',
-  kind: 'repo',
-  title: 'engage platform',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: null,
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'main',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...change,
-});
+const session = (change: SessionChange = {}) =>
+  fakeSession({
+    title: 'engage platform',
+    agent: null,
+    created_at: NOW,
+    last_active_at: NOW,
+    ...change,
+  });
 
 /** One Repo and its one Session, with one message sent; returns the warm-start calls the page makes. */
 async function routeSession(page: Page, change: Record<string, unknown> = {}) {
@@ -395,12 +375,17 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Display, Notifications and On this machine', async ({ page }) => {
+test('General holds Display, Notifications, On this machine and Maintenance', async ({ page }) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
-  await expect(pane.getByRole('heading', { level: 2 })).toHaveText(['Display', 'Notifications', 'On this machine']);
+  await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
+    'Display',
+    'Notifications',
+    'On this machine',
+    'Maintenance',
+  ]);
   await expect(pane.getByRole('region', { name: 'Agent accounts' })).toHaveCount(0);
 });
 
@@ -891,7 +876,10 @@ test("a Session that has run offers every signed-in agent's models, and edit and
   page,
 }) => {
   await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' })]);
-  const warmed = await routeSession(page, { agent: 'claude', supports: { edit: false, warm: false } });
+  const warmed = await routeSession(page, {
+    agent: 'claude',
+    supports: { edit: false, warm: false, steer: 'restart' },
+  });
   const patches = await recordPatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 

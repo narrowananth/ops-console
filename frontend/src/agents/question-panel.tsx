@@ -5,6 +5,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { Markdown } from '../components/ui/markdown';
 import { useAnswerQuestion } from '../lib/queries';
 import { dropStored, useStored } from '../lib/remember';
+import { carryDisplacedAnswer, withdrawDisplacedAnswer } from './displaced-answer';
 
 const draftSchema = z.object({
   at: z.number().int().nonnegative(),
@@ -38,13 +39,24 @@ export function answerOf(question: AgentQuestion, answer: Answer): string[] | nu
  * type an answer, a secret in a Masked field. Each question keeps its own answer; the last question sends them all.
  * Dismiss ends the question with no answer, and the agent carries on.
  */
-export function QuestionPanel({ sessionId, request }: { sessionId: string; request: QuestionRequest }) {
+export function QuestionPanel({
+  sessionId,
+  request,
+  setPrompt,
+}: {
+  sessionId: string;
+  request: QuestionRequest;
+  /** Changes the Session's message box, where an answer an option replaced goes. */
+  setPrompt: (update: (now: string) => string) => void;
+}) {
   const key = questionDraftKey(sessionId, request.request_id);
   const [draft, setDraft] = useStored(key, draftSchema, EMPTY, 'typing');
   // A secret stays in this page's memory only.
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const reply = useAnswerQuestion(sessionId);
   const advance = useRef<number | null>(null);
+  // Typed answers an option replaced, oldest first, while they sit in the message box.
+  const [setAside, setSetAside] = useState<{ questionId: string; text: string }[]>([]);
   const { questions } = request;
   const at = Math.min(draft.at, questions.length - 1);
   const question = questions[at];
@@ -66,6 +78,12 @@ export function QuestionPanel({ sessionId, request }: { sessionId: string; reque
   };
   const pick = (label: string) => {
     if (!question || pending) return;
+    // The option replaces a typed answer. What was typed is the operator's own text: it goes to the message box.
+    const typed = answer.custom.trim();
+    if (!question.secret && typed !== '') {
+      setPrompt((now) => carryDisplacedAnswer(now, typed));
+      setSetAside((now) => [...now, { questionId: question.id, text: typed }]);
+    }
     if (question.multi_select) {
       const picked = answer.picked.includes(label)
         ? answer.picked.filter((one) => one !== label)
@@ -78,6 +96,16 @@ export function QuestionPanel({ sessionId, request }: { sessionId: string; reque
     window.clearTimeout(advance.current ?? undefined);
     if (!last) advance.current = window.setTimeout(() => goTo(at + 1), 200);
   };
+  /** Put back: the set-aside text is this question's answer again, and leaves the message box. */
+  const putBack = (index: number) => {
+    const entry = setAside[index];
+    if (!entry || !question) return;
+    const later = setAside.slice(index + 1).map((one) => one.text);
+    setPrompt((now) => withdrawDisplacedAnswer(now, entry.text, later));
+    setSetAside((now) => now.filter((_, at) => at !== index));
+    change({ picked: [], custom: entry.text });
+  };
+  const shownAside = setAside.findLastIndex((entry) => entry.questionId === question?.id);
   const settle = (answers: QuestionAnswers | null) =>
     reply.mutate({ requestId: request.request_id, answers }, { onSuccess: () => dropStored(key) });
   const send = () => {
@@ -188,6 +216,14 @@ export function QuestionPanel({ sessionId, request }: { sessionId: string; reque
           </span>
         )}
       </fieldset>
+      {shownAside >= 0 && (
+        <div role="status" className="flex items-center gap-2 text-xs text-neutral-700">
+          <span className="min-w-0 flex-1">Your typed answer moved to the message box, so it isn't lost.</span>
+          <Button className="px-2.5 py-0.5 text-xs" disabled={pending} onClick={() => putBack(shownAside)}>
+            Put back
+          </Button>
+        </div>
+      )}
       {reply.isError && (
         <span role="alert" className="text-xs text-accent-700">
           {reply.error.message}

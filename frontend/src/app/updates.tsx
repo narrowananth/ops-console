@@ -58,7 +58,7 @@ export function UpdateCard() {
             className={secondary}
             disabled={install.isPending}
             onClick={() => start(UpdateWhen.Now)}
-            title="Install now; the agent runs going stop when the console restarts"
+            title="Install now; the agent runs going stop and carry on after the restart"
           >
             Update now
           </button>
@@ -97,7 +97,10 @@ export function UpdateCard() {
       </p>
       {confirming ? (
         <div role="alert" className="mt-2 rounded-md border border-accent-300 bg-card px-2.5 py-2 text-xs">
-          <b>{runs(state.runs_going)} going.</b> They stop when the console restarts.
+          <b>{runs(state.runs_going)} going.</b>{' '}
+          {state.continue_after_restart
+            ? 'They stop when the console restarts and carry on after it.'
+            : 'They stop when the console restarts. Carry on runs after a restart is off.'}
           <div className="mt-1.5 flex gap-1.5">
             <button type="button" className={primary} onClick={() => start(UpdateWhen.Now)}>
               Update anyway

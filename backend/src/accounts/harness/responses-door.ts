@@ -76,6 +76,8 @@ export class ResponsesDoor {
     const name = AGENT_NAME[Agent.Codex];
     const session = typeof headers.session_id === 'string' ? headers.session_id : null;
     const tried = this.accounts.notServing(str(request.model) || undefined);
+    // An account on a Custom endpoint serves only the runs started on it, which the relay sends to that endpoint.
+    for (const id of this.accounts.onEndpoints()) tried.add(id);
     let last: { status: number; text: string; type: string } | null = null;
     for (let account = this.harness.pick(key, tried); account !== null; account = this.harness.pick(key, tried)) {
       tried.add(account.id);

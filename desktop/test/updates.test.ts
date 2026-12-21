@@ -1,5 +1,25 @@
+import {
+  type DesktopUpdateState,
+  ReleaseChannel,
+  UNMANAGED_UPDATE_POLICY,
+  UpdateMode,
+  type UpdatePolicy,
+  updatePolicyFrom,
+} from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
-import { type UpdateEnvironment, updateBlocker, updateFlow } from '../src/updates';
+import {
+  CHECK_EVERY_MS,
+  DesktopUpdates,
+  DOWNLOAD_RETRY_MS,
+  type DownloadRecord,
+  FIRST_CHECK_MS,
+  INSTALL_APPLY_GRACE_MS,
+  type InstallRecord,
+  RETRY_CHECK_MS,
+  type UpdateEnvironment,
+  updateBlocker,
+  WAKE_CHECK_MS,
+} from '../src/updates';
 
 const packaged: UpdateEnvironment = {
   packaged: true,
@@ -7,7 +27,11 @@ const packaged: UpdateEnvironment = {
   disabledByEnv: false,
   appImage: undefined,
   signed: true,
+  policy: UNMANAGED_UPDATE_POLICY,
 };
+
+const managed = (updates: object): UpdatePolicy =>
+  updatePolicyFrom(JSON.stringify({ schemaVersion: 1, organization: 'Example Corp', limits: { updates } }), '/p.json');
 
 describe('whether the desktop app can update itself', () => {
   it('can as a signed macOS build, a Windows build or a Linux AppImage', () => {
@@ -16,7 +40,10 @@ describe('whether the desktop app can update itself', () => {
     expect(updateBlocker({ ...packaged, platform: 'linux', appImage: '/home/ada/Ops.AppImage' })).toBeNull();
   });
 
-  it('cannot as a development run, with updates turned off, unpacked on Linux or unsigned on macOS', () => {
+  it('cannot with the policy off, as a development run, turned off, unpacked on Linux or unsigned on macOS', () => {
+    expect(updateBlocker({ ...packaged, policy: managed({ mode: 'off' }), packaged: false })).toBe(
+      'Example Corp manages Ops Console updates.',
+    );
     expect(updateBlocker({ ...packaged, packaged: false })).toMatch(/development run/);
     expect(updateBlocker({ ...packaged, disabledByEnv: true })).toMatch(/OPS_CONSOLE_DISABLE_AUTO_UPDATE/);
     expect(updateBlocker({ ...packaged, platform: 'linux' })).toMatch(/AppImage/);
@@ -24,59 +51,198 @@ describe('whether the desktop app can update itself', () => {
   });
 });
 
-/** An updater offering `latest` (or nothing), and a dialog that presses the buttons named in `presses`, in order. */
-function harness(latest: string | null, presses: string[], blocker: string | null = null) {
-  const asked: string[] = [];
-  const done: string[] = [];
-  const flow = updateFlow(blocker, {
+/** A clock whose timers run when the test moves time on. */
+function harness(
+  options: { offer?: string | null; version?: string; policy?: UpdatePolicy; channel?: ReleaseChannel } = {},
+) {
+  let now = 1_000_000;
+  const timers: { at: number; run: () => void; id: number }[] = [];
+  let nextId = 0;
+  const states: DesktopUpdateState[] = [];
+  const calls: string[] = [];
+  let offer: string | null = options.offer === undefined ? '2.3.0' : options.offer;
+  let checkFails = false;
+  let downloadFails = false;
+  let channel = options.channel ?? ReleaseChannel.Stable;
+  let install: InstallRecord | null = null;
+  let download: DownloadRecord | null = null;
+  const updates = new DesktopUpdates({
     updater: {
-      checkForUpdates: async () => ({ isUpdateAvailable: latest !== null, updateInfo: { version: latest ?? '2.2.0' } }),
-      downloadUpdate: async () => done.push('download'),
-      quitAndInstall: () => done.push('install'),
+      configure: (o) =>
+        calls.push(`configure ${o.channel} downgrade=${o.allowDowngrade} feed=${o.feedUrl ?? 'github'}`),
+      check: async () => {
+        calls.push('check');
+        if (checkFails) throw new Error('network down');
+        return offer === null ? null : { version: offer, notes: '- fix' };
+      },
+      download: async (progress) => {
+        calls.push('download');
+        for (const percent of [3, 12, 18, 55, 100]) progress(percent);
+        if (downloadFails) throw new Error('stalled');
+      },
+      install: () => calls.push('install'),
     },
-    ask: async (message, _detail, buttons) => {
-      asked.push(message);
-      const press = presses.shift() ?? buttons[buttons.length - 1];
-      return buttons.indexOf(press as string);
+    version: options.version ?? '2.2.0',
+    blocker: null,
+    policy: options.policy ?? UNMANAGED_UPDATE_POLICY,
+    channel: { get: () => channel, set: (c) => (channel = c) },
+    records: {
+      install: { read: () => install, write: (r) => (install = r) },
+      download: { read: () => download, write: (r) => (download = r) },
     },
-    openReleases: () => done.push('releases'),
-    currentVersion: '2.2.0',
+    now: () => now,
+    setTimer: (run, ms) => {
+      const id = nextId++;
+      timers.push({ at: now + ms, run, id });
+      return id;
+    },
+    clearTimer: (id) => {
+      const index = timers.findIndex((timer) => timer.id === id);
+      if (index >= 0) timers.splice(index, 1);
+    },
+    onState: (state) => states.push(state),
     log: () => undefined,
   });
-  return { flow, asked, done };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  return {
+    updates,
+    states,
+    calls,
+    async advance(ms: number) {
+      now += ms;
+      for (const timer of timers.filter((one) => one.at <= now)) {
+        timers.splice(timers.indexOf(timer), 1);
+        timer.run();
+      }
+      await settle();
+      await settle();
+    },
+    settle,
+    set offer(value: string | null) {
+      offer = value;
+    },
+    set checkFails(value: boolean) {
+      checkFails = value;
+    },
+    set downloadFails(value: boolean) {
+      downloadFails = value;
+    },
+    get install() {
+      return install;
+    },
+    set install(value: InstallRecord | null) {
+      install = value;
+    },
+    get download() {
+      return download;
+    },
+    get channel() {
+      return channel;
+    },
+  };
 }
 
-describe('the update flow', () => {
-  it('asks before it downloads and again before it restarts into the new version', async () => {
-    const { flow, asked, done } = harness('2.3.0', ['Download', 'Restart']);
-    await flow.check(false);
-    expect(asked).toEqual(['Ops Console 2.3.0 is available', 'Ops Console 2.3.0 is ready']);
-    expect(done).toEqual(['download', 'install']);
+describe('the Desktop app updates', () => {
+  it('checks 15 seconds after launch and every hour, and downloads a newer build in the background', async () => {
+    const h = harness();
+    h.updates.start();
+    await h.advance(FIRST_CHECK_MS - 1);
+    expect(h.calls.filter((c) => c === 'check')).toHaveLength(0);
+    await h.advance(1);
+    expect(h.calls).toContain('download');
+    expect(h.updates.current()).toMatchObject({
+      status: 'downloaded',
+      available_version: '2.3.0',
+      release_notes: '- fix',
+    });
+    // Progress goes out in 10% steps.
+    expect(h.states.map((s) => s.progress).filter((p) => p !== null && p > 0)).toEqual([10, 50, 100, 100]);
+    await h.advance(CHECK_EVERY_MS);
+    expect(h.calls.filter((c) => c === 'check')).toHaveLength(2);
   });
 
-  it('does not ask again in the background about a version the operator put off, but does when they check', async () => {
-    const { flow, asked } = harness('2.3.0', ['Later']);
-    await flow.check(false);
-    await flow.check(false);
-    expect(asked).toEqual(['Ops Console 2.3.0 is available']);
-    await flow.check(true);
-    expect(asked).toHaveLength(2);
+  it('tries a failed check once more after two minutes, and checks 15 seconds after the machine wakes', async () => {
+    const h = harness({ offer: null });
+    h.checkFails = true;
+    h.updates.start();
+    await h.advance(FIRST_CHECK_MS);
+    expect(h.updates.current()).toMatchObject({ status: 'error', error: 'network down', error_context: 'check' });
+    h.checkFails = false;
+    await h.advance(RETRY_CHECK_MS);
+    expect(h.updates.current().status).toBe('up_to_date');
+    h.updates.wake();
+    await h.advance(WAKE_CHECK_MS);
+    expect(h.calls.filter((c) => c === 'check')).toHaveLength(3);
   });
 
-  it('says so when the operator checks and nothing is newer; a background check stays quiet', async () => {
-    const { flow, asked } = harness(null, []);
-    await flow.check(false);
-    expect(asked).toEqual([]);
-    await flow.check(true);
-    expect(asked).toEqual(["You're up to date"]);
+  it('retries a failed background download a day later, then only when the operator asks', async () => {
+    const h = harness();
+    h.downloadFails = true;
+    await h.updates.check(false);
+    await h.settle();
+    expect(h.updates.current()).toMatchObject({ status: 'available', error_context: 'download' });
+    expect(h.download?.retry_at).not.toBeNull();
+    await h.updates.check(false);
+    await h.settle();
+    expect(h.calls.filter((c) => c === 'download')).toHaveLength(1);
+    await h.advance(DOWNLOAD_RETRY_MS);
+    await h.updates.check(false);
+    await h.settle();
+    expect(h.calls.filter((c) => c === 'download')).toHaveLength(2);
+    expect(h.download?.retry_at).toBeNull();
+    await h.advance(DOWNLOAD_RETRY_MS * 2);
+    await h.updates.check(false);
+    await h.settle();
+    expect(h.calls.filter((c) => c === 'download')).toHaveLength(2);
+    h.downloadFails = false;
+    await h.updates.download(true);
+    expect(h.updates.current().status).toBe('downloaded');
   });
 
-  it('tells the operator why a copy cannot update and offers the releases page, without checking', async () => {
-    const { flow, asked, done } = harness('2.3.0', ['Open Releases'], 'This build is not signed.');
-    await flow.check(false);
-    expect(asked).toEqual([]);
-    await flow.check(true);
-    expect(asked).toEqual(['Ops Console cannot update itself here']);
-    expect(done).toEqual(['releases']);
+  it('installs on Restart and says on the next launch, after five minutes, that an install did not take', async () => {
+    const h = harness();
+    await h.updates.check(true);
+    await h.settle();
+    h.updates.install();
+    expect(h.calls.at(-1)).toBe('install');
+    expect(h.install).toMatchObject({ from: '2.2.0', to: '2.3.0' });
+
+    const again = harness();
+    again.install = { from: '2.2.0', to: '2.3.0', started_at: 1_000_000 - 60_000 };
+    again.updates.start();
+    expect(again.updates.current().not_applied_version).toBeNull();
+    await again.advance(INSTALL_APPLY_GRACE_MS);
+    expect(again.updates.current().not_applied_version).toBe('2.3.0');
+
+    const applied = harness({ version: '2.3.0' });
+    applied.install = { from: '2.2.0', to: '2.3.0', started_at: 0 };
+    applied.updates.start();
+    expect(applied.install).toBeNull();
+  });
+
+  it('moves to Nightly with a check at once, and back to Stable through a guarded downgrade', async () => {
+    const h = harness({ offer: '2.2.1-nightly.20261221.4' });
+    await h.updates.setChannel(ReleaseChannel.Nightly);
+    expect(h.channel).toBe(ReleaseChannel.Nightly);
+    expect(h.calls).toContain('configure nightly downgrade=true feed=github');
+    const nightly = harness({ version: '2.2.1-nightly.20261221.4', offer: '2.2.0', channel: ReleaseChannel.Nightly });
+    const state = await nightly.updates.setChannel(ReleaseChannel.Stable);
+    expect(nightly.calls).toContain('configure stable downgrade=true feed=github');
+    expect(state.available_version).toBe('2.2.0');
+  });
+
+  it("refuses Nightly when the policy keeps the machine on Stable, and reads the policy's mirror", async () => {
+    const policy = managed({ mode: 'auto', allowNightly: false, feedUrl: 'https://updates.example.com/oc' });
+    const h = harness({ policy });
+    await expect(h.updates.setChannel(ReleaseChannel.Nightly)).rejects.toThrow(
+      'Example Corp manages Ops Console updates. Only stable releases can be installed. The nightly track is not available.',
+    );
+    h.updates.start();
+    expect(h.calls[0]).toBe('configure stable downgrade=false feed=https://updates.example.com/oc');
+    expect(h.updates.current()).toMatchObject({
+      allow_nightly: false,
+      managed: 'Example Corp manages Ops Console updates.',
+    });
+    expect(managed({ mode: 'off' }).mode).toBe(UpdateMode.Off);
   });
 });

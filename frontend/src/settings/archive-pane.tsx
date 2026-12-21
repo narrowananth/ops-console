@@ -2,11 +2,11 @@ import type { Session } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
-import { useDeleteSession, useRepos } from '../lib/queries';
+import { useRepos } from '../lib/queries';
 import { useArchivedSessions, useLifecycle } from '../lib/session-lifecycle-queries';
 import { ago } from '../monitor/scan-scope';
+import { DeleteSessionDialog } from '../workspace/delete-session-dialog';
 import { SearchField } from '../workspace/list-parts';
 
 /** Settings › Archive: the archived Sessions, newest archived first, to unarchive or delete. */
@@ -56,7 +56,6 @@ export function ArchivePane() {
 
 function ArchivedRow({ session, repo }: { session: Session; repo: string }) {
   const lifecycle = useLifecycle();
-  const remove = useDeleteSession();
   const [asking, setAsking] = useState(false);
   const error = lifecycle.error?.message ?? null;
   return (
@@ -85,16 +84,14 @@ function ArchivedRow({ session, repo }: { session: Session; repo: string }) {
         Delete
       </Button>
       {asking && (
-        <ConfirmDialog
+        <DeleteSessionDialog
+          session={session}
           title={`Delete “${session.title}”?`}
-          action="Delete"
-          pending={remove.isPending}
-          error={remove.error?.message ?? null}
           onCancel={() => setAsking(false)}
-          onConfirm={() => remove.mutate(session.id, { onSuccess: () => setAsking(false) })}
+          onDone={() => setAsking(false)}
         >
           The conversation and its files go for good.
-        </ConfirmDialog>
+        </DeleteSessionDialog>
       )}
     </li>
   );

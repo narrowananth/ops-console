@@ -1,6 +1,7 @@
 import { FILL_VIEWPORT, type Tab, TabAction, VIEWPORT_PRESETS, type Viewport } from '@ops-console/shared';
 import { useState } from 'react';
 import { CodeIcon, CookieIcon, ExternalIcon, PointerIcon } from '../components/ui/icons';
+import { useShortcutLabel } from '../keybindings/commands';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { isLoopbackUrl } from './loopback';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
@@ -50,6 +51,7 @@ export function Toolbar({
   onClear?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
+  const reloadKey = useShortcutLabel('browser.refresh');
   const viewport = tab?.viewport;
   const blank = tab === undefined || isBlank(tab);
   return (
@@ -89,7 +91,7 @@ export function Toolbar({
           <button
             type="button"
             aria-label="Reload"
-            title="Reload"
+            title={reloadKey ? `Reload (${reloadKey})` : 'Reload'}
             disabled={blank}
             onClick={() => onAction(TabAction.Reload)}
             className={ROUND}

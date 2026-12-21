@@ -1,7 +1,10 @@
 import {
+  type AccountEndpointPut,
   type AdminAccessChange,
+  AGENT_CLI_AUTO_UPDATE,
   type Agent,
   type AgentAccountsSetting,
+  type AgentCliId,
   ApprovalStatus,
   type AwsSsoProfile,
   accountListSchema,
@@ -9,6 +12,7 @@ import {
   addedAccountSchema,
   adminAccessSchema,
   agentAccountsSettingSchema,
+  agentClisSchema,
   agentModelSchema,
   agentRunSchema,
   alertDetailSchema,
@@ -39,12 +43,15 @@ import {
   connectorSchema,
   consoleRelaySchema,
   type DeleteSessions,
+  DiffSource,
   deletedPromptSchema,
   deletedSessionsSchema,
+  diffCommitsSchema,
+  diffRefsSchema,
   diskAccessSchema,
   type Effort,
   editedMessageSchema,
-  type FolderTarget,
+  FolderTarget,
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
@@ -57,6 +64,7 @@ import {
   healthChecksSettingSchema,
   healthOverviewSchema,
   healthSchema,
+  type InstallUpdate,
   type KeybindingRule,
   type KeybindingSave,
   keybindingsStateSchema,
@@ -94,6 +102,7 @@ import {
   type QuestionAnswers,
   questionRequestSchema,
   queuedMessageSchema,
+  type ReleaseChannel,
   RemovedRepoSessions,
   type Repo,
   type ReposSetting,
@@ -103,6 +112,7 @@ import {
   repoSchema,
   reposSettingSchema,
   reviewSchema,
+  rewoundMessageSchema,
   runDetailSchema,
   runFailureSchema,
   runInsightsSchema,
@@ -119,6 +129,7 @@ import {
   scriptsSchema,
   secretRequestSchema,
   serviceSchema,
+  sessionCheckpointsSchema,
   sessionDefaultsSchema,
   sessionDiffSchema,
   sessionProcessSchema,
@@ -152,6 +163,8 @@ export const queryKeys = {
   settings: ['settings'] as const,
   keybindings: ['keybindings'] as const,
   accounts: ['agent-accounts'] as const,
+  /** Why a new account's sign-in failed, as `account.removed` told it; never fetched, only set by the live socket. */
+  signInFailure: (accountId: string) => ['sign-in-failure', accountId] as const,
   accountUsage: ['account-usage'] as const,
   /** Not under `sessions`: a step does not refetch them; opening the view or its range does. */
   runFailures: ['run-failures'] as const,
@@ -204,8 +217,11 @@ export const queryKeys = {
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
   updates: ['updates'] as const,
+  agentClis: ['updates', 'agent-clis'] as const,
   remoteAccess: ['remote-access'] as const,
   maintenance: ['maintenance'] as const,
+  backgroundActivity: ['background-activity'] as const,
+  storageCleanup: ['storage-cleanup'] as const,
   pairedDevices: ['paired-devices'] as const,
 };
 
@@ -232,21 +248,73 @@ export function useUpdates() {
   });
 }
 
-/** Check now: asks GitHub for the newest release. */
+/** Check now: asks for the newest release of the console's track, and of `channel` too for Update track. */
 export function useCheckUpdates() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => apiSend('POST', '/updates/checks', {}, updatesBody),
+    mutationFn: (channel?: ReleaseChannel) =>
+      apiSend('POST', '/updates/checks', channel ? { channel } : {}, updatesBody),
     onSuccess: (state) => client.setQueryData(queryKeys.updates, state),
   });
 }
 
-/** Installs the newest release now, or once no agent run is going; the console then restarts on it. */
+/**
+ * Installs now (the runs going stop and carry on after the restart), or once no agent run is going: the track's newest,
+ * another track's, or an exact version; the console then restarts on it.
+ */
 export function useInstallUpdate() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (when: UpdateWhen) => apiSend('POST', '/updates', { when }, updatesBody),
+    mutationFn: (asked: UpdateWhen | InstallUpdate) =>
+      apiSend('POST', '/updates', typeof asked === 'string' ? { when: asked } : asked, updatesBody),
     onSuccess: (state) => client.setQueryData(queryKeys.updates, state),
+  });
+}
+
+/** Settings › General › Maintenance › Carry on runs after a restart. */
+export function useContinueAfterRestart() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { continue_after_restart: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.updates }),
+  });
+}
+
+const agentClisBody = z.object({ data: agentClisSchema });
+
+/** The agents' CLIs: versions, the newest ones, how each updates. */
+export function useAgentClis() {
+  return useQuery({
+    queryKey: queryKeys.agentClis,
+    queryFn: () => apiGet('/updates/agent-clis', agentClisBody).then((body) => body.data),
+    enabled: sessionToken() !== null,
+    retry: false,
+  });
+}
+
+export function useCheckAgentClis() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/updates/agent-clis/checks', {}, agentClisBody).then((body) => body.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.agentClis, state),
+  });
+}
+
+/** Starts one CLI's Update; its outcome arrives with `agent_clis.changed`. */
+export function useUpdateAgentCli() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: AgentCliId) => apiSend('POST', `/updates/agent-clis/${id}`, {}, agentClisBody).then((b) => b.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.agentClis, state),
+  });
+}
+
+/** Settings › About › Update agent CLIs automatically. */
+export function useAgentCliAutoUpdate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_AUTO_UPDATE]: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
   });
 }
 
@@ -617,6 +685,22 @@ export function useAccountSettings(id: string) {
     models: useMutation({
       mutationFn: (models: { id: string; name: string | null; efforts: Effort[] | null }[]) =>
         apiSend('PUT', `${path}/models`, { models }, accountResponse),
+      onSettled: settled,
+    }),
+    /** Display name, Accent colour or Launch arguments; null clears one. */
+    identity: useMutation({
+      mutationFn: (change: {
+        display_name?: string | null;
+        accent_color?: string | null;
+        launch_args?: string | null;
+      }) => apiSend('PATCH', path, change, accountResponse),
+      onSettled: settled,
+    }),
+    endpoint: useMutation({
+      mutationFn: (input: AccountEndpointPut | null) =>
+        input === null
+          ? apiSend('DELETE', `${path}/endpoint`, undefined, accountResponse)
+          : apiSend('PUT', `${path}/endpoint`, input, accountResponse),
       onSettled: settled,
     }),
   };
@@ -1326,6 +1410,12 @@ export function useRunQueue(sessionId: string) {
         ),
       onSettled: settled,
     }),
+    /** Moves a Queued message before another, or to the end with `beforeId` null. */
+    move: useMutation({
+      mutationFn: ({ messageId, beforeId }: { messageId: string; beforeId: string | null }) =>
+        apiSend('POST', `/sessions/${sessionId}/queue/${messageId}/move`, { before_id: beforeId }, z.undefined()),
+      onSettled: settled,
+    }),
     /** Resume on a held queue: the oldest Queued message starts. */
     resume: useMutation({
       mutationFn: () => apiSend('POST', `/sessions/${sessionId}/queue/resume`, undefined, z.undefined()),
@@ -1426,9 +1516,12 @@ export function useDeleteSession() {
   const client = useQueryClient();
   return useMutation({
     // What this browser kept for the Session goes with it: its Draft, files, picks and edits.
-    mutationFn: (id: string) =>
-      apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()).then(() => forgetSessions((one) => one === id)),
-    onSuccess: (_none, id) => {
+    // `worktree` answers whether the worktree goes too; left out, the daemon follows the Repo's cleanup rules.
+    mutationFn: ({ id, worktree }: { id: string; worktree?: 'remove' | 'keep' }) =>
+      apiSend('DELETE', `/sessions/${id}${worktree ? `?worktree=${worktree}` : ''}`, undefined, z.undefined()).then(
+        () => forgetSessions((one) => one === id),
+      ),
+    onSuccess: (_none, { id }) => {
       client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
         list?.filter((session) => session.id !== id),
       );
@@ -1667,16 +1760,17 @@ export function useEditMessage(sessionId: string) {
 export function useDeletePrompt(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (messageId: string) =>
+    mutationFn: ({ messageId, restoreFiles }: { messageId: string; restoreFiles?: boolean }) =>
       apiSend(
         'DELETE',
-        `/sessions/${sessionId}/messages/${messageId}`,
+        `/sessions/${sessionId}/messages/${messageId}${restoreFiles === undefined ? '' : `?restore_files=${restoreFiles}`}`,
         undefined,
         z.object({ data: deletedPromptSchema }),
       ).then((body) => body.data),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
       void client.invalidateQueries({ queryKey: queryKeys.sessions });
+      void client.invalidateQueries({ queryKey: queryKeys.sessionDiff(sessionId) });
     },
   });
 }
@@ -1699,11 +1793,110 @@ export function warmSession(sessionId: string): void {
  * What a repo Session's branch changes, read from the Repo folder. `session.updated` (at most every 1.5 s) and the end
  * of a run read it again, so edits show as the agent makes them.
  */
-export function useSessionDiff(sessionId: string, enabled: boolean) {
+export function useSessionDiff(sessionId: string, enabled: boolean, query: DiffRequest = {}) {
+  const params = diffParams(query);
   return useQuery({
-    queryKey: queryKeys.sessionDiff(sessionId),
-    queryFn: () => apiGet(`/sessions/${sessionId}/diff`, z.object({ data: sessionDiffSchema })).then((d) => d.data),
+    queryKey: params === '' ? queryKeys.sessionDiff(sessionId) : [...queryKeys.sessionDiff(sessionId), params],
+    queryFn: () =>
+      apiGet(
+        `/sessions/${sessionId}/diff${params === '' ? '' : `?${params}`}`,
+        z.object({ data: sessionDiffSchema }),
+      ).then((d) => d.data),
     enabled,
+    // The panel keeps the last diff on screen while the next source or option reads.
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Which changes the Diff panel asks for (T3 Code's diff sources); left out, Changes against the automatic base. */
+export type DiffRequest = {
+  source?: DiffSource;
+  repo_id?: string | null;
+  base?: string | null;
+  commit?: string | null;
+  turn?: number | null;
+  ignore_whitespace?: boolean;
+};
+
+function diffParams(query: DiffRequest): string {
+  const params = new URLSearchParams();
+  if (query.source && query.source !== DiffSource.Branch) params.set('source', query.source);
+  if (query.repo_id) params.set('repo_id', query.repo_id);
+  if (query.base) params.set('base', query.base);
+  if (query.commit) params.set('commit', query.commit);
+  if (query.turn !== undefined && query.turn !== null) params.set('turn', String(query.turn));
+  if (query.ignore_whitespace) params.set('ignore_whitespace', 'true');
+  return params.toString();
+}
+
+/** The branch's own commits since it forked from `base`, newest first, at most 100: the Commits source's list. */
+export function useDiffCommits(sessionId: string, repoId: string | null, base: string | null, enabled: boolean) {
+  const params = new URLSearchParams({ ...(repoId ? { repo_id: repoId } : {}), ...(base ? { base } : {}) }).toString();
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'commits', params],
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/diff/commits?${params}`, z.object({ data: diffCommitsSchema })).then(
+        (d) => d.data,
+      ),
+    enabled,
+  });
+}
+
+/** The branches Changes can compare with, and the one it picks itself. */
+export function useDiffRefs(sessionId: string, repoId: string | null, enabled: boolean) {
+  const params = repoId ? `?repo_id=${encodeURIComponent(repoId)}` : '';
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'refs', repoId],
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/diff/refs${params}`, z.object({ data: diffRefsSchema })).then((d) => d.data),
+    enabled,
+  });
+}
+
+/**
+ * The Session's Turn checkpoints, oldest first, and why Revert files too is refused in it. Under the diff's key: what
+ * reads the diff again after a turn reads these too.
+ */
+export function useCheckpoints(sessionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'checkpoints'],
+    queryFn: () => apiGet(`/sessions/${sessionId}/checkpoints`, sessionCheckpointsSchema),
+    enabled,
+  });
+}
+
+/**
+ * Edit from here: rewinds the conversation to just before `messageId`, with the files too on `restoreFiles`. The
+ * prompt goes back to the composer; no run starts.
+ */
+export function useRewindMessage(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, restoreFiles }: { messageId: string; restoreFiles: boolean }) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/messages/${messageId}/rewind`,
+        { restore_files: restoreFiles },
+        z.object({ data: rewoundMessageSchema }),
+      ).then((body) => body.data),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+      void client.invalidateQueries({ queryKey: queryKeys.sessionDiff(sessionId) });
+    },
+  });
+}
+
+/** Opens a file of the Session's folder, or of an Opened Repo, in the editor of the machine the daemon runs on. */
+export function useOpenFile(sessionId: string) {
+  return useMutation({
+    mutationFn: ({ path, repoId }: { path: string; repoId: string | null }) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/open-folder`,
+        { target: FolderTarget.Editor, path, ...(repoId ? { repo_id: repoId } : {}) },
+        z.undefined(),
+      ),
   });
 }
 

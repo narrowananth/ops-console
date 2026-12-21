@@ -26,9 +26,23 @@ protocol again.
 The model list and the usage bars of a ChatGPT account are still read by a short-lived app-server signed in with the
 account's token in memory; neither sends a model request.
 
-MCP servers reach Codex through the run's config, header secrets through the process environment.
+A Codex Session offers edit, delete and Edit from here like any other: the conversation rewinds with the app-server's
+`thread/revert`, before the turn holding the prompt, and the files go back from the console's own Turn checkpoints
+(ADR 0017), not from Codex. There is no warm start. MCP servers reach Codex through the run's config, header secrets
+through the process environment.
+
+An account with a Custom endpoint is one more destination at the same door: its Codex runs' requests go to that endpoint
+with its key from the Keychain, in the header the account names, and stay on that account
+([ADR 0005](0005-claude-code-is-the-integration-layer.md)).
 
 ## Considered Options
+
+- **No edit or delete on Codex**: the earlier design, from when only Claude Code's own file rewind put files back.
+  T3 Code rewinds Codex threads with `thread/revert` and restores files from its git checkpoints, so Codex Sessions
+  lost nothing a Claude Session has.
+- **A separate relay path for Custom endpoints (`/openai/v1`)**: endpoint accounts reached the relay apart from the
+  rest while other Codex runs held their own ChatGPT tokens. Once every Codex run goes through the Responses door, one
+  path with the endpoint as that account's destination is simpler and leaves nothing outside the relay.
 
 - **The Codex TypeScript SDK**: stable and simple, but one `codex exec` per turn with no Approvals, no streamed text and
   no usage limits.

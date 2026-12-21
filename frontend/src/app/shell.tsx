@@ -4,9 +4,14 @@ import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
+import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
-import { usePrefetchPullRequests } from '../lib/queries';
+import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
+import { sessionPath } from '../workspace/links';
+import { RecentSessionSwitcher } from '../workspace/recent-sessions';
+import { useSessionNavigation } from '../workspace/session-navigation';
 import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
@@ -15,6 +20,7 @@ import { Page } from './page';
 import { Sidebar } from './sidebar';
 import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
+import { useWebLinks } from './web-links';
 
 /**
  * A page's code loads when the page opens, so the first screen carries only the shell and the page the operator
@@ -50,13 +56,16 @@ function OldWorkspaceAddress() {
 
 export function Shell() {
   useLiveEvents();
+  useBackgroundLease();
   usePrefetchPullRequests();
   useKeepAddress();
   useRunAlerts();
   useHealthAlerts();
+  usePairingAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
+  useWebLinks();
   const navigate = useNavigate();
   const toggleTheme = useUi((state) => state.toggleTheme);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));
@@ -64,10 +73,23 @@ export function Shell() {
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
   useCommand('appearance.cycle', toggleTheme);
+  useCommand('usage.open', () => navigate('/settings?tab=usage'));
+  // A new Session from any page: the Sessions inbox opens its New Session form.
+  const requestNew = useSessionNavigation((state) => state.requestNew);
+  useCommand('session.new', () => {
+    if (window.location.pathname !== '/sessions') navigate('/sessions');
+    requestNew();
+  });
+  const anonymous = useCreateAnonymousSession();
+  useCommand('session.newWithoutRepo', () => {
+    if (!anonymous.isPending) anonymous.mutate({}, { onSuccess: (session) => navigate(sessionPath(session.id)) });
+  });
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />
       <UpdateNotice />
+      <RecentSessionSwitcher />
+      <DeviceRequests />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />

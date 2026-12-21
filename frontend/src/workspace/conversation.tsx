@@ -1,5 +1,6 @@
 import type { Message } from '@ops-console/shared';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useCommand } from '../keybindings/commands';
 import { useAddress } from '../lib/remember';
 
 /** How close to the end, in pixels, still counts as reading the newest message. */
@@ -156,6 +157,25 @@ export function ConversationMap({
     },
     [scroller, content, onJump],
   );
+
+  // The previous or next prompt of the operator's above or below the top of the view (t3code thread.previousTurn and
+  // thread.nextTurn, the minimap's arrows).
+  const toPrompt = (by: 1 | -1) => {
+    if (!scroller || !content) return;
+    const top = scroller.scrollTop;
+    const prompts = messages
+      .filter((message) => message.role === 'user')
+      .flatMap((message) => {
+        const item = content.querySelector<HTMLElement>(
+          `:scope > ul > li[data-message-id="${CSS.escape(message.id)}"]`,
+        );
+        return item ? [{ id: message.id, at: Math.max(0, item.offsetTop - 8) }] : [];
+      });
+    const target = by === 1 ? prompts.find((one) => one.at > top + 1) : prompts.findLast((one) => one.at < top - 1);
+    if (target) go(target.id);
+  };
+  useCommand('session.previousTurn', scroller && content ? () => toPrompt(-1) : null);
+  useCommand('session.nextTurn', scroller && content ? () => toPrompt(1) : null);
 
   // A link to one message (`?message=`) puts it in view once, when the Session's messages are there; then the address
   // drops it, so the next visit to this Session opens at its end.

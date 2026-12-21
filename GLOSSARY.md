@@ -54,6 +54,34 @@ Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent lo
 others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
 the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
+**Account settings**:
+What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
+Launch arguments, Check timeout, Custom models and Environment. Empty settings keep the agent's defaults. t3code calls
+an account with these a provider instance.
+_Avoid_: instance, provider instance, profile
+
+**Display name**:
+The name an Agent account shows by, in place of its email; the email stays beside it.
+
+**Accent colour**:
+An Agent account's `#RRGGBB` colour: its badge of initials and its colour on Usage.
+
+**Launch arguments**:
+Arguments added to an agent's CLI at every run of one account, split as a shell splits them. Flags the console sets
+itself for that agent are refused.
+
+**Custom endpoint**:
+An API an Agent account's runs reach in place of the agent's own service, always through the Console relay, which adds
+the endpoint's key from the Keychain. An account with one counts as signed in by it.
+_Avoid_: base URL override, proxy
+
+**Custom model**:
+A model id the operator added to an Agent account. It shows in the picker under its agent, and a Session on it runs only
+on accounts that list it.
+
+**Check timeout**:
+How long the console waits on one account's usage read, sign-in status check and model list.
+
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
 in the Keychain and the daemon; the Console relay sends a run's requests to ChatGPT's Codex backend with them, for a
@@ -468,6 +496,18 @@ _Avoid_: text model, writer model
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
 subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
 
+**Session title instructions**:
+The operator's own rules for the Session titles a text generator writes, such as a language or a length. Set for every
+Repo, or as one Repo's own; they win over the built-in title rules.
+
+**Repo text generation settings**:
+A Repo's own override of the text generator, the Source control generator, the Writing style and the instructions. A
+field left on Inherit follows the console's; Reset all puts every field back.
+_Avoid_: project override
+
+**Regenerate title**:
+Writing a Session's title again with its text generator, from the whole conversation and the current title.
+
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
 
@@ -500,13 +540,60 @@ Cancel or Revert and rerun. It marks no row.
 
 **Delete prompt**:
 The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
-conversation, the files the agent edited since are put back, and the next message goes on from the conversation before
-it. No run starts.
+conversation, and the next message goes on from the conversation before it. With Revert files too, ticked when the Turn
+checkpoint before the prompt can restore, the files go back from it. No run starts.
+
+**Turn checkpoint**:
+The Session's folder after one turn, saved by the console as a commit in a hidden ref,
+`refs/ops-console/checkpoints/<session>/<n>`. Checkpoint 0 is the folder before the first turn. Each keeps the files its
+turn changed itself, leaving out what a pull, merge or rebase in the turn brought in.
+_Avoid_: snapshot
+
+**Edit from here**:
+Rewinding a Session's conversation to just before any sent prompt, which goes back into the composer to edit. Revert and
+keep changes leaves the files. Revert files too puts them back from the Turn checkpoint before the prompt, the operator's
+own edits since included; it is offered only where that checkpoint exists and no other Session works in the folder.
+_Avoid_: undo
+
+**Review comment**:
+A comment on lines picked in the Diff panel, or the lines alone (Quote), waiting as a chip in the composer. Comments on
+any number of files and Diff sources go with the next message, each as a `<review_comment>` block after the operator's
+words.
 
 **Queued message**:
-A message the operator sent while the Session's run was going. It waits as a card on the composer's top edge, Queued,
-and goes out when the run ends; after a Stop it is On hold until Send now. Its icons are Send now, which stops the run
-and sends it, Take back, which puts it back in the box with its files, and Delete. A Session holds one at a time.
+A message the operator queued while the Session's run was going. The queue holds any number, in order, on the
+composer's top edge; over three it folds to two and "Show all N queued". The oldest goes out when a run ends done. After
+a Stop, a pause, a failure or a restart that did not carry on, the whole queue is On hold until Resume, Enter in the
+empty box, or a new message. Each has Send now (steered into the running turn, or started when none goes), Edit (in the
+composer, with the Session's draft kept aside) and Remove (at once, never sent).
+
+**Steer**:
+A message the operator sends into the turn the agent is running, which reads it at its next step. Claude Code and Codex
+take it in the turn, and Cursor's run restarts with it. A command, an Approval waiting, or a turn that is ending sends
+it to the queue instead, with a note under the box saying why.
+
+**Follow-up behaviour**:
+What Enter does while the agent works: Steer (the default) or Queue. `mod+Enter` does the other. Set in Settings ›
+General › Chat and kept per browser.
+
+**Keybinding**:
+A rule that runs a command on a key press: a `key` such as `mod+shift+k`, a `command` such as `session.stop`, and an
+optional `when` clause over conditions such as `composerFocus` or `terminalFocus`. The console's defaults hold until
+the operator's `keybindings.json` in the data folder gives a command rules of its own; the last rule that matches wins.
+Settings › Keybindings lists every command.
+
+**Prompt stash**:
+Prompts the operator set aside with `mod+s`, with their files and picked elements, up to 100 per browser and never
+deleted on their own. `mod+s` in an empty box restores the only one, or opens the stash menu. An entry with files
+restores only in the Session whose folder holds them.
+
+**Prompt recall**:
+ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
+the newest empties the box. Words, skills and mentions come back; files do not.
+
+**Recent-Session switcher**:
+The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
+`.previous` is held. Tab moves, letting go opens the picked one, Escape cancels.
 
 **Session**:
 One conversation between the operator and the agent, named for its first task. It runs in one Repo on one branch, in a
@@ -664,12 +751,18 @@ The git worktree a Session in a Repo works in, under the data folder, made from 
 branch fetched from origin. Sessions on different branches work at once, and the operator's own folder is never checked
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
 the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
-opening.
+opening. Storage cleanup may remove it while the Session stays; the next run, process, Commit or Push makes it again.
 _Avoid_: checkout, working copy
 
 **Session diff**:
-What a Session worktree changes against the commit its branch forked from, committed or not, shown beside the
-conversation and followed as the agent moves to another branch. It shows only once the worktree has changes.
+What a Session's folder changes, shown in the Diff panel beside the conversation from one Diff source.
+_Avoid_: Changes panel
+
+**Diff source**:
+Where the Diff panel's changes come from. Changes: the branch against its base (the default branch on origin unless the
+operator picks another), committed or not. Uncommitted: the working tree against HEAD. A Turn: its Turn checkpoint
+against the one before; Latest turn is the newest. A Commit: one of the branch's newest 100 against its parent. The git
+sources read the Session's folder or one of its Opened Repos.
 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a
@@ -763,7 +856,7 @@ and keeps it in memory; picking a type whose server is missing installs it.
 **Access Level**:
 What the agent may do on a Connection: none, read, or read and write. The operator sets it on the Connections page or
 by asking the agent in a Session, and the Connection's server launches with it. A type allows read only when its server
-enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, or both; the
+enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, by loading only its read tools, or by more than one of these; the
 catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 
@@ -849,6 +942,42 @@ reclaimable, and holds and pauses runs while it rebuilds. `ops-console doctor` s
 **Doctor**:
 `ops-console doctor`, which checks the Service manager, the data folder, the database, the free disk and the daemon's
 port, and offers repairs.
+
+**Service environment**:
+`service.env` in the data folder: `KEY=VALUE` lines the daemon adds to its environment at each start. It cannot set
+`PATH` or the console's own variables, and it survives updates and `uninstall`.
+_Avoid_: env file, dotenv
+
+**Memory protection**:
+The systemd drop-ins `ops-console service protect` writes on Linux so the OOM killer ends agents, MCP servers and
+terminals before the daemon. The daemon raises what it starts to `oom_score_adj` 300.
+
+**Background activity**:
+The profile (Balanced, Performance, Battery saver, or Custom after Advanced changes) that sets how often the daemon
+fetches Repos open in a browser and checks agent providers, and whether it pauses them while the machine is locked, in
+Low Power Mode or on battery.
+_Avoid_: power mode, energy profile
+
+**Visibility lease**:
+A browser tab's claim, renewed every 75 seconds while it is visible, that it shows some Repos. The background Git fetch
+fetches only Repos under a live lease.
+
+**Trace file**:
+`traces/daemon.trace.ndjson` in the data folder and its rotated copies: every Trace span, one per line, which
+`ops-console trace summary` reads.
+
+**Storage cleanup**:
+The daemon's sweep, at start, hourly, on a settings change and on Delete now, that removes Session worktrees and folders
+of Sessions without a Repo by the Worktree cleanup rules, and rotated logs by Logs retention. It never deletes a branch.
+_Avoid_: garbage collection, prune
+
+**Worktree cleanup rules**:
+Inactive, Settled, Merged, Unchanged and Delete worktrees with deleted Sessions, with the Keep worktrees with local
+changes mode. Set in Settings › Worktrees; each Repo inherits them, turns them off or sets its own.
+
+**Orphan worktree**:
+A folder among the data folder's Session worktrees, or Sessions without a Repo, that no Session names. Delete now lists
+it and never removes it.
 
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped
@@ -944,6 +1073,19 @@ _Avoid_: local client, admin
 A browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route (`lan` or
 `tailscale`). It expires after 30 days unused, and Revoke ends it at once.
 _Avoid_: remote client, guest
+
+**Require approval for new devices**:
+The Remote access setting, off by default, under which a device that pairs waits as a Pending device until someone at
+the console's machine approves it.
+
+**Pending device**:
+A Paired device waiting for approval. It may only read whether it got in, or cancel. Approve lets it in; Deny, Cancel
+or 10 minutes without approval remove it, and it must pair again.
+_Avoid_: unapproved device, guest
+
+**Verification code**:
+The 8-character code (`K7QF-M2XP`) made from a Device token that both the Pending device and the console's machine
+show. The operator approves only when the two match. `ops-console devices approve` takes it in place of the id.
 
 **Pairing code**:
 The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of

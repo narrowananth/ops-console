@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -20,34 +21,17 @@ const repo = (id: string, name: string, sessionCount = 0) => ({
   session_count: sessionCount,
 });
 
-const session = (id: string, repoId: string, title: string, state = 'idle', branch = 'main') => ({
-  id,
-  kind: 'repo',
-  title,
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: repoId,
-  branch,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [] as { number: number; url: string; branch: string }[],
-  alert_id: null,
-  state,
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-});
+const session = (id: string, repoId: string, title: string, state: FakeSession['state'] = 'idle', branch = 'main') =>
+  fakeSession({
+    id,
+    title,
+    repo_id: repoId,
+    branch,
+    pull_requests: [] as { number: number; url: string; branch: string }[],
+    state,
+    created_at: NOW,
+    last_active_at: NOW,
+  });
 
 const repoRoutes = async (page: Page, repos: ReturnType<typeof repo>[], sessions: ReturnType<typeof session>[]) => {
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: repos, meta: { next_cursor: null } } }));
@@ -321,7 +305,7 @@ test('removing a Repo with Sessions asks whether to keep or delete them', async 
 });
 
 test('Stop ends a run waiting on the operator, and Delete waits until it has', async ({ page }) => {
-  let state = 'waiting_input';
+  let state: FakeSession['state'] = 'waiting_input';
   const stops: string[] = [];
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
@@ -432,7 +416,7 @@ test('every message the operator sent copies; the last one edits, reverts the fi
         data: {
           message_id: 'm3',
           reverted: { files: ['src/engage.ts'], insertions: 4, deletions: 2 },
-          revert_error: null,
+          unrestored: [],
         },
       },
     });
@@ -441,14 +425,14 @@ test('every message the operator sent copies; the last one edits, reverts the fi
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await expect(mine).toHaveCount(2);
-  await expect(mine.first().getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await expect(mine.first().getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await mine.first().hover();
   await mine.first().getByRole('button', { name: 'Copy message' }).click();
   await expect(mine.first().getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('hello');
 
   await mine.last().hover();
-  await mine.last().getByRole('button', { name: 'Edit' }).click();
+  await mine.last().getByRole('button', { name: 'Edit', exact: true }).click();
   const box = mine.last().getByRole('textbox', { name: 'Edit message' });
   await expect(box).toHaveText('explain the engage platform integration');
   await box.fill('explain the engage webhook only');
@@ -507,14 +491,14 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
     edits.push(route.request().postDataJSON());
     return route.fulfill({
       status: 202,
-      json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, revert_error: null } },
+      json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, unrestored: [] } },
     });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await mine.hover();
-  await mine.getByRole('button', { name: 'Edit from here' }).click();
+  await mine.getByRole('button', { name: 'Edit', exact: true }).click();
   const box = mine.getByRole('textbox', { name: 'Edit message' });
   // The file sits in the words as a chip; the list of paths the agent read is not text to edit.
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
@@ -604,7 +588,7 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted = 'u2';
     return route.fulfill({
-      json: { data: { reverted: { files: ['src/engage.ts'], insertions: 3, deletions: 9 }, revert_error: null } },
+      json: { data: { reverted: { files: ['src/engage.ts'], insertions: 3, deletions: 9 }, unrestored: [] } },
     });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
@@ -617,9 +601,9 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete this prompt?' });
-  await expect(dialog).toContainText(
-    "Deletes this prompt and the agent's reply after it. Files the agent edited since are put back.",
-  );
+  await expect(dialog).toContainText("Deletes this prompt and the agent's reply after it.");
+  // No checkpoint list answers here: Revert files too is off, and the daemon decides as before.
+  await expect(dialog.getByRole('checkbox', { name: /Revert files too/ })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Delete' }).click();
 
   await expect(mine).toHaveCount(1);
@@ -1059,8 +1043,6 @@ test('a file chip opens the file over the page, in the message box and in the co
 
   const message = page.getByRole('listitem', { name: 'Your message' });
   await expect(message).toContainText('see');
-  // A branch that changes nothing has no Diff button.
-  await expect(page.getByRole('button', { name: /^Diff/ })).toHaveCount(0);
   await message.getByRole('button', { name: 'trace.log' }).click();
   const viewer = page.getByRole('dialog', { name: 'trace.log' });
   await expect(viewer).toContainText('TypeError: boom');
@@ -1262,145 +1244,6 @@ test('a Session opens at its newest message', async ({ page }) => {
   await expect(marks.nth(39)).not.toHaveAttribute('aria-current', 'location');
 });
 
-/** A daemon that keeps the queued message as the real one does: Stop holds it, Send now stops a run and sends it. */
-async function routeQueue(page: Page) {
-  const daemonState: { state: string; queued: string | null; sent: string[]; stops: number } = {
-    state: 'working',
-    queued: null,
-    sent: [],
-    stops: 0,
-  };
-  await page.route('**/api/repos', (route) =>
-    route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
-  );
-  await page.route(/\/api\/sessions\?kind=repo/, (route) =>
-    route.fulfill({
-      json: {
-        data: [
-          {
-            ...session('s1', 'r1', 'engage platform', daemonState.state),
-            queued_message: daemonState.queued,
-          },
-        ],
-      },
-    }),
-  );
-  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1/queue', (route) => {
-    const method = route.request().method();
-    if (method === 'PUT') {
-      daemonState.queued = route.request().postDataJSON().text;
-      return route.fulfill({ json: { data: { queued: true } } });
-    }
-    daemonState.queued = null;
-    return route.fulfill({ status: 204 });
-  });
-  await page.route('**/api/sessions/s1/stop', (route) => {
-    daemonState.state = 'idle';
-    daemonState.stops++;
-    return route.fulfill({ status: 204 });
-  });
-  await page.route('**/api/sessions/s1/queue/send', (route) => {
-    if (daemonState.queued !== null) daemonState.sent.push(daemonState.queued);
-    daemonState.queued = null;
-    daemonState.state = 'working';
-    return route.fulfill({ status: 204 });
-  });
-  return daemonState;
-}
-
-test('a queued message waits through Stop, and Send now sends it', async ({ page }) => {
-  const daemonState = await routeQueue(page);
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await expect(box).toBeEnabled();
-  await box.fill('also add a test');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toContainText('also add a test');
-  await expect(box).toHaveText('');
-  expect(daemonState.sent).toEqual([]);
-
-  // Stop ends the run and holds the message: stopping must not start the next run by itself.
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'On hold' })).toContainText('also add a test');
-  await page.waitForTimeout(500);
-  expect(daemonState.sent).toEqual([]);
-
-  await page.getByRole('button', { name: 'Send now' }).click();
-  await expect.poll(() => daemonState.sent).toEqual(['also add a test']);
-  await expect(page.getByRole('status').filter({ hasText: 'On hold' })).toHaveCount(0);
-});
-
-test('Send now sends the queued message of a run that is going, and Take back puts it in the box', async ({ page }) => {
-  const daemonState = await routeQueue(page);
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.fill('do it now');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  await page.getByRole('button', { name: 'Send now' }).click();
-  await expect.poll(() => daemonState.sent).toEqual(['do it now']);
-
-  daemonState.state = 'working';
-  await box.fill('never mind this');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toContainText('never mind this');
-  await page.getByRole('button', { name: 'Take back' }).click();
-  await expect(box).toHaveText('never mind this');
-  await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toHaveCount(0);
-});
-
-test('a queued message is a card on the composer: two lines with More, its skill as a chip, and icon buttons', async ({
-  page,
-}) => {
-  const daemonState = await routeQueue(page);
-  daemonState.queued = `$pr ${'also check the guest cart total when shipping is missing. '.repeat(8)}`;
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const note = page.getByRole('status').filter({ hasText: 'Queued' });
-  await expect(note).toContainText('Sends when the run ends');
-  await expect(note.getByTitle('$pr')).toBeVisible();
-  // Icon-only buttons, named for screen readers and tests, with the action in the tip.
-  for (const name of ['Send now', 'Take back', 'Delete']) {
-    await expect(note.getByRole('button', { name, exact: true })).toHaveText('');
-  }
-  await expect(note.getByRole('button', { name: 'Take back' })).toHaveAttribute('title', /^Take back to edit/);
-  const more = note.getByRole('button', { name: 'More' });
-  await expect(more).toHaveAttribute('aria-expanded', 'false');
-  await more.click();
-  await expect(note.getByRole('button', { name: 'Less' })).toHaveAttribute('aria-expanded', 'true');
-});
-
-test('a queued message shows the operator’s words and file chips, and Take back brings it back without the file list', async ({
-  page,
-}) => {
-  const NAME = 'Screenshot 2026-11-28 at 9.44.33 PM.png';
-  const PATH = '/Users/example/Library/Application Support/ops-console/attachments/s1/0f0b64c6.png';
-  const stored = `[📎 ${NAME}] also need to add this\n\nAttached files (open each with the Read tool):\n- ${NAME}: ${PATH} (image/png, 20 KB)`;
-  const daemonState = await routeQueue(page);
-  daemonState.queued = stored;
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const note = page.getByRole('status').filter({ hasText: 'Queued' });
-  await expect(note).toContainText('also need to add this');
-  await expect(note.getByTitle(NAME)).toBeVisible();
-  // The list of paths the console appended is not shown.
-  await expect(note).not.toContainText('Attached files');
-  await expect(note).not.toContainText('/Users/example');
-
-  await page.getByRole('button', { name: 'Take back' }).click();
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await expect(box.getByRole('group', { name: `Attached file ${NAME}` })).toBeVisible();
-  await expect(box).toContainText('also need to add this');
-  await expect(box).not.toContainText('Attached files');
-  await expect(box).not.toContainText('/Users/example');
-
-  // Sent again, the file goes with it exactly as it did.
-  await page.getByRole('button', { name: 'Queue' }).click();
-  await expect.poll(() => daemonState.queued).toBe(stored);
-});
-
 test('Scroll to end shows when scrolled up and jumps to the newest message', async ({ page }) => {
   const said = (n: number) => ({
     id: `m${n}`,
@@ -1438,7 +1281,7 @@ test("the Diff panel shows the Session's branch and its files, folds them and re
     route.fulfill({ json: { data: [session('s1', 'r1', 'engage platform', 'idle', 'fix/login')] } }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1/diff', (route) =>
+  await page.route(/\/api\/sessions\/s1\/diff(\?|$)/, (route) =>
     route.fulfill({
       json: {
         data: {
@@ -1484,18 +1327,20 @@ test("the Diff panel shows the Session's branch and its files, folds them and re
 
   // The Session card follows the branch checked out now, not the one the Session started on.
   await expect(page.getByRole('complementary', { name: 'Session' })).toContainText('fix/login');
-  const toggle = page.getByRole('complementary', { name: 'Session' }).getByRole('button', { name: /^Changes/ });
+  const toggle = page.getByRole('complementary', { name: 'Session' }).getByRole('button', { name: /^Diff/ });
   await expect(toggle).toContainText('+3 −1');
   await toggle.click();
 
   const panel = page.getByRole('complementary', { name: 'Diff' });
-  await expect(panel).toContainText('fix/login → origin/main');
-  await expect(panel.getByRole('button', { name: /, (modified|added)$/ })).toHaveCount(2);
+  await expect(panel).toContainText('fix/login →');
+  await expect(panel.getByRole('button', { name: /^Open .*, (modified|added), in the editor$/ })).toHaveCount(2);
+  // Files start collapsed (Settings › Diffs); Expand all files opens them.
+  await panel.getByRole('button', { name: 'Expand all files' }).click();
   await expect(panel.getByText('const backoff = 200;')).toBeVisible();
-  await panel.getByRole('button', { name: 'src/auth/login.ts, modified' }).click();
+  await panel.getByRole('button', { name: 'Collapse src/auth/login.ts' }).click();
   await expect(panel.getByText('const backoff = 200;')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Split' }).click();
-  await expect(panel.getByRole('button', { name: 'Unified' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
 
   const handle = page.getByRole('separator', { name: 'Resize the diff panel' });
   const before = Number(await handle.getAttribute('aria-valuenow'));
@@ -1601,9 +1446,7 @@ test('a finished response has Copy and Fork from this response; Fork opens the n
   expect(forked).toBe('POST');
 });
 
-test('a Session that has edited nothing shows no Diff button or panel, even while the panel is open for another', async ({
-  page,
-}) => {
+test('a Session that has edited nothing opens the Diff panel on No net changes', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ops-console:workspace.session-diff-open', 'true'));
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
@@ -1612,14 +1455,13 @@ test('a Session that has edited nothing shows no Diff button or panel, even whil
     route.fulfill({ json: { data: [session('s1', 'r1', 'fresh start', 'idle', 'main')] } }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1/diff', (route) =>
+  await page.route(/\/api\/sessions\/s1\/diff(\?|$)/, (route) =>
     route.fulfill({ json: { data: { branch: 'main', base: null, additions: 0, deletions: 0, files: [] } } }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await expect(page.locator('header').getByRole('heading', { name: 'fresh start' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Diff/ })).toHaveCount(0);
-  await expect(page.getByRole('complementary', { name: 'Diff' })).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Diff' })).toContainText('No net changes in this selection.');
 });
 
 test('a Session row keeps its Repo chip and state apart, even for a long Repo name', async ({ page }) => {
@@ -1909,95 +1751,6 @@ test('an old /workspace link opens the page and the item it named', async ({ pag
   await page.goto(`${daemon.url}/workspace`);
   await expect(page).toHaveURL(/\/sessions$/);
   await expect(page.getByText('Pick a Session, or start one on a branch.')).toBeVisible();
-});
-
-test('Delete drops a queued message after asking: nothing is sent, nothing comes back, what was typed since stays', async ({
-  page,
-}) => {
-  const daemonState = await routeQueue(page);
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  const box = page.getByRole('textbox', { name: 'Message' });
-  await box.fill('drop this one');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  const note = page.getByRole('status').filter({ hasText: 'Queued' });
-  await expect(note).toContainText('drop this one');
-  await box.fill('and keep this');
-
-  // Cancel leaves the message where it was.
-  await note.getByRole('button', { name: 'Delete' }).click();
-  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
-  await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(ask).toHaveCount(0);
-  await expect(note).toContainText('drop this one');
-  expect(daemonState.queued).toBe('drop this one');
-
-  await note.getByRole('button', { name: 'Delete' }).click();
-  await ask.getByRole('button', { name: 'Delete' }).click();
-  await expect(note).toHaveCount(0);
-  expect(daemonState.queued).toBeNull();
-  await expect(box).toHaveText('and keep this');
-  await page.waitForTimeout(300);
-  expect(daemonState.sent).toEqual([]);
-});
-
-test('Delete drops a message held after Stop, and it stays gone after a reload', async ({ page }) => {
-  const daemonState = await routeQueue(page);
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  await page.getByRole('textbox', { name: 'Message' }).fill('held then dropped');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  const held = page.getByRole('status').filter({ hasText: 'On hold' });
-  await expect(held).toContainText('held then dropped');
-
-  await held.getByRole('button', { name: 'Delete' }).click();
-  await page
-    .getByRole('alertdialog', { name: 'Delete the queued message?' })
-    .getByRole('button', { name: 'Delete' })
-    .click();
-  await expect(held).toHaveCount(0);
-
-  await page.reload();
-  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
-  await expect(page.getByRole('status').filter({ hasText: /Queued|On hold/ })).toHaveCount(0);
-  expect(daemonState.sent).toEqual([]);
-});
-
-test('Delete is off while Send now is sending', async ({ page }) => {
-  await routeQueue(page);
-  await page.route('**/api/sessions/s1/queue/send', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return route.fulfill({ status: 204 });
-  });
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  await page.getByRole('textbox', { name: 'Message' }).fill('on its way');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  const note = page.getByRole('status').filter({ hasText: 'Queued' });
-  await note.getByRole('button', { name: 'Send now' }).click();
-  await expect(note.getByRole('button', { name: 'Delete' })).toBeDisabled();
-});
-
-test('when the daemon refuses Delete, the question says why and the message stays', async ({ page }) => {
-  const daemonState = await routeQueue(page);
-  await page.route('**/api/sessions/s1/queue', (route) =>
-    route.request().method() === 'DELETE'
-      ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'could not clear it' } } })
-      : route.fallback(),
-  );
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-
-  await page.getByRole('textbox', { name: 'Message' }).fill('stuck message');
-  await page.getByRole('button', { name: 'Queue' }).click();
-  const note = page.getByRole('status').filter({ hasText: 'Queued' });
-  await note.getByRole('button', { name: 'Delete' }).click();
-  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
-  await ask.getByRole('button', { name: 'Delete' }).click();
-  await expect(ask).toContainText('could not clear it');
-  await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(note).toContainText('stuck message');
-  expect(daemonState.queued).toBe('stuck message');
 });
 
 /** Two Sessions of one Repo, the first holding a message sent with a file and a skill, and a daemon that keeps the file. */

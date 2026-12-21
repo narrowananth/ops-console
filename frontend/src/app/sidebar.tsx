@@ -30,6 +30,7 @@ import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
+import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
 
 function Logo({ size = 28 }: { size?: number }) {
@@ -370,7 +371,9 @@ export function Sidebar() {
     'sidebar.toggle',
     narrow
       ? null
-      : () => {
+      : (event) => {
+          // Ctrl+B in a terminal is tmux's prefix: the terminal keeps it. Cmd+B still works on macOS.
+          if (event.ctrlKey && document.activeElement?.closest('.xterm')) return false;
           toggleCollapsed();
           setTip(null);
         },
@@ -413,6 +416,7 @@ export function Sidebar() {
       <div className="flex flex-none flex-col gap-3 p-3.5">
         <ResourceNotice collapsed={collapsed} />
         <RunningTasks collapsed={collapsed} />
+        {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
         <SidebarUsage collapsed={collapsed} />
         <RemoteChip collapsed={collapsed} />
@@ -470,7 +474,7 @@ export function Sidebar() {
 }
 
 /**
- * Remote access at a glance, opening its Settings tab: on this machine while it is on, "Remote access on · 2 devices";
+ * Remote access at a glance, opening its Settings tab: on this machine while it is on, "Remote access on · 2 devices · 1 waiting";
  * on a Paired device, the machine it reaches with a Remote chip.
  */
 function RemoteChip({ collapsed }: { collapsed: boolean }) {
@@ -478,7 +482,10 @@ function RemoteChip({ collapsed }: { collapsed: boolean }) {
   const remote = remoteOrigin();
   if (!access || (!remote && access.mode === RemoteAccessMode.Off)) return null;
   const devices = access.active_devices ?? 0;
-  const text = remote ? access.machine : `Remote access on · ${devices} ${devices === 1 ? 'device' : 'devices'}`;
+  const waiting = access.pending_devices ?? 0;
+  const text = remote
+    ? access.machine
+    : `Remote access on · ${devices} ${devices === 1 ? 'device' : 'devices'}${waiting > 0 ? ` · ${waiting} waiting` : ''}`;
   return (
     <NavLink
       to={settingsTabPath('remote')}

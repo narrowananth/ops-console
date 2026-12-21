@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -306,34 +307,16 @@ test('before the browser is asked, the status says so, and a test asks once and 
 const NOW = new Date().toISOString();
 
 /** Session s1 in Repo r1, as the lists send it. */
-const SESSION = {
-  id: 's1',
-  kind: 'repo',
+const SESSION = fakeSession({
   title: 'Fix the cart',
   model: 'claude-sonnet-5-5',
   effort: 'high',
   access_mode: 'supervised',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
   branch: 'fix/cart',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
   state: 'working',
-  last_message_preview: null,
-  last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-};
+});
 
 /** The agent run of Session s1, going, with `health`. */
 const runOf = (health: string, reason: string) => ({

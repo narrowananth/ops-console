@@ -1,4 +1,4 @@
-import { ErrorCode, UpdateStatus } from '@ops-console/shared';
+import { ErrorCode, PairedDeviceState, UpdateStatus } from '@ops-console/shared';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
@@ -7,8 +7,12 @@ import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
 import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
+import { useRemoteAccess } from '../lib/remote-queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
+import { useDiffColors } from '../workspace/diff-settings';
+import { CrashBoundary } from './crash-screen';
 import { Shell } from './shell';
 import { type Theme, useUi } from './ui-store';
 
@@ -65,6 +69,7 @@ function Gate() {
   const pairing = useMatch('/pair');
   const sessionWindow = useMatch(SESSION_WINDOW);
   const sendingAway = useSendAwayFromSessionWindow();
+  const remote = useRemoteAccess();
   useReloadOnNewVersion(health.data?.data.version);
   // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
   if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
@@ -99,6 +104,11 @@ function Gate() {
         The console daemon is not running. Run <code>ops-console start</code>.
       </Panel>
     );
+  }
+  // A device that paired while approval is required waits here, and calls nothing else until it is let in.
+  if (remote.isPending && remoteOrigin()) return <Empty>Connecting to {machineName()}…</Empty>;
+  if (remoteOrigin() && remote.data?.device?.state === PairedDeviceState.Pending) {
+    return <WaitingForApproval access={remote.data} error={remote.error} />;
   }
   if (browserWindow?.params.sessionId && browserWindow.params.tabId) {
     return (
@@ -143,13 +153,16 @@ const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-
 
 export function App() {
   const theme = useUi((state) => state.theme);
+  useDiffColors();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
-      <Gate />
+      <CrashBoundary>
+        <Gate />
+      </CrashBoundary>
       <TipLayer />
     </div>
   );

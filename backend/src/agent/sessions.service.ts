@@ -33,7 +33,7 @@ import { SettingsService } from '../settings/settings.service';
 import { supportsOf } from './drivers/agent-driver';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
-import { SessionKinds } from './session-kinds';
+import { type RemoveOptions, SessionKinds } from './session-kinds';
 
 const SESSION_DEFAULTS_KEY = 'session_defaults';
 export const NEW_SESSION_TITLE = 'New session';
@@ -431,6 +431,33 @@ export class SessionsService {
     });
   }
 
+  /**
+   * Moves a Queued message before another, or to the end when `beforeId` is null; the queue is numbered again in its
+   * new order. 404 when either has left the queue.
+   */
+  moveQueued(id: string, messageId: string, beforeId: string | null): void {
+    this.store.write((tx, emit) => {
+      const order = tx
+        .select({ id: queuedMessages.id })
+        .from(queuedMessages)
+        .where(eq(queuedMessages.sessionId, id))
+        .orderBy(asc(queuedMessages.position), asc(queuedMessages.createdAt))
+        .all()
+        .map((one) => one.id);
+      if (!order.includes(messageId) || (beforeId !== null && !order.includes(beforeId)))
+        throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+      // Before itself is where it is.
+      if (beforeId === messageId) return;
+      const rest = order.filter((one) => one !== messageId);
+      const at = beforeId === null ? rest.length : rest.indexOf(beforeId);
+      rest.splice(at, 0, messageId);
+      for (const [position, one] of rest.entries())
+        tx.update(queuedMessages).set({ position }).where(eq(queuedMessages.id, one)).run();
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+    });
+  }
+
   /** Takes a Queued message out of the queue; the one taken, or null when it was not there. */
   dequeue(id: string, messageId: string): QueuedMessage | null {
     return this.store.write((tx, emit) => {
@@ -595,13 +622,13 @@ export class SessionsService {
   }
 
   /** Action Log rows and Approvals lose their `session_id`; the transcript is deleted by a listener. */
-  remove(id: string): void {
+  remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
-      ?.removed?.(row)
+      ?.removed?.(row, options)
       .catch(() => {});
     for (const listener of this.removedListeners) void Promise.resolve(listener(id, row)).catch(() => {});
   }

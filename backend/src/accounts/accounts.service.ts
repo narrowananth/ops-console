@@ -2,6 +2,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
+  type AccountEndpointPut,
   type AccountSettings,
   AGENT_NAME,
   Agent,
@@ -21,7 +22,7 @@ import {
   SwitchReason,
   type UsageRead,
 } from '@ops-console/shared';
-import { asc, eq, max } from 'drizzle-orm';
+import { asc, eq, isNotNull, max } from 'drizzle-orm';
 import { z } from 'zod';
 import { modelsOf } from '../agent/drivers/agent-driver';
 import { RunRegistry } from '../agent/runs';
@@ -49,7 +50,14 @@ import { type AccountUsage, effectivePct, formatNumber, freeAt, smartRank, usedU
 import { USAGE_SOURCE, USAGE_TIMEOUT_MS, type UsageReading, type UsageSource, usageFailure } from './usage-source';
 
 /** `PATCH /agent-accounts/:id`: what the operator may change on an account. */
-export type AccountPatch = { enabled?: boolean; program?: string | null; check_timeout_s?: number | null };
+export type AccountPatch = {
+  enabled?: boolean;
+  display_name?: string | null;
+  accent_color?: string | null;
+  launch_args?: string | null;
+  program?: string | null;
+  check_timeout_s?: number | null;
+};
 
 const AGENT_ACCOUNTS = 'agent_accounts';
 
@@ -159,6 +167,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly logger = new Logger('accounts');
   /** Sign-ins waiting on the operator, by account id. */
   private readonly logins = new Map<string, Login>();
+  /** Why a new account's sign-in failed, while its removal runs: the `account.removed` event carries it. */
+  private readonly removalReasons = new Map<string, string>();
   private usageTimer: NodeJS.Timeout | undefined;
   /** Usage reads waiting or going. Reads run one at a time, in the order asked. */
   private reads = 0;
@@ -205,7 +215,24 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   onApplicationBootstrap(): void {
     this.startup.add('first usage read', () => this.pollUsage(true));
-    this.usageTimer = setInterval(() => void this.pollUsage(true), USAGE_POLL_MS);
+    this.armUsagePolls();
+  }
+
+  /** How often the scheduled usage and sign-in reads run, and whether one is skipped: Background activity's to set. */
+  private usagePolling: { everyMs: number; paused: () => boolean } = { everyMs: USAGE_POLL_MS, paused: () => false };
+
+  /** Sets the provider check interval and the pause; the next scheduled read waits the new interval. */
+  setUsagePolling(everyMs: number, paused: () => boolean): void {
+    const changed = everyMs !== this.usagePolling.everyMs;
+    this.usagePolling = { everyMs, paused };
+    if (changed && this.usageTimer !== undefined) this.armUsagePolls();
+  }
+
+  private armUsagePolls(): void {
+    clearInterval(this.usageTimer);
+    this.usageTimer = setInterval(() => {
+      if (!this.usagePolling.paused()) void this.pollUsage(true);
+    }, this.usagePolling.everyMs);
     this.usageTimer.unref();
   }
 
@@ -229,6 +256,18 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** The account, or `null` once it is removed. */
   find(id: string): AccountRow | null {
     return this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get() ?? null;
+  }
+
+  /** The accounts on a Custom endpoint: each serves only the runs started on it. */
+  onEndpoints(): Set<string> {
+    return new Set(
+      this.store.db
+        .select({ id: claudeAccounts.id })
+        .from(claudeAccounts)
+        .where(isNotNull(claudeAccounts.endpointBaseUrl))
+        .all()
+        .map((row) => row.id),
+    );
   }
 
   get(id: string): AccountRow {
@@ -608,18 +647,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }
     // A cancel deletes through `cancelLogin`, and a turned-down code starts a new link through `submitCode`. A
     // sign-in the operator declined, or that failed or timed out, ends here.
-    if (failure && !login.abort.signal.aborted && !login.codeSent) await this.discardIfNew(account.id);
+    if (failure && !login.abort.signal.aborted && !login.codeSent) await this.discardIfNew(account.id, failure.message);
     return failure;
   }
 
   /** Deletes an account that was added but never signed in, so an abandoned sign-in leaves no row behind. */
-  private async discardIfNew(id: string): Promise<void> {
+  private async discardIfNew(id: string, reason?: string): Promise<void> {
     const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
     if (!row || row.signedIn || row.email !== null || row.label !== NEW_ACCOUNT_LABEL) return;
+    if (reason !== undefined) this.removalReasons.set(id, reason);
     try {
       await this.remove(id);
     } catch (error) {
       this.logger.warn(`removing "${row.label}" failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.removalReasons.delete(id);
     }
   }
 
@@ -630,6 +672,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   async check(id: string, readAfter = true): Promise<ClaudeAccount> {
     const before = this.get(id);
+    if (before.endpointBaseUrl !== null) return this.checkEndpoint(before);
     if (this.signIns.handles(before.agent)) return this.checkAgent(before);
     const status = await this.claude.authStatus(this.configDir(before), await this.claudeRun(before));
     const same = (a: string | null, b: string | null) =>
@@ -752,10 +795,45 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.one(before.id);
   }
 
+  /**
+   * An account with a Custom endpoint is signed in by it: its runs reach that API through the Console relay, with the
+   * endpoint's key, and no sign-in of the provider's is read. Its usage is not read either: the endpoint names none.
+   */
+  private checkEndpoint(before: AccountRow): ClaudeAccount {
+    this.store.write((tx, emit) => {
+      const row = tx
+        .update(claudeAccounts)
+        .set({ signedIn: true, plan: 'Custom endpoint', lastCheckedAt: nowIso })
+        .where(eq(claudeAccounts.id, before.id))
+        .returning()
+        .get();
+      if (row) this.emitUpdated(emit, row);
+    });
+    this.settleActive(before.id, true);
+    if (!before.signedIn) this.autoSwitch();
+    return this.one(before.id);
+  }
+
+  /** Sets the account's Custom endpoint; the account is then signed in by it. */
+  async putEndpoint(id: string, input: AccountEndpointPut): Promise<ClaudeAccount> {
+    await this.accountSettings.putEndpoint(this.get(id), input);
+    return this.check(id);
+  }
+
+  /** Clears the account's Custom endpoint; its own sign-in, if any, is read again. */
+  async dropEndpoint(id: string): Promise<ClaudeAccount> {
+    const account = this.get(id);
+    if (account.endpointBaseUrl === null)
+      throw new ApiError(404, ErrorCode.NotFound, `${account.label} has no Custom endpoint`);
+    await this.accountSettings.dropEndpoint(account);
+    if (account.configDir === null && !this.signIns.handles(account.agent)) return this.one(id);
+    return this.check(id).catch(() => this.one(id));
+  }
+
   /** Refreshes each signed-in account the console signs in itself whose tokens near their end; one failing skips. */
   private async refreshAgentSignIns(): Promise<void> {
     for (const row of this.allRows()) {
-      if (!row.signedIn || !this.signIns.handles(row.agent)) continue;
+      if (!row.signedIn || !this.signIns.handles(row.agent) || row.endpointBaseUrl !== null) continue;
       await this.checkAgent(row).catch((error: unknown) => {
         this.logger.debug(
           `sign-in of "${row.label}" not checked: ${error instanceof Error ? error.message : String(error)}`,
@@ -801,6 +879,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   async patch(id: string, body: AccountPatch): Promise<ClaudeAccount> {
     const account = this.get(id);
     if (body.program !== undefined) await this.accountSettings.setProgram(account, body.program);
+    if (body.launch_args !== undefined) this.accountSettings.setLaunchArgs(account, body.launch_args);
+    if (body.display_name !== undefined || body.accent_color !== undefined) {
+      this.accountSettings.setIdentity(account, { displayName: body.display_name, accentColor: body.accent_color });
+    }
     if (body.check_timeout_s !== undefined) this.accountSettings.setCheckTimeout(account, body.check_timeout_s);
     if (body.enabled !== undefined) return this.setEnabled(id, body.enabled);
     this.emitCurrent(id);
@@ -960,7 +1042,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     let asked = 0;
     let held = 0;
     const picked = (id: string) => only === null || (typeof only === 'string' ? id === only : only.has(id));
-    const rows = this.rows(Agent.Claude).filter((row) => row.signedIn && row.configDir !== null && picked(row.id));
+    // An account on a Custom endpoint has no Anthropic usage to read.
+    const rows = this.rows(Agent.Claude).filter(
+      (row) => row.signedIn && row.configDir !== null && row.endpointBaseUrl === null && picked(row.id),
+    );
     for (const row of rows) {
       if (this.runs.onAccount(row.id)) continue;
       if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
@@ -1197,7 +1282,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
             .values({ id, agent: account.agent, email: account.email, label: account.label, removedAt: nowIso })
             .run();
         }
-        emit('account.removed', { account_id: id });
+        emit('account.removed', { account_id: id, reason: this.removalReasons.get(id) ?? null });
       });
       await this.signIns.drop(account.agent, id);
       await rm(this.configDir(account), { recursive: true, force: true });
@@ -1232,7 +1317,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           .values({ id, email: account.email, label: account.label, removedAt: nowIso })
           .run();
       }
-      emit('account.removed', { account_id: id });
+      emit('account.removed', { account_id: id, reason: this.removalReasons.get(id) ?? null });
     });
     await rm(this.configDir(account), { recursive: true, force: true });
   }

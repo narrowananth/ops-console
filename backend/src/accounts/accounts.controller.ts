@@ -3,6 +3,7 @@ import {
   AGENT_MODELS,
   Agent,
   type AgentModel,
+  accountEndpointPutSchema,
   accountModelsPutSchema,
   accountPatchSchema,
   accountVariableNameSchema,
@@ -144,6 +145,22 @@ export class AccountsController {
     const { id, name } = parseInput(variableParams, params, 'params');
     await this.settings.deleteVariable(this.accounts.get(id), name);
     this.accounts.settingsChanged(id);
+  }
+
+  /** Sets the account's Custom endpoint, which its runs reach through the Console relay; a typed key goes to the Keychain. */
+  @Put(':id/endpoint')
+  @TakesSecret(['api_key'])
+  @HttpCode(200)
+  async putEndpoint(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
+    const { id } = parseInput(idParams, params, 'params');
+    return { data: await this.accounts.putEndpoint(id, parseInput(accountEndpointPutSchema, body, 'body')) };
+  }
+
+  /** Clears the account's Custom endpoint and deletes its key. */
+  @Delete(':id/endpoint')
+  @HttpCode(200)
+  async dropEndpoint(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
+    return { data: await this.accounts.dropEndpoint(parseInput(idParams, params, 'params').id) };
   }
 
   /** Replaces the account's Custom models. */

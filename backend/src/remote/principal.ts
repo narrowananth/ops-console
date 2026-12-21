@@ -6,10 +6,15 @@ export type DeviceIdentity = { id: string; name: string; scopes: readonly Scope[
 
 /**
  * Who a request comes from. Trust follows the listener the request reached, never its address (ADR 0003): a request on
- * the daemon's own port with the session token is a Loopback client; one on the Remote port is a Paired device, or
- * nobody yet on the routes that pair.
+ * the daemon's own port with the session token is a Loopback client; one on the Remote port is a Paired device, one
+ * waiting for approval, or nobody yet on the routes that pair.
  */
-export type Principal = { kind: 'loopback' } | { kind: 'device'; device: DeviceIdentity } | { kind: 'pairing' };
+export type Principal =
+  | { kind: 'loopback' }
+  | { kind: 'device'; device: DeviceIdentity }
+  // Paired while approval is required, not yet approved: it may only learn whether it has been, or cancel.
+  | { kind: 'pending'; device: DeviceIdentity }
+  | { kind: 'pairing' };
 
 const remoteRequests = new WeakSet<IncomingMessage>();
 const principals = new WeakMap<IncomingMessage, Principal>();

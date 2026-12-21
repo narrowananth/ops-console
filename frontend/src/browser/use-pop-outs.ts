@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { desktopBridge } from '../lib/desktop';
 
 const WINDOW_FEATURES = 'popup=yes,width=1280,height=860';
 const CLOSED_CHECK_MS = 500;
@@ -38,7 +39,15 @@ export function usePopOuts(prefix: string) {
     [prefix],
   );
 
-  const show = useCallback((key: string) => windows.current.get(key)?.focus(), []);
+  // A window's focus() from its opener may not raise it; the Desktop app brings its own window to the front.
+  const show = useCallback(
+    (key: string) => {
+      const reveal = desktopBridge()?.revealWindow;
+      if (reveal) reveal(`${prefix}${key}`);
+      else windows.current.get(key)?.focus();
+    },
+    [prefix],
+  );
 
   const bringBack = useCallback((key: string) => {
     windows.current.get(key)?.close();

@@ -14,17 +14,20 @@ import { useScopes } from '../lib/remote-queries';
 import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
+import { AboutPane } from './about-pane';
 import { ArchivePane } from './archive-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
+import { DiffsPane } from './diffs-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
+import { WorktreesPane } from './worktrees-pane';
 
 /** Tabs whose changes need the `settings` Scope on a Paired device. General stays open: its display, alerts and chime are this browser's own. */
-const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'privacy', 'text', 'keybindings'];
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'privacy', 'text', 'keybindings', 'worktrees'];
 
 /** The address parts a tab can carry; moving to another tab drops all of them. */
 const PARTS = ['run', 'view', 'class', 'account', 'type', 'source', 'range', ...FILTER_KEYS] as const;
@@ -170,11 +173,14 @@ export function SettingsPage() {
             {tab === 'general' && <GeneralPane />}
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
+            {tab === 'diffs' && <DiffsPane />}
             {tab === 'archive' && <ArchivePane />}
+            {tab === 'worktrees' && <WorktreesPane />}
             {tab === 'keybindings' && <KeybindingsPane />}
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
+          {tab === 'about' && <AboutPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

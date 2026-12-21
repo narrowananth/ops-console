@@ -22,10 +22,17 @@ const ROUTES: Partial<Record<Agent, (endpoints: SignInEndpoints | undefined) => 
   [Agent.Codex]: chatgptRoute,
 };
 
+/** The harness agents whose route can go to a Custom endpoint: DeepSeek, an OpenAI-compatible chat completions API. */
+const ENDPOINT_ROUTES: Partial<Record<Agent, (endpoints: SignInEndpoints) => HarnessRoute>> = {
+  [Agent.DeepSeek]: deepSeekRoute,
+};
+
 /** The route of each harness agent; its provider's address is the one its sign-in uses. */
 @Injectable()
 export class HarnessRoutes {
   private readonly routes = new Map<Agent, HarnessRoute>();
+  /** Routes to Custom endpoints, by agent and address. */
+  private readonly endpoints = new Map<string, HarnessRoute>();
 
   constructor(@Optional() @Inject(SIGN_IN_ENDPOINTS) endpoints: SignInEndpointsByAgent = {}) {
     for (const [agent, make] of Object.entries(ROUTES) as [Agent, (typeof ROUTES)[Agent]][]) {
@@ -41,5 +48,21 @@ export class HarnessRoutes {
   /** ChatGPT's Codex backend, which a Codex run's requests reach unchanged. */
   chatgpt(): ChatgptRoute {
     return this.routes.get(Agent.Codex) as ChatgptRoute;
+  }
+
+  /**
+   * The agent's route to an account's Custom endpoint in place of its provider's address; `null` for an agent whose
+   * provider has no API such an endpoint could stand in for (`ENDPOINT_AGENTS`).
+   */
+  atEndpoint(agent: Agent, baseUrl: string): HarnessRoute | null {
+    const make = ENDPOINT_ROUTES[agent];
+    if (!make) return null;
+    const key = `${agent} ${baseUrl}`;
+    let route = this.endpoints.get(key);
+    if (!route) {
+      route = make({ baseUrl });
+      this.endpoints.set(key, route);
+    }
+    return route;
   }
 }

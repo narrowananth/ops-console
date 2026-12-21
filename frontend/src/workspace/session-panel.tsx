@@ -569,6 +569,21 @@ export function SessionPanel({
                   {terminalsRunning}
                 </span>
               )}
+              {hasBrowser && (
+                <Row
+                  icon={<DiffIcon />}
+                  onClick={() => onOpen('diff')}
+                  title="The Diff panel: the branch's changes, uncommitted files, each turn and each commit"
+                >
+                  <span className="flex-1">Diff</span>
+                  {changed && (
+                    <span className="font-mono text-xs font-semibold">
+                      <span className="text-diff-add-text">+{changed.additions}</span>{' '}
+                      <span className="text-diff-del-text">−{changed.deletions}</span>
+                    </span>
+                  )}
+                </Row>
+              )}
             </Row>
           )}
         </Section>
@@ -581,15 +596,6 @@ export function SessionPanel({
             )}
             <PullRequestList rows={pullRequests} />
             {publish && <PublishRow publish={publish} />}
-            {changed && (
-              <Row icon={<DiffIcon />} onClick={() => onOpen('diff')} title="Show what this Session's branch changes">
-                <span className="flex-1">Changes</span>
-                <span className="font-mono text-xs font-semibold">
-                  <span className="text-diff-add-text">+{changed.additions}</span>{' '}
-                  <span className="text-diff-del-text">−{changed.deletions}</span>
-                </span>
-              </Row>
-            )}
           </Section>
         )}
         {own.length > 0 && (

@@ -7,6 +7,7 @@ import {
   PairedDeviceRoute,
   type Pairing,
   type PairingCode,
+  patchRemoteAccessSchema,
   putRemoteAccessSchema,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
@@ -21,7 +22,7 @@ import { PairedDevices } from './paired-devices';
 import { PairingCodes, SocketTickets } from './pairing-codes';
 import { principalOf } from './principal';
 import { RemoteAccess } from './remote-access.service';
-import { LOOPBACK_ONLY, RequiresScope } from './route-scope';
+import { AllowsPending, LOOPBACK_ONLY, RequiresScope } from './route-scope';
 
 const idParams = z.object({ id: z.string().min(1) });
 
@@ -37,6 +38,7 @@ export class RemoteAccessController {
 
   @Get('remote-access')
   @RequiresScope(Scope.Read)
+  @AllowsPending()
   view(@Req() request: Request): { data: RemoteAccessView } {
     const id = deviceId(request);
     if (id === null) return { data: this.remote.view(null) };
@@ -48,6 +50,14 @@ export class RemoteAccessController {
   async set(@Body() body: unknown): Promise<{ data: RemoteAccessView }> {
     const input = parseInput(putRemoteAccessSchema, body, 'body');
     return { data: await this.remote.set(input.mode, input.port) };
+  }
+
+  /** Require approval for new devices, on or off. */
+  @Patch('remote-access')
+  @RequiresScope(LOOPBACK_ONLY)
+  patch(@Body() body: unknown): { data: RemoteAccessView } {
+    const input = parseInput(patchRemoteAccessSchema, body, 'body');
+    return { data: this.remote.setRequireApproval(input.require_approval) };
   }
 
   @Post('pairing-codes')
@@ -85,6 +95,7 @@ export class RemoteAccessController {
       route: this.remote.mode() === RemoteAccessMode.Lan ? PairedDeviceRoute.Lan : PairedDeviceRoute.Tailscale,
       userAgent: request.headers['user-agent'] ?? null,
       address: request.socket.remoteAddress ?? null,
+      pending: this.remote.requiresApproval(),
     });
     return { data: paired };
   }
@@ -113,9 +124,20 @@ export class RemoteAccessController {
     return { data: this.devices.rename(id, parseInput(renamePairedDeviceSchema, body, 'body').name) };
   }
 
-  /** Revokes an active device or removes an ended one. A Paired device may end only itself: Forget this console. */
+  /** Lets in a device waiting for approval. Only someone at the console's machine approves. */
+  @Post('paired-devices/:id/approve')
+  @RequiresScope(LOOPBACK_ONLY)
+  @HttpCode(200)
+  approve(@Param() params: unknown): { data: PairedDevice } {
+    const { id } = parseInput(idParams, params, 'params');
+    return { data: this.devices.approve(id) };
+  }
+
+  /** Revokes an active device, denies a waiting one, or removes an ended one. A Paired device may end only itself:
+   * Forget this console, or Cancel while it waits. */
   @Delete('paired-devices/:id')
   @RequiresScope(Scope.Read)
+  @AllowsPending()
   @HttpCode(204)
   end(@Req() request: Request, @Param() params: unknown): void {
     const { id } = parseInput(idParams, params, 'params');
@@ -129,5 +151,5 @@ export class RemoteAccessController {
 
 function deviceId(request: Request): string | null {
   const principal = principalOf(request);
-  return principal.kind === 'device' ? principal.device.id : null;
+  return principal.kind === 'device' || principal.kind === 'pending' ? principal.device.id : null;
 }

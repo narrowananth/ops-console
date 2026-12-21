@@ -67,7 +67,9 @@ ops-console open
 </div>
 </div>
 
-`ops-console start` starts the console and keeps it running across logins. `ops-console open` opens it in your browser, signed in. Next, follow the [Quick start](/docs/quick-start/).
+`ops-console start` starts the console and keeps it running across logins. `ops-console open` opens it signed in, in the [desktop app](/docs/desktop/) when it is installed, else your browser. Next, follow the [Quick start](/docs/quick-start/).
+
+A first install in a terminal at the machine also asks whether to install the desktop app, then starts the console and opens it. Over SSH, with no desktop to show windows on, or from a script, it opens nothing; run `ops-console open` yourself.
 
 Homebrew and Scoop install only the `ops-console` command; the first command you run installs the app from the package they downloaded.
 
@@ -86,8 +88,14 @@ To turn it off, run `curl … | OPS_CONSOLE_NO_ADMIN=1 sh`, set `$env:OPS_CONSOL
 
 </div>
 
-## Install a given version
+## Install a given version or the Nightly track
 
 Run `curl … | OPS_CONSOLE_VERSION=1.2.0 sh`, or set `$env:OPS_CONSOLE_VERSION = '1.2.0'` before `irm` on Windows. The [release notes](/releases/) list every version.
+
+For nightly builds, run `curl … | OPS_CONSOLE_CHANNEL=nightly sh`, or set `$env:OPS_CONSOLE_CHANNEL = 'nightly'` on Windows. A nightly console updates to newer nightlies; see [Update](/docs/update/#tracks) to move back.
+
+## The desktop app
+
+To install it without the question, add `OPS_CONSOLE_DESKTOP=1`; to never be asked, `OPS_CONSOLE_NO_DESKTOP=1`. With Homebrew, run `brew install --cask narrowananth/ops-console/ops-console-desktop`; with Scoop, `scoop install ops-console/ops-console-desktop`. See [Desktop app](/docs/desktop/).
 
 If the install fails, see [Troubleshooting](/docs/troubleshooting/).

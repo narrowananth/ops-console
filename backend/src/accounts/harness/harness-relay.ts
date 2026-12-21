@@ -1,12 +1,26 @@
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
+import type { AccountSettingsStore } from '../account-settings';
 import type { AccountRow, AccountsService } from '../accounts.service';
 import { isNetwork } from '../network-error';
 import type { AgentSignIns, ConsoleAgent } from '../sign-in/agent-sign-ins';
 import { ClientSecretMissingError, type ProviderTokens } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, collectMessage, frame, isRecord, type Json, markedThinking, parseJson } from './anthropic';
 import type { HarnessRoutes } from './harness-routes';
+
+/** An endpoint's key as the route reads a sign-in: an API key that does not end. */
+function endpointTokens(key: string, account: AccountRow): ProviderTokens {
+  return {
+    access_token: key,
+    refresh_token: null,
+    expires_at: null,
+    email: account.email ?? account.label,
+    plan: null,
+    account_id: null,
+    extra: {},
+  };
+}
 
 /**
  * A live relay key: its run's Session, the agent whose accounts serve it, the account the run was started on, the
@@ -44,6 +58,7 @@ export class HarnessRelay {
     private readonly accounts: AccountsService,
     private readonly signIns: AgentSignIns,
     private readonly routes: HarnessRoutes,
+    private readonly settings: AccountSettingsStore,
     private readonly hooks: RelayHooks,
   ) {}
 
@@ -118,15 +133,18 @@ export class HarnessRelay {
         };
       }
       tried.add(account.id);
-      const tokens = await this.tokensOf(agent, account);
+      // An account on a Custom endpoint sends to that address, with the endpoint's key, else with its own sign-in's.
+      const endpoint = await this.settings.endpointFor(account);
+      const accountRoute = endpoint === null ? route : (this.routes.atEndpoint(agent, endpoint.baseUrl) ?? route);
+      const tokens = endpoint?.key != null ? endpointTokens(endpoint.key, account) : await this.tokensOf(agent, account);
       if (tokens === 'network') return networkDown(name);
       if (tokens === null) continue;
-      let answer = await route.messages(request, tokens, signal);
-      if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.stale) {
+      let answer = await accountRoute.messages(request, tokens, signal);
+      if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.stale && endpoint === null) {
         // A token the provider no longer takes is refreshed once; refused again, the account is skipped.
         const renewed = await this.tokensOf(agent, account, true);
         if (renewed === 'network') return networkDown(name);
-        if (renewed !== null) answer = await route.messages(request, renewed, signal);
+        if (renewed !== null) answer = await accountRoute.messages(request, renewed, signal);
       }
       if (!answer.ok) {
         const { failure } = answer;

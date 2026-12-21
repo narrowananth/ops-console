@@ -1,0 +1,455 @@
+import { type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReviewComment } from './review-comments';
+
+type Sign = '+' | '-' | ' ';
+/** One line of a file's diff, numbered from the hunk header above it. `index` is its place in the file's lines. */
+export type DiffRow = {
+  index: number;
+  sign: Sign;
+  text: string;
+  hunk: boolean;
+  old: number | null;
+  new: number | null;
+};
+
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+export function numberedRows(lines: SessionDiffFile['lines']): DiffRow[] {
+  let old = 0;
+  let next = 0;
+  return lines.map((line, index) => {
+    const hunk = line.sign === ' ' ? HUNK.exec(line.text) : null;
+    if (hunk) {
+      old = Number(hunk[1]);
+      next = Number(hunk[2]);
+      return { index, sign: line.sign, text: line.text, hunk: true, old: null, new: null };
+    }
+    if (line.sign === '+') return { index, sign: line.sign, text: line.text, hunk: false, old: null, new: next++ };
+    if (line.sign === '-') return { index, sign: line.sign, text: line.text, hunk: false, old: old++, new: null };
+    return { index, sign: line.sign, text: line.text, hunk: false, old: old++, new: next++ };
+  });
+}
+
+/** The line number a row reads as: the old side's for a removed line, the new side's for the rest. */
+const lineOf = (row: DiffRow) => (row.sign === '-' ? row.old : row.new);
+
+/** T3 Code's range label: `+12`, `+12 to +15` when every line is added, `7 to 9` for a mix. */
+export function rangeLabel(rows: DiffRow[]): string {
+  const first = rows[0];
+  const last = rows.at(-1);
+  const from = first ? lineOf(first) : null;
+  const to = last ? lineOf(last) : null;
+  if (!first || from === null || to === null || from > to) return rows.length === 1 ? 'line' : `${rows.length} lines`;
+  const marker = first.sign !== ' ' && rows.every((row) => row.sign === first.sign) ? first.sign : '';
+  return from === to ? `${marker}${from}` : `${marker}${from} to ${marker}${to}`;
+}
+
+const excerptOf = (rows: DiffRow[]) => rows.map((row) => `${row.sign}${row.text}`).join('\n');
+
+const LOOK: Record<Sign, { row: string; gutter: string; sign: string }> = {
+  '+': { row: 'bg-diff-add', gutter: 'bg-diff-add-strong text-diff-add-text', sign: 'text-diff-add-text' },
+  '-': { row: 'bg-diff-del', gutter: 'bg-diff-del-strong text-diff-del-text', sign: 'text-diff-del-text' },
+  ' ': { row: '', gutter: 'text-neutral-500', sign: '' },
+};
+const SIGN: Record<Sign, string> = { '+': '+', '-': '−', ' ': '' };
+const GUTTER =
+  'w-px cursor-pointer select-none px-2 text-right align-top whitespace-nowrap hover:underline focus-visible:outline-2 focus-visible:outline-accent';
+const STATUS_WORD: Record<SessionDiffStatus, string> = {
+  [SessionDiffStatus.Added]: 'added',
+  [SessionDiffStatus.Modified]: 'modified',
+  [SessionDiffStatus.Deleted]: 'deleted',
+  [SessionDiffStatus.Renamed]: 'renamed',
+};
+
+export type NewComment = Pick<ReviewComment, 'file' | 'rangeLabel' | 'anchor' | 'text' | 'excerpt'>;
+
+/**
+ * One file's lines, unified or side by side. Clicking a line number picks it; shift-click or a drag down the numbers
+ * picks a range. A box under the range takes a comment (Comment, mod+Enter) or quotes the lines as they are (Quote);
+ * the comment joins the composer's chips. Comments made here show under their line with Remove.
+ */
+export function DiffFileView({
+  file,
+  layout,
+  wrap,
+  comments,
+  find,
+  onComment,
+  onRemoveComment,
+}: {
+  file: SessionDiffFile;
+  layout: 'unified' | 'split';
+  wrap: boolean;
+  /** This file's comments in this diff. */
+  comments: ReviewComment[];
+  /** The text to mark, and the row of the match Find is on. */
+  find: { query: string; current: number | null };
+  onComment: (comment: NewComment) => void;
+  onRemoveComment: (id: string) => void;
+}) {
+  const rows = useMemo(() => numberedRows(file.lines), [file.lines]);
+  const [picked, setPicked] = useState<{ from: number; to: number } | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const dragging = useRef<number | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version of the file drops a pick on its old lines
+  useEffect(() => {
+    setPicked(null);
+    setDrafting(false);
+  }, [file.lines]);
+  useEffect(() => {
+    const up = () => {
+      if (dragging.current === null) return;
+      dragging.current = null;
+      setDrafting(true);
+    };
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
+
+  const range = picked ? { from: Math.min(picked.from, picked.to), to: Math.max(picked.from, picked.to) } : null;
+  const pickedRows = range ? rows.slice(range.from, range.to + 1).filter((row) => !row.hunk) : [];
+  const isPicked = (index: number) => range !== null && index >= range.from && index <= range.to;
+
+  const press = (index: number, shift: boolean) => {
+    setDrafting(false);
+    if (shift && picked) {
+      setPicked({ from: picked.from, to: index });
+      setDrafting(true);
+      return;
+    }
+    dragging.current = index;
+    setPicked({ from: index, to: index });
+  };
+  const enter = (index: number) => {
+    if (dragging.current !== null) setPicked({ from: dragging.current, to: index });
+  };
+  const gutter = (row: DiffRow, number: number | null, side: 'old' | 'new') => (
+    <td
+      className={`${GUTTER} ${isPicked(row.index) ? 'bg-accent-200 text-text' : LOOK[row.sign].gutter}`}
+      aria-label={number === null ? undefined : `${side === 'old' ? 'Old' : 'New'} line ${number}`}
+      onMouseDown={(event) => {
+        if (number === null || event.button !== 0) return;
+        event.preventDefault();
+        press(row.index, event.shiftKey);
+      }}
+      onMouseEnter={() => enter(row.index)}
+      onKeyDown={(event) => {
+        if (number !== null && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          press(row.index, event.shiftKey);
+          setDrafting(true);
+        }
+      }}
+      tabIndex={number === null ? undefined : -1}
+      data-line-number={number ?? undefined}
+    >
+      {number ?? ''}
+    </td>
+  );
+  const text = (row: DiffRow) => <Marked text={row.text} query={find.query} current={find.current === row.index} />;
+
+  const last = pickedRows.at(-1);
+  const draftBox =
+    drafting && last ? (
+      <CommentBox
+        label={rangeLabel(pickedRows)}
+        onCancel={() => {
+          setPicked(null);
+          setDrafting(false);
+        }}
+        onSubmit={(words) => {
+          onComment({
+            file: file.name,
+            rangeLabel: rangeLabel(pickedRows),
+            anchor: last.sign === '-' ? { side: 'old', line: last.old ?? 0 } : { side: 'new', line: last.new ?? 0 },
+            text: words,
+            excerpt: excerptOf(pickedRows),
+          });
+          setPicked(null);
+          setDrafting(false);
+        }}
+      />
+    ) : null;
+  /** What shows under a row: the comments anchored on it, and the draft box under the last picked row. */
+  const below = (row: DiffRow): ReactNode => {
+    const anchored = comments.filter((comment) =>
+      comment.anchor.side === 'old'
+        ? row.sign === '-' && row.old === comment.anchor.line
+        : row.sign !== '-' && row.new === comment.anchor.line,
+    );
+    const draft = last?.index === row.index ? draftBox : null;
+    if (anchored.length === 0 && draft === null) return null;
+    return (
+      <>
+        {anchored.map((comment) => (
+          <SavedComment key={comment.id} comment={comment} onRemove={() => onRemoveComment(comment.id)} />
+        ))}
+        {draft}
+      </>
+    );
+  };
+  const textCell = wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre';
+
+  if (layout === 'split') {
+    const pairs = paired(rows);
+    return (
+      <div className="overflow-x-auto [container-type:inline-size]">
+        <table aria-label={`${file.name}, ${STATUS_WORD[file.status]}`} className={`${TABLE} table-fixed`}>
+          <colgroup>
+            <col className="w-12" />
+            <col className="w-5" />
+            <col />
+            <col className="w-12" />
+            <col className="w-5" />
+            <col />
+          </colgroup>
+          <tbody>
+            {pairs.map((pair, at) =>
+              'hunk' in pair ? (
+                <HunkRow key={pair.hunk.index} text={pair.hunk.text} span={6} />
+              ) : (
+                // biome-ignore lint/suspicious/noArrayIndexKey: pairs sit by position
+                <Fragment key={at}>
+                  <tr data-row={pair.right?.index ?? pair.left?.index}>
+                    {pair.left ? (
+                      <>
+                        {gutter(pair.left, pair.left.old, 'old')}
+                        <td
+                          className={`w-px select-none pr-1 pl-1.5 align-top ${LOOK[pair.left.sign].row} ${LOOK[pair.left.sign].sign}`}
+                        >
+                          {SIGN[pair.left.sign]}
+                        </td>
+                        <td className={`pr-3 ${textCell} ${LOOK[pair.left.sign].row}`}>{text(pair.left)}</td>
+                      </>
+                    ) : (
+                      <td colSpan={3} className="bg-neutral-200/60" />
+                    )}
+                    {pair.right ? (
+                      <>
+                        {gutter(pair.right, pair.right.new, 'new')}
+                        <td
+                          className={`w-px select-none pr-1 pl-1.5 align-top ${LOOK[pair.right.sign].row} ${LOOK[pair.right.sign].sign}`}
+                        >
+                          {SIGN[pair.right.sign]}
+                        </td>
+                        <td className={`pr-3 ${textCell} ${LOOK[pair.right.sign].row}`}>{text(pair.right)}</td>
+                      </>
+                    ) : (
+                      <td colSpan={3} className="bg-neutral-200/60" />
+                    )}
+                  </tr>
+                  <Below span={6} node={pairBelow(pair, below)} />
+                </Fragment>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto [container-type:inline-size]">
+      <table aria-label={`${file.name}, ${STATUS_WORD[file.status]}`} className={TABLE}>
+        <tbody>
+          {rows.map((row) =>
+            row.hunk ? (
+              <HunkRow key={row.index} text={row.text} span={4} />
+            ) : (
+              <Fragment key={row.index}>
+                <tr data-row={row.index} className={isPicked(row.index) ? 'bg-accent-100' : LOOK[row.sign].row}>
+                  {gutter(row, row.old, 'old')}
+                  {gutter(row, row.new, 'new')}
+                  <td className={`w-px select-none pr-1 pl-3 align-top ${LOOK[row.sign].sign}`}>{SIGN[row.sign]}</td>
+                  <td className={`pr-4 ${textCell}`}>{text(row)}</td>
+                </tr>
+                <Below span={4} node={below(row)} />
+              </Fragment>
+            ),
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const TABLE = 'min-w-full border-collapse font-mono text-xs leading-5';
+
+type Pair = { hunk: DiffRow } | { left: DiffRow | null; right: DiffRow | null };
+
+/** Removed lines face the added lines that replace them; unchanged lines sit on both sides. */
+function paired(rows: DiffRow[]): Pair[] {
+  const out: Pair[] = [];
+  let index = 0;
+  while (index < rows.length) {
+    const row = rows[index] as DiffRow;
+    if (row.hunk) {
+      out.push({ hunk: row });
+      index++;
+    } else if (row.sign === ' ') {
+      out.push({ left: row, right: row });
+      index++;
+    } else {
+      const removed: DiffRow[] = [];
+      const added: DiffRow[] = [];
+      while (rows[index]?.sign === '-' && !rows[index]?.hunk) removed.push(rows[index++] as DiffRow);
+      while (rows[index]?.sign === '+') added.push(rows[index++] as DiffRow);
+      for (let at = 0; at < Math.max(removed.length, added.length); at++) {
+        out.push({ left: removed[at] ?? null, right: added[at] ?? null });
+      }
+    }
+  }
+  return out;
+}
+
+function pairBelow(pair: { left: DiffRow | null; right: DiffRow | null }, below: (row: DiffRow) => ReactNode) {
+  const left = pair.left && pair.left !== pair.right ? below(pair.left) : null;
+  const right = pair.right ? below(pair.right) : null;
+  if (left === null && right === null) return null;
+  return (
+    <>
+      {left}
+      {right}
+    </>
+  );
+}
+
+function HunkRow({ text, span }: { text: string; span: number }) {
+  return (
+    <tr className="bg-diff-hunk text-diff-hunk-text">
+      <td colSpan={span} className="px-3 py-0.5 whitespace-pre">
+        {text}
+      </td>
+    </tr>
+  );
+}
+
+function Below({ span, node }: { span: number; node: ReactNode }) {
+  if (node === null || node === undefined) return null;
+  return (
+    <tr>
+      <td colSpan={span} className="border-y border-line bg-surface p-0">
+        <div className="sticky left-0 flex w-[min(100cqw,56rem)] flex-col gap-2 px-3 py-2.5 font-body whitespace-normal [overflow-wrap:anywhere]">
+          {node}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** The text with each match of Find marked; the match Find is on marked stronger. */
+function Marked({ text, query, current }: { text: string; query: string; current: boolean }) {
+  const needle = query.toLowerCase();
+  if (needle === '' || !text.toLowerCase().includes(needle)) return <>{text}</>;
+  const parts: ReactNode[] = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (let found = lower.indexOf(needle); found !== -1; found = lower.indexOf(needle, at)) {
+    if (found > at) parts.push(text.slice(at, found));
+    parts.push(
+      <mark
+        key={found}
+        data-find-current={current ? '' : undefined}
+        className={`rounded-[2px] text-text ${current ? 'bg-warn outline-1 outline-warn' : 'bg-warn/40'}`}
+      >
+        {text.slice(found, found + needle.length)}
+      </mark>,
+    );
+    at = found + needle.length;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return <>{parts}</>;
+}
+
+/** The comment box under picked lines: Comment sends words with them, Quote sends the lines alone. */
+function CommentBox({
+  label,
+  onCancel,
+  onSubmit,
+}: {
+  label: string;
+  onCancel: () => void;
+  onSubmit: (text: string) => void;
+}) {
+  const [words, setWords] = useState('');
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  return (
+    <form
+      aria-label={`Comment on lines ${label}`}
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (words.trim()) onSubmit(words);
+      }}
+    >
+      <span className="text-xs text-neutral-700">Lines {label}</span>
+      <textarea
+        ref={box}
+        aria-label="Comment"
+        rows={3}
+        value={words}
+        placeholder="Tell the agent what to change here"
+        onChange={(event) => setWords(event.target.value)}
+        onKeyDown={(event) => {
+          // T3 Code's comment shortcut: mod+Enter comments, Escape cancels.
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            if (words.trim()) onSubmit(words);
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            onCancel();
+          }
+        }}
+        className="w-full resize-y rounded-md border border-divider bg-card px-2 py-1.5 font-body text-xs text-text outline-none focus:border-accent-400"
+      />
+      <div className="flex justify-end gap-1.5">
+        <button type="button" onClick={onCancel} className={BOX_BUTTON}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          title="Send these lines to the agent as they are, with any words typed"
+          onClick={() => onSubmit(words)}
+          className={BOX_BUTTON}
+        >
+          Quote
+        </button>
+        <button
+          type="submit"
+          disabled={!words.trim()}
+          className={`${BOX_BUTTON} bg-accent text-on-fill hover:bg-accent-600`}
+        >
+          Comment
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SavedComment({ comment, onRemove }: { comment: ReviewComment; onRemove: () => void }) {
+  return (
+    <div className="flex items-start gap-2 text-xs" data-review-comment={comment.id}>
+      <span className="flex-none rounded bg-neutral-200 px-1.5 py-0.5 font-mono text-[11px] text-neutral-700">
+        {comment.rangeLabel}
+      </span>
+      <span className="min-w-0 flex-1 text-text">
+        {comment.text.trim() || <em className="text-neutral-700">Quoted</em>}
+      </span>
+      <button
+        type="button"
+        aria-label={`Remove the comment on ${comment.rangeLabel}`}
+        onClick={onRemove}
+        className="flex-none cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+      >
+        Remove
+      </button>
+    </div>
+  );
+}
+
+const BOX_BUTTON =
+  'cursor-pointer rounded-md border border-line bg-card px-2.5 py-1 text-xs text-text hover:bg-neutral-200 disabled:cursor-default disabled:opacity-50';

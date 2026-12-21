@@ -16,6 +16,7 @@ import {
   type ConnectionType,
   type ConnectorId,
   type Effort,
+  type EndpointAuth,
   type FailureClass,
   type FixStage,
   type FixStatus,
@@ -44,6 +45,7 @@ import {
   type Severity,
   type SubagentStatus,
   type TextGeneratorKind,
+  type WritingStyle,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -100,6 +102,8 @@ export const pairedDevices = sqliteTable(
     lastSeenAt: text('last_seen_at').notNull().default(nowIso),
     /** Set by Revoke or Forget this console. */
     revokedAt: text('revoked_at'),
+    /** Null while the device waits for approval on the console's machine. */
+    approvedAt: text('approved_at'),
   },
   (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
 );
@@ -130,6 +134,18 @@ export const claudeAccounts = sqliteTable(
     program: text(),
     /** The account's Check timeout in seconds; null keeps each check's own wait. */
     checkTimeoutS: integer('check_timeout_s'),
+    /** The name the account shows by; null keeps its label. */
+    displayName: text('display_name'),
+    /** `#RRGGBB` for the account's badge; null keeps the colour Usage gives it. */
+    accentColor: text('accent_color'),
+    /** Arguments added to the agent's CLI at every run, as typed. */
+    launchArgs: text('launch_args'),
+    /** The API the account's runs go to through the Console relay; null for the agent's own service. */
+    endpointBaseUrl: text('endpoint_base_url'),
+    /** `x-api-key` or `bearer`: how the endpoint takes its key. */
+    endpointAuth: text('endpoint_auth').$type<EndpointAuth>(),
+    /** Whether `account-endpoint:<id>` holds the endpoint's key; the key itself is never here. */
+    endpointHasKey: integer('endpoint_has_key', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
@@ -649,6 +665,8 @@ export const repos = sqliteTable('repos', {
   createdAt: text('created_at').notNull().default(nowIso),
   /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
   removedAt: text('removed_at'),
+  /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
+  worktreeCleanup: text('worktree_cleanup'),
 });
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */
@@ -975,8 +993,42 @@ export const sessionPullRequests = sqliteTable(
     branch: text().notNull(),
     /** When the console recorded it. */
     createdAt: text('created_at').notNull(),
+    /** The head commit and `PrState` as the host last reported them, for Worktree cleanup's merged rule. */
+    headSha: text('head_sha'),
+    state: text(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
+);
+
+/**
+ * The worktree of a deleted Session, left for Worktree cleanup to remove once it is safe ("Delete worktrees with
+ * deleted Sessions"). The row goes when the folder does.
+ */
+export const deletedSessionWorktrees = sqliteTable('deleted_session_worktrees', {
+  path: text().primaryKey().notNull(),
+  /** No key: the Session row is gone. */
+  sessionId: text('session_id').notNull(),
+  repoId: text('repo_id').notNull(),
+  branch: text(),
+  title: text().notNull(),
+  deletedAt: text('deleted_at').notNull(),
+  /** The Session's last activity before it was deleted. */
+  lastActivityAt: text('last_activity_at').notNull(),
+});
+
+/** The last Storage cleanup report of each trigger. */
+export const storageCleanupRuns = sqliteTable(
+  'storage_cleanup_runs',
+  {
+    trigger: text().primaryKey().notNull(),
+    finishedAt: text('finished_at').notNull(),
+    /** JSON `CleanupReport`. */
+    report: text().notNull(),
+  },
+  (table) => [
+    check('storage_cleanup_runs_trigger', sql`${table.trigger} IN ('automatic', 'manual')`),
+    check('storage_cleanup_runs_report_json', sql`json_valid(${table.report})`),
+  ],
 );
 
 /** A Queued message: one the operator queued behind the Session's run, in the Session's queue order. */
@@ -1121,4 +1173,29 @@ export const textGenerators = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
+);
+
+/** A Repo's own text generation settings; a null column inherits the console's `text_generation` setting. */
+export const repoTextGeneration = sqliteTable(
+  'repo_text_generation',
+  {
+    repoId: text('repo_id')
+      .primaryKey()
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    /** A text generator's id, or `default`; writes Session titles, and the rest unless the next column says otherwise. */
+    generatorId: text('generator_id'),
+    /** A text generator's id, or `default`; writes commit messages, branch names and pull request text. */
+    sourceControlGeneratorId: text('source_control_generator_id'),
+    style: text().$type<WritingStyle>(),
+    customInstructions: text('custom_instructions'),
+    titleInstructions: text('title_instructions'),
+    updatedAt: text('updated_at').notNull().default(nowIso),
+  },
+  (table) => [
+    check(
+      'repo_text_generation_style',
+      sql`${table.style} IS NULL OR ${table.style} IN ('repo_conventions', 'conventional_commits', 'custom')`,
+    ),
+  ],
 );
