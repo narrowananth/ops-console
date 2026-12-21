@@ -77,7 +77,14 @@ import { statusPage, statusText } from './status-page';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
 import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
 import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
-import { BAR_COLORS, WINDOW_BAR_ARG, WINDOW_BAR_HEIGHT, windowFrame } from './window-frame';
+import {
+  BAR_COLORS,
+  BAR_GRACE_MS,
+  missingBarCss,
+  WINDOW_BAR_ARG,
+  WINDOW_BAR_HEIGHT,
+  windowFrame,
+} from './window-frame';
 
 /**
  * A development run against `pnpm dev`: the UI comes from Vite at this address and the app attaches to the dev backend
@@ -271,6 +278,7 @@ function wireIpc(): void {
     else showNotificationBadge(parsed.data);
   });
   ipcMain.on(WINDOW_BAR_THEME_CHANNEL, (event, theme: unknown) => {
+    if (fromMain(event)) drawsBar.add(event.sender.id);
     if (!fromMain(event) || (theme !== 'light' && theme !== 'dark') || process.platform === 'darwin') return;
     main?.setTitleBarOverlay({ ...BAR_COLORS[theme], height: WINDOW_BAR_HEIGHT });
   });
@@ -347,6 +355,29 @@ const SOURCE_ICON =
   !app.isPackaged && process.platform !== 'darwin' ? { icon: path.join(__dirname, '..', 'resources', 'icon.png') } : {};
 const MAIN_MIN = { width: 960, height: 640 };
 
+/** The main windows whose page said it draws the title bar since it last loaded. */
+const drawsBar = new Set<number>();
+
+/**
+ * A page that draws no bar, as an older console's, gets room for one: the system's title bar area keeps every click
+ * on it, so whatever the page draws there could not be clicked.
+ */
+function roomForBar(win: BrowserWindow): void {
+  const id = win.webContents.id;
+  drawsBar.delete(id);
+  setTimeout(async () => {
+    if (win.isDestroyed() || drawsBar.has(id)) return;
+    const page = await win.webContents
+      .executeJavaScript(
+        "({ marked: document.documentElement.hasAttribute('data-window-bar'), zoom: Number(getComputedStyle(document.documentElement).zoom) || 1 })",
+        true,
+      )
+      .catch(() => ({ marked: true, zoom: 1 }));
+    if (!page.marked && !win.isDestroyed())
+      await win.webContents.insertCSS(missingBarCss(page.zoom)).catch(() => undefined);
+  }, BAR_GRACE_MS);
+}
+
 function createMain(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1440,
@@ -367,7 +398,9 @@ function createMain(): BrowserWindow {
   main = win;
   const id = win.webContents.id;
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('did-finish-load', () => roomForBar(win));
   win.on('closed', () => {
+    drawsBar.delete(id);
     listening.delete(id);
     webLinks.setReady(false);
     closePopOuts();

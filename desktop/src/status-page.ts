@@ -44,7 +44,7 @@ export function statusText(
 
 /** The status as a page of its own, loaded as a `data:` URL; Try again asks the app through its bridge. */
 export function statusPage(text: ReturnType<typeof statusText>): string {
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Ops Console</title>
+  const html = `<!doctype html><html data-window-bar><head><meta charset="utf-8"><title>Ops Console</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
   :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }

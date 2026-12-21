@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { BAR_COLORS, WINDOW_BAR_ARG, WINDOW_BAR_HEIGHT, windowBarOf, windowFrame } from '../src/window-frame';
+import {
+  BAR_COLORS,
+  missingBarCss,
+  WINDOW_BAR_ARG,
+  WINDOW_BAR_HEIGHT,
+  windowBarOf,
+  windowFrame,
+} from '../src/window-frame';
 
 describe('the main window title bar', () => {
   it('insets the traffic lights on macOS, centred on the bar', () => {
@@ -22,5 +29,14 @@ describe('the main window title bar', () => {
     expect(windowBarOf(['electron', `${WINDOW_BAR_ARG}win32`])).toBe('win32');
     expect(windowBarOf(['electron', `${WINDOW_BAR_ARG}freebsd`])).toBeNull();
     expect(windowBarOf(['electron'])).toBeNull();
+  });
+
+  it('makes a page with no bar of its own move down by a draggable strip as tall as the bar in window pixels', () => {
+    const plain = missingBarCss(1);
+    expect(plain).toContain(`padding-top: ${WINDOW_BAR_HEIGHT}px`);
+    expect(plain).toContain('-webkit-app-region: drag');
+    // A page zoomed to 0.8 scales the lengths, so they are larger by as much.
+    expect(missingBarCss(0.8)).toContain(`height: ${WINDOW_BAR_HEIGHT / 0.8}px`);
+    expect(missingBarCss(0)).toContain(`height: ${WINDOW_BAR_HEIGHT}px`);
   });
 });
