@@ -27,7 +27,9 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
   const journalFile = path.join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(await readFile(journalFile, 'utf8'));
   const last = journal.entries.at(-1);
-  journal.entries.push({ ...last, idx: last.idx + 1, tag: extra.tag, when: last.when + 1 });
+  // Branches merged together leave the journal's times out of order; the runner applies what is newer than all of them.
+  const newest = Math.max(...journal.entries.map((entry: { when: number }) => entry.when));
+  journal.entries.push({ ...last, idx: last.idx + 1, tag: extra.tag, when: newest + 1 });
   await writeFile(journalFile, JSON.stringify(journal));
   await writeFile(path.join(dir, `${extra.tag}.sql`), extra.sql);
   return dir;
@@ -174,7 +176,7 @@ describe('migration that drops the connector CHECK', () => {
     const rows = Object.fromEntries(tables.map((table) => [table, dump(db, table)]));
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
     // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
-    // cross-agent migration takes that agent as its last run's.
+    // cross-agent migration takes that agent as its last run's. The plan mode migration puts every Session in default.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => ({
         ...rest,
@@ -183,6 +185,7 @@ describe('migration that drops the connector CHECK', () => {
         codex_thread_id: null,
         cursor_session_id: null,
         last_run_agent: agentAfterMigration(rest),
+        interaction_mode: 'default',
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -259,7 +262,8 @@ describe('migration that moves the opened pull request into a list', () => {
     ]);
     const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts'];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
-    // A later migration moves every Session to Full access, and another names the agent of a Session that has run.
+    // A later migration moves every Session to Full access, another names the agent of a Session that has run, and
+    // the plan mode migration puts every Session in default.
     expect(sessionsAfter).toEqual(
       sessionsBefore.map((row) => ({
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
@@ -268,6 +272,7 @@ describe('migration that moves the opened pull request into a list', () => {
         codex_thread_id: null,
         cursor_session_id: null,
         last_run_agent: agentAfterMigration(row),
+        interaction_mode: 'default',
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);

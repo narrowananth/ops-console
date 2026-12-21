@@ -11,7 +11,7 @@ import {
   RunPurpose,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classOf } from '../src/agent/run-failure';
 import { AgentRuntime } from '../src/agent/runtime';
 import { repos, sessions } from '../src/db/schema';
@@ -23,6 +23,7 @@ import { tempDir } from './helpers';
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  vi.unstubAllEnvs();
 });
 
 async function start(dataDir?: string) {
@@ -78,6 +79,8 @@ describe('Agent run options', () => {
   });
 
   it('sets no GH_TOKEN while the GitHub Connector holds no token', async () => {
+    // A terminal the console opened exports the Connector's GH_TOKEN; the daemon under test must not inherit it.
+    vi.stubEnv('GH_TOKEN', undefined);
     const daemon = await start();
     await converse(daemon, daemon.createSession(), 'go');
     expect(daemon.sdk.calls.at(-1)?.options.env).not.toHaveProperty('GH_TOKEN');

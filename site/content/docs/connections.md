@@ -1,6 +1,6 @@
 # Connections
 
-Let the agent query your databases. You add, change and remove Connections by asking the agent in a Session; there is no Connections page.
+Let the agent query your databases. You add, change and remove Connections on the Connections page, under Set up in the sidebar, or by asking the agent in a Session.
 
 ## Add a Connection
 
@@ -11,6 +11,12 @@ Let the agent query your databases. You add, change and remove Connections by as
 The agent can also take a login from a file such as `.env`, or find databases already running on your machine, in Docker or installed. Ask "which Connections do I have?" for a list.
 
 Types: Postgres, MongoDB, Redis, ClickHouse, Firebase and Kafka.
+
+## On the Connections page
+
+New Connection opens a picker of every type by category, with a search. Pick one, fill in its fields, then Test or Save. When the type's server is not on your machine yet, picking it installs it, and Test and Save wait for the install. To fill the form from a connection URL such as `postgres://user:pass@db.example.com:5432/orders`, paste it into Import from URL.
+
+Each Connection in the list has Check, Edit and Delete. A Connection the agent adds or changes in a Session shows up there without a reload.
 
 ## Change or remove one
 
@@ -25,6 +31,8 @@ Ask in plain words: "the orders password changed", "let it write to orders", "re
 | read and write | Read and write, without asking |
 
 Every Session reaches every Connection whose Access Level is not none.
+
+Read is offered only where the type's server enforces read-only. Redis offers none and read and write, and Kafka none only; the form says why.
 
 <div class="callout warn">
 

@@ -29,6 +29,19 @@ describe('a handoff between agents', () => {
     expect(handoffText(Agent.Codex, Agent.Claude, [])).toBeNull();
   });
 
+  it('carries a proposed plan as its own lines (plan-mode)', () => {
+    const planned: Message = {
+      ...turn('agent', 'Here is the plan.', '2026-12-17T10:00:05.000Z'),
+      parts: [
+        { kind: 'text', text: 'Here is the plan.' },
+        { kind: 'plan', text: '# Ship it\n\n1. Build.' },
+      ],
+    };
+    expect(handoffText(Agent.Claude, Agent.Codex, [planned])).toContain(
+      'Claude Code:\nHere is the plan.\nProposed plan:\n# Ship it\n\n1. Build.',
+    );
+  });
+
   it('keeps the newest turns past the limit and says the oldest are left out', () => {
     const turns = ['one', 'two', 'three'].map((word, at) =>
       turn('user', word.repeat(10), `2026-12-17T10:00:0${at}.000Z`),

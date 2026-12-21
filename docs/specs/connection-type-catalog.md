@@ -1,9 +1,9 @@
 # Connection type catalog
 
-**Status:** ready
+**Status:** shipped
 **Design:** none in `design/`. The Connections page and the New Connection picker follow TablePro's connection picker
-(a category list, a search box and a grid of database types, with drivers installed on demand). This departs from
-[sessions-set-up-connections](sessions-set-up-connections.md), which had no Connections page; that spec now points here.
+(a category list, a search box and a grid of database types, with drivers installed on demand).
+[sessions-set-up-connections](sessions-set-up-connections.md) covers the agent's side and points here for the page.
 
 ## Problem
 
@@ -189,7 +189,8 @@ Unchanged in shape. `type` is any catalog id. A refused Access Level names the t
 
 ## ADR
 
-- None new. No ADR names the Connections page; the shipped spec does, and is updated in place.
+- None new. No ADR names the Connections page. [sessions-set-up-connections](sessions-set-up-connections.md) and
+  [05-settings-dev-tools](05-settings-dev-tools.md) are updated in place.
 
 ## Seams
 
