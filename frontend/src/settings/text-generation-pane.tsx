@@ -76,6 +76,8 @@ function ChoiceSection({ state }: { state: TextGeneration }) {
     generator_id: state.generator_id,
     style: state.style,
     custom_instructions: state.custom_instructions,
+    source_control_generator_id: state.source_control_generator_id,
+    title_instructions: state.title_instructions,
   };
   const options = [
     { value: DEFAULT, label: 'Default', description: "The console's own text, and the agent's Session title" },

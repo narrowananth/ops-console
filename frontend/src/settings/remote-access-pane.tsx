@@ -62,6 +62,7 @@ const SCOPES: { scope: Scope; label: string; line: string }[] = [
 ];
 
 const STATE_LABEL: Record<PairedDeviceState, string> = {
+  [PairedDeviceState.Pending]: 'Waiting for approval',
   [PairedDeviceState.Active]: 'Active',
   [PairedDeviceState.Expired]: 'Expired',
   [PairedDeviceState.Revoked]: 'Revoked',

@@ -312,6 +312,9 @@ export class RemoteAccess {
     const { device: _device, ...local } = this.view(null);
     const at = new Date().toISOString();
     this.hub.publish({ event: 'remote_access.changed', at, data: local }, 'loopback');
-    this.hub.publish({ event: 'remote_access.changed', at, data: { ...local, active_devices: null, pending_devices: null } }, 'remote');
+    this.hub.publish(
+      { event: 'remote_access.changed', at, data: { ...local, active_devices: null, pending_devices: null } },
+      'remote',
+    );
   }
 }

@@ -16,8 +16,7 @@ import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceChange,
-  PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 

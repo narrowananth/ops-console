@@ -410,7 +410,12 @@ test('General holds Display, Notifications, On this machine and Maintenance', as
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
-  await expect(pane.getByRole('heading', { level: 2 })).toHaveText(['Display', 'Notifications', 'On this machine', 'Maintenance']);
+  await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
+    'Display',
+    'Notifications',
+    'On this machine',
+    'Maintenance',
+  ]);
   await expect(pane.getByRole('region', { name: 'Agent accounts' })).toHaveCount(0);
 });
 
@@ -901,7 +906,10 @@ test("a Session that has run offers every signed-in agent's models, and edit and
   page,
 }) => {
   await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' })]);
-  const warmed = await routeSession(page, { agent: 'claude', supports: { edit: false, warm: false, steer: 'restart' } });
+  const warmed = await routeSession(page, {
+    agent: 'claude',
+    supports: { edit: false, warm: false, steer: 'restart' },
+  });
   const patches = await recordPatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 

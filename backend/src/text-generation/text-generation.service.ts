@@ -158,7 +158,10 @@ export class TextGenerationService {
       }
       tx.insert(repoTextGeneration)
         .values({ repoId, ...values })
-        .onConflictDoUpdate({ target: repoTextGeneration.repoId, set: { ...values, updatedAt: new Date().toISOString() } })
+        .onConflictDoUpdate({
+          target: repoTextGeneration.repoId,
+          set: { ...values, updatedAt: new Date().toISOString() },
+        })
         .run();
     });
     return repoView({ repoId, ...values, updatedAt: '' });
@@ -239,10 +242,7 @@ export class TextGenerationService {
         },
       });
     this.store.write((tx) => {
-      tx.update(repoTextGeneration)
-        .set({ generatorId: null })
-        .where(eq(repoTextGeneration.generatorId, id))
-        .run();
+      tx.update(repoTextGeneration).set({ generatorId: null }).where(eq(repoTextGeneration.generatorId, id)).run();
       tx.update(repoTextGeneration)
         .set({ sourceControlGeneratorId: null })
         .where(eq(repoTextGeneration.sourceControlGeneratorId, id))
@@ -307,9 +307,11 @@ export class TextGenerationService {
     }
   }
 
-  /** A new Session's title from its first message. */
-  async sessionTitle(message: string): Promise<string | null> {
-    const reply = await this.generate('Session title', sessionTitlePrompt(message), titleReply);
+  /** A new Session's title from its first message, with the Session title instructions that apply to its Repo. */
+  async sessionTitle(message: string, repo: TitleRepo = { repoId: null }): Promise<string | null> {
+    const instructions = this.effective(repo.repoId).title_instructions;
+    const prompt = sessionTitlePrompt({ message, repoName: repo.repoName, instructions });
+    const reply = await this.generate('Session title', prompt, titleReply, repo.repoId, 'title');
     return reply === null ? null : sessionTitleText(maskSecrets(reply.title));
   }
 
@@ -350,8 +352,14 @@ export class TextGenerationService {
   }
 
   /** Runs the chosen generator; null for Default, or when the chosen one is off, has no model or fails. */
-  private async generate<T>(task: string, prompt: string, reply: z.ZodType<T>): Promise<T | null> {
-    const chosen = this.chosen();
+  private async generate<T>(
+    task: string,
+    prompt: string,
+    reply: z.ZodType<T>,
+    repoId: string | null = null,
+    kind: Task = 'source_control',
+  ): Promise<T | null> {
+    const chosen = this.chosen(repoId, kind);
     if (chosen === null) return null;
     const label = textGeneratorName(this.toView(chosen));
     try {
@@ -407,9 +415,32 @@ export class TextGenerationService {
     };
   }
 
-  /** The chosen generator while it exists and is on; null for Default. */
-  private chosen(): Row | null {
-    const id = this.setting().generator_id;
+  /** The console's setting with the Repo's own fields over it: a Repo field that is null inherits. */
+  private effective(repoId: string | null): TextGenerationSetting {
+    const base = this.setting();
+    const own =
+      repoId === null
+        ? undefined
+        : this.store.db.select().from(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).get();
+    if (!own) return base;
+    return {
+      generator_id: own.generatorId ?? base.generator_id,
+      source_control_generator_id: own.sourceControlGeneratorId ?? base.source_control_generator_id,
+      style: own.style ?? base.style,
+      custom_instructions: own.customInstructions ?? base.custom_instructions,
+      title_instructions: own.titleInstructions ?? base.title_instructions,
+    };
+  }
+
+  /**
+   * The generator that writes `task` for the Repo while it exists and is on; null for Default. Commits, branches and
+   * pull requests use their own choice when one is set, else the one titles use.
+   */
+  private chosen(repoId: string | null = null, task: Task = 'source_control'): Row | null {
+    const setting = this.effective(repoId);
+    const picked =
+      task === 'source_control' ? (setting.source_control_generator_id ?? setting.generator_id) : setting.generator_id;
+    const id = picked === DEFAULT_GENERATOR ? null : picked;
     if (id === null) return null;
     const row = this.store.db.select().from(textGenerators).where(eq(textGenerators.id, id)).get();
     return row?.enabled ? row : null;
@@ -445,6 +476,17 @@ export class TextGenerationService {
       last_error: this.failures.get(row.id) ?? null,
     };
   }
+}
+
+function repoView(row: RepoRow): RepoTextGeneration {
+  return {
+    repo_id: row.repoId,
+    generator_id: row.generatorId,
+    source_control_generator_id: row.sourceControlGeneratorId,
+    style: row.style,
+    custom_instructions: row.customInstructions,
+    title_instructions: row.titleInstructions,
+  };
 }
 
 /** The Repo's `AGENTS.md` at its top, up to 20,000 bytes; empty when missing, too large or outside the folder. */

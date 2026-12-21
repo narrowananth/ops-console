@@ -1,6 +1,13 @@
 import { createServer } from 'node:net';
 import { Body, Controller, Get, HttpCode, Module, Post } from '@nestjs/common';
-import { PairedDeviceChange, PairedDeviceState, Scope, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import {
+  type PairedDevice,
+  PairedDeviceChange,
+  PairedDeviceState,
+  Scope,
+  WS_PROTOCOL,
+  type WsEvent,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,7 +89,7 @@ async function pair(daemon: TestDaemon, remote: string, scopes: Scope[] = [], na
   expect(made.status).toBe(201);
   const paired = await request(remote).post('/api/pairings').send({ code: made.body.data.code, name });
   expect(paired.status).toBe(201);
-  return paired.body.data as { token: string; device: { id: string; scopes: string[] } };
+  return paired.body.data as { token: string; device: PairedDevice };
 }
 
 function open(url: string, credential: string): Promise<{ socket: WebSocket; events: WsEvent[] }> {
@@ -387,10 +394,7 @@ describe('remote access', () => {
 
 describe('require approval for new devices', () => {
   async function requireApproval(daemon: TestDaemon, on = true) {
-    const set = await request(daemon.url)
-      .patch('/api/remote-access')
-      .set(local(daemon))
-      .send({ require_approval: on });
+    const set = await request(daemon.url).patch('/api/remote-access').set(local(daemon)).send({ require_approval: on });
     expect(set.status).toBe(200);
     expect(set.body.data.require_approval).toBe(on);
   }
@@ -411,13 +415,10 @@ describe('require approval for new devices', () => {
     await requireApproval(daemon);
     const watcher = await open(wsUrl(daemon.url), daemon.token);
 
-    const { token, device } = (await pair(daemon, remote, ['sessions'])) as {
-      token: string;
-      device: { id: string; state: string; verification_code: string; approval_expires_at: string };
-    };
+    const { token, device } = await pair(daemon, remote, [Scope.Sessions]);
     expect(device.state).toBe('pending');
     expect(device.verification_code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-    expect(Date.parse(device.approval_expires_at) - Date.now()).toBeGreaterThan(9 * 60_000);
+    expect(Date.parse(device.approval_expires_at ?? '') - Date.now()).toBeGreaterThan(9 * 60_000);
     await until(
       () =>
         watcher.events.some(
@@ -460,7 +461,7 @@ describe('require approval for new devices', () => {
   it('only the console’s machine approves or changes the rule', async () => {
     const daemon = await start();
     const remote = await lan(daemon);
-    const trusted = await pair(daemon, remote, ['settings']);
+    const trusted = await pair(daemon, remote, [Scope.Settings]);
     await requireApproval(daemon);
     const waiting = await pair(daemon, remote);
 
@@ -485,18 +486,16 @@ describe('require approval for new devices', () => {
     const denied = await pair(daemon, remote);
     const cancelled = await pair(daemon, remote);
 
-    expect((await request(daemon.url).delete(`/api/paired-devices/${denied.device.id}`).set(local(daemon))).status).toBe(
-      204,
-    );
+    expect(
+      (await request(daemon.url).delete(`/api/paired-devices/${denied.device.id}`).set(local(daemon))).status,
+    ).toBe(204);
     expect((await request(remote).get('/api/remote-access').set(bearer(denied.token))).status).toBe(401);
     await until(
       () => watcher.events.some((e) => e.event === 'paired_device.changed' && e.data.change === 'denied'),
       'the denial event',
     );
 
-    const own = await request(remote)
-      .delete(`/api/paired-devices/${cancelled.device.id}`)
-      .set(bearer(cancelled.token));
+    const own = await request(remote).delete(`/api/paired-devices/${cancelled.device.id}`).set(bearer(cancelled.token));
     expect(own.status).toBe(204);
     expect((await request(daemon.url).get('/api/paired-devices').set(local(daemon))).body.data).toEqual([]);
   });
