@@ -32,6 +32,8 @@ export type PaletteItem = {
   disabled?: boolean;
   /** The command whose shortcut the row shows. */
   shortcutCommand?: KeybindingCommand;
+  /** A key the row's right shows that no command names, such as Mod+Enter. */
+  keyHint?: string;
   /** Session rows rank by this, with recency, instead of by `searchTerms`. */
   sessionSearch?: SessionSearchSubject;
   /** A relative time on the right of a Session row. */
@@ -55,17 +57,27 @@ export type PaletteAction = PaletteItem & {
   run: () => void | Promise<void>;
 };
 
+/** A submenu whose rows come from what is typed, not from a list: Add Repo's Local folder, Git URL and New Repo. */
+export type PaletteFlow = 'browse' | 'clone' | 'new-repo';
+
 export type PaletteSubmenu = PaletteItem & {
   kind: 'submenu';
   groups: readonly PaletteGroup[];
   initialQuery?: string;
+  flow?: PaletteFlow;
 };
 
 export type PaletteEntry = PaletteAction | PaletteSubmenu;
 
 export type PaletteGroup = { value: string; label: string; items: readonly PaletteEntry[] };
 
-export type PaletteView = { value: string; title: string; groups: readonly PaletteGroup[]; initialQuery?: string };
+export type PaletteView = {
+  value: string;
+  title: string;
+  groups: readonly PaletteGroup[];
+  initialQuery?: string;
+  flow?: PaletteFlow;
+};
 
 /** The query and the stack of submenus opened, each with the query it was opened from. */
 export type PaletteSearchState = { query: string; views: { view: PaletteView; parentQuery: string }[] };
@@ -99,6 +111,7 @@ export const viewOf = (item: PaletteSubmenu): PaletteView => ({
   title: item.title,
   groups: item.groups,
   ...(item.initialQuery === undefined ? {} : { initialQuery: item.initialQuery }),
+  ...(item.flow === undefined ? {} : { flow: item.flow }),
 });
 
 /** Numbers the first nine rows with the `session.jump` shortcuts: while the palette is open, they pick these rows. */

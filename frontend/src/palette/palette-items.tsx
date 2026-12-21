@@ -1,15 +1,18 @@
 import {
+  type AgentRun,
   ISSUE_TRACKER_LABELS,
   KEYBINDING_COMMAND_LABELS,
   KEYBINDING_COMMANDS,
   type KeybindingCommand,
   MODEL_PICKER_JUMP_COMMANDS,
+  RELEASE_REPO,
   type Repo,
   resolveSnoozeChoices,
   SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
 } from '@ops-console/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { serverAddress } from '../browser/servers';
@@ -28,14 +31,27 @@ import {
 import { hasHandler, runCommand } from '../keybindings/commands';
 import { copyText } from '../lib/clipboard';
 import { useIssueTracker } from '../lib/palette-queries';
-import { useCreateAnonymousSession, useLocalServers, useRepoSessions, useRepos } from '../lib/queries';
+import { desktopBridge } from '../lib/desktop';
+import {
+  useAgentRuns,
+  useCloneFolder,
+  useCreateAnonymousSession,
+  useImportRepo,
+  useLocalServers,
+  usePickFolder,
+  useRepoSessions,
+  useRepos,
+  useRunControls,
+} from '../lib/queries';
 import { readStored, setStored } from '../lib/remember';
+import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { TABS } from '../settings/tabs';
-import { sessionDraftKey, sessionPath } from '../workspace/links';
-import { settleBlocker, snoozeBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
+import { useRegenerateTitle } from '../lib/text-generation-queries';
+import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
+import { limitResetOf, settleBlocker, snoozeBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import {
   numberItems,
@@ -47,7 +63,7 @@ import {
 } from './palette-logic';
 import { showPaletteNotice } from './palette-notice';
 import { repoSearchPathTerm } from './palette-search';
-import { toggleSearch } from './palette-store';
+import { openPaletteDialog, toggleSearch } from './palette-store';
 import { newSessionPromptLink, sessionPromptLink } from './prompt-links';
 import {
   type AppearanceMode,
@@ -65,6 +81,12 @@ const NO_REPO = 'none';
 export const NEW_SESSION_IN = 'new-session-in';
 export const CHANGE_THEME = 'change-theme';
 export const FORWARDED_PORTS = 'forwarded-ports';
+export const ADD_REPO = 'add-repo';
+
+/** Triage an issue: the prompt a new Session with no Repo starts with, for a problem with Ops Console itself. */
+const TRIAGE_PROMPT = `Something in Ops Console is not working and I want to file an issue at https://github.com/${RELEASE_REPO}/issues.
+
+Ask me what I did and what I saw. Read the console's own log with \`ops-console logs\`, check \`ops-console status\`, and try to make it happen again. Then draft the issue: what I did, what happened, what should have happened, the version, and the log lines that show it. Leave out secrets, hostnames and anything private, and show me the draft before anything is filed.`;
 
 /**
  * Commands the palette lists by their own rows, or that only make sense as a key: jumps, the palette's own, and those
@@ -87,6 +109,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.settle',
   'session.recent.next',
   'session.recent.previous',
+  'session.regenerateTitle',
 ]);
 
 /** Pages of Ops Console the palette opens, with words people search them by. */
@@ -140,6 +163,13 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const act = useLifecycleAct();
   const lifecycle = useSessionLifecycleSetting();
   const appearance = useAppearanceMode();
+  const runs = useAgentRuns();
+  const regenerate = useRegenerateTitle();
+  const groups = useSessionGroups();
+  const groupActions = useSessionGroupActions();
+  const cloneFolder = useCloneFolder();
+  const pickFolder = usePickFolder();
+  const importRepo = useImportRepo();
   const usable = ascending(
     (repos.data?.data ?? []).filter((repo) => !repo.missing),
     (repo) => repo.name,
@@ -156,6 +186,13 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const tracker = useIssueTracker(open ? (repo?.id ?? null) : null);
   const repoSession = activeSession?.kind === SessionKind.Repo ? activeSession : null;
   const servers = useLocalServers(activeSession?.id ?? '', open && activeSession !== null, false);
+  const controls = useRunControls(activeSession?.id ?? '');
+  const bridge = desktopBridge();
+  const frontendState = useQuery({
+    queryKey: ['desktop-frontend'],
+    enabled: open && bridge?.frontend !== undefined,
+    queryFn: () => bridge?.frontend?.state() ?? null,
+  });
 
   const go = (path: string) => () => navigate(path);
   const newSessionIn = (repoId: string) => {
@@ -229,6 +266,56 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     shortcutCommand: 'session.newWithoutRepo',
     run: newWithoutRepo,
   });
+  actions.push({
+    kind: 'action',
+    value: 'action:triage',
+    title: 'Triage an issue',
+    description: 'An agent looks into an Ops Console problem and helps file an issue',
+    searchTerms: ['triage', 'bug', 'issue', 'report', 'broken', 'debug', 'help', 'support'],
+    run: () =>
+      anonymous.mutate(
+        { title: 'Triage an Ops Console problem' },
+        {
+          onSuccess: (session) => {
+            setStored(sessionDraftKey(session.id), z.string(), '', TRIAGE_PROMPT);
+            navigate(sessionPath(session.id));
+          },
+          onError: (error) => showPaletteNotice(error.message, true),
+        },
+      ),
+  });
+  const frontend = bridge?.frontend;
+  if (frontend) {
+    actions.push({
+      kind: 'submenu',
+      value: 'action:custom-frontend',
+      title: 'Custom frontend',
+      searchTerms: ['custom frontend', 'development server', 'build folder', 'fork', 'bundled'],
+      groups: [
+        {
+          value: 'custom-frontend',
+          label: 'Custom frontend',
+          items: [
+            {
+              kind: 'action',
+              value: 'action:use-custom-frontend',
+              title: 'Configure…',
+              searchTerms: ['configure', 'use', 'choose', 'development server', 'build folder'],
+              run: () => frontend.choose(),
+            },
+            {
+              kind: 'action',
+              value: 'action:restore-bundled-frontend',
+              title: 'Restore bundled frontend',
+              disabled: (frontendState.data?.active.kind ?? 'bundled') === 'bundled',
+              searchTerms: ['restore', 'bundled', 'default', 'reset'],
+              run: () => frontend.restoreBundled(),
+            },
+          ],
+        },
+      ],
+    });
+  }
   if (activeSession && hasHandler('session.find')) {
     actions.push({
       kind: 'action',
@@ -281,7 +368,16 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
         icon: <CopyIcon />,
         run: copy(activeSession.id, 'the Session ID'),
       },
-      ...sessionActions(activeSession, act, lifecycle.data?.snooze_presets ?? []),
+      ...sessionActions(activeSession, {
+        act,
+        presets: lifecycle.data?.snooze_presets ?? [],
+        run: runs.data?.find((one) => one.session.id === activeSession.id),
+        controls,
+        regenerate,
+        groupsOn: groups.data?.enabled ?? false,
+        leaveGroup: (id) => groupActions.leave.mutate(id, { onError: (error) => showPaletteNotice(error.message, true) }),
+        navigate,
+      }),
     );
   }
   const filesWhy = repoSession === null ? 'Open a Session in a Repo first' : undefined;
@@ -308,13 +404,67 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       shortcutCommand: 'projectSearch.toggle',
       run: () => toggleSearch('content', query),
     },
+    ...(cloneFolder === null ? [] : [newRepoItem('action:new-repo')]),
     {
-      kind: 'action',
-      value: 'action:add-repo',
+      kind: 'submenu',
+      value: ADD_REPO,
       title: 'Add Repo',
-      searchTerms: ['add repo', 'import', 'folder', 'clone', 'git', 'url', 'repository', 'project'],
+      searchTerms: ['add repo', 'import', 'folder', 'directory', 'browse', 'clone', 'git', 'url', 'repository', 'project'],
       icon: <FolderIcon />,
-      run: go('/repos'),
+      groups: [
+        {
+          value: 'add-repo-sources',
+          label: 'Sources',
+          items: [
+            newRepoItem('add-repo:new'),
+            {
+              kind: 'submenu',
+              value: 'add-repo:local',
+              flow: 'browse',
+              title: 'Local folder',
+              description: 'Browse a folder on this machine',
+              searchTerms: ['local', 'folder', 'directory', 'browse'],
+              icon: <FolderIcon />,
+              initialQuery: cloneFolder === null ? '~/' : `${cloneFolder.replace(/[/\\]+$/, '')}/`,
+              groups: [],
+            },
+            {
+              kind: 'action',
+              value: 'add-repo:dialog',
+              title: 'Choose with the folder dialog…',
+              description: "This machine's own folder picker",
+              searchTerms: ['dialog', 'finder', 'picker', 'choose', 'folder'],
+              icon: <FolderIcon />,
+              run: () =>
+                pickFolder.mutate(undefined, {
+                  onSuccess: (paths) => {
+                    if (paths.length === 0) return;
+                    importRepo.mutate(paths, {
+                      onSuccess: (done) => {
+                        const failed = done.failed[0];
+                        if (failed) showPaletteNotice(`${failed.path}: ${failed.message}`, true);
+                        else if (done.imported.length > 0)
+                          showPaletteNotice(`Added ${done.imported.map((one) => one.name).join(', ')}`);
+                      },
+                    });
+                  },
+                  onError: (error) => showPaletteNotice(error.message, true),
+                }),
+            },
+            {
+              kind: 'submenu',
+              value: 'add-repo:clone',
+              flow: 'clone',
+              title: 'Git URL',
+              description: cloneFolder === null ? 'Choose a clone folder on the Repos page first' : 'Clone from a remote address',
+              disabled: cloneFolder === null,
+              searchTerms: ['clone', 'remote', 'repository', 'repo', 'git', 'url', 'github', 'gitlab', 'bitbucket'],
+              icon: <LinkIcon />,
+              groups: [],
+            },
+          ],
+        },
+      ],
     },
     changeThemeItem(),
     {
@@ -489,6 +639,21 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     repo,
   };
 
+  function newRepoItem(value: string): PaletteSubmenu {
+    return {
+      kind: 'submenu',
+      value,
+      flow: 'new-repo',
+      title: 'New Repo',
+      description:
+        cloneFolder === null ? 'Choose a clone folder on the Repos page first' : 'Start a new git repository from a name',
+      disabled: cloneFolder === null,
+      searchTerms: ['new repo', 'new project', 'create', 'empty', 'repository', 'git init'],
+      icon: <PlusIcon />,
+      groups: [],
+    };
+  }
+
   function changeThemeItem(): PaletteSubmenu {
     const themes = listThemes();
     const current = currentThemeId();
@@ -518,15 +683,30 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   }
 }
 
-/** The open Session's own menu: pin, settle, snooze or wake, auto-settle and archive. */
-function sessionActions(
-  session: Session,
-  act: ReturnType<typeof useLifecycleAct>,
-  presets: Parameters<typeof resolveSnoozeChoices>[0],
-): PaletteEntry[] {
+/** What the open Session's menu rows need, gathered by `usePaletteSources`. */
+type SessionMenuContext = {
+  act: ReturnType<typeof useLifecycleAct>;
+  presets: Parameters<typeof resolveSnoozeChoices>[0];
+  run: AgentRun | undefined;
+  controls: ReturnType<typeof useRunControls>;
+  regenerate: ReturnType<typeof useRegenerateTitle>;
+  groupsOn: boolean;
+  leaveGroup: (sessionId: string) => void;
+  navigate: ReturnType<typeof useNavigate>;
+};
+
+/**
+ * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, the usage limit's Resume, Snooze
+ * until reset and Cancel auto-resume, snooze or wake, groups, Regenerate title, Copy branch, linked pull requests,
+ * auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
+ */
+function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry[] {
+  const { act } = ctx;
   const settleWhy = settleBlocker(session);
   const snoozeWhy = snoozeBlocker(session);
   const snoozed = session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now();
+  const reset = limitResetOf(ctx.run);
+  const failed = (error: Error) => showPaletteNotice(error.message, true);
   const rows: PaletteEntry[] = [
     {
       kind: 'action',
@@ -556,6 +736,37 @@ function sessionActions(
           run: () => void act(session, { action: 'settle' }),
         },
   ];
+  if (reset !== null) {
+    rows.push({
+      kind: 'action',
+      value: 'session-action:resume',
+      title: 'Resume now',
+      description: 'Start the run again on an account with room',
+      searchTerms: ['resume', 'usage limit', 'limit', 'account'],
+      run: () => ctx.controls.resume.mutate(undefined, { onError: failed }),
+    });
+    if (Date.parse(reset) > Date.now()) {
+      rows.push({
+        kind: 'action',
+        value: 'session-action:snooze-until-reset',
+        title: 'Snooze until the limit resets',
+        description: snoozeWhy ?? new Date(reset).toLocaleString(),
+        disabled: snoozeWhy !== null,
+        searchTerms: ['snooze', 'usage limit', 'reset'],
+        icon: <ClockIcon />,
+        run: () => void act(session, { action: 'snooze', until: reset }),
+      });
+    }
+    if (ctx.run?.resume?.at) {
+      rows.push({
+        kind: 'action',
+        value: 'session-action:cancel-resume',
+        title: 'Cancel auto-resume',
+        searchTerms: ['cancel', 'auto-resume', 'resume', 'usage limit'],
+        run: () => ctx.controls.cancelResume.mutate(undefined, { onError: failed }),
+      });
+    }
+  }
   if (snoozed) {
     rows.push({
       kind: 'action',
@@ -578,17 +789,104 @@ function sessionActions(
         {
           value: 'snooze',
           label: 'Snooze until',
-          items: resolveSnoozeChoices(presets, new Date()).map((choice) => ({
-            kind: 'action',
-            value: `snooze:${choice.id}`,
-            title: choice.label,
-            searchTerms: [choice.label, 'snooze'],
-            run: () => void act(session, { action: 'snooze', until: choice.until }),
-          })),
+          items: [
+            ...resolveSnoozeChoices(ctx.presets, new Date()).map(
+              (choice): PaletteAction => ({
+                kind: 'action',
+                value: `snooze:${choice.id}`,
+                title: choice.label,
+                searchTerms: [choice.label, 'snooze'],
+                run: () => void act(session, { action: 'snooze', until: choice.until }),
+              }),
+            ),
+            {
+              kind: 'action',
+              value: 'snooze:custom',
+              title: 'Custom…',
+              searchTerms: ['custom', 'date', 'time', 'snooze'],
+              run: () => openPaletteDialog({ kind: 'snooze', session }),
+            },
+          ],
         },
       ],
     });
   }
+  if (ctx.groupsOn) {
+    rows.push({
+      kind: 'action',
+      value: 'session-action:group',
+      title: session.group_id ? 'Move to group…' : 'Add to group…',
+      searchTerms: ['group', 'organize', 'folder', 'move'],
+      run: () => openPaletteDialog({ kind: 'group', session }),
+    });
+    if (session.group_id) {
+      rows.push({
+        kind: 'action',
+        value: 'session-action:ungroup',
+        title: 'Remove from group',
+        searchTerms: ['ungroup', 'group', 'remove'],
+        run: () => ctx.leaveGroup(session.id),
+      });
+    }
+  }
+  rows.push({
+    kind: 'action',
+    value: 'session-action:regenerate-title',
+    title: 'Regenerate title',
+    description: 'Write the title again from the whole conversation',
+    searchTerms: ['regenerate', 'title', 'rename', 'name'],
+    shortcutCommand: 'session.regenerateTitle',
+    run: () =>
+      ctx.regenerate.mutate(session.id, {
+        onSuccess: (done) =>
+          showPaletteNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`),
+        onError: failed,
+      }),
+  });
+  if (session.branch) {
+    const branch = session.branch;
+    rows.push({
+      kind: 'action',
+      value: 'session-action:copy-branch',
+      title: 'Copy branch',
+      description: branch,
+      searchTerms: ['copy', 'branch', 'git'],
+      icon: <BranchIcon />,
+      run: async () => {
+        await copyText(branch);
+        showPaletteNotice('Copied the branch');
+      },
+    });
+  }
+  // Show linked items: the pull requests of the Session's branch, each opening on the Pull requests page.
+  const repoId = session.repo_id;
+  rows.push({
+    kind: 'submenu',
+    value: 'session-action:linked',
+    title: 'Show linked pull requests',
+    description: session.pull_requests.length === 0 ? 'The Session has no pull request yet' : undefined,
+    disabled: session.pull_requests.length === 0,
+    searchTerms: ['pull requests', 'linked', 'prs', 'stack', 'issues'],
+    icon: <PullRequestIcon />,
+    groups: [
+      {
+        value: 'linked-pull-requests',
+        label: 'Pull requests',
+        items: session.pull_requests.map(
+          (pull): PaletteAction => ({
+            kind: 'action',
+            value: `linked-pr:${pull.number}`,
+            title: `#${pull.number}`,
+            description: pull.branch,
+            searchTerms: [String(pull.number), pull.branch],
+            icon: <PullRequestIcon />,
+            run: () =>
+              repoId ? ctx.navigate(pullRequestPath(repoId, pull.number)) : void window.open(pull.url, '_blank'),
+          }),
+        ),
+      },
+    ],
+  });
   rows.push(
     {
       kind: 'submenu',

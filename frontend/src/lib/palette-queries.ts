@@ -1,8 +1,12 @@
 import {
+  type FolderBrowse,
+  folderBrowseSchema,
   type IssueTracker,
   issueTrackerSchema,
   type MessageSearch,
   messageSearchSchema,
+  type NewRepoResult,
+  newRepoResultSchema,
   type ProjectSearch,
   projectSearchSchema,
   type Repo,
@@ -15,19 +19,55 @@ import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
 
+/** Search the Repo's files' toggles: Match case, Match whole word, Use regular expression. */
+export type ProjectSearchOptions = { caseSensitive: boolean; wholeWord: boolean; regex: boolean };
+
 /** Search the Repo's files: the lines of the Session's folder that hold `q`. */
-export function useProjectSearch(sessionId: string | null, q: string) {
+export function useProjectSearch(sessionId: string | null, q: string, options: ProjectSearchOptions, enabled = true) {
   const query = q.trim();
   return useQuery({
-    queryKey: ['project-search', sessionId, query],
-    enabled: sessionId !== null && query.length >= 2,
+    queryKey: ['project-search', sessionId, query, options],
+    enabled: enabled && sessionId !== null && query.length >= 2,
     staleTime: 5_000,
     placeholderData: keepPreviousData,
     queryFn: () =>
       apiGet(
-        `/project-search?${new URLSearchParams({ session_id: sessionId ?? '', q: query })}`,
+        `/project-search?${new URLSearchParams({
+          session_id: sessionId ?? '',
+          q: query,
+          case_sensitive: String(options.caseSensitive),
+          whole_word: String(options.wholeWord),
+          regex: String(options.regex),
+        })}`,
         z.object({ data: projectSearchSchema }),
       ).then((body): ProjectSearch => body.data),
+  });
+}
+
+/** The folders inside `dir`, for the palette's Local folder; off while `dir` is null. */
+export function useBrowseFolders(dir: string | null) {
+  return useQuery({
+    queryKey: ['browse-folders', dir],
+    enabled: dir !== null,
+    staleTime: 5_000,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      apiGet(`/repos/browse?${new URLSearchParams({ path: dir ?? '' })}`, z.object({ data: folderBrowseSchema })).then(
+        (body): FolderBrowse => body.data,
+      ),
+  });
+}
+
+/** New Repo: a repository made in the clone folder and imported, published to GitHub when asked. */
+export function useNewRepo() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { name: string; publish: boolean }) =>
+      apiSend('POST', '/repos/new', input, z.object({ data: newRepoResultSchema })).then(
+        (body): NewRepoResult => body.data,
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.repos }),
   });
 }
 

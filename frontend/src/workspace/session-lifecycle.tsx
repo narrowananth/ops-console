@@ -535,7 +535,7 @@ export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClos
 const pad = (value: number) => String(value).padStart(2, '0');
 
 /** Custom…: a date and time, or an amount of minutes, hours or days; Snooze waits for a time in the future. */
-function CustomSnoozeDialog({
+export function CustomSnoozeDialog({
   title,
   onCancel,
   onSnooze,
