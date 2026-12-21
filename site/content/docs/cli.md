@@ -9,6 +9,10 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console start` | Start the console under the Service manager and keep it running. Prints the version, port and pid |
 | `ops-console stop` | Stop it, and turn off starting at login, until the next `start` |
 | `ops-console status` | Print `running` with pid, version, port and health, or `stopped` (exit code 3) |
+| `ops-console status --json` | The same as one JSON object for scripts, with the data folder, the log, the Service manager's state and the machine's resource levels |
+| `ops-console doctor` | Check the Service manager, the data folder, the database, the free disk and the port, then offer repairs: Reclaim database space, and Start the service again. In a terminal it asks before each repair |
+| `ops-console doctor --dry-run` | Print the checks and repairs and change nothing |
+| `ops-console doctor --fix` | Run the recommended repairs without asking. Reclaim stops the console while it rebuilds the database and starts it again after |
 | `ops-console open [browser]` | Open the console signed in, in the default browser or the one named. On macOS name an app, such as `"Google Chrome"`; on Linux and Windows a program on your PATH |
 | `ops-console logs` | Follow the console's log, from its last 100 lines |
 | `ops-console update` | Install the latest release and restart a running console |
@@ -25,7 +29,7 @@ Any other command prints the usage and exits with code 2.
 
 | Variable | Read by | What it does |
 | -------- | ------- | ------------ |
-| `OPS_CONSOLE_PORT` | `start`, `update` | Listen on this port instead of 4545. Set it on every `start` |
+| `OPS_CONSOLE_PORT` | `start`, `update`, `doctor` | Listen on this port instead of 4545. Set it on every `start` |
 | `OPS_CONSOLE_START_TIMEOUT_MS` | `start` | How long to wait for the console to answer, 15000 by default |
 | `OPS_CONSOLE_VERSION` | Installers | Install this version instead of the latest |
 | `OPS_CONSOLE_NO_ADMIN` | Installers | Turn Administrator access off at install (it is on by default) |

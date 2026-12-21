@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type DaemonSpec, daemonSpec } from './daemon-spec';
 import { PID_FILE, SERVICE_FILE, SERVICE_NAME } from './paths';
-import { alive, exited, type ServiceManager, type ServiceResult } from './service';
+import { alive, exited, type ServiceDiagnosis, type ServiceManager, type ServiceResult } from './service';
 
 const UNIT = `${SERVICE_NAME}.service`;
 const SESSION_VARIABLES = ['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'];
@@ -119,6 +119,52 @@ async function unload(): Promise<void> {
   await stopDetached(daemonSpec());
 }
 
+/**
+ * The unit first: no user manager, no unit file, a unit from another version, not enabled, not running. Then lingering,
+ * without which the unit stops at logout and does not start at boot.
+ */
+async function diagnose(): Promise<ServiceDiagnosis> {
+  const of = (state: ServiceDiagnosis['state'], detail: string): ServiceDiagnosis => ({
+    manager: 'systemd',
+    state,
+    detail,
+  });
+  if (!hasUserManager()) {
+    return of(
+      'user-manager-unavailable',
+      'no systemd user manager: the daemon runs until logout and does not start at login. Run systemctl --user status in a login session to check',
+    );
+  }
+  const written = await readFile(SERVICE_FILE, 'utf8').catch(() => null);
+  if (written === null) return of('not-installed', `no unit at ${SERVICE_FILE}; run ops-console start`);
+  if (written !== systemdUnit(daemonSpec()))
+    return of('restart-pending', `${UNIT} is from another version; run ops-console start`);
+  if (systemctl('is-enabled', UNIT).output !== 'enabled')
+    return of('service-disabled', `${UNIT} is not enabled; run ops-console start`);
+  if (!systemctl('is-active', UNIT).ok) {
+    return of(
+      'service-stopped',
+      `${UNIT} is not running; check systemctl --user status ${UNIT}, then run ops-console start`,
+    );
+  }
+  const user = process.env.USER ?? process.env.LOGNAME ?? '';
+  const linger = spawnSync('loginctl', ['show-user', user, '--property=Linger'], { encoding: 'utf8' });
+  const value = linger.status === 0 ? /^Linger=(yes|no)$/m.exec(linger.stdout ?? '')?.[1] : undefined;
+  if (value === undefined) {
+    return of(
+      'linger-unavailable',
+      'could not read lingering: check loginctl show-user "$(id -un)" --property=Linger and systemd-logind',
+    );
+  }
+  if (value === 'no') {
+    return of(
+      'linger-disabled',
+      'lingering is off, so the console stops at logout: run sudo loginctl enable-linger "$(id -un)"',
+    );
+  }
+  return of('ok', `${UNIT} is enabled and running`);
+}
+
 /** Linux's service manager: the systemd user manager, or a detached daemon where none runs. */
 export const systemd: ServiceManager = {
   loadFailure: `systemctl --user could not start ${SERVICE_FILE}`,
@@ -130,4 +176,5 @@ export const systemd: ServiceManager = {
     await rm(SERVICE_FILE, { force: true });
     if (hasUserManager()) systemctl('daemon-reload');
   },
+  diagnose,
 };

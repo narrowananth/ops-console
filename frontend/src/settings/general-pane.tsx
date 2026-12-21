@@ -18,11 +18,12 @@ import { Toggle } from '../components/ui/toggle';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import { useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { MaintenanceSection } from './maintenance-section';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
-export const GENERAL_SECTIONS = ['#display', '#notifications', '#on-this-machine'];
+export const GENERAL_SECTIONS = ['#display', '#notifications', '#on-this-machine', '#maintenance'];
 
-/** Settings › General: how this browser draws the console, what it does when the agent is done, and this machine. */
+/** Settings › General: how this browser draws the console, what it does when the agent is done, this machine and its upkeep. */
 export function GeneralPane() {
   const { hash } = useLocation();
   useEffect(() => {
@@ -35,6 +36,7 @@ export function GeneralPane() {
       <DisplaySection />
       <NotificationsSection />
       <MachineSection />
+      <MaintenanceSection />
     </div>
   );
 }

@@ -104,6 +104,56 @@ describe.runIf(onMac)('ops-console stop and status', () => {
     expect(after.stdout.trim()).toBe('stopped');
     await expect(stat(path.join(m.dataDir, 'runtime.json'))).rejects.toThrow(/ENOENT/);
   });
+
+  it('prints one JSON object for scripts with --json, keeping the exit codes', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+    const runtime = JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));
+
+    const running = await opsConsole(m, 'status', '--json');
+    expect(running.code).toBe(0);
+    expect(JSON.parse(running.stdout)).toEqual({
+      running: true,
+      pid: runtime.pid,
+      version: '1.0.0',
+      port: Number(m.env.OPS_CONSOLE_PORT),
+      health: 'ok',
+      data_dir: m.dataDir,
+      log_file: m.logFile,
+      service: { manager: 'launchd', state: 'ok' },
+      resources: expect.objectContaining({ memory: expect.any(String), disk: expect.any(String) }),
+    });
+
+    await opsConsole(m, 'stop');
+    const stopped = await opsConsole(m, 'status', '--json');
+    expect(stopped.code).toBe(3);
+    expect(JSON.parse(stopped.stdout)).toMatchObject({
+      running: false,
+      pid: null,
+      health: null,
+      service: { manager: 'launchd', state: 'service-stopped' },
+      resources: null,
+    });
+  });
+});
+
+describe.runIf(onMac)('ops-console doctor', () => {
+  it('checks the installed console and changes nothing on a dry run', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+    const calls = (await m.calls()).length;
+    const result = await opsConsole(m, 'doctor', '--dry-run');
+    expect(result.stdout).toMatch(/^Service +ok +launchd job dev\.ops-console is loaded$/m);
+    expect(result.stdout).toMatch(/^Database +ok +.*integrity ok$/m);
+    expect(result.stdout).toMatch(
+      new RegExp(`^Port +ok +${m.env.OPS_CONSOLE_PORT} answers: ops-console 1\\.0\\.0`, 'm'),
+    );
+    // Reading the job is all it did with launchd.
+    expect((await m.calls()).slice(calls).every((call) => call.startsWith('print '))).toBe(true);
+
+    const bad = await opsConsole(m, 'doctor', '--force');
+    expect(bad.code).toBe(2);
+  });
 });
 
 describe.runIf(onMac)('ops-console open', () => {

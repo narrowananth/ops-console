@@ -5,7 +5,7 @@ import path from 'node:path';
 import { type DaemonSpec, daemonSpec } from './daemon-spec';
 import { SERVICE_FILE, SERVICE_NAME } from './paths';
 import { powershellEnv } from './powershell';
-import type { ServiceManager, ServiceResult } from './service';
+import type { ServiceDiagnosis, ServiceManager, ServiceResult } from './service';
 
 const xmlEscape = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -363,6 +363,25 @@ export function taskSchedulerFor(
       await rm(serviceFile, { force: true });
       await rm(vbsFile, { force: true });
       await clearStop();
+    },
+    async diagnose(): Promise<ServiceDiagnosis> {
+      const of = (state: ServiceDiagnosis['state'], detail: string): ServiceDiagnosis => ({
+        manager: 'task-scheduler',
+        state,
+        detail,
+      });
+      const query = schtasks('/query', '/tn', SERVICE_NAME, '/fo', 'csv', '/nh');
+      if (!query.ok) return of('not-installed', `no scheduled task ${SERVICE_NAME}; run ops-console start`);
+      const written = await readFile(serviceFile, 'utf8').catch(() => null);
+      if (written !== daemonCmd(spec()))
+        return of('restart-pending', `${serviceFile} is from another version; run ops-console start`);
+      // The CSV's last column is the task's status: Ready, Running or Disabled.
+      const status = /"([^"]*)"\s*$/.exec(query.output)?.[1] ?? '';
+      if (status === 'Disabled')
+        return of('service-disabled', `the ${SERVICE_NAME} task is disabled; run ops-console start`);
+      if (status !== 'Running')
+        return of('service-stopped', `the ${SERVICE_NAME} task is not running; run ops-console start`);
+      return of('ok', `the ${SERVICE_NAME} task is running`);
     },
   };
 }

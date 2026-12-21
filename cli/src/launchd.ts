@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemonEnv } from './daemon-spec';
 import { CURRENT_APP, CURRENT_DAEMON, LABEL, LOG_DIR, LOG_FILE, PLIST } from './paths';
-import type { ServiceManager } from './service';
+import type { ServiceDiagnosis, ServiceManager } from './service';
 
 const domain = `gui/${process.getuid?.() ?? 0}`;
 const service = `${domain}/${LABEL}`;
@@ -88,6 +88,21 @@ export async function unload(): Promise<void> {
   launchctl('disable', service);
 }
 
+/** No plist, then a job launchd has not loaded, then a plist that differs from the current one. */
+export async function diagnose(): Promise<ServiceDiagnosis> {
+  const written = await readFile(PLIST, 'utf8').catch(() => null);
+  const of = (state: ServiceDiagnosis['state'], detail: string): ServiceDiagnosis => ({
+    manager: 'launchd',
+    state,
+    detail,
+  });
+  if (written === null) return of('not-installed', `no launchd job at ${PLIST}; run ops-console start`);
+  if (!launchctl('print', service).ok)
+    return of('service-stopped', `launchd has not loaded ${LABEL}; run ops-console start`);
+  if (written !== plist()) return of('restart-pending', `${PLIST} is from another version; run ops-console start`);
+  return of('ok', `launchd job ${LABEL} is loaded`);
+}
+
 /** The Mac's service manager: a launchd agent in the GUI domain. */
 export const launchd: ServiceManager = {
   loadFailure: `launchctl could not load ${PLIST}`,
@@ -98,4 +113,5 @@ export const launchd: ServiceManager = {
     await unload();
     await rm(PLIST, { force: true });
   },
+  diagnose,
 };

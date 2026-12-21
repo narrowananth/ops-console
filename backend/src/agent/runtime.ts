@@ -297,6 +297,8 @@ export class AgentRuntime implements OnModuleDestroy {
   private readonly slots: RunSlots;
   /** Every run's `execute`, until it ends, so a shutdown can wait for them. */
   private readonly executing = new Set<Promise<void>>();
+  /** Why new runs are held, as a reclaim holds them; null while runs may start. */
+  private held: string | null = null;
   /** Runs whose turn began, each one Turn checkpoint once it ends; a run stopped while it waited for a place has none. */
   private readonly turns = new WeakSet<Run>();
   /** When each Session's run last resumed on its own after a limit or a failed sign-in (epoch ms), for the cap. */
@@ -713,6 +715,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (!kind) throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} session cannot run`);
     refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {
@@ -1087,6 +1090,11 @@ export class AgentRuntime implements OnModuleDestroy {
       .where(and(eq(messageSkills.sessionId, session.id), eq(messageSkills.createdAt, session.runStartedAt)))
       .get();
     return row ? { kind: row.kind as SkillRef['kind'], name: row.name } : null;
+  }
+
+  /** Refuses every new run with `reason` until called with null. */
+  holdRuns(reason: string | null): void {
+    this.held = reason;
   }
 
   /** True while the Session's run is going. */
