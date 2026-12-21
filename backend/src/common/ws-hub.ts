@@ -1,10 +1,12 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { Scope, WS_PATH, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
-import { WebSocket, WebSocketServer } from 'ws';
+import { WebSocket } from 'ws';
 import { type DeviceIdentity, holds, markRemote, type Principal } from '../remote/principal';
 import { maskJsonText } from '../secrets/secret-values';
+import { refusal } from './http-guard';
 import type { Session } from './session';
+import { socketServer } from './socket-heartbeat';
 
 /**
  * An extra socket path with its own protocol, behind the same credential check as `/ws`, and the Scope a Paired device
@@ -42,10 +44,7 @@ export class WsHub {
   private readonly remoteSockets = new Map<Duplex, string>();
   private redeemTicket: (ticket: string) => DeviceIdentity | null = () => null;
 
-  private readonly server = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
-  });
+  private readonly server = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
 
   constructor(private readonly session: Session) {}
 
@@ -59,6 +58,10 @@ export class WsHub {
       const routed = this.routes.map((route) => ({ route, match: route.pattern.exec(pathname) })).find((r) => r.match);
       if (pathname !== WS_PATH && !routed) {
         socket.destroy();
+        return;
+      }
+      if (refusal(request, remote) !== null) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         return;
       }
       const protocols = (request.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim());

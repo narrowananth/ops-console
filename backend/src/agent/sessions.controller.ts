@@ -1,17 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Inject,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-  StreamableFile,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import {
   type AccountUsageReport,
   type AgentRun,
@@ -56,11 +43,11 @@ import {
   sessionPatchSchema,
   snoozeBodySchema,
 } from '@ops-console/shared';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
+import { serveFile } from '../common/serve-file';
 import { RequiresScope } from '../remote/route-scope';
-import { maskFile } from '../secrets/masked-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { OutputFiles } from './output-files';
@@ -458,15 +445,10 @@ export class SessionsController {
 
   /** A file attached to one of the Session's messages, to open in the console. */
   @Get(':id/attachments/:file')
-  file(@Param() params: unknown): StreamableFile {
+  file(@Param() params: unknown, @Req() request: Request, @Res() response: Response): void {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = maskFile(this.attachments.read(id, file));
-    return new StreamableFile(found.stream, {
-      type: found.type,
-      length: found.size,
-      disposition: 'inline',
-    });
+    serveFile(request, response, this.attachments.read(id, file));
   }
 
   /** Files the agent wrote for the operator in the Session's output folder. */
@@ -479,11 +461,10 @@ export class SessionsController {
 
   /** One output file, to open in the console. */
   @Get(':id/outputs/:file')
-  async outputFile(@Param() params: unknown): Promise<StreamableFile> {
+  async outputFile(@Param() params: unknown, @Req() request: Request, @Res() response: Response): Promise<void> {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = maskFile(await this.outputs.read(id, file));
-    return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
+    serveFile(request, response, await this.outputs.read(id, file));
   }
 
   /** To the top of Pinned, or to `order` (Undo). */

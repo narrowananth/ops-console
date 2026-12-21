@@ -495,7 +495,27 @@ describe('attachments', () => {
       });
     expect(read.status).toBe(200);
     expect(read.headers['content-type']).toBe('image/png');
+    expect(read.headers['content-security-policy']).toMatch(/^sandbox/);
     expect(read.body.toString()).toBe('png bytes');
+    // A copy the browser holds is reused; a video seeks by byte range without loading whole.
+    const again = await request(daemon.url)
+      .get(`/api/sessions/${id}/attachments/${file}`)
+      .set(daemon.auth)
+      .set('If-None-Match', String(read.headers.etag));
+    expect(again.status).toBe(304);
+    const part = await request(daemon.url)
+      .get(`/api/sessions/${id}/attachments/${file}`)
+      .set(daemon.auth)
+      .set('Range', 'bytes=4-')
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => done(null, Buffer.concat(chunks)));
+      });
+    expect(part.status).toBe(206);
+    expect(part.headers['content-range']).toBe('bytes 4-8/9');
+    expect(part.body.toString()).toBe('bytes');
     const outside = await request(daemon.url)
       .get(`/api/sessions/${id}/attachments/${encodeURIComponent('../../daemon.json')}`)
       .set(daemon.auth);

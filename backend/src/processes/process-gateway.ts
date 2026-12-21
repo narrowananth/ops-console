@@ -1,16 +1,13 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { processClientMessageSchema, Scope, WS_PROTOCOL } from '@ops-console/shared';
-import { WebSocketServer } from 'ws';
+import { socketServer } from '../common/socket-heartbeat';
 import { WsHub } from '../common/ws-hub';
 import { ProcessesService } from './processes.service';
 
 /** `/processes/:id`: a raw stream to one Session process, behind the same token as `/ws`. */
 @Injectable()
 export class ProcessGateway implements OnModuleInit, OnModuleDestroy {
-  private readonly server = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
-  });
+  private readonly server = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
 
   constructor(
     @Inject(WsHub) private readonly hub: WsHub,

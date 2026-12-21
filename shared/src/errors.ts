@@ -49,6 +49,14 @@ export enum ErrorCode {
   TailscaleUnavailable = 'tailscale_unavailable',
   /** A Masked field sent from a Paired device over plain HTTP. */
   SecretNeedsHttps = 'secret_needs_https',
+  /** A request to the daemon's own port whose `Host` does not name this machine, as after DNS rebinding. */
+  HostNotAllowed = 'host_not_allowed',
+  /** A browser request another site started. */
+  CrossSite = 'cross_site',
+  /** A request on the `lan` Remote port from an address outside the private networks. */
+  NotPrivateNetwork = 'not_private_network',
+  /** A Paired device whose Device key is on file sent no proof, or one that does not check out. */
+  ProofInvalid = 'proof_invalid',
   /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
   InvalidProgram = 'invalid_program',
   /** An account's Environment names a variable the console sets itself. */

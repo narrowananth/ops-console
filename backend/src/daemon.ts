@@ -9,11 +9,13 @@ import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import { API_PREFIX, WS_PATH } from '@ops-console/shared';
 import type Database from 'better-sqlite3';
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AppModule } from './app.module';
 import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
+import { httpGuard, tuneListener } from './common/http-guard';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
@@ -158,13 +160,17 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     app.setGlobalPrefix(API_PREFIX);
     // A message may hold 120,000 characters (MESSAGE_MAX_CHARS), past the parser's 100 kB default.
     (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
+    app.use(httpGuard());
     app.use(requestSpans(spans));
+    // Matters over Remote access, where a Session's transcript crosses a LAN or the tailnet.
+    app.use(compression());
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 
     await app.get(StartupRecovery).runAll();
 
     const server = app.getHttpServer() as Server;
+    tuneListener(server);
     await listen(server, options.port);
     const port = (server.address() as AddressInfo).port;
     address.port = port;
@@ -234,12 +240,21 @@ function listen(server: Server, port: number): Promise<void> {
 /** Static files, with unknown client routes falling back to `index.html`. `/api` and `/ws` never fall back. */
 function serveUi(app: INestApplication, uiDir: string): void {
   if (!existsSync(path.join(uiDir, 'index.html'))) throw new Error(`no built UI at ${uiDir}`);
-  app.use(express.static(uiDir, { index: false }));
+  app.use(
+    express.static(uiDir, {
+      index: false,
+      // Vite names each built file under `assets/` by its content hash, so a cached copy is never stale.
+      setHeaders: (response, file) => {
+        const immutable = file.startsWith(path.join(uiDir, 'assets') + path.sep);
+        response.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    }),
+  );
   app.use((request: Request, response: Response, next: NextFunction) => {
     const isClientRoute =
       request.method === 'GET' && !request.path.startsWith(`/${API_PREFIX}/`) && request.path !== WS_PATH;
     // `root` keeps send's dotfile check off the install path, which sits under ~/.ops-console.
-    if (isClientRoute) response.sendFile('index.html', { root: uiDir });
+    if (isClientRoute) response.sendFile('index.html', { root: uiDir, headers: { 'Cache-Control': 'no-cache' } });
     else next();
   });
 }
